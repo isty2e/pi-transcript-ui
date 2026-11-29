@@ -175,7 +175,7 @@ This changes presentation only; full argument validation remains with the provid
 
 ### Codemode
 
-Pi's native `codemode` uses **Independent items (indented)** by default:
+Pi's native `codemode` and compatible JavaScript `exec` calls use **Independent items (indented)** by default:
 
 ```text
 ▾ Ran code read ×2, bash (3 nested calls) (1.2s)
@@ -187,7 +187,7 @@ Pi's native `codemode` uses **Independent items (indented)** by default:
 
 The execution row folds the whole codemode container. Opening it reveals Call, activities and Script output with their own disclosure and navigation targets; folding and reopening the parent preserves their expansion state. Native expand-all controls still apply to the whole container. Adjacent eligible activity can group within that one codemode call, using the normal grouping settings. Groups can count known requested file paths without a result; missing or ambiguous targets keep call counts, and absent results never contribute zero output lines. The execution row retains the parent's summary and purpose; Call is a separate display section, not a new execution record. Groups of top-level calls still count actual codemode parents, not their activity items.
 
-Script output has three presentations:
+Native Codemode's Script output has three presentations:
 
 - When live output can be traced and matches the final result, it opens into text, return-value, console and image items, plus any remaining native notices or errors. Each item has its own control; one item remains a single Script output row.
 - Without that evidence, a complete ordered sequence of standalone `==> text 1/N <==` through `==> text N/N <==` lines produces numbered output sections. This uses printed formatting, not inferred `text()` calls or tool ownership. The redundant numbered headers are omitted from section bodies; payload text, images, console/error suffixes and any preceding content are preserved. The original result remains unchanged. Literal text deliberately using the same complete format can therefore be divided into display sections too.
@@ -199,15 +199,17 @@ Formatting falls back to the complete original text if the supplied or proposed 
 
 Only the final native result is displayed, and the original combined content remains unchanged. Script output is not assigned to nested tools, deduplicated against their results or reconstructed by parsing JavaScript. External renderers' generic styles, preview/full-view controls, tool rules and synthetic inspection entries do not apply to these output items; their full supplied content remains accessible through Transcript UI disclosure and Pi's media handling. Actual tool calls retain their selected renderers and inspection behavior.
 
+Compatible `exec` calls switch to the same layout after Pi saves their result. **Script output** opens the delivered text and images together, including status and truncation notices. A child can show a **Saved preview** when the delivery links it to a recorded call under that parent. This preview can contain text or images that the script did not print. An image already present in Script output is referenced rather than displayed twice. Saved previews do not use a tool renderer.
+
 Only the generated Call/activity/group/Script output headings receive the codemode indentation. Expanded bodies receive no extra hierarchy inset; horizontal output padding, source indentation and JSON structural indentation remain. Choose **Display → Codemode → Independent items (flat)** to remove that extra heading level; ordinary group/member indentation remains present.
 
 Call expansion preserves the selected renderer's complete call component, which can include a title, argument preview, source controls or result-dependent information. Its internal controls and code defaults are independent of the outer fold; Transcript UI does not force them open or add another code visibility setting. Ordinary tools and nested activity do not acquire a Call wrapper.
 
-Detailed child bodies require a start and terminal result observed in the current UI session, with an unambiguous match for the parent, tool name and actual call ID. Until then, opening an activity shows its recorded preview/status, not a reconstructed result. Saved history, cancelled placeholders, ambiguous active parents and reused completed parent IDs can therefore remain metadata-only. Identical previews are not used to match calls. Rich bodies are created only for completed calls and retain the whole selected native call/result rendering, including call-slot diffs and native images.
+Both code tools use Pi's selected child renderer when the current UI session observed a start and final result that match the parent, tool name and actual call ID. For `exec`, the delivered child trace must also confirm the observed result. If the result was trimmed, redacted, moved to Script output, or could not be retained, the row shows its recorded preview or status. When saved arguments and the tool declaration establish a complete patch request, that fallback shows the requested diff above any saved result text. It shows what the tool was asked to change, not what was applied.
 
 Independent Codemode activity and Script output bodies omit the native card's extra leading separator below their headings. Renderer-owned blank lines and padding remain intact. Ordinary tool bodies and Original mode keep their native card layout.
 
-Final-result replacements update the activities, outcome and Script output. Removed or renamed children lose their detailed bodies; later reappearance does not restore discarded results. Surviving calls keep their renderer state even when reordered. Final-message hook changes are reconciled after Pi records the message, without reopening execution capture.
+For native Codemode, final-result replacements update the activities, outcome and Script output. Removed or renamed children lose their detailed bodies; later reappearance does not restore discarded results. Surviving calls keep their renderer state even when reordered. Final-message hook changes are reconciled after Pi records the message, without reopening execution capture.
 
 Summaries do not require a detailed child body. They use matched live input first, then arguments retained for that same saved parent and child ID/name. If retained arguments were omitted, a native JSON argument preview can supply complete values before its truncation point; unfinished strings are never completed into paths. Conflicting or invalid retained arguments are not repaired from an older preview. Unrecognized request contracts keep an opaque preview.
 
@@ -219,7 +221,7 @@ Items follow Pi's recorded order, not inferred script or completion order. Outpu
 
 Choose **Display → Codemode → Original** to keep the aggregate parent and its whole selected renderer, bypassing Script output formatting. Detected projection failures also return only that affected parent to original rendering, without resetting its code choice or disabling unrelated tools. Its existing outer disclosure flag is retained, so the original row may need to be expanded again. Opaque codemode overrides that combine or duplicate parent call/result content are not automatically certified for independent items; Original preserves their complete presentation.
 
-When either independent-item layout is selected, a row ending in ` (original)` is using the original view because items are unavailable or a projection failed. For example, a saved codemode call may use this view when the codemode tool is not registered in the current session. The marker describes presentation availability, not execution failure. Explicitly choosing Original mode does not add it.
+When either independent-item layout is selected, the ` (original)` marker identifies a projection that could not be displayed. For example, a saved Codemode call can fall back if the codemode tool is no longer registered. Unrecognized deliveries can keep their ordinary tool rows without a marker. The marker describes presentation availability, not execution failure. Explicitly choosing Original does not add it.
 
 The execution summary describes recorded activity; Original mode retains its aggregate summary:
 
@@ -238,7 +240,7 @@ While running, `so far` describes the current snapshot, not a planned total. Nes
 
 Missing or unusable call records omit the nested aggregate; they do not become zero. A recorded empty list shows `0 nested calls`. Codemode summaries do not show output-line totals; a group containing codemode also omits the group-wide output-line total. Codemode is standalone by default; explicit grouping settings still apply, and groups count native parents rather than their nested calls.
 
-This support uses Pi's native code-request, activity-metadata and renderer contracts, not the tool name alone. It does not add codemode to older hosts or decompose arbitrary batch/converter tools. The script is not parsed to predict calls or rewritten to add purpose text. Missing child bodies and historical live observations are not restored. Execution, permissions and session records remain Pi's own. See the [codemode setting](settings.md#codemode).
+Independent items require a supported code invocation and a usable Call renderer, not a particular tool name alone. They do not add codemode to older hosts or decompose arbitrary batch tools. Protected or ambiguously linked deliveries retain the original renderer. This includes `exec` records where a child called another tool and the saved records cannot all be linked to direct script activity. A yielded row describes how that invocation returned, not whether the cell is still running now. `wait` stays in its original view and does not move activities between rows. Transcript UI does not parse the script to predict calls or change execution, permissions, or session records. See the [codemode setting](settings.md#codemode).
 
 ### Failures and unavailable counts
 

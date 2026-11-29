@@ -1,4 +1,4 @@
-import { Text, stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { Container, Text, stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { randomUUID } from "node:crypto";
 import type { DisclosureTarget } from "../navigation.js";
 import type { ToolClassification } from "../classify.js";
@@ -6,7 +6,7 @@ import type { GroupMemberSummary } from "../group-summary.js";
 import type { LineParts } from "../display.js";
 import type { ToolPhase } from "../tool-phase.js";
 import type { NativeToolComponent } from "../wiring.js";
-import type { ActivityRecord, MatchedTerminal, ParentOutcome, ScriptOutput } from "./model.js";
+import type { ActivityRecord, MatchedTerminal, ParentOutcome, SavedActivityPreview, ScriptOutput } from "./model.js";
 import { outputPartPreview, type OutputPart } from "./output.js";
 import type { CodemodeParent, CodemodeRuntime, CompletedBody, ActivitySummarySource } from "./pi.js";
 import { summarizeActivity, type CodemodeSummary } from "./summary.js";
@@ -14,6 +14,7 @@ import { summarizeActivity, type CodemodeSummary } from "./summary.js";
 export interface ItemDescription {
   readonly classification: ToolClassification;
   readonly member: GroupMemberSummary;
+  readonly requestedPatch: (() => Component) | undefined;
   line(width?: number): LineParts;
 }
 export interface GroupRow extends Component, DisclosureTarget {
@@ -104,6 +105,8 @@ class ItemRow implements Component, DisclosureTarget {
   description: ItemDescription | undefined;
   private body: CompletedBody | undefined;
   private matched: MatchedTerminal | undefined;
+  private saved: SavedActivityPreview | undefined;
+  private recordedPatchBody: Container | undefined;
   private metadata: Text | undefined;
   private output: ScriptOutput | OutputPart | undefined;
   private outputCaption = "Script output";
@@ -136,11 +139,14 @@ class ItemRow implements Component, DisclosureTarget {
 
   update(record: ActivityRecord, matched: MatchedTerminal | undefined): void {
     this.published = undefined;
-    if (this.matched?.terminal !== matched?.terminal || this.matched?.request !== matched?.request) {
+    this.recordedPatchBody = undefined;
+    const binding = this.scope.binding;
+    const saved = binding.facts.savedPreview(record);
+    if (this.matched?.terminal !== matched?.terminal || this.matched?.request !== matched?.request || this.saved !== saved) {
       this.body?.dispose(); this.body = undefined;
     } else if (this.scope.binding.facts.final) this.body?.invalidate();
     this.matched = matched;
-    const binding = this.scope.binding;
+    this.saved = saved;
     this.description = this.scope.toolkit.describe(record, matched, matched ? undefined : binding.summarySource(record),
       {cwd: this.scope.original.cwd, final: binding.facts.final});
     this.metadata = new Text([
@@ -167,11 +173,23 @@ class ItemRow implements Component, DisclosureTarget {
   }
   private content(): Component | undefined {
     if (!this.expanded) return undefined;
-    const evidence = this.matched ?? this.output;
-    if (!evidence) return this.metadata;
-    this.body ??= this.scope.binding.createBody(evidence, this.expanded, value => this.setExpanded(value), () => this.scope.changed());
-    this.body.appearance(this.scope.binding.runtime.appearance());
-    return this.body;
+    const evidence = this.matched ?? this.saved ?? this.output;
+    const detail = evidence ? this.ensureBody(evidence) : this.metadata;
+    if (evidence) this.body?.appearance(this.scope.binding.runtime.appearance());
+    const requestedPatch = !this.matched && this.description?.requestedPatch;
+    if (!requestedPatch) return detail;
+    if (!this.recordedPatchBody) {
+      this.recordedPatchBody = new Container();
+      this.recordedPatchBody.addChild(requestedPatch());
+      if (detail) this.recordedPatchBody.addChild(detail);
+    }
+    return this.recordedPatchBody;
+  }
+  private ensureBody(evidence: MatchedTerminal | SavedActivityPreview | ScriptOutput | OutputPart): CompletedBody {
+    return this.body ??= this.scope.binding.createBody(evidence, this.expanded, value => this.setExpanded(value), () => this.scope.changed());
+  }
+  prepareCompleted(): void {
+    if (this.matched) this.ensureBody(this.matched);
   }
   get children(): Component[] {
     return !this.live ? [] : this.published?.children ?? [this.header];
@@ -194,7 +212,11 @@ class ItemRow implements Component, DisclosureTarget {
     }
     return this.published?.children[1]?.handleMouse?.({ ...event, y: event.y - 1, height: Math.max(0, event.height - 1) });
   }
-  invalidate(): void { if (this.live && this.scope.isAttached) { this.body?.invalidate(); this.scope.changed(); } }
+  invalidate(): void {
+    if (!this.live || !this.scope.isAttached) return;
+    this.recordedPatchBody = undefined;
+    this.body?.invalidate(); this.scope.changed();
+  }
   setOutputPad(value: number): void {
     if (this.body && this.scope.binding.runtime.mode()) this.body.appearance({ ...this.scope.binding.runtime.appearance(), outputPad: value });
   }
@@ -202,7 +224,8 @@ class ItemRow implements Component, DisclosureTarget {
   dispose(): void {
     this.live = false; this.headerValue.dispose(); this.body?.dispose();
     this.body = undefined; this.metadata = undefined; this.published = undefined;
-    this.matched = undefined; this.output = undefined; this.description = undefined;
+    this.recordedPatchBody = undefined;
+    this.matched = undefined; this.saved = undefined; this.output = undefined; this.description = undefined;
   }
 }
 
@@ -245,6 +268,16 @@ export class CodemodeScope implements Component, CodemodeProjection {
       else this.sync();
       this.changed();
     };
+    binding.onSettled = () => {
+      if (!this.items || !binding.facts.final) return;
+      try {
+        this.sync();
+        // The selected renderer can settle its observations before the user opens a row.
+        for (const row of this.ordered) row.prepareCompleted();
+      } catch {
+        this.fault = true; this.releaseRows(); this.frame = undefined; this.changed();
+      }
+    };
     const scope = this;
     this.sourceBody = {
       get children() { const source = scope.sourceSlot ?? binding.source(); return source ? [source] : []; },
@@ -275,7 +308,8 @@ export class CodemodeScope implements Component, CodemodeProjection {
       const input = matched ? this.binding.runtime.input(matched) : undefined;
       if (input) confirmed.set(record.ordinal, input.result.isError);
     }
-    return summarizeActivity(this.binding.facts.records, this.binding.facts.final ? "settled" : phase, confirmed);
+    return { ...summarizeActivity(this.binding.facts.records, this.binding.facts.final ? "settled" : phase, confirmed),
+      incomplete: this.binding.facts.incomplete, cell: this.outcome?.cell };
   }
   private layoutState(): string {
     let appearance = "unavailable";
@@ -295,12 +329,12 @@ export class CodemodeScope implements Component, CodemodeProjection {
     if (this.binding.facts.faulted || (this.admitted && !supported)) {
       this.fault = true; this.releaseRows(); this.frame = undefined; return false;
     }
-    const available = this.binding.facts.records !== undefined && supported;
+    const available = this.binding.facts.available && supported;
     this.admitted ||= available;
     return available;
   }
   get fallback(): boolean {
-    return this.binding.runtime.requested() !== "native" && (this.binding.facts.records !== undefined || this.binding.facts.faulted) && !this.items;
+    return this.binding.runtime.requested() !== "native" && (this.binding.facts.available || this.binding.facts.faulted) && !this.items;
   }
   reattach(target: DisclosureTarget, toolkit: ItemToolkit, visible: () => boolean): void {
     this.parentTarget = target; this.toolkit = toolkit; this.parentVisible = visible; this.attached = true;
@@ -508,7 +542,11 @@ export class CodemodeScope implements Component, CodemodeProjection {
     for (const row of this.rows.values()) row.dispose();
     this.outputRow?.dispose(); this.rows.clear(); this.groups.clear(); this.groupMembers.clear(); this.outputRow = undefined; this.ordered = [];
   }
-  dispose(): void { this.suspend(); this.releaseRows(); this.binding.onChange = () => {}; this.binding.runtime.retire(this.original); }
+  dispose(): void {
+    this.suspend(); this.releaseRows();
+    this.binding.onChange = this.binding.onSettled = () => {};
+    this.binding.runtime.retire(this.original);
+  }
 }
 
 export class CodemodePresentation {

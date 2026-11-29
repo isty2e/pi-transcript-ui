@@ -4,6 +4,8 @@ import { activityRecords, type ActivityRecord } from "./model.js";
 
 export interface CodemodeSummary {
   readonly phase: ToolPhase;
+  readonly incomplete?: boolean | undefined;
+  readonly cell?: "continuing" | "terminated" | undefined;
   readonly calls: Readonly<{
     total: number;
     running: number;

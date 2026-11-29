@@ -14,6 +14,7 @@ export interface GroupMemberSummary {
   readonly metrics: SummaryMetrics;
   readonly outputLines: number | undefined;
   readonly shellSession: boolean;
+  readonly codeInvocation?: boolean;
   readonly completion?: "unknown" | "cancelled" | undefined;
 }
 
@@ -66,7 +67,8 @@ function selectSummary(input: GroupSelectionInput) {
   }
 
   const countOutput = !readGroup && classification.family !== "mutation" && done &&
-    !members.some(member => member.shellSession || member.toolName === "bash" || member.toolName === "codemode" || member.capabilities.mutation || member.capabilities.patch || member.metrics.patch.kind === "known");
+    !members.some(member => member.shellSession || member.codeInvocation || member.toolName === "bash" || member.toolName === "codemode" ||
+      member.capabilities.mutation || member.capabilities.patch || member.metrics.patch.kind === "known");
   return { done, phase, verb, readGroup, countOutput };
 }
 

@@ -73,14 +73,14 @@ it("requests native path identity only for Read labels and output counts only fo
   expect(joinLine(summarize([search, bash]))).toBe("▸ Searched 2 patterns");
 });
 
-it("omits the whole output-line total for codemode mixed with another generic explore tool", () => {
-  const rules = { codemode: "explore", diagnostic: "explore" } as const;
+it.each(["codemode", "exec"] as const)("omits the whole output-line total for composed %s in an exploration group", name => {
+  const rules = { codemode: "explore", exec: "explore", diagnostic: "explore" } as const;
   const diagnostic: GroupMemberSummary = {
     toolName: "diagnostic", classification: classifyTool("diagnostic", rules),
     capabilities: { read: undefined, mutation: undefined }, metrics: NO_SUMMARY_METRICS,
     phase: "settled", isError: false, readPath: undefined, outputLines: 7, shellSession: false,
   };
-  const code = { ...diagnostic, toolName: "codemode", classification: classifyTool("codemode", rules), outputLines: 4 };
+  const code = { ...diagnostic, toolName: name, classification: classifyTool(name, rules), outputLines: 4, codeInvocation: name === "exec" };
   const input = { classification: diagnostic.classification, members: [code, diagnostic], expanded: false };
   expect(groupSummaryRequirements(input).outputLines).toBe(false);
   expect(joinLine(groupSummary(input))).toBe("▸ Explored 2 calls");

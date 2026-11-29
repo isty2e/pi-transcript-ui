@@ -3,7 +3,8 @@ import { supportedDirectSchema } from "./schema-capability.js";
 import type { EditDelta } from "./edit-delta.js";
 
 export type PatchTarget = Readonly<{ path: string } & (
-  { kind: "add" | "delete" } | { kind: "update"; moveTo?: string }
+  { kind: "delete" } | { kind: "add"; lines: readonly string[] } |
+  { kind: "update"; lines: readonly string[]; moveTo?: string }
 )>;
 
 /** Requested syntax only; neither targets nor deltas establish applied effects. */
@@ -110,8 +111,8 @@ function envelope(text: string): PatchRequest | undefined {
     if (!delta) return undefined;
     added += delta.added;
     removed += delta.removed;
-    targets.push(header[1] === "Add" ? { kind: "add", path }
-      : { kind: "update", path, ...(moveTo === undefined ? {} : { moveTo }) });
+    targets.push(header[1] === "Add" ? { kind: "add", path, lines: body }
+      : { kind: "update", path, lines: body, ...(moveTo === undefined ? {} : { moveTo }) });
   }
   return targets.length ? { targets, delta: deletion ? undefined : { added, removed } } : undefined;
 }
@@ -123,7 +124,7 @@ function operation(type: string, path: string, diff: string | undefined): PatchR
   const lines = linesOf(diff);
   if (!lines) return undefined;
   const delta = type === "create_file" ? addition(lines) : update(lines);
-  return delta ? { targets: [{ kind: type === "create_file" ? "add" : "update", path }], delta } : undefined;
+  return delta ? { targets: [{ kind: type === "create_file" ? "add" : "update", path, lines }], delta } : undefined;
 }
 
 function inputValues(shape: PatchInput, args: unknown): (string | undefined)[] | undefined {
