@@ -1,6 +1,6 @@
 import { isRecord } from "../intent.js";
 import { toolDurationMs } from "../tool-duration.js";
-import { scriptOutput, type OutputPart, type OutputWitness, type ScriptOutput } from "./output.js";
+import { scriptOutput, type OutputBlock, type OutputPart, type OutputWitness, type ScriptOutput } from "./output.js";
 export { scriptOutput } from "./output.js";
 export type { OutputBlock, ScriptOutput } from "./output.js";
 
@@ -33,10 +33,27 @@ interface Invocation {
   readonly request: EvidenceHandle;
   terminal?: EvidenceHandle;
 }
+type CompleteInvocation = Readonly<Invocation & { terminal: EvidenceHandle }>;
 
 export interface ParentOutcome {
   readonly isError: boolean;
   readonly durationMs: number | undefined;
+  readonly cell?: "continuing" | "terminated";
+}
+
+/** Display-only content. This is not a result that Pi's tool renderers can consume. */
+export interface SavedActivityPreview {
+  readonly kind: "saved-preview";
+  readonly ordinal: number;
+  readonly content: readonly OutputBlock[];
+}
+
+export interface SavedCodeInvocation {
+  readonly records: readonly ActivityRecord[] | undefined;
+  readonly previews: ReadonlyMap<ActivityRecord, SavedActivityPreview>;
+  readonly incomplete: boolean;
+  readonly output: ScriptOutput | undefined;
+  readonly outcome: ParentOutcome;
 }
 
 function nonnegative(value: unknown): number | undefined {
@@ -70,12 +87,33 @@ export class CodemodeFacts {
   private currentNames = new Map<string, string>();
   private outputValue: ScriptOutput | undefined;
   private outcomeValue: ParentOutcome | undefined;
+  private saved: SavedCodeInvocation | undefined;
   revision = 0;
 
   constructor(readonly parentId: string) {}
+  sealSaved(saved: SavedCodeInvocation, matches: (record: ActivityRecord, invocation: CompleteInvocation) => boolean): void {
+    this.currentNames.clear();
+    for (const record of saved.records ?? []) {
+      const id = this.realId(record);
+      const invocation = id ? this.invocations.get(id) : undefined;
+      if (id && invocation && invocation.name === record.name && invocation.terminal &&
+          matches(record, { ...invocation, terminal: invocation.terminal })) this.currentNames.set(id, record.name);
+    }
+    for (const id of this.invocations.keys()) if (!this.currentNames.has(id)) this.invocations.delete(id);
+    this.saved = saved;
+    this.current = saved.records;
+    this.outputValue = saved.output;
+    this.outcomeValue = saved.outcome;
+    this.sealed = this.captureClosed = true;
+    this.ambiguous.clear();
+    this.revision++;
+  }
+
   get records(): readonly ActivityRecord[] | undefined { return this.current; }
   get output(): ScriptOutput | undefined { return this.outputValue; }
   get outcome(): ParentOutcome | undefined { return this.outcomeValue; }
+  get available(): boolean { return this.saved !== undefined || this.current !== undefined; }
+  get incomplete(): boolean { return this.saved?.incomplete ?? false; }
   get faulted(): boolean { return this.invalid; }
   get final(): boolean { return this.sealed; }
   private realId(record: ActivityRecord): string | undefined {
@@ -99,6 +137,11 @@ export class CodemodeFacts {
     invocation.terminal = terminal;
     this.revision++;
     return true;
+  }
+
+  pendingRequest(id: string, name: string): EvidenceHandle | undefined {
+    const invocation = this.invocations.get(id);
+    return !this.captureClosed && invocation?.name === name && !invocation.terminal ? invocation.request : undefined;
   }
 
   closeCapture(): void { this.captureClosed = true; }
@@ -166,6 +209,12 @@ export class CodemodeFacts {
       ("segments" in output && this.outputValue?.parts?.[output.ordinal] === output));
   }
 
+  savedPreview(record: ActivityRecord): SavedActivityPreview | undefined { return this.saved?.previews.get(record); }
+  ownsPreview(preview: SavedActivityPreview): boolean {
+    const record = this.current?.[preview.ordinal];
+    return record !== undefined && this.savedPreview(record) === preview;
+  }
+
   retainedEvidence(): ReadonlySet<EvidenceHandle> {
     const handles = new Set<EvidenceHandle>();
     for (const call of this.invocations.values()) { handles.add(call.request); if (call.terminal) handles.add(call.terminal); }
@@ -174,7 +223,7 @@ export class CodemodeFacts {
 
   dispose(): void {
     this.invalid = true; this.captureClosed = true; this.invocations.clear(); this.ambiguous.clear(); this.known.clear();
-    this.current = undefined; this.outputValue = undefined; this.outcomeValue = undefined;
+    this.current = undefined; this.outputValue = undefined; this.outcomeValue = undefined; this.saved = undefined;
     this.currentNames.clear();
     this.revision++;
   }

@@ -162,6 +162,44 @@ const assistantCall = (id: string): Extract<Parameters<SessionManager["appendMes
     cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0}},
 });
 
+it("reattaches a saved live code view and withdraws it while the same Pi invocation has a second mounted row", () => {
+  const history = SessionManager.inMemory("/tmp");
+  const h = fixture({history});
+  const invocation = "saved-exec", code = "return 1";
+  const definition = h.definitions.get("codemode")!;
+  h.definitions.set("exec", {...definition, name: "exec"});
+  const saved = {
+    role: "toolResult" as const, toolName: "exec", toolCallId: invocation, timestamp: 3, isError: false,
+    content: [{type: "text" as const, text: "PRESERVED OUTPUT"}],
+    details: {codeMode: true, status: "result", cellId: "cell", statusPrefix: false},
+  };
+  history.appendMessage({...assistantCall(invocation), content: [{type: "toolCall", id: invocation, name: "exec", arguments: {code}}]});
+  const parent = h.tool("exec", invocation, {code});
+  parent.updateResult({content: saved.content, details: saved.details, isError: false});
+  parent.setExpanded(true); h.chat.addChild(parent);
+  history.appendMessage(saved); h.emit("turn_end", {});
+  expect(h.render()).toContain("  ▸ Script output");
+  const target = h.targets().find(row => row.label.includes("Script output"))!;
+  target.setExpanded(true);
+  expect(h.render()).toContain("PRESERVED OUTPUT");
+
+  h.layout("flat");
+  expect(h.render()).toMatch(/^▾ Script output$/m);
+  expect(h.render()).toContain("PRESERVED OUTPUT");
+  const duplicate = h.tool("exec", invocation, {code});
+  duplicate.updateResult(saved);
+  duplicate.setExpanded(true);
+  Object.defineProperty(duplicate, "render", {value: duplicate.render, writable: false});
+  h.chat.addChild(duplicate);
+  expect(h.render()).not.toContain("Script output");
+  expect(h.render()).toContain("ORIGINAL-AGGREGATE");
+
+  h.chat.removeChild(duplicate);
+  expect(h.render()).toMatch(/^▸ Script output$/m);
+  target.setExpanded(true);
+  expect(h.render()).toMatch(/^▸ Script output$/m);
+});
+
 describe("inline native body framing", () => {
   it("retains the complete native card spacing in Codemode Original mode", () => {
     const h = fixture({expanded: true, layout: "native"});

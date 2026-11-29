@@ -1,14 +1,15 @@
 import { afterEach, expect, vi } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Pi from "@earendil-works/pi-coding-agent";
 import { AgentSessionRuntime, InteractiveMode, ModelRuntime, SessionManager, SettingsManager, initTheme,
   createAgentSessionServices, createAgentSessionFromServices,
-  type SessionEntry, type ExtensionAPI, type Theme } from "@earendil-works/pi-coding-agent";
+  type SessionEntry, type ExtensionAPI, type ExtensionFactory, type Theme } from "@earendil-works/pi-coding-agent";
 import { Box, Container, Text, stripTerminalSequences, type Terminal } from "@earendil-works/pi-tui";
 import transcriptUi from "../../../src/index.js";
 import { COMPACTION_DISPLAY_TYPE } from "../../../src/compaction/producer.js";
+import { defaultSettings } from "../../../src/settings.js";
 
 export const checkpointDetails = { strategy: "openai-responses-compaction-v2", provider: "openai-codex", api: "openai-codex-responses",
   model: "fixture", baseUrl: "https://fixture.invalid/v1", createdAt: "2026-10-30T00:00:00Z",
@@ -23,6 +24,7 @@ interface NativeAccess {
   readonly sessionManager: SessionManager;
   isInitialized: boolean;
   bindCurrentSessionExtensions(): Promise<void>;
+  subscribeToAgent(): void;
   renderSessionEntries(entries: SessionEntry[]): unknown;
   rebuildChatFromMessages(): void;
   setToolsExpanded(value: boolean): void;
@@ -38,9 +40,17 @@ afterEach(async () => {
   if (failures.length) throw new AggregateError(failures, "Compaction fixture cleanup failed");
 });
 
-export async function compactionFixture(options: { product?: boolean; code?: boolean; renderer?: (entry: { data?: unknown }, theme: Theme) => Container | Text } = {}) {
+export async function compactionFixture(options: { product?: boolean; code?: boolean; renderer?: (entry: { data?: unknown }, theme: Theme) => Container | Text;
+  beforeProduct?: ExtensionFactory[]; afterProduct?: ExtensionFactory[]; originalCode?: boolean; extraTools?: string[] } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "transcript-compaction-"));
-  vi.stubEnv("PI_TRANSCRIPT_UI_SETTINGS", join(directory, "transcript-settings.json"));
+  vi.stubEnv("PI_CODING_AGENT_DIR", directory);
+  const settingsPath = join(directory, "transcript-settings.json");
+  vi.stubEnv("PI_TRANSCRIPT_UI_SETTINGS", settingsPath);
+  if (options.originalCode) {
+    const settings = defaultSettings();
+    settings.display = {...settings.display, codemode: "native"};
+    await writeFile(settingsPath, JSON.stringify(settings));
+  }
   let requests = 0, starts = 0, writes = 0;
   vi.stubGlobal("fetch", () => { requests++; throw new Error("No model requests in display fixture"); });
   initTheme("dark", false);
@@ -65,12 +75,15 @@ export async function compactionFixture(options: { product?: boolean; code?: boo
             return box;
           });
         },
+        ...(options.beforeProduct ?? []),
         ...(options.product === false ? [] : [transcriptUi]),
+        ...(options.afterProduct ?? []),
       ] } });
   const services = await prepareServices(), manager = SessionManager.inMemory(directory);
   const makeSession = (services: Awaited<ReturnType<typeof prepareServices>>, manager: SessionManager,
     sessionStartEvent?: Parameters<typeof createAgentSessionFromServices>[0]["sessionStartEvent"]) =>
-    createAgentSessionFromServices({ services, sessionManager: manager, model, tools: options.code ? ["codemode", "read"] : [],
+    createAgentSessionFromServices({ services, sessionManager: manager, model,
+      tools: [...(options.code ? ["codemode", "read"] : []), ...(options.extraTools ?? [])],
       ...(sessionStartEvent ? { sessionStartEvent } : {}) });
   const { session } = await makeSession(services, manager);
   const owner = new AgentSessionRuntime(session, services, async request => {

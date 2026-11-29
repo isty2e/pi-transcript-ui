@@ -11,22 +11,31 @@ describe.each(["input", "patch", "patchText"])("%s field recognition", key => {
   const parse = createPatchRequestParser(schema(key))!;
   const read = (value: string) => parse({ [key]: value });
 
-  it("counts requested +/- only, not hunk context", () => {
-    expect(read(edit)).toEqual({ targets: [{ kind: "update", path: "src/a.ts" }], delta: { added: 1, removed: 1 } });
+  it("preserves the hunk while counting requested +/- only, not context", () => {
+    expect(read(edit)).toEqual({ targets: [{ kind: "update", path: "src/a.ts", lines: ["@@", " context", "-old", "+new", " tail"] }],
+      delta: { added: 1, removed: 1 } });
   });
 
   it("retains target order, repeated entries and move pairs without fictitious file identity", () => {
     const value = patch("*** Add File: first", "+one", "*** Update File: first", "*** Move to: renamed", "@@", " one", "+two");
-    expect(read(value)).toEqual({ targets: [{ kind: "add", path: "first" }, { kind: "update", path: "first", moveTo: "renamed" }], delta: { added: 2, removed: 0 } });
+    expect(read(value)).toEqual({
+      targets: [{ kind: "add", path: "first", lines: ["+one"] },
+        { kind: "update", path: "first", moveTo: "renamed", lines: ["@@", " one", "+two"] }],
+      delta: { added: 2, removed: 0 },
+    });
   });
 
   it("does not fabricate deleted contents or a zero removal count", () => {
-    expect(read(patch("*** Add File: first", "+one", "*** Delete File: old"))).toEqual({ targets: [{ kind: "add", path: "first" }, { kind: "delete", path: "old" }], delta: undefined });
+    expect(read(patch("*** Add File: first", "+one", "*** Delete File: old"))).toEqual({
+      targets: [{ kind: "add", path: "first", lines: ["+one"] }, { kind: "delete", path: "old" }], delta: undefined,
+    });
   });
 
   it("handles CRLF, multiple hunks, EOF markers and header-looking added text", () => {
     expect(read(patch("*** Update File: a", "@@ first", "-one", "+*** Add File: not-a-target", "@@ second", " two", "+three", "*** End of File").replaceAll("\n", "\r\n") + "\r\n"))
-      .toEqual({ targets: [{ kind: "update", path: "a" }], delta: { added: 2, removed: 1 } });
+      .toEqual({ targets: [{ kind: "update", path: "a",
+        lines: ["@@ first", "-one", "+*** Add File: not-a-target", "@@ second", " two", "+three", "*** End of File"] }],
+      delta: { added: 2, removed: 1 } });
   });
 
   it("distinguishes known zero requests from unavailable deltas", () => {
@@ -61,8 +70,12 @@ it.each([
 
 it("recognizes single-file operation fields independently of any provider or name", () => {
   const parse = createPatchRequestParser(structured)!;
-  expect(parse({ type: "create_file", path: "a", diff: "+one\n+two" })).toEqual({ targets: [{ kind: "add", path: "a" }], delta: { added: 2, removed: 0 } });
-  expect(parse({ type: "update_file", path: "a", diff: "@@\n old\n+new" })).toEqual({ targets: [{ kind: "update", path: "a" }], delta: { added: 1, removed: 0 } });
+  expect(parse({ type: "create_file", path: "a", diff: "+one\n+two" })).toEqual({
+    targets: [{ kind: "add", path: "a", lines: ["+one", "+two"] }], delta: { added: 2, removed: 0 },
+  });
+  expect(parse({ type: "update_file", path: "a", diff: "@@\n old\n+new" })).toEqual({
+    targets: [{ kind: "update", path: "a", lines: ["@@", " old", "+new"] }], delta: { added: 1, removed: 0 },
+  });
   expect(parse({ type: "delete_file", path: "a" })).toEqual({ targets: [{ kind: "delete", path: "a" }], delta: undefined });
   for (const args of [
     { type: "delete_file", path: "a", diff: "-one" },

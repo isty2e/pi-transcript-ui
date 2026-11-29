@@ -350,6 +350,9 @@ export function codemodeLine({ summary, isError, ...context }: {
     if (errors) facts.push(`${errors} ${errors === 1 ? "error" : "errors"}`);
     if (cancelled) facts.push(`${cancelled} cancelled`);
   }
+  if (summary.incomplete) facts.push("record incomplete");
+  if (summary.cell === "continuing") facts.push("cell yielded");
+  if (summary.cell === "terminated") facts.push("cell terminated");
   const outcome = `${isError ? " — error" : ""}${facts.length ? ` (${facts.join("; ")})` : ""}`;
   return summaryParts("codemode", { action: "Code", target: { kind: "nested-calls", calls: summary.calls } },
     outcome, summary.phase, context);

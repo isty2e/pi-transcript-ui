@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { isAbsolute, normalize, resolve } from "node:path";
 import { isRecord } from "./intent.js";
-import { Spacer, stripTerminalSequences, truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import { Spacer, Text, stripTerminalSequences, truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import { classifyTool, type ToolGroupingRules, type ToolClassification } from "./classify.js";
 import { changeText, failureText, countResultLines, codemodeLine, displayFor, DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts, type CommandSpan } from "./display.js";
 import { interpretToolSummary, toolSummaryLine } from "./tool-summary.js";
@@ -9,7 +9,7 @@ import { intentFromArgs } from "./intent.js";
 import type { DisclosureTarget } from "./navigation.js";
 import { fileReadFor } from "./read-body.js";
 import { fileMutationFor } from "./file-mutation.js";
-import { createPatchRequestParser } from "./patch-request.js";
+import { createPatchRequestParser, type PatchRequest } from "./patch-request.js";
 import { summaryMetrics, type FileCapabilities } from "./tool-metrics.js";
 import { groupSummary, groupSummaryRequirements, type GroupMemberSummary } from "./group-summary.js";
 import type { CodemodePresentation, CodemodeScope, GroupRow, ItemToolkit, CodemodeProjection } from "./codemode/view.js";
@@ -128,6 +128,22 @@ export function styleLine(theme: RowTheme, parts: LineParts, error = false,
   return prefix + purpose + (error && ending ? theme.fg("error", ending) : ending);
 }
 
+function requestedPatchBody(request: PatchRequest, theme: RowTheme): Text {
+  const lines = [theme.bold("Requested patch")];
+  for (const target of request.targets) {
+    const action = target.kind === "add" ? "Add" : target.kind === "delete" ? "Delete" : "Update";
+    const destination = target.kind === "update" && target.moveTo !== undefined ? ` → ${target.moveTo}` : "";
+    lines.push(theme.bold(action + " " + target.path + destination));
+    if (target.kind === "delete") continue;
+    for (const line of target.lines) {
+      const plain = stripTerminalSequences(line).replace(/[\x00-\x08\x0a-\x1f\x7f-\x9f]/g, "");
+      lines.push(plain.startsWith("+") ? theme.fg("toolDiffAdded", plain)
+        : plain.startsWith("-") ? theme.fg("toolDiffRemoved", plain) : plain);
+    }
+  }
+  return new Text(lines.join("\n"), 0, 0);
+}
+
 /** text is a getter so the delegate's content fingerprint observes partial updates. */
 class SummaryRow implements Component {
   private fitted: { width: number; text: string; line: string }[] = [];
@@ -201,8 +217,9 @@ class ToolGroup extends DisclosureGroup {
   }
   constructor(id: number, readonly classification: ToolClassification,
     private readonly getCapability: (tool: NativeToolComponent) => FileCapabilities | undefined,
-    private readonly getTheme: () => RowTheme, requestRender: () => void, maxWidth?: number,
-    private readonly getParameters: (tool: NativeToolComponent) => unknown = tool => tool.toolDefinition?.parameters) {
+    private readonly getTheme: () => RowTheme, requestRender: () => void, maxWidth: number | undefined,
+    private readonly getParameters: (tool: NativeToolComponent) => unknown,
+    private readonly getCode: (tool: NativeToolComponent) => CodemodeProjection | undefined) {
     super(`pi-transcript-ui:group:${id}`, () => this.summary(), () => this.isBusy(), requestRender, maxWidth);
   }
   private isBusy(): boolean {
@@ -217,13 +234,16 @@ class ToolGroup extends DisclosureGroup {
       const classification = this.classifications.get(tool)!;
       const capabilities = this.getCapability(tool) ?? { mutation: undefined, read: undefined };
       const phase = phaseFor(tool);
+      const code = this.getCode(tool);
+      const codeInvocation = code?.items === true;
       return {
         toolName: tool.toolName,
         classification,
         capabilities,
         shellSession: shellSessionFor(tool, capabilities, phase, this.getParameters(tool)) !== undefined,
         phase,
-        isError: tool.result?.isError === true,
+        codeInvocation,
+        isError: (codeInvocation ? code.outcome?.isError : undefined) ?? tool.result?.isError === true,
         metrics: summaryMetrics({ toolName: tool.toolName, args: tool.args, result: tool.result,
           isPartial: phase !== "settled", classification, capabilities }),
       };
@@ -598,6 +618,9 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   const sourceChildren = () => container.children.map(child => sources.get(child) ?? child);
   let run: ToolGroup | null = null;
   let groupId = 0;
+  const newGroup = (classification: ToolClassification) => new ToolGroup(groupId++, classification,
+    tool => capabilities.get(tool), options.getTheme, options.requestRender, options.displayLimits?.rowMaxWidth,
+    tool => parameters.get(tool), tool => scopes.get(tool));
   let active = true;
   let structureDirty = true;
   let observedChildren: Component[] = [];
@@ -630,7 +653,8 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
           ? readPathKey({ args, ...(parent.cwd === undefined ? {} : { cwd: parent.cwd }) }, true) : undefined,
         outputLines: Array.isArray(result?.content) ? countResultLines(result.content) : undefined,
         shellSession: summary.shell !== undefined };
-      return { classification, member, line(width) {
+      const requestedPatch = patch && request?.complete ? () => requestedPatchBody(patch, options.getTheme()) : undefined;
+      return { classification, member, requestedPatch, line(width) {
         const layout = { limits: options.displayLimits ?? DEFAULT_DISPLAY_LIMITS, ...(width === undefined ? {} : { width }) };
         const id = input?.id ?? record.id;
         const intent = options.resolveIntent ? id ? options.resolveIntent(id, args) : undefined : intentFromArgs(args);
@@ -735,11 +759,19 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     const classification = classify();
     if (classification.family === null) run = null;
     else if (run === null || run.classification.family !== classification.family) {
-      run = new ToolGroup(groupId++, classification, (tool) => capabilities.get(tool), options.getTheme, options.requestRender, options.displayLimits?.rowMaxWidth, tool => parameters.get(tool));
+      run = newGroup(classification);
     }
     const group = run;
     const name = child.toolName;
     let decorated: ToolDecoration | undefined;
+    const attachCodeScope = () => {
+      if (!canProject || !decorated || scopes.has(child)) return;
+      const binding = decorated;
+      const scope = options.codemode?.attach(child, binding.target, toolkit,
+        () => !binding.group || binding.group.members.length < 2 || binding.group.expanded);
+      if (!scope) return;
+      scopes.set(child, scope); sources.set(scope, child); binding.setProjection(scope);
+    };
     const failed = (error: unknown, cleanup: CleanupOutcome) => {
       declined.add(child);
       parameters.delete(child);
@@ -753,7 +785,12 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
       else reportCleanup({ kind: "tool", toolName: name }, outcome);
     };
     let attempt: DecorationAttempt;
-    try { attempt = decorateTool(child, group, options, capability, classification, parsePatch ? refresh : undefined, failed, parameters.get(child)); }
+    try {
+      attempt = decorateTool(child, group, options, capability, classification, () => {
+        if (parsePatch) refresh();
+        attachCodeScope();
+      }, failed, parameters.get(child));
+    }
     catch (error) {
       declined.add(child);
       parameters.delete(child);
@@ -772,8 +809,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
       capabilities.set(child, capability);
       classifications.set(child, classification);
       group?.addMember(child, classification);
-      const scope = canProject ? options.codemode?.attach(child, binding.target, toolkit, () => !binding.group || binding.group.members.length < 2 || binding.group.expanded) : undefined;
-      if (scope) { scopes.set(child, scope); sources.set(scope, child); binding.setProjection(scope); }
+      attachCodeScope();
       releases.set(child, () => {
         parsePatch = undefined;
         return combineCleanup([binding.release(), unpublishTool(child, binding)]);
@@ -810,7 +846,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
       if (classification.family === null) run = null;
       else if (!run || run.classification.family !== classification.family) {
         run = old && !used.has(old) && old.classification.family === classification.family ? old
-          : new ToolGroup(groupId++, classification, (tool) => capabilities.get(tool), options.getTheme, options.requestRender, options.displayLimits?.rowMaxWidth, tool => parameters.get(tool));
+          : newGroup(classification);
         used.add(run);
       }
       if (run && old) run.inheritExpansion(old);
@@ -843,13 +879,15 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
       const current = observedChildren.map(child => sources.get(child) ?? child), present = new Set(current);
       for (const child of releases.keys()) if (!present.has(child)) reportCleanup({ kind: "attachment" }, releaseChild(child));
       for (const child of current) observeSafely(child);
-      const parents = new Set(current.filter(isTool));
+      const mounted = current.filter(isTool);
+      const parents = new Set(mounted);
       for (const [parent, scope] of scopes) if (!parents.has(parent) || !decorations.has(parent)) {
         const index = container.children.indexOf(scope);
         if (index >= 0) replaceScopeSlot(index, scope, parent);
         scopes.delete(parent); sources.delete(scope);
       }
       options.codemode.prune(new Set([...parents].filter(parent => decorations.has(parent))));
+      options.codemode.runtime.observeMounts(mounted);
       reconcileGroups();
       for (let index = 0; index < container.children.length; index++) {
         const value = container.children[index]!, parent = sources.get(value) ?? (isTool(value) ? value : undefined);

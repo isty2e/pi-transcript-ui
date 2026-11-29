@@ -1,0 +1,407 @@
+import { expect, it, vi } from "vitest";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { findPackageJSON } from "node:module";
+import { readFile, writeFile } from "node:fs/promises";
+import { getPackageDir, ToolExecutionComponent, type ExtensionFactory, type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
+import { MouseRegion, Text, getCapabilities, setCapabilities, stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
+import { compactionFixture, usage } from "./fixtures/compaction.js";
+
+const code = 'text("USER SOURCE");';
+const text = (value: string) => ({type: "text" as const, text: value});
+const image = {type: "image" as const, mimeType: "image/png",
+  data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jB9kAAAAASUVORK5CYII="};
+const imageReference = {contentIndex: 1, imageIndex: 0};
+
+function declaration(id: string, name = "exec", args: Record<string, string> = {code}) {
+  return {role: "assistant" as const, api: "openai-codex-responses" as const, provider: "openai-codex",
+    model: "fixture", usage: usage(), stopReason: "toolUse" as const, timestamp: 1,
+    content: [{type: "toolCall" as const, id, name, arguments: args}]};
+}
+
+function receipt(id = "call", toolName = "exec") {
+  return {role: "toolResult" as const, toolCallId: id, toolName, timestamp: 2, isError: false,
+    content: [text("OK"), text("INDEPENDENT SCRIPT PRINT")],
+    details: {codeMode: true, cellId: "cell", status: "result", statusPrefix: false, traces: [
+      {id: "trace-one", name: "script_alias", status: "done", nativeCallIds: [id + "/1"], input: {value: "reported"},
+        result: {content: [text("SAVED CHILD ONLY")], details: {notForRenderer: true}}},
+      {id: "trace-two", name: "fixture_fail", status: "error", nativeCallIds: [id + "/2"], input: {},
+        error: "CAUGHT CHILD FAILURE"},
+    ]},
+    nestedCalls: {complete: false, calls: [
+      {id: id + "/1", name: "fixture_read", status: "ok" as const, argumentsBytes: 5000, durationMs: 200},
+      {id: id + "/2", name: "fixture_fail", status: "error" as const, arguments: {}},
+    ]}};
+}
+
+const fixtureTool = (name = "exec", callbacks = {call: vi.fn(), result: vi.fn()}): ExtensionFactory => pi => {
+  pi.registerTool({
+    name, label: "Fixture code tool", description: "JavaScript computation/tool calls; source ONLY, NO JSON/fences",
+    parameters: {type: "object", properties: { code: {type: "string"} }},
+    execute: async () => { throw new Error("Rendering must not execute a tool"); },
+    renderCall(_args, _theme, ctx) {
+      callbacks.call(ctx.state);
+      if (ctx.state.showSource) return new Text("SOURCE CONTROL\n" + code, 0, 0);
+      return new MouseRegion(new Text("SOURCE CONTROL", 0, 0), event => {
+        if (event.type !== "click") return undefined;
+        ctx.state.showSource = true;
+        ctx.invalidate();
+        return {handled: true};
+      });
+    },
+    renderResult(_result, _options, _theme, ctx) {
+      callbacks.result(ctx.state);
+      return new Text("PROVIDER AGGREGATE RESULT", 0, 0);
+    },
+  });
+};
+
+function click(component: Component, label: string, width = 100) {
+  const lines = component.render(width).map(stripTerminalSequences);
+  const y = lines.findIndex(line => line.includes(label));
+  expect(y, lines.join("\n")).toBeGreaterThanOrEqual(0);
+  expect(component.handleMouse?.({
+    type: "click", button: "left", x: 2, y, width, height: lines.length,
+    screenX: 2, screenY: y, shift: false, ctrl: false, alt: false,
+  })).toMatchObject({handled: true});
+}
+
+function openItems(h: Awaited<ReturnType<typeof compactionFixture>>, ...labels: string[]) {
+  for (const label of labels) {
+    h.render();
+    const scope = h.mode.chatContainer.children.find(child => child.render(100).some(line => stripTerminalSequences(line).includes("Ran code")))!;
+    click(scope, label);
+  }
+}
+
+type HostFixture = Awaited<ReturnType<typeof compactionFixture>>;
+
+async function runCode(h: HostFixture, call: ReturnType<typeof declaration>, folded = false) {
+  const {session} = h.owner;
+  type Stream = Awaited<ReturnType<typeof session.agent.streamFunction>>;
+  const aiManifest = findPackageJSON("@earendil-works/pi-ai", pathToFileURL(join(getPackageDir(), "package.json")));
+  if (!aiManifest) throw new Error("Pi runtime AI module unavailable");
+  const {createAssistantMessageEventStream} = await import(pathToFileURL(join(dirname(aiManifest), "dist/index.js")).href) as {
+    createAssistantMessageEventStream(): Stream;
+  };
+  let turn = 0;
+  vi.spyOn(h.modelRuntime, "hasConfiguredAuth").mockReturnValue(true);
+  session.agent.streamFunction = () => {
+    const stream = createAssistantMessageEventStream();
+    const message = turn++ === 0 ? call
+      : {...declaration("unused"), content: [text("Done")], stopReason: "stop" as const};
+    stream.push({type: "done", reason: message.stopReason, message});
+    return stream;
+  };
+  h.draw();
+  h.mode.subscribeToAgent();
+  h.mode.setToolsExpanded(!folded);
+  await session.prompt("Use the fixture code tool.");
+}
+
+it("promotes a mounted settled result into the same independent sections as native Codemode", async () => {
+  const callbacks = {call: vi.fn(), result: vi.fn()};
+  const h = await compactionFixture({extraTools: ["script_bridge"], beforeProduct: [fixtureTool("script_bridge", callbacks)]});
+  const assistant = declaration("call", "script_bridge"), saved = receipt("call", "script_bridge");
+  const messageEntryId = h.manager.appendMessage(assistant);
+  h.draw();
+  const parent = h.mode.chatContainer.children.find((child): child is ToolExecutionComponent => child instanceof ToolExecutionComponent)!;
+  const liveResult = {content: saved.content, details: saved.details, isError: false};
+  const before = structuredClone(saved);
+  parent.setExpanded(true);
+  parent.updateResult(liveResult, true);
+  expect(h.render()).toContain("PROVIDER AGGREGATE RESULT");
+  parent.updateResult(liveResult, false);
+  expect(h.render()).not.toContain("Ran code");
+  const toolResultEntryId = h.manager.appendMessage(saved);
+  await h.owner.session.extensionRunner.emitBoundary({type: "turn_end", outcome: "completed", turnIndex: 1,
+    message: assistant, messageEntryId, toolResults: [saved], toolResultEntryIds: [toolResultEntryId]},
+  () => ({contextEntries: [], contextMessages: [], llmMessages: [], pendingMessages: [], canContinue: true}));
+
+  let now = h.render();
+  expect(now).toMatch(/Ran code.*2 nested calls; 1 error; record incomplete/);
+  expect(now).not.toMatch(/PROVIDER AGGREGATE RESULT|Show recorded calls|SAVED CHILD ONLY|INDEPENDENT SCRIPT PRINT/);
+  expect(h.lines().filter(line => line.trim().startsWith("▸")).map(line => line.trim().slice(2))).toEqual([
+    "Call", expect.stringContaining("fixture_read"), expect.stringContaining("fixture_fail"), "Script output",
+  ]);
+
+  openItems(h, "▸ Call", "SOURCE CONTROL");
+  expect(h.render()).toContain(code);
+  openItems(h, "▸ fixture_read");
+  now = h.render();
+  expect(now).toContain("Saved preview");
+  expect(now).toContain("Reported as: script_alias");
+  expect(now).toContain('Reported input: {"value":"reported"}');
+  expect(now).toContain("SAVED CHILD ONLY");
+  expect(now).not.toContain("CAUGHT CHILD FAILURE");
+  openItems(h, "▸ Script output");
+  now = h.render();
+  expect(now).toContain("INDEPENDENT SCRIPT PRINT");
+  expect(now).toMatch(/\bOK\b/);
+  openItems(h, "▾ Ran code");
+  expect(h.render()).not.toMatch(/SAVED CHILD ONLY|INDEPENDENT SCRIPT PRINT|SOURCE CONTROL/);
+  openItems(h, "▸ Ran code");
+  expect(h.render()).toContain("SAVED CHILD ONLY");
+  expect(h.render()).toContain("INDEPENDENT SCRIPT PRINT");
+  expect(new Set([...callbacks.call.mock.calls, ...callbacks.result.mock.calls].map(([state]) => state)).size).toBe(1);
+  expect(callbacks.result).toHaveBeenCalled();
+  expect(saved).toEqual(before);
+  expect(Reflect.get(parent, "result")).toBe(liveResult);
+
+  h.draw();
+  h.mode.setToolsExpanded(true);
+  openItems(h, "▸ fixture_read");
+  expect(h.render()).toContain("SAVED CHILD ONLY");
+  expect(h.render()).not.toContain("PROVIDER AGGREGATE RESULT");
+  expect(h.manager.getEntry(toolResultEntryId)).toMatchObject({message: before});
+});
+
+it("preserves image occurrences and does not mistake a printed native framing line for a protocol block", async () => {
+  const caps = getCapabilities();
+  setCapabilities({...caps, images: "kitty"});
+  try {
+    const h = await compactionFixture({extraTools: ["exec"], beforeProduct: [fixtureTool()]});
+    const saved = receipt(), [one, two] = saved.details.traces;
+    h.manager.appendMessage(declaration("call"));
+    h.manager.appendMessage({...saved, content: [text("Script completed\nWall time 0.1 seconds\nOutput:\n"), image],
+      details: {...saved.details, traces: [{...one!, emittedImages: [imageReference]}, two!]}});
+    h.draw(); h.mode.setToolsExpanded(true);
+    openItems(h, "▸ fixture_read", "▸ Script output");
+    const rendered = h.render();
+    expect(rendered).toContain("Image shown in Script output.");
+    expect(rendered).toContain("Wall time 0.1 seconds");
+    expect(h.mode.chatContainer.render(100).filter(line => line.includes("\x1b_G"))).toHaveLength(1);
+  } finally { setCapabilities(caps); }
+});
+
+it.each([true, false])("shows a saved patch request only with recorded schema evidence (declared: %s)", async declared => {
+  const h = await compactionFixture({extraTools: ["exec"], beforeProduct: [fixtureTool()]});
+  const input = "*** Begin Patch\n*** Update File: example.txt\n@@\n-old line\n+new \x1b[31mline\x1b[0m\n*** End Patch";
+  const saved = receipt();
+  if (declared) h.manager.appendMessage({role: "system", content: "", timestamp: 0,
+    toolsAdded: [{name: "apply_patch", description: "Patch files", parameters: {
+      type: "object", properties: {input: {type: "string"}}, required: ["input"],
+    }}]});
+  h.manager.appendMessage(declaration("call"));
+  h.manager.appendMessage({...saved,
+    details: {...saved.details, traces: [
+      {id: "patch", name: "apply_patch", status: "done", nativeCallIds: ["call/1"],
+        input, result: {content: [text("OK")]}},
+    ]},
+    nestedCalls: {complete: true, calls: [{id: "call/1", name: "apply_patch", status: "ok", arguments: {input}}]},
+  });
+  h.draw(); h.mode.setToolsExpanded(true);
+  expect(h.render()).not.toContain("-old line");
+  openItems(h, declared ? "▸ Patch example.txt" : "▸ Patched");
+  if (declared) {
+    expect(h.lines()).toEqual(expect.arrayContaining(["Requested patch", "Update example.txt", "@@", "-old line", "+new line", "OK"]));
+    expect(h.render().indexOf("-old line")).toBeLessThan(h.render().indexOf("Saved preview"));
+  } else {
+    expect(h.render()).toContain("Saved preview");
+    expect(h.render()).not.toMatch(/Requested patch|-old line/);
+  }
+});
+
+it("uses the selected whole renderer in Original", async () => {
+  const h = await compactionFixture({originalCode: true, extraTools: ["exec"], beforeProduct: [fixtureTool()]});
+  h.manager.appendMessage(declaration("call"));
+  h.manager.appendMessage(receipt());
+  h.draw(); h.mode.setToolsExpanded(true);
+  expect(h.render()).toContain("PROVIDER AGGREGATE RESULT");
+  expect(h.render()).not.toMatch(/Saved preview|▸ Call|▾ Call|Script output|Show recorded calls/);
+});
+
+it("keeps ordinary compound tools, continuations and ambiguous/uncovered results in their own renderer", async () => {
+  const h = await compactionFixture({extraTools: ["exec", "wait", "batch"],
+    beforeProduct: [fixtureTool(), fixtureTool("wait"), fixtureTool("batch")]});
+  const ordinary = receipt("ordinary", "batch"), wait = receipt("continued", "wait");
+  const duplicate = receipt("ambiguous"), opaque = receipt("protected"), nonPi = receipt("non-pi"), conflict = receipt("conflict");
+  const records = [
+    {...ordinary, details: {traces: ordinary.details.traces}},
+    wait, duplicate,
+    {...opaque, details: {...opaque.details, opaqueDeliveryId: "opaque"}},
+    {...nonPi, details: {...nonPi.details, traces: [{...nonPi.details.traces[0]!, nativeCallIds: ["another-parent/1"]}]}},
+    {...conflict, details: {...conflict.details, traces: [{...conflict.details.traces[0]!, status: "error"}]}},
+  ];
+  for (const saved of records) {
+    h.manager.appendMessage(declaration(saved.toolCallId, saved.toolName, saved === wait ? {cell_id: "cell"} : {code}));
+    h.manager.appendMessage(saved);
+    if (saved === duplicate) h.manager.appendMessage({...duplicate, timestamp: 3});
+  }
+  h.draw(); h.mode.setToolsExpanded(true);
+  expect(h.render()).not.toMatch(/Ran code|Saved preview|Script output/);
+  expect(h.render().match(/PROVIDER AGGREGATE RESULT/g)).toHaveLength(records.length);
+});
+
+it("shows output with no invented call count, and distinguishes caught failure from script failure and yield", async () => {
+  const h = await compactionFixture({extraTools: ["exec"], beforeProduct: [fixtureTool()]});
+  const saved = receipt();
+  h.manager.appendMessage(declaration("print"));
+  h.manager.appendMessage({role: "toolResult", toolCallId: "print", toolName: "exec", isError: false, timestamp: 3,
+    content: [text("JUST PRINTED")], details: {codeMode: true, cellId: "print", status: "result", statusPrefix: false}});
+  h.manager.appendMessage(declaration("call"));
+  h.manager.appendMessage({...saved, details: {...saved.details, statusPrefix: true, scriptError: "uncaught exception"},
+    content: [text("Script error: uncaught exception"), ...saved.content]});
+  h.manager.appendMessage(declaration("yielded"));
+  h.manager.appendMessage({role: "toolResult", toolCallId: "yielded", toolName: "exec", isError: false, timestamp: 5,
+    content: [text('Exec cell "cell" running. Call wait once near expected completion. Do not loop short waits or run a shell sleep.')],
+    details: {codeMode: true, cellId: "cell", status: "yielded", statusPrefix: true}});
+  h.draw(); h.mode.setToolsExpanded(true);
+  expect(h.lines().filter(line => line.includes("Ran code"))).toEqual([
+    "▾ Ran code",
+    "▾ Ran code fixture_read, fixture_fail — error (2 nested calls; 1 error; record incomplete)",
+    "▾ Ran code (cell yielded)",
+  ]);
+});
+
+it.each([false, true])("uses real recorded IDs and refuses undeclared descendants (delegating child: %s)", async delegates => {
+  const register: ExtensionFactory = pi => {
+    pi.registerTool({name: "fixture_nested", label: "Nested", description: "Fixture child", exposure: "codemode",
+      parameters: {type: "object"}, execute: async id => ({content: [text("RETAINED " + id)], details: {}})});
+    pi.registerTool({name: "fixture_delegate", label: "Delegate", description: "Fixture child with its own nested call", exposure: "codemode",
+      parameters: {type: "object"}, execute: async (id, _args, _signal, _update, ctx) => {
+        await ctx.executeTool("fixture_nested", {});
+        return {content: [text("RETAINED " + id)], details: {}};
+      }});
+    pi.registerTool({name: "exec", label: "Code", description: "Fixture code invocation",
+      parameters: {type: "object", properties: {code: {type: "string"}}, required: ["code"]},
+      renderCall: () => new Text("ACTUAL CODE CALL", 0, 0),
+      renderResult: () => new Text("ORIGINAL AGGREGATE", 0, 0),
+      execute: async (_id, _args, _signal, _update, ctx) => {
+        const first = await ctx.executeTool(delegates ? "fixture_delegate" : "fixture_nested", {});
+        const second = await ctx.executeTool("fixture_nested", {});
+        return {content: [text("SCRIPT PRINT ONLY")], details: {
+          codeMode: true, cellId: "fixture-cell", status: "result", statusPrefix: false,
+          traces: [first, second].map(child => ({id: "trace-" + child.toolCall.id, name: child.toolCall.name,
+            status: "done", nativeCallIds: [child.toolCall.id], result: {content: child.result.content}})),
+        }};
+      }});
+  };
+  const h = await compactionFixture({extraTools: ["exec", "fixture_nested", "fixture_delegate"], beforeProduct: [register]});
+  await runCode(h, declaration("call"));
+  const saved = h.manager.getBranch().flatMap(entry => entry.type === "message" && entry.message.role === "toolResult"
+    ? [entry.message] : []);
+  expect(saved).toHaveLength(1);
+  expect(saved[0]?.nestedCalls?.calls).toHaveLength(delegates ? 3 : 2);
+  if (delegates) {
+    expect(h.render()).toContain("ORIGINAL AGGREGATE");
+    expect(h.render()).not.toMatch(/Ran code|Saved preview|Script output/);
+    return;
+  }
+  expect(h.render()).toMatch(/Ran code.*2 nested calls/);
+  expect(h.render()).toContain("ACTUAL CODE CALL");
+  expect(h.render()).toContain("SCRIPT PRINT ONLY");
+  for (const child of saved[0]!.nestedCalls!.calls) expect(h.render()).toContain("RETAINED " + child.id);
+  expect(h.render()).not.toContain("ORIGINAL AGGREGATE");
+});
+
+const patchInput = "*** Begin Patch\n*** Update File: example.txt\n@@\n-old value\n+new value\n*** End Patch";
+const patchCall = (encoding: "exact" | "redacted" | "oversized-sibling"): ExtensionFactory => pi => {
+  pi.registerTool({
+    name: "apply_patch", label: "Patch", description: "Patch files",
+    parameters: {type: "object", properties: {input: {type: "string", description: "Codex-style apply_patch text"}}, required: ["input"]},
+    async execute(_id, _args, _signal, _update, ctx) {
+      const file = join(ctx.cwd, "example.txt"), before = await readFile(file, "utf8");
+      await writeFile(file, before.replace("old value", "new value"));
+      return {content: [text("PATCH RECEIPT")], details: {witness: "PRODUCER RESULT DETAIL"}};
+    },
+    renderCall: () => new Text("NATIVE PATCH REQUEST", 0, 0),
+    renderResult: result => new Text("NATIVE PATCH RESULT: " + (result.details as {witness: string}).witness, 0, 0),
+  });
+  if (encoding === "oversized-sibling") pi.registerTool({
+    name: "fixture_large", label: "Large result", description: "Return a large result before the patch",
+    parameters: {type: "object"},
+    execute: async () => ({content: [text("x".repeat(600_000))], details: {}}),
+  });
+  pi.registerTool({
+    name: "exec", label: "Execute", description: "Run JavaScript",
+    parameters: {type: "object", properties: {code: {type: "string"}}, required: ["code"]},
+    async execute(_id, _args, _signal, _update, ctx) {
+      const large = encoding === "oversized-sibling" ? await ctx.executeTool("fixture_large", {}) : undefined;
+      const child = await ctx.executeTool("apply_patch", {input: patchInput});
+      return {content: [text("INDEPENDENT SCRIPT OUTPUT")], details: {codeMode: true, status: "result", cellId: "cell",
+        statusPrefix: false, traces: [
+          ...(large ? [{id: "large", name: large.toolCall.name, status: "done", nativeCallIds: [large.toolCall.id],
+            result: {content: [text("[Trace output truncated]")]}}] : []),
+          {id: "trace", name: child.toolCall.name, status: "done", nativeCallIds: [child.toolCall.id],
+            result: encoding === "redacted" ? {content: child.result.content} : child.result},
+        ]}};
+    },
+    renderCall: () => new Text("EXEC REQUEST", 0, 0),
+    renderResult: () => new Text("MIXED EXEC BODY", 0, 0),
+  });
+};
+
+async function patchFixture(beforeProduct: ExtensionFactory[], afterProduct: ExtensionFactory[] = [], code = false, extraTools: string[] = []) {
+  const h = await compactionFixture({code, extraTools: [...(code ? [] : ["exec"]), "apply_patch", ...extraTools], beforeProduct, afterProduct});
+  await writeFile(join(h.directory, "example.txt"), "OBSERVED BEFORE\nold value\nOBSERVED AFTER\n");
+  return h;
+}
+
+it.each(["exact", "redacted", "oversized-sibling"] as const)("only mounts an exec child whose real result was delivered (%s)", async encoding => {
+  const offer = vi.fn();
+  const tracker: ExtensionFactory = pi => pi.registerToolRenderer((name, next) => { offer(name); return next(); });
+  const h = await patchFixture([patchCall(encoding), tracker], [], false, encoding === "oversized-sibling" ? ["fixture_large"] : []);
+  await runCode(h, declaration("call"), true);
+  expect(h.render()).not.toMatch(/NATIVE PATCH RESULT|Saved preview|PRODUCER RESULT DETAIL/);
+  expect(offer.mock.calls.some(([name]) => name === "apply_patch")).toBe(encoding !== "redacted");
+  expect(offer.mock.calls.some(([name]) => name === "fixture_large")).toBe(false);
+  openItems(h, "▸ Ran code", "▸ Patch");
+  if (encoding !== "redacted") {
+    expect(h.render()).toContain("NATIVE PATCH RESULT: PRODUCER RESULT DETAIL");
+    expect(h.render()).not.toContain("Requested patch");
+  } else {
+    expect(h.render()).toContain("Requested patch");
+    expect(h.render()).toContain("PATCH RECEIPT");
+    expect(h.render()).not.toMatch(/PRODUCER RESULT DETAIL|NATIVE PATCH RESULT/);
+  }
+  h.draw();
+  openItems(h, "▸ Ran code", "▸ Patch");
+  expect(h.render()).toContain("Requested patch");
+  expect(h.render()).not.toContain("PRODUCER RESULT DETAIL");
+});
+
+const toolViews = process.env["PI_TOOL_VIEWS_SOURCE"];
+it.skipIf(!toolViews).each([
+  ["exec", true], ["exec", false], ["codemode", true], ["codemode", false],
+] as const)("draws the selected Tool Views patch body after folded %s (Tool Views first: %s)", async (name, first) => {
+  const {default: install} = await import(pathToFileURL(join(toolViews!, "src/index.ts")).href) as {default: ExtensionFactory};
+  const h = await patchFixture([patchCall("exact"), ...(first ? [install] : [])], first ? [] : [install], name === "codemode");
+  const source = 'await tools.apply_patch({input: ' + JSON.stringify(patchInput) + '}); text("INDEPENDENT SCRIPT OUTPUT");';
+  await runCode(h, declaration("call", name, {code: source}), true);
+  expect(h.render()).not.toMatch(/Requested changes|NATIVE PATCH REQUEST|INDEPENDENT SCRIPT OUTPUT/);
+  openItems(h, "▸ Ran code", "▸ Patch");
+  await vi.waitFor(() => {
+    const rendered = h.render();
+    expect(rendered).toMatch(/Requested changes|Reported changes/);
+    expect(rendered).toMatch(/-\s+old value/);
+    expect(rendered).toMatch(/\+\s+new value/);
+    expect(rendered).toContain("OBSERVED BEFORE");
+  });
+  const rendered = h.render();
+  expect(rendered).not.toMatch(/Requested patch\n|NATIVE PATCH REQUEST|MIXED EXEC BODY|Saved preview/);
+  expect(rendered).not.toContain("INDEPENDENT SCRIPT OUTPUT");
+  openItems(h, "▸ Script output");
+  expect(h.render().match(/INDEPENDENT SCRIPT OUTPUT/g)).toHaveLength(1);
+});
+
+it.skipIf(!toolViews).each([true, false])("keeps actual Tool Views slots and avoids synthetic tool dispatch (Tool Views first: %s)", async installFirst => {
+  const {default: install} = await import(pathToFileURL(join(toolViews!, "src/index.ts")).href) as {default: ExtensionFactory};
+  const resolved: string[] = [];
+  const external: ExtensionFactory = pi => install({...pi, registerToolRenderer(resolve: ToolRendererResolver) {
+    pi.registerToolRenderer((name, next) => { resolved.push(name); return resolve(name, next); });
+  }});
+  const h = await compactionFixture({extraTools: ["exec"], beforeProduct: [fixtureTool(), ...(installFirst ? [external] : [])],
+    afterProduct: installFirst ? [] : [external]});
+  h.manager.appendMessage(declaration("call"));
+  h.manager.appendMessage(receipt());
+  h.draw(); h.mode.setToolsExpanded(true);
+  openItems(h, "▸ Call", "▸ fixture_read", "▸ Script output");
+  const rendered = h.render();
+  expect(rendered).toMatch(/Ran code.*2 nested calls/);
+  expect(rendered).toContain("Called exec");
+  expect(rendered.match(/INDEPENDENT SCRIPT PRINT/g)).toHaveLength(1);
+  expect(rendered.match(/SAVED CHILD ONLY/g)).toHaveLength(1);
+  expect(resolved).toContain("exec");
+  expect(new Set(resolved)).toEqual(new Set(["exec"]));
+});
