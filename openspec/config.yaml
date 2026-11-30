@@ -1,0 +1,11 @@
+schema: spec-driven
+
+context: |
+  Language: English. Keep OpenSpec headings and requirement keywords in English.
+  openspec/specs is the source of truth for accepted observable behavior of Pi Transcript UI.
+  README and docs are user guides derived from the specs, not separate contracts.
+  When behavior changes, update the relevant spec and its scenarios in the same change.
+  The current architecture and domain model live in architecture/ (LikeC4).
+  When ownership or dependency boundaries change, update that model in the same change.
+  Architecture, rationale, historical evidence, and proposals are not current behavior requirements.
+  Preserve Pi-owned execution and session data; describe unsupported or incomplete evidence explicitly.

@@ -26,13 +26,15 @@ Compatible custom file-writing and editing tools can group automatically, even i
 
 Removing a built-in tool from its default list disables its grouping. Saved list choices take precedence over automatic grouping. Bash and PowerShell normally stay separate unless explicitly grouped or recognized as file-mutation tools.
 
-The lists decide which calls group together, not what each call did. For example, two reads in the Mutation list still show a Read summary. Groups without a shared recognized operation use general labels such as “Exploration … calls” or “Mutation … calls”.
+The lists decide which calls can group together, not how a group labels their work. For example, two file reads in the Mutation list still show a Read summary. A group with different operations uses a general label.
+
+Mixed tool groups may have generic labels such as “Exploration … calls” or “Mutation … calls”, rather than claim that every member read or changed a file.
 
 ## Intent
 
 Intent is the optional purpose text at the end of a summary.
 
-When Pi Transcript UI cannot extend a tool's parameter schema with a purpose field, it leaves that schema unchanged without warning.
+Tools without a compatible schema keep their original inputs. Freeform custom tools do not show a missing-schema warning.
 
 | Menu option | JSON key | Default | Values |
 | --- | --- | --- | --- |
@@ -88,13 +90,9 @@ PowerShell uses the raw first-line form in either mode. Neither mode changes exe
 | --- | --- | --- | --- |
 | Codemode | `display.codemode` | Independent items (indented) (`"items"`) | Independent items (indented) (`"items"`) / Independent items (flat) (`"flat"`) / Original (`"native"`) |
 
-Both independent-item modes apply to native Codemode and compatible saved JavaScript `exec` calls. The execution row folds the whole container. Call, recorded activities and Script output have independent controls inside it; folding the parent preserves their expansion state. Indented mode places these headings two columns below the execution row; local group members keep their additional indentation. Flat mode removes that codemode level, not ordinary grouping indentation. Expanded bodies receive no extra hierarchy inset in either mode; native padding, source indentation and Script output's [JSON structural formatting](usage.md#codemode) remain.
+Use **Independent items (indented)** or **Independent items (flat)** to browse Call, activity and Script output separately. Choose **Original** to open the whole selected renderer with the same compact Code summary. These choices do not change the renderer's own code visibility setting. See [browsing Codemode and exec](usage.md#codemode) for examples and fallback behavior.
 
-Native Codemode Script output uses verified output items when available, otherwise complete printed numbered sections or the combined native output. Compatible `exec` deliveries keep their output together. Neither presentation needs a separate setting. Output members keep their additional heading indentation in flat mode, like ordinary group members; their bodies remain full width. Native expand-all and the current output-expansion default apply to these members as well.
-
-Original keeps the aggregate parent and the active renderer's original body; it does not force Pi's built-in renderer. None of these choices sets a code-visibility default or changes execution. See [activity/body availability and fallback](usage.md#codemode).
-
-Saved mode changes apply immediately. Existing source-renderer state is retained while its actual parent component survives; missing child results are not recovered by switching modes. Standalone grouping exclusions do not select Original mode. Releases without codemode presentation settings reject the JSON key; remove it when reverting to those releases. Readers with only the original two choices reject `"flat"`; select `"items"` or `"native"` before reverting to one of them.
+Save applies the chosen layout immediately. To go back to a release without this setting, remove the key; if the older release supports only items and native, choose one of those before reverting.
 
 ## Settings file
 
@@ -134,8 +132,6 @@ The file is created only when you save. After editing it outside Pi, run `/reloa
 }
 ```
 
-Unknown keys and invalid values are reported rather than silently discarded. The generation-length integer is the exception to range rejection: it is clamped to 16–256. Each tool list supports up to 4,096 names, each at most 512 UTF-16 code units; names must be nonblank and contain no control characters. The file must not exceed 1 MiB.
+If Save reports that the file changed, reopen the editor before retrying. When upgrading an older version-1 file, leave newer optional fields out to use their defaults. If a compatible custom writer now groups automatically, add its exact name to **Standalone tools**; removing it from a positive list is not the same as excluding it.
 
-Older version-1 files may omit `display`, individual display fields or `grouping.standalone`. Missing values receive defaults without rewriting the file. Explicitly saved values are preserved within the supported ranges. If an older file lacks standalone exclusions, add any custom tools you want to keep separate; past removals from positive grouping lists cannot establish those exclusions.
-
-Loading or cancelling does not write the file. Saving checks whether the file changed since the dialog opened and refuses an observed conflict; reopen the dialog before retrying. This is not a lock against simultaneous writers, so avoid editing the same settings file concurrently.
+See the [settings specification on the development branch](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/transcript-settings/spec.md) for file validation and save behavior.

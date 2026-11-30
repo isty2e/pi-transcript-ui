@@ -68,3 +68,7 @@ Summaries and command previews are display aids, not executable replacement comm
 - [Reading summaries and navigating tools](docs/usage.md) — counts, status, command previews, shell sessions, Codemode and compaction.
 - [Settings reference](docs/settings.md) — grouping, purpose text, widths, durations and display modes.
 - [Compatibility and troubleshooting](docs/compatibility.md) — tested hosts, input support, tool compatibility and recovery.
+
+The [OpenSpec specifications on the development branch](https://github.com/isty2e/pi-transcript-ui/tree/master/openspec/specs) are the reference for current behavior. For a specific release that includes OpenSpec, select its tag on GitHub. The packaged guides describe the installed version.
+
+For development, see the [LikeC4 architecture and domain model](https://github.com/isty2e/pi-transcript-ui/tree/master/architecture) in the repository.

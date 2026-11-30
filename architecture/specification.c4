@@ -1,0 +1,30 @@
+specification {
+  element person {
+    style { shape person }
+  }
+  element host
+  element extension
+  element component
+  element domainModel
+  element fact
+  element projection
+  element store {
+    style { shape storage }
+  }
+  relationship publicApi {
+    line solid
+    color blue
+  }
+  relationship hostSeam {
+    line dashed
+    color amber
+  }
+  relationship observation {
+    line dotted
+    color green
+  }
+  relationship format {
+    line dotted
+    color secondary
+  }
+}

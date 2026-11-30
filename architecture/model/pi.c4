@@ -1,0 +1,55 @@
+model {
+  operator = person 'Pi user'
+  provider = host 'Model provider'
+  workerSubscriptions = component 'Node.js worker subscriptions' {
+    description 'Worker.prototype.on is shared within the Pi process. This is a runtime seam, not a Pi extension API.'
+  }
+
+  pi = host 'Pi' {
+    description 'Owns the agent and tool lifecycle, session history, renderer selection and terminal UI.'
+
+    agent = component 'Agent and tool runtime' {
+      description 'Prepares provider requests, enforces permissions, executes top-level and nested tools, and emits lifecycle events.'
+    }
+    codeTool = component 'Pi Codemode tool and worker' {
+      description 'Runs native Codemode and produces its activity snapshots and output.'
+    }
+    registry = component 'Tool and renderer registry' {
+      description 'Pi accepts renderer registrations and resolves definitions for the running installation. The interactive method used to retrieve a selected definition is a host-internal seam, not a public registry API.'
+    }
+    session = component 'Session and active branch' {
+      description 'Owns call declarations, result messages, nested records, checkpoints and extension entries.'
+    }
+    tui = component 'Native interactive UI' {
+      description 'Mounts transcript components and owns native rendering, the editor, the footer and bulk output controls.'
+    }
+
+    agent -> registry 'Uses registered tool definitions'
+    agent -> provider 'Sends model requests and receives assistant messages'
+    agent -> codeTool 'Executes native Codemode when requested'
+    agent -> session 'Records execution and conversation'
+    tui -> registry 'Gets selected renderers for tool cards'
+    tui -> session 'Mounts the active branch'
+  }
+
+  toolViews = extension 'Tool Views (optional)' {
+    description 'An example of an independent renderer extension. Owns the bodies and local controls it supplies; selection remains with Pi.'
+  }
+  execProvider = extension 'JavaScript exec provider (optional)' {
+    description 'Supplies and executes exec through the host. A compatible delivery can expose nested activity and Script output.'
+  }
+  checkpointProducer = extension 'Checkpoint detail producer (optional)' {
+    description 'Can publish a recognized display entry linked to a Pi checkpoint. Transcript UI reads the entry through Pi, not from the producer.'
+  }
+  compositor = extension 'Alternative compositor (optional)' {
+    description 'Owns alternative screen composition and its active mouse disclosure state.'
+  }
+
+  operator -> pi 'Works in the interactive client'
+  toolViews -[publicApi]-> pi.registry 'Supplies renderers through Pi'
+  execProvider -[publicApi]-> pi.registry 'Registers its tools through Pi'
+  execProvider -[publicApi]-> pi.agent 'Executes nested tools through the host'
+  execProvider -[format]-> pi.session 'Returns a delivery that Pi can record with nested call facts'
+  checkpointProducer -[format]-> pi.session 'Supplies linked producer display entries'
+  compositor -> pi.tui 'Composes the native component tree and handles mouse input'
+}

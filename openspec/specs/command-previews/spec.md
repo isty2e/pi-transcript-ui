@@ -1,0 +1,62 @@
+# Command previews
+
+## Purpose
+
+Fit requested commands into tool summaries without guessing which code executed or modifying the original command.
+
+## Requirements
+
+### Requirement: Provide a bounded first-line preview
+
+Raw mode SHALL show the original first line with display normalization of line controls, without compact syntax, path, environment or substitution transformations. PowerShell SHALL use first-line presentation in either mode. When later lines contain non-whitespace source, an omission marker SHALL be shown if it fits; trailing whitespace-only lines SHALL NOT add one. Summary limits SHALL NOT affect expanded output. Preview shortening is not redaction.
+
+#### Scenario: Raw command has more source
+
+- **WHEN** a raw command has a nonblank line after the first
+- **THEN** the first line remains unparsed and omitted content is marked when there is space
+
+### Requirement: Use explicit shell evidence
+
+For a recognized exec_command, Compact SHALL use shell-specific handling only when the declared shell explicitly identifies a supported executable. Missing, ambiguous or unsupported shells SHALL use a raw first line. A blank first line without a usable compact preview SHALL NOT produce an empty command target. Shell evidence selects preview syntax only; it does not establish which executable the provider ran.
+
+#### Scenario: No shell is provided
+
+- **WHEN** a supported exec_command has no explicit shell
+- **THEN** preview selection does not infer the host's default shell
+
+### Requirement: Compact supported outer commands only
+
+Compact MAY shorten arguments, paths, environment assignments and opaque substitutions while preserving recognized outer command names and separators. Newline boundaries SHALL differ from continuations. Counted omissions SHALL differ from unparsed source. The preview SHALL NOT resume parsing after an uncertain boundary. Unsupported initial syntax or oversized input SHALL use first-line fallback.
+
+#### Scenario: A command chain meets an uncertain boundary
+
+- **WHEN** a recognized prefix leads into an unsupported zsh control body, modifier or other unsupported remainder
+- **THEN** the preview can retain the prefix and one opaque remainder without inventing a stage count
+
+### Requirement: Skip only confirmed heredoc bodies
+
+A confirmed outer heredoc SHALL omit the body and closing delimiter from the preview without hiding recognized surrounding commands. Unconfirmed bodies and heredocs inside opaque constructs SHALL NOT be parsed as outer commands.
+
+#### Scenario: Another command follows a supported delimiter
+
+- **WHEN** a command uses << or <<- with a nonempty bare or wholly quoted delimiter of letters, digits, underscore, dot, plus or hyphen
+- **THEN** bodies match in declaration order on whole logical lines; <<- permits leading tabs and unquoted bodies respect continuations. The first known command after confirmed bodies remains available when space permits.
+
+#### Scenario: The outer syntax is not supported
+
+- **WHEN** the input uses a here-string, a heredoc inside command substitution, a redirection before the command name, or the unsupported >| and >>| forms
+- **THEN** the parser cannot infer a confirmed boundary from that syntax, and keeps the uncertain tail opaque or falls back to the first line
+
+#### Scenario: A zsh alias could expand to several commands
+
+- **WHEN** a requested zsh command uses a name whose meaning depends on a runtime alias or options
+- **THEN** the preview describes requested outer syntax only; it does not expand aliases or apply those options
+
+### Requirement: Limit syntax color to supported Bash preview regions
+
+Compact Bash MAY use Pi syntax colors for verified original regions and muted color for generated markers. Raw, zsh and opaque source SHALL NOT acquire Bash syntax colors. Failed rows SHALL retain their error appearance.
+
+#### Scenario: An explicit zsh command is compacted
+
+- **WHEN** the preview compacts an explicit zsh command
+- **THEN** it does not use Bash syntax colors

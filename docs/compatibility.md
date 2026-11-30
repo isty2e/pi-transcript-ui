@@ -28,7 +28,7 @@ Test admission follows release capabilities: structured prompt sections from 0.8
 
 PiG 0.4.1 and 0.5.3 use a Go transcript that this extension's Pi UI connection does not support. Interactive sessions keep PiG's original tool cards and Ctrl+O behavior, with a one-time informational notice. Compact rows, adjacent-call groups and codemode item/output controls are unsupported on these hosts; changing display settings does not enable them.
 
-If transcript attachment fails, codemode presentation observation stops and new purpose-text prompt/schema requests are disabled until a successful retry or a new session. Genuine attachment errors remain errors; only unsupported containers receive the informational native-display notice. Existing intent records and non-interactive intent recording are still handled normally. Supporting compact PiG presentation would require a connection that preserves complete native cards and supports grouping across cards; replacing result text alone is insufficient.
+See the [native fallback specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/transcript-presentation/spec.md#requirement-keep-unsupported-surfaces-native) for the behavior during failed attachment.
 
 ## Input support
 
@@ -54,39 +54,15 @@ Mouse behavior can also depend on the terminal. These modes do not establish sup
 
 ## Tool and provider support
 
-Built-in, custom and MCP tools can receive compact summaries. Recognition of file operations depends on the tool's declared inputs, not just its name. Unrecognized custom tools may use generic labels or omit file counts. [Patch request summaries](usage.md#patch-requests) additionally inspect a bounded content format; matching fields do not establish what was actually applied.
+Built-in, custom and MCP tools can receive compact summaries. A matching name does not guarantee a specialized summary. See [using summaries](usage.md#counts-and-status) for examples, [tool summaries](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/tool-summaries/spec.md) for recognized requests and result measurements, and [code invocation presentation](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/code-invocation-presentation/spec.md) for rules on nested tool rendering.
 
-Shell-session recognition checks the exact names and the supported direct request schema rather than treating every `exec_command` or `write_stdin` as interchangeable. Unsupported request variants keep generic/native presentation; unknown result metadata omits optional exit facts. Expanded calls retain the summary plus original body, as with other tools; provider-hidden bodies are not reconstructed or used to suppress native call identities.
+Pi Transcript UI and renderer extensions such as Tool Views can be used separately. Expanding a verified tool call keeps the body and controls of the renderer Pi selects. If a Code renderer includes results in its Call component, Independent items keeps that component and derives Script output separately, so some content can appear in both. Choose **Display → Codemode → Original** to see the whole renderer as one card. A saved preview and Script output do not use tool-specific renderers.
 
-Explicit Bash and zsh `exec_command` calls support Compact formatting with distinct syntax handling; Raw selections and missing/default or unsupported-shell calls stay Raw. See [shell-session details](usage.md#shell-sessions) for filename/schema limits and [preview rules](usage.md#command-previews) for zsh's bounded syntax and plain-text display. This does not change execution or the existing native `bash` and `powershell` tool rules.
-
-Purpose text depends on the model, provider and tool supporting the intent request. It is discretionary even when supported. A missing purpose is not itself an error; the command or path can still be shown.
-
-Purpose parameters are injected into supported JSON object schemas, including client tools marked `type: "custom"`. Freeform custom declarations without a recognized JSON schema, such as grammar-based `codemode` requests, pass through unchanged without a missing-schema warning.
-
-Unsupported UI components keep native presentation and produce a diagnostic rather than having their output reconstructed. Unusual renderers, image display and very large session histories are not covered by a blanket compatibility guarantee.
-
-Native tool components can expose their child collection as an own array or through inherited read/write accessors. Existing own accessor overrides are left untouched rather than stacked with another presentation wrapper. Cleanup restores only properties still owned by this extension; foreign replacements are preserved.
-
-Native Codemode and compatible `exec` calls keep the actual parent renderer selected by Pi, including shared call/result state and controls. The Call section uses its full call component, which may still show a tool name or argument button supplied by a renderer extension. Both code tools use Pi's selected renderer for verified completed children. Script output and saved previews use Pi's default text/media display; they are not extra invocations and do not add tool inspection entries. Original mode preserves the whole selected parent renderer and bypasses Transcript UI's [display-only JSON formatting](usage.md#codemode).
-
-If the selected Call component includes results, some content can appear in both Call and Script output. Choose **Display → Codemode → Original** to see the whole renderer as one card.
-
-Independent Codemode activity and output bodies omit the native leading card separator. Script output also omits the tool-card background and vertical frame padding; its horizontal output padding, payload blank lines and native image spacing remain intact. Actual calls keep their selected renderer's spacing and framing. Ordinary tool bodies and Original mode keep the complete native card. JSON whitespace can change wrapping and height. Arbitrary overrides that duplicate or combine parent call/result content, rewrite completed result payloads in place, or patch native component internals are not covered by a blanket compatibility claim. Ordinary nested tool bodies retain both native slots, including call-slot diffs and images managed outside a text result renderer.
-
-Recorded Codemode request summaries can use retained arguments or complete values from a native truncated preview without restoring a child body. Requested ranges and content sizes are labelled as requested, not measured output. Historical custom declarations come from the parent occurrence's branch prefix; a later registry or compaction checkpoint does not replace that source. Missing/conflicting declarations can limit interpretation. These display-only summaries do not add an execution journal, rerun tools, read referenced files or change renderer dispatch.
-
-Summaries do not replace tool execution or permissions. Command previews and line counts are not a security review, an execution trace or a complete filesystem diff.
-
-Compaction presentation depends on the host's native source and instance-rendering boundaries. Unsupported hosts or opaque instance overrides retain their existing view. Recognized explicitly linked producer records can fold with their checkpoint; arbitrary compaction UI replacement/hiding policies are not coordinated or overridden.
+Unsupported components can retain native presentation. The tested host list does not guarantee compatibility with arbitrary renderer or compaction overrides, image environments or very large session histories.
 
 ## Intent prompt composition
 
-On Pi hosts with structured system prompts, intent guidance uses the `pi_transcript_ui_intent` section. Other extensions can contribute sections before or after this hook. Turning intent off removes only this extension's section on the next prompt; changing its language replaces the section rather than appending another copy. Pi 0.85.1 lacks structured sections and retains the string-append path.
-
-On structured hosts, an explicit full-prompt override from another extension remains authoritative. This extension does not clear or rewrite that override to insert intent guidance, so the guidance may be absent. Composing sections into another extension's opaque override is unsupported; it requires cooperation from the override's owner.
-
-See [tested hosts](#tested-hosts) for shared UI checks and version-appropriate prompt coverage.
+Intent still depends on provider and tool support, and the model can leave it out. Another extension's complete prompt override can also leave out purpose guidance. See the [intent specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/tool-intent/spec.md) for schema eligibility, structured prompt composition and legacy behavior, and [tested hosts](#tested-hosts) for the releases exercised.
 
 ## Troubleshooting
 

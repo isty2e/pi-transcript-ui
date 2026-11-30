@@ -1,0 +1,37 @@
+model {
+  toolsDomain = domainModel 'Tool summary and grouping domain' {
+    description 'The evidence interpreted in direct tool rows and Code activity rows. Neither a renderer body nor a display label is source evidence.'
+
+    request = fact 'Selected request evidence' {
+      description 'SummaryRequest carries arguments, a completeness flag and live, recorded or preview provenance. Relative Read paths use a base only when it is known to apply to the call. A partial preview cannot turn omitted values into defaults.'
+    }
+    result = fact 'Supplied result and lifecycle' {
+      description 'Result content, details, error and final time are separate from request inputs. Direct tool observations supply pending / running / settled phase; activity supplies recorded status and whether its parent is final.'
+    }
+    classification = fact 'Grouping admission' {
+      description 'ToolClassification uses the tool name, supported mutation or patch capability and exact-name preferences to select a family or keep a call separate. The selected family does not establish the operation or its measurements.'
+    }
+    metrics = fact 'Measured and requested quantities' {
+      description 'Returned Read text, successful Write input size and applied result diff are separate measurements. Generic output distinguishes text, image and unavailable output. A known zero is not an absent measurement. Requested quantities describe inputs, not application.'
+    }
+    toolSummary = projection 'Tool summary' {
+      description 'ToolSummary joins the evidenced operation, selected request facts, independent outcome and derived metrics without retaining the result body. The row and group use those same facts. Width and optional purpose are applied when laying out the row.'
+    }
+    group = projection 'Adjacent tool group' {
+      description 'An eligible run within a transcript or a single Code invocation. Read groups count comparable requested paths, or calls when paths cannot be compared. Line coverage is independent. Group and member folds are independent of stored execution.'
+    }
+    disclosure = projection 'Disclosure target' {
+      description 'An attachment-local reference to a current row and its expansion actions. Navigation consumes these targets rather than owning tool state, result renderers or terminal input.'
+    }
+
+    request -> classification 'Provides arguments to interpret against the tool declaration'
+    request -> toolSummary 'Provides target and, where supported, requested quantities'
+    result -> toolSummary 'Provides phase and outcome independently of input'
+    result -> metrics 'Provides measurable outcome evidence'
+    metrics -> toolSummary 'Keeps metric availability and kind in the summary'
+    classification -> group 'Admits adjacent compatible calls'
+    toolSummary -> group 'Contributes compatible counts and coverage'
+    toolSummary -> disclosure 'Can appear as an individual row'
+    group -> disclosure 'Adds an independent header target'
+  }
+}

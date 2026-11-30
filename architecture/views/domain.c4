@@ -1,0 +1,20 @@
+views {
+  view code-domain of codeDomain {
+    title 'Code invocation domain'
+    description 'Facts, association evidence and presentation objects. Arrows describe containment, admission or projection; these are not runtime service dependencies.'
+    include codeDomain.*
+  }
+
+  view tool-summary-domain of toolsDomain {
+    title 'Tool summary and grouping domain'
+    description 'The same interpretation distinguishes requested facts, observed outcomes and rendered rows for direct and nested tools.'
+    include toolsDomain.*
+  }
+
+  view session-domain of sessionDomain {
+    title 'Session decoration and settings domain'
+    description 'Pi owns source history. Settings and view state shape how the current session is presented without owning that history.'
+    include sessionDomain.*
+    include toolsDomain.classification, toolsDomain.toolSummary, codeDomain.items
+  }
+}
