@@ -5,8 +5,8 @@ import { join } from "node:path";
 import * as Pi from "@earendil-works/pi-coding-agent";
 import { AgentSessionRuntime, InteractiveMode, ModelRuntime, SessionManager, SettingsManager, initTheme,
   createAgentSessionServices, createAgentSessionFromServices,
-  type SessionEntry, type ExtensionAPI, type ExtensionFactory, type Theme } from "@earendil-works/pi-coding-agent";
-import { Box, Container, Text, stripTerminalSequences, type Terminal } from "@earendil-works/pi-tui";
+  type AgentSessionEvent, type SessionEntry, type ExtensionAPI, type ExtensionFactory, type Theme } from "@earendil-works/pi-coding-agent";
+import { Box, Container, Text, stripTerminalSequences, type Component, type Terminal } from "@earendil-works/pi-tui";
 import transcriptUi from "../../../src/index.js";
 import { COMPACTION_DISPLAY_TYPE } from "../../../src/compaction/producer.js";
 import { defaultSettings } from "../../../src/settings.js";
@@ -22,10 +22,12 @@ interface NativeAccess {
   readonly documentContainer: Container;
   readonly chatContainer: Container;
   readonly sessionManager: SessionManager;
+  streamingComponent?: Component | undefined;
   isInitialized: boolean;
   bindCurrentSessionExtensions(): Promise<void>;
   subscribeToAgent(): void;
   renderSessionEntries(entries: SessionEntry[]): unknown;
+  handleEvent(event: AgentSessionEvent): Promise<void>;
   rebuildChatFromMessages(): void;
   setToolsExpanded(value: boolean): void;
   updateAvailableProviderCount(): Promise<void>;
@@ -40,7 +42,8 @@ afterEach(async () => {
   if (failures.length) throw new AggregateError(failures, "Compaction fixture cleanup failed");
 });
 
-export async function compactionFixture(options: { product?: boolean; code?: boolean; renderer?: (entry: { data?: unknown }, theme: Theme) => Container | Text;
+export async function compactionFixture(options: { product?: boolean; code?: boolean;
+  renderer?: (entry: { data?: unknown }, theme: Theme, expanded: boolean) => Component | undefined;
   beforeProduct?: ExtensionFactory[]; afterProduct?: ExtensionFactory[]; originalCode?: boolean; extraTools?: string[];
   rejectToolAttachment?: boolean } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "transcript-compaction-"));
@@ -66,8 +69,8 @@ export async function compactionFixture(options: { product?: boolean; code?: boo
       extensionFactories: [
         ...(options.code ? [Pi.createCodemodeExtension({ models: false })] : []),
         (api: ExtensionAPI) => {
-          api.registerEntryRenderer(COMPACTION_DISPLAY_TYPE, (entry, _options, theme) => {
-            if (options.renderer) return options.renderer(entry, theme);
+          api.registerEntryRenderer(COMPACTION_DISPLAY_TYPE, (entry, optionsForEntry, theme) => {
+            if (options.renderer) return options.renderer(entry, theme, optionsForEntry.expanded);
             const data = entry.data as { content: string; kind?: "usage" };
             if (data.kind === "usage") return new Text(theme.fg("dim", data.content), 0, 0);
             const box = new Box(1, 1, text => theme.bg("customMessageBg", text));

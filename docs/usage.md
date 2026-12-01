@@ -40,7 +40,7 @@ Each recorded compaction checkpoint has its own row, separated from preceding ac
 ▸ Compacted from 42,123 tokens
 ```
 
-Expand it to see the original summary, native billing and recognized producer explanation/usage entries linked to that checkpoint. Unknown or unlinked entries stay visible in their original positions. The recorded pre-compaction context size is distinct from tokens billed; it is not a measured reduction or an after-count.
+Expand it to see the original summary, Pi's billing, and recognized explanations and usage notes explicitly linked to that checkpoint. Linked notices retain their renderer's layout. Unknown or unlinked notices, and notices that cannot be placed inside the checkpoint, stay where Pi displayed them. The recorded pre-compaction context size is distinct from tokens billed; it is not a measured reduction or an after-count.
 
 Pi's native bulk output toggle also controls checkpoint details. In mouse-capable environments, click the header for independent disclosure. Checkpoints are not tool calls, do not join tool groups and are not included in the tool keyboard navigator.
 

@@ -5,8 +5,11 @@ model {
     checkpoint = fact 'Recorded checkpoint' {
       description 'Pi compaction entry with ID, ancestry, tokensBefore, original summary and provider details. The active checkpoint is determined by the current branch, not whichever row was most recently painted.'
     }
-    detail = fact 'Linked producer display detail' {
-      description 'A recognized producer record links explanation or usage text by compactionEntryId. Native billing, recognized details and unrelated chat rows remain distinct.'
+    notice = fact 'Recorded notice' {
+      description 'A normalized occurrence identified by the session and the original Pi entry ID. Renderer bodies, screen positions and checkpoint links are separate.'
+    }
+    checkpointReference = fact 'Recorded checkpoint notice reference' {
+      description 'The codex-native-compaction-display format supplies a compactionEntryId. The placement adapter resolves it against a mounted checkpoint in the same session; provider route is not part of the link.'
     }
     checkpointRow = projection 'Checkpoint row and route diagnostic' {
       description 'Presentation keyed by session and checkpoint entry. Compares the declared provider/API of the active provider-native checkpoint with the current model route. The route diagnostic is not checkpoint validation or a reuse decision.'
@@ -21,9 +24,10 @@ model {
       description 'The menu edits a detached draft against the file text read when opened. Save checks the source, validates and persists the draft, then applies the new settings to the running presentation.'
     }
 
-    detail -> checkpoint 'Associates with a recognized checkpoint ID'
+    notice -> checkpointReference 'Can supply an explicit checkpoint reference'
+    checkpointReference -> checkpoint 'Resolves against the checkpoint ID in the same session'
     checkpoint -> checkpointRow 'Supplies native summary and pre-compaction size'
-    detail -> checkpointRow 'Contributes linked display detail, not native billing'
+    notice -> checkpointRow 'Places its full Pi renderer body through a resolved link when its original slot can be replaced'
     draft -> settings 'Commits validated policy on successful Save'
     settings -> intent 'Controls extraction and display without owning the stored record'
     settings -> toolsDomain.classification 'Supplies the ordered rules, exclusions and fallback style'

@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { Container, Text, visibleWidth } from "@earendil-works/pi-tui";
-import { checkpointRouteMismatch, compactionDisplay, declaredCheckpointRoute } from "../src/compaction/producer.js";
+import { checkpointRouteMismatch, COMPACTION_DISPLAY_TYPE, declaredCheckpointRoute, readCheckpointNotice } from "../src/compaction/producer.js";
 import { CompactionView } from "../src/compaction/view.js";
 
 const details = { strategy: "openai-responses-compaction-v2", provider: "openai-codex", api: "openai-codex-responses",
@@ -28,10 +28,15 @@ it("does not traverse opaque payloads or validate unrelated producer diagnostics
     get requestMeta() { throw new Error("Producer diagnostics are not UI-owned"); } } };
   expect(checkpointRouteMismatch(checkpoint, { ...model, provider: "anthropic" })).toBe(true);
   expect(checkpointRouteMismatch({ ...opaque, details: { ...details, requestMeta: "malformed" } }, { ...model, provider: "anthropic" })).toBe(true);
-  expect(compactionDisplay({ compactionEntryId: "checkpoint", content: "Owned explanation", kind: "usage" })).toEqual({
-    compactionEntryId: "checkpoint", content: "Owned explanation", kind: "usage",
+});
+
+it("reads the notice occurrence separately from the recorded checkpoint reference", () => {
+  const entry = { type: "custom", id: "notice", customType: COMPACTION_DISPLAY_TYPE,
+    data: { compactionEntryId: "checkpoint", content: "Recorded use", kind: "usage" } };
+  expect(readCheckpointNotice("session", entry)).toEqual({
+    notice: { sessionId: "session", entryId: "notice" }, checkpointEntryId: "checkpoint",
   });
-  expect(compactionDisplay({ compactionEntryId: "checkpoint", content: "Unknown role", kind: "unknown" })).toBeUndefined();
+  expect(readCheckpointNotice("session", { ...entry, data: { ...entry.data, kind: "unknown" } })).toBeUndefined();
 });
 
 it("keeps one collapsed line and renders the complete original detail on expansion", () => {

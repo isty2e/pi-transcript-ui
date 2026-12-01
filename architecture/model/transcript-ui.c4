@@ -38,7 +38,7 @@ model {
       }
     }
     compaction = component 'Checkpoint presentation' {
-      description 'Projects checkpoints at the native source-render boundary. Recognizes codex-native-compaction-display entries linked to their checkpoint. Owns disclosure and the route diagnostic, not checkpoint generation or reuse. Source: src/compaction/.'
+      description 'Projects checkpoints at the native source-render boundary. Reads notice occurrences and explicit links from codex-native-compaction-display entries. Places linked renderer bodies only when it can replace their native slots. Owns disclosure and the route diagnostic, not checkpoint generation or reuse. Source: src/compaction/.'
     }
     intent = component 'Intent transport' {
       description 'Separates optional model-supplied purpose from tool arguments and restores display metadata from the branch without requiring an attached tool view. Source: src/intent-transport.ts and src/intent.ts, with prompt hooks in src/index.ts.'
