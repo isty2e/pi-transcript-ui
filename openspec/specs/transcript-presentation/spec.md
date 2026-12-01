@@ -195,6 +195,11 @@ Opening a compact ordinary notice SHALL show the body Pi's selected renderer pro
 - **WHEN** the reader activates the folded line
 - **THEN** the Pi-rendered expanded body is available without opening a second collapsed card
 
+#### Scenario: The renderer provides no expanded content
+
+- **WHEN** an individual or bulk expansion requests the body of a mounted notice with a native folded card, and the renderer provides no expanded content
+- **THEN** the notice keeps its native folded card in the same position
+
 ### Requirement: Keep unsupported surfaces native
 
 After a tool-row attachment failure, tool rows and dependent Code display SHALL use Pi's original presentation and controls until attachment succeeds. Checkpoints SHALL remain available while their independent source and attachment are valid. Diagnostics SHALL distinguish unsupported capability, unexpected errors and incomplete cleanup.

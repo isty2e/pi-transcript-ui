@@ -58,13 +58,7 @@ export class OrdinaryNoticeView extends Container {
     }, event => {
       if (event.type !== "click" || event.button !== "left" || !this.compact || !host.isMounted(this)) return undefined;
 
-      this.native.setExpanded(!this.native._expanded);
-      // A missing entry body would erase the notice on a local open. Let Pi keep its folded card instead.
-      if (this.native._expanded && this.native.hasContent?.() === false) {
-        this.compact = false;
-        this.native.setExpanded(false);
-      }
-      this.rebuild();
+      this.setExpanded(!this.native._expanded);
       host.requestRender();
       return { handled: true };
     });
@@ -72,7 +66,14 @@ export class OrdinaryNoticeView extends Container {
   }
 
   setExpanded(value: boolean): void {
+    const openingFoldedEntry = value && !this.native._expanded && this.native.hasContent?.() === true;
     this.native.setExpanded(value);
+
+    // Keep the existing card if expansion would erase it. Detach restores Pi's own bulk state.
+    if (openingFoldedEntry && this.native.hasContent?.() === false && this.host.isMounted(this)) {
+      this.compact = false;
+      this.native.setExpanded(false);
+    }
     this.rebuild();
   }
 

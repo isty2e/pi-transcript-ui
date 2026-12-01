@@ -190,7 +190,7 @@ it("leaves opaque, already compact, and unmounted entries to Pi", async () => {
   expect(f.lines()).toEqual(withProduct);
 });
 
-it("recovers the original folded card if the producer declines expansion", async () => {
+it.each(["click", "bulk"] as const)("keeps the original folded card when %s expansion is declined", async action => {
   const f = await compactionFixture({ beforeProduct: [api => {
     api.registerEntryRenderer(bindingType, (_entry, { expanded }) => {
       if (expanded) return undefined;
@@ -202,6 +202,21 @@ it("recovers the original folded card if the producer declines expansion", async
   f.manager.appendCustomEntry(bindingType, bindingStatus);
   f.draw();
   expect(f.lines()).toEqual(["▸ VM bindings unavailable"]);
-  expect(clickLine(f.mode.chatContainer, f.lines(), "▸ VM bindings unavailable")?.handled).toBe(true);
-  expect(f.lines().filter(Boolean).map(line => line.trim())).toEqual(["NATIVE FOLDED FALLBACK"]);
+  if (action === "click") expect(clickLine(f.mode.chatContainer, f.lines(), "▸ VM bindings unavailable")?.handled).toBe(true);
+  else f.mode.setToolsExpanded(true);
+
+  const expectNativeFolded = () => {
+    expect(f.lines().map(line => line.trim()).filter(line => line === "NATIVE FOLDED FALLBACK"))
+      .toEqual(["NATIVE FOLDED FALLBACK"]);
+    expect(f.render()).not.toContain("▸ VM bindings unavailable");
+  };
+  expectNativeFolded();
+
+  if (action === "bulk") {
+    f.mode.setToolsExpanded(false);
+    f.mode.setToolsExpanded(true);
+    expectNativeFolded();
+    await f.owner.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+    expect(f.render()).not.toContain("NATIVE FOLDED FALLBACK");
+  }
 });
