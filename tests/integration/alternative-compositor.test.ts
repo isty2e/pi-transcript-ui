@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { pathToFileURL } from "node:url";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { Container, Text } from "@earendil-works/pi-tui";
 import { initTheme, ToolExecutionComponent, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { attachTranscriptPresentation, type NativeToolComponent } from "../../src/wiring.js";
@@ -27,7 +27,7 @@ it.skipIf(!source)("routes SGR clicks to independent group and every actual memb
   root.addChild(document);
   const dispose = attachTranscriptPresentation(root, { getTheme: () => ({ bold: (s) => s, fg: (_k, s) => s }), requestRender: vi.fn() });
   const members = ["first", "second", "third"].map((id) => {
-    const tool = new ToolExecutionComponent("read", id, { path: `${id}.txt` }, {}, def, { requestRender: vi.fn() } as never, "/tmp");
+    const tool = new ToolExecutionComponent("read", id, { path: resolve("/tmp", `${id}.txt`) }, {}, def, { requestRender: vi.fn() } as never, "/tmp");
     chat.addChild(tool);
     tool.updateResult({ content: [{ type: "text", text: id }], isError: false });
     return tool as unknown as NativeToolComponent;
