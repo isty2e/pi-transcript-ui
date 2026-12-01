@@ -1,19 +1,33 @@
 import { expect, it } from "vitest";
-import type { ToolFamily } from "../src/classify.js";
+import type { GroupingKey } from "../src/grouping-policy.js";
 import { joinLine } from "../src/display.js";
 import { groupSummary, type GroupMemberSummary } from "../src/group-summary.js";
 import { NO_SUMMARY_METRICS, UNAVAILABLE_OUTPUT } from "../src/tool-metrics.js";
 
 function member(fields: Partial<GroupMemberSummary> = {}): GroupMemberSummary {
-  return { operation: "unknown", phase: "settled", status: "ok", readPath: undefined, metrics: NO_SUMMARY_METRICS,
+  return { operation: "unknown", knownOperation: undefined, phase: "settled", status: "ok", readPath: undefined, metrics: NO_SUMMARY_METRICS,
     requestedPatch: undefined, output: UNAVAILABLE_OUTPUT, ...fields };
 }
 function readMember(path: string, lines: number): GroupMemberSummary {
   return member({operation: "read", readPath: path,
     metrics: {...NO_SUMMARY_METRICS, read: {kind: "known", value: {lines, source: "body"}}}});
 }
-const summarize = (members: GroupMemberSummary[], family: ToolFamily = "exploration", expanded = false) =>
-  groupSummary({ members, family, expanded });
+const summarize = (members: GroupMemberSummary[], key: GroupingKey = "exploration", expanded = false) =>
+  groupSummary({ members, key, expanded });
+
+it("displays the automatic shell phases and a neutral count for mixed rule members", () => {
+  const run = member({operation: "execute", knownOperation: "run"});
+  const running = {...run, phase: "running", status: "running"} as const;
+  const cancelled = {...run, status: "cancelled"} as const;
+  expect(joinLine(summarize([running, run], "rule:0"))).toBe("▸ Running 2 calls…");
+  expect(joinLine(summarize([run, run], "rule:0"))).toBe("▸ Ran 2 calls");
+  expect(joinLine(summarize([run, cancelled], "rule:0"))).toBe("▸ Run 2 calls — 1 cancelled");
+
+  const failed = member({status: "error"});
+  const parts = summarize([run, failed], "rule:0");
+  expect(joinLine(parts)).toBe("▸ 2 calls — 1 failed");
+  expect(parts.rest.slice(parts.failure?.offset)).toBe("1 failed");
+});
 
 it("uses original identity for file count, calls for coverage and preserves known zero", () => {
   const first = readMember("same", 0);

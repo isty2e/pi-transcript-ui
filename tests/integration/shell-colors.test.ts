@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { initTheme, highlightCode, createBashToolDefinition } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { theme } from "../fixtures/pi-theme.js";
+import { relatedGroupingPolicy } from "../../src/grouping-policy.js";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
 import * as shellColors from "../../src/shell-colors.js";
 import { nativeTool, nativeTranscript } from "./fixtures/native-components.js";
@@ -23,7 +24,7 @@ it.each([false, true].flatMap(grouped => ["running", "success", "error"].map(sta
     }
     const reference = fixture(), trial = fixture();
     const options = { getTheme: () => theme, requestRender: vi.fn(), resolveIntent: () => "출력 확인",
-      ...(grouped ? { rules: { bash: "explore" as const } } : {}) };
+      ...(grouped ? { grouping: relatedGroupingPolicy({ bash: "explore" }) } : {}) };
     const referenceDetach = attachTranscriptPresentation(reference.root, { ...options, getTheme: plainTheme });
     const detach = attachTranscriptPresentation(trial.root, options);
     try {

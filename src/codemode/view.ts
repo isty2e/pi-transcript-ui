@@ -2,7 +2,7 @@ import { Container, Text, stripTerminalSequences, visibleWidth, type Component }
 import { randomUUID } from "node:crypto";
 import { adjacentRuns } from "../adjacent-runs.js";
 import type { DisclosureTarget } from "../navigation.js";
-import type { ToolGroupingRole, ToolFamily } from "../classify.js";
+import type { GroupingKey, ToolGroupingRole } from "../grouping-policy.js";
 import type { GroupMemberSummary } from "../group-summary.js";
 import type { LineParts } from "../display.js";
 import type { NativeToolComponent, RowTheme } from "../wiring.js";
@@ -27,7 +27,7 @@ export interface ItemToolkit {
   getTheme(): RowTheme;
   describe(record: ActivityRecord, matched: MatchedTerminal | undefined, source: ActivitySummarySource | undefined,
     parentFinal: boolean): ItemDescription;
-  group(id: string, family: ToolFamily, members: () => readonly GroupMemberSummary[], parent: () => DisclosureTarget,
+  group(id: string, key: GroupingKey, members: () => readonly GroupMemberSummary[], parent: () => DisclosureTarget,
     indent: () => number): GroupRow;
   requestRender(): void;
 }
@@ -386,13 +386,13 @@ export class CodemodeScope implements Component, CodemodeProjection {
     this.groupMembers.clear();
     for (const row of this.ordered) row.group = undefined;
 
-    for (const { key: family, members } of adjacentRuns(this.ordered, row => row.description!.groupingRole)) {
+    for (const { key, members } of adjacentRuns(this.ordered, row => row.description!.groupingRole)) {
       if (members.length < 2) continue;
-      const id = `${this.key}:group:${members[0]!.ordinal}:${family}`;
+      const id = `${this.key}:group:${members[0]!.ordinal}:${key}`;
       this.groupMembers.set(id, members);
       let group = this.groups.get(id);
       if (!group) {
-        group = this.toolkit.group(id, family, () => (this.groupMembers.get(id) ?? []).map(row => row.summary),
+        group = this.toolkit.group(id, key, () => (this.groupMembers.get(id) ?? []).map(row => row.summary),
           () => this.parentTarget, () => this.headingIndent);
         if (members.some(row => row.expanded && (previous.get(row)?.expanded ?? true))) group.setExpanded(true);
         this.groups.set(id, group);

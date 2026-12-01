@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { attachTranscriptPresentation, type NativeToolComponent } from "../../src/wiring.js";
 import { CodemodeRuntime } from "../../src/codemode/pi.js";
 import { CodemodePresentation } from "../../src/codemode/view.js";
+import { groupingPolicy, relatedGroupingPolicy, type GroupingPolicy } from "../../src/grouping-policy.js";
 import { defaultSettings } from "../../src/settings.js";
 import type { DisplayLimits } from "../../src/display.js";
 import type { ToolGroupingRules } from "../../src/classify.js";
@@ -24,7 +25,7 @@ const result = (calls: unknown[], text?: string) => ({ content: [header, ...(tex
 
 function fixture(options: { expanded?: boolean; containerExpanded?: boolean; colored?: boolean; oldId?: string; child?: ToolRenderers; accessorChildren?: boolean; codemodeRegistered?: boolean;
   layout?: DisplayLimits["codemode"]; groupCodemode?: boolean; nativeCode?: boolean; output?: ToolRenderers; noOutputResolver?: boolean;
-  rules?: ToolGroupingRules; fixedChatRender?: boolean;
+  rules?: ToolGroupingRules; grouping?: GroupingPolicy; fixedChatRender?: boolean;
   renderer?: ToolRendererResolver; history?: SessionManager; resolveIntent?: (id: string, args: unknown) => string | undefined;
   install?: (api: ExtensionAPI) => void; installFirst?: boolean; cwd?: string } = {}) {
   const handlers = new Map<string, ((event: Record<string, unknown>) => void)[]>();
@@ -112,7 +113,7 @@ function fixture(options: { expanded?: boolean; containerExpanded?: boolean; col
   const attach = () => attachTranscriptPresentation(root, {
     getTheme: () => options.colored ? theme : ({ bold: (s: string) => s, fg: (_kind, s: string) => s }), requestRender: requests,
     displayLimits: { ...defaultSettings().display, codemode: layout }, codemode: presentation,
-    ...(options.rules ? { rules: options.rules } : options.groupCodemode ? { rules: { codemode: "read" as const } } : {}),
+    grouping: options.grouping ?? relatedGroupingPolicy(options.rules ?? (options.groupCodemode ? {codemode: "read"} : undefined)),
     ...(options.resolveIntent ? {resolveIntent: options.resolveIntent} : {}),
     resolveParameters: name => definitions.get(name)?.parameters,
   });
@@ -573,6 +574,53 @@ describe("current Codemode parent revisions", () => {
 });
 
 describe("retained Codemode request summaries", () => {
+  it("uses the file and Bash rules for adjacent Code calls with the same recognized evidence", () => {
+    const grouping = groupingPolicy({...defaultSettings().grouping,
+      rules: [{matchAny: {operations: ["file-change"]}}, {matchAny: {tools: ["bash"]}}]});
+    const h = fixture({grouping});
+    h.definitions.set("write", createWriteTool("/tmp"));
+    h.definitions.set("apply_patch", { name: "apply_patch",
+      parameters: {type: "object", properties: {input: {type: "string"}}, required: ["input"]} });
+    const calls = [
+      {name: "write", args: {path: "a.txt", content: "text"}},
+      {name: "apply_patch", args: {input: "*** Begin Patch\n*** Add File: b.txt\n+text\n*** End Patch"}},
+      {name: "bash", args: {command: "printf a > a.txt"}},
+      {name: "bash", args: {command: "printf b > b.txt"}},
+    ];
+    h.start();
+    const records = calls.map(({name, args}, index) => {
+      const id = `p/${index + 1}`;
+      h.nestedStart(id, name, args);
+      h.nestedEnd(id, name);
+      return {...call(id, name), args: JSON.stringify(args)};
+    });
+    h.parent.updateResult(result(records), false);
+    const labels = h.render();
+    expect(labels).toContain("Edited 2 calls");
+    expect(labels).toContain("Ran 2 calls");
+    expect(h.targets().filter(target => target.kind === "group")).toHaveLength(2);
+  });
+
+  it("matches a name-only Code record without labeling it as a recognized change", () => {
+    const grouping = groupingPolicy({...defaultSettings().grouping, style: "rules-only", rules: [
+      {matchAny: {operations: ["file-change"]}}, {matchAny: {tools: ["write"]}},
+    ]});
+    const history = SessionManager.inMemory("/tmp");
+    const records = [call("p/1", "write"), call("p/2", "write")];
+    const saved = savedParent(records, {complete: true, calls: records.map(({id, name}) => ({
+      id, name, status: "ok", arguments: {path: "a.txt", content: "contents"},
+    }))});
+    history.appendMessage(assistantCall("p"));
+    history.appendMessage(saved);
+    const h = fixture({grouping, history});
+    h.definitions.set("write", createWriteTool("/tmp"));
+    h.parent.updateResult(saved, false);
+    const screen = h.render();
+    expect(screen).toContain("▸ 2 calls");
+    expect(screen).not.toContain("Edited 2 calls");
+    expect(h.targets().filter(target => target.kind === "group")).toHaveLength(1);
+  });
+
   it("revises Read rows and their group when a measured call gives way to a retained request", () => {
     const renderResult = vi.fn(() => new Text("SELECTED READ BODY", 0, 0));
     const h = fixture({expanded: true, layout: "flat", child: {renderResult}, cwd: "/tmp/executed"});

@@ -2,12 +2,12 @@ import { mkdir, open, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { INTENT_MAX_LENGTH, clampIntentLength, isRecord, type IntentPolicy } from "./intent.js";
-import type { ToolGroupingRules } from "./classify.js";
+import { isOperationSelector, type GroupingRule, type GroupingSettings } from "./grouping-policy.js";
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits } from "./display.js";
 
 export interface Settings {
   version: 1;
-  grouping: { exploration: string[]; mutation: string[]; standalone?: string[] };
+  grouping: GroupingSettings;
   intent: IntentPolicy;
   display: DisplayLimits;
 }
@@ -21,14 +21,58 @@ function names(value: unknown): string[] {
   }
   return [...new Set(value as string[])];
 }
+
+function parseRule(value: unknown, index: number): GroupingRule {
+  const key = `grouping.rules[${index}]`;
+  if (!isRecord(value) || Object.keys(value).some(field => field !== "matchAny") || !isRecord(value.matchAny)) {
+    throw new Error(`${key} requires a matchAny object and no other keys`);
+  }
+  const match = value.matchAny;
+  if (Object.keys(match).some(field => field !== "tools" && field !== "operations")) {
+    throw new Error(`${key}.matchAny accepts only tools and operations`);
+  }
+
+  const tools = Object.hasOwn(match, "tools") ? names(match.tools) : [];
+  const rawOperations: unknown = Object.hasOwn(match, "operations") ? match.operations : [];
+  if (!Array.isArray(rawOperations)) throw new Error(`${key}.matchAny.operations must be an array`);
+  const operations: unknown[] = [...rawOperations];
+  if (!operations.every(isOperationSelector)) {
+    throw new Error(`${key}.matchAny.operations must contain supported operation selectors`);
+  }
+  if (!tools.length && !operations.length) throw new Error(`${key}.matchAny must contain at least one match`);
+
+  return { matchAny: {
+    ...(tools.length ? {tools} : {}),
+    ...(operations.length ? {operations: [...new Set(operations)]} : {}),
+  } };
+}
+
+function parseGrouping(value: Record<string, unknown>): GroupingSettings {
+  const exploration = names(value.exploration), mutation = names(value.mutation);
+  const standalone = Object.hasOwn(value, "standalone") ? names(value.standalone) : [];
+  if (exploration.some((name) => mutation.includes(name) || standalone.includes(name)) || mutation.some((name) => standalone.includes(name))) {
+    throw new Error("A tool cannot be in both grouping lists (exploration, mutation, standalone)");
+  }
+
+  const style = Object.hasOwn(value, "style") ? value.style : "related";
+  if (style !== "related" && style !== "same-operation" && style !== "rules-only" && style !== "none") {
+    throw new Error("Grouping style must be related, same-operation, rules-only or none");
+  }
+  const rawRules: unknown = Object.hasOwn(value, "rules") ? value.rules : [];
+  if (!Array.isArray(rawRules)) throw new Error("Grouping rules must be an array");
+  const rules = [...rawRules].map(parseRule);
+
+  return { exploration, mutation, standalone,
+    ...(style === "related" ? {} : {style}),
+    ...(rules.length ? {rules} : {}) };
+}
+
 export function parseSettings(value: unknown): Settings {
   if (!isRecord(value) || value.version !== 1 || !isRecord(value.grouping) || !isRecord(value.intent)) throw new Error("Expected settings version 1 with grouping and intent objects");
-  for (const [object, allowed] of [[value, ["version", "grouping", "intent", "display"]], [value.grouping, ["exploration", "mutation", "standalone"]], [value.intent, ["enabled", "language", "maxLength"]]] as const) {
+  for (const [object, allowed] of [[value, ["version", "grouping", "intent", "display"]], [value.grouping, ["exploration", "mutation", "standalone", "style", "rules"]], [value.intent, ["enabled", "language", "maxLength"]]] as const) {
     if (Object.keys(object).some((key) => !(allowed as readonly string[]).includes(key))) throw new Error("Unknown settings key; refusing to silently discard it");
   }
-  const exploration = names(value.grouping.exploration), mutation = names(value.grouping.mutation);
-  const standalone = Object.hasOwn(value.grouping, "standalone") ? names(value.grouping.standalone) : [];
-  if (exploration.some((name) => mutation.includes(name) || standalone.includes(name)) || mutation.some((name) => standalone.includes(name))) throw new Error("A tool cannot be in both grouping lists (exploration, mutation, standalone)");
+  const grouping = parseGrouping(value.grouping);
   const { enabled, language, maxLength } = value.intent;
   if (typeof enabled !== "boolean" || !["auto", "en", "zh-CN"].includes(String(language)) || typeof maxLength !== "number" || !Number.isInteger(maxLength)) {
     throw new Error("Intent requires enabled:boolean, language:auto|en|zh-CN and integer maxLength (clamped to 16–256)");
@@ -56,16 +100,9 @@ export function parseSettings(value: unknown): Settings {
       display[key] = width;
     }
   }
-  return { version: 1, grouping: { exploration, mutation, standalone }, intent: { enabled, language: language as IntentPolicy["language"], maxLength: clampIntentLength(maxLength) }, display };
+  return { version: 1, grouping, intent: { enabled, language: language as IntentPolicy["language"], maxLength: clampIntentLength(maxLength) }, display };
 }
-export function groupingRules(settings: Settings): ToolGroupingRules {
-  const rules: Record<string, ToolGroupingRules[string]> = Object.create(null);
-  for (const name of ["read", "grep", "find", "ls", "edit", "write"]) rules[name] = "standalone";
-  for (const name of settings.grouping.exploration) rules[name] = name === "grep" || name === "find" ? "search" : name === "ls" ? "list" : name === "read" ? "read" : "explore";
-  for (const name of settings.grouping.mutation) rules[name] = name === "edit" || name === "write" ? "mutation" : "change";
-  for (const name of settings.grouping.standalone ?? []) rules[name] = "standalone";
-  return rules;
-}
+
 export class SettingsFile {
   constructor(readonly path: string) {}
   private async raw(): Promise<string | undefined> {

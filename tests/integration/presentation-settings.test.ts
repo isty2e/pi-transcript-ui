@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Container, stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
@@ -129,6 +129,26 @@ it.each(["data", "accessor"])("%s children: live settings, reload and session na
     await commands.get("transcript-ui")!.handler("settings", ctx);
     expect(visibleWidth(tool.render(80)[1]!)).toBeLessThanOrEqual(24);
     expect(tool.render(80).slice(2)).toEqual(native);
+
+    const path = join(dir, "settings.json");
+    const saved = JSON.parse(await readFile(path, "utf8"));
+    const rules = [{matchAny: {tools: ["bash"]}}, {matchAny: {operations: ["file-change"]}}];
+    saved.grouping.rules = rules;
+    await writeFile(path, JSON.stringify(saved));
+    const anotherBash = new ToolExecutionComponent("bash", "b2", {command: "printf second"}, {}, undefined,
+      {requestRender: vi.fn()} as never, dir);
+    anotherBash.updateResult({content: [], isError: false});
+    chat.addChild(anotherBash);
+    expect(stripTerminalSequences(chat.render(80).join("\n"))).not.toContain("Ran 2 calls");
+    await handlers.get("session_start")!({reason: "reload"}, ctx);
+    expect(stripTerminalSequences(chat.render(80).join("\n"))).toContain("Ran 2 calls");
+
+    ui.select.mockResolvedValueOnce("Intent").mockResolvedValueOnce("Intent: on").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
+    await commands.get("transcript-ui")!.handler("settings", ctx);
+    const afterIntent = JSON.parse(await readFile(path, "utf8"));
+    expect(afterIntent.intent.enabled).toBe(false);
+    expect(afterIntent.grouping.rules).toEqual(rules);
+    expect(stripTerminalSequences(chat.render(80).join("\n"))).toContain("Ran 2 calls");
     expect(ui.notify.mock.calls.filter((call) => call[1] === "error")).toEqual([]);
   } finally {
     handlers.get("session_shutdown")?.({}, ctx);

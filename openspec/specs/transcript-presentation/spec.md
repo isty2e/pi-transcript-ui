@@ -26,22 +26,78 @@ Transcript UI SHALL work without any optional renderer extension and SHALL NOT i
 
 ### Requirement: Group adjacent eligible calls
 
-Grouping SHALL use adjacency and the selected exploration or mutation family within the transcript or within a single Code invocation. Exact-name settings SHALL take precedence over automatic recognition of compatible mutations. Counts SHALL count calls, not operations inside a call. Mixed groups SHALL NOT label every member as the same operation.
+Grouping SHALL join adjacent calls assigned the same grouping key within the transcript or among the siblings of one Code invocation. The same policy SHALL apply to equivalent call evidence in both locations. Counts SHALL count calls, not operations inside a call. Mixed groups SHALL NOT label every member as the same operation.
 
 #### Scenario: A standalone writer separates two mutations
 
-- **WHEN** an explicitly standalone writer or a built-in removed from its default list sits between eligible mutations
+- **WHEN** a writer listed in standalone or a built-in excluded by the selected fallback sits between eligible mutations
 - **THEN** the writer stays separate and the calls on opposite sides are not combined
 
 #### Scenario: Tool-only response boundaries
 
 - **WHEN** eligible calls span completed tool-only assistant responses that contribute no visible content in Pi's standard assistant renderer
-- **THEN** those responses do not split the run, but prose, thinking, notices, streaming assistant responses and family changes do
+- **THEN** those responses do not split the run, but prose, thinking, notices, streaming assistant responses and grouping key changes do
 
 #### Scenario: An unrecognized item sits between eligible calls
 
 - **WHEN** a transcript item has no recognized role in grouping
 - **THEN** it stays in place with its original rendering and ends the run, even if it draws no rows
+
+### Requirement: Give each eligible call one grouping key
+
+Style none SHALL leave every call separate. Otherwise standalone SHALL veto grouping. An eligible call SHALL use its first matching rule, or the selected style for unmatched calls. Different explicit rules SHALL have distinct keys, separate from fallback keys.
+
+#### Scenario: Earlier matching rule wins
+
+- **WHEN** one rule names write and a later rule matches file-change
+- **THEN** recognized Write calls join the earlier rule and other recognized file changes use the later rule
+
+#### Scenario: Explicit rule admits a tool outside its default list
+
+- **WHEN** a built-in removed from a default list matches an explicit rule and is not in standalone
+- **THEN** it uses the explicit rule; without such a rule it stays separate
+
+### Requirement: Use the selected fallback grouping style
+
+Related SHALL preserve legacy exact-name preferences and exploration or mutation families. Same-operation SHALL narrow those eligible fallback runs to identical recognized operations. Rules-only SHALL leave unmatched calls separate. An unavailable operation SHALL NOT be treated as a known operation in rules or same-operation.
+
+#### Scenario: Adjacent operations differ
+
+- **WHEN** related would admit sequential Read, content search, path search and List calls into one family
+- **THEN** same-operation joins only adjacent calls of the same recognized operation within that family
+
+#### Scenario: An exact-name rule matches unavailable operation evidence
+
+- **WHEN** a historical call has a known name but its file-operation definition is unavailable
+- **THEN** an exact-name rule can match it but an operation selector cannot infer a file operation from that name
+
+### Requirement: Recognize operations without inferring effects
+
+Recognized Read, Write and Edit operations SHALL use applicable tool definitions; Patch SHALL use supported patch requests. File-change SHALL match Write, Edit or Patch; search SHALL cover content and path search. Commands SHALL NOT be inspected for file changes. Selection or success SHALL NOT establish applied file changes.
+
+#### Scenario: A shell call modifies a file
+
+- **WHEN** a Bash command might change a file
+- **THEN** it can match a Bash name rule but does not qualify for file-change based on its command text
+
+### Requirement: Summarize actual members of configured groups
+
+Explicit and same-operation runs SHALL derive their automatic headings from member facts, without deriving an operation from the rule. Confirmed file changes SHALL use Edit, Editing, or Edited; recognized Bash and PowerShell execution SHALL use Run, Running, or Ran. Other mixed or unrecognized groups SHALL use a neutral count. Counts, phase, failure and requested or applied quantities remain separate.
+
+#### Scenario: Group different file tools and shell calls
+
+- **WHEN** recognized settled Write and Patch calls match one rule and the next two settled Bash calls match another
+- **THEN** the two groups show Edited 2 calls and Ran 2 calls respectively, with any applicable status and quantities
+
+#### Scenario: Names do not establish a common operation
+
+- **WHEN** a rule groups a recognized edit with an unclassified tool
+- **THEN** it does not label both calls as edits
+
+#### Scenario: A configured group contains cancelled activity
+
+- **WHEN** a group has ended with a cancelled member or a member whose completion is unknown
+- **THEN** the heading retains the non-completed wording and reports the affected member count separately
 
 ### Requirement: Keep tools in opaque containers with their renderer
 

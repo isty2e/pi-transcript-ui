@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { createBashToolDefinition, initTheme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import { relatedGroupingPolicy } from "../../src/grouping-policy.js";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
 import { nativeTool, nativeTranscript } from "./fixtures/native-components.js";
 
@@ -19,7 +20,7 @@ it("does not acquire path identities or output counts for a Bash group", () => {
     chat.addChild(tool);
   }
   const detach = attachTranscriptPresentation(root, {
-    rules: { bash: "explore" }, requestRender() {},
+    grouping: relatedGroupingPolicy({ bash: "explore" }), requestRender() {},
     getTheme: () => ({ bold: text => text, fg: (_style, text) => text }),
   });
   try {

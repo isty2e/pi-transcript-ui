@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { createBashToolDefinition, initTheme } from "@earendil-works/pi-coding-agent";
+import { relatedGroupingPolicy } from "../../src/grouping-policy.js";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
 import { nativeTool, nativeTranscript } from "./fixtures/native-components.js";
 
@@ -22,7 +23,7 @@ it.each([
   const bodies = tools.map(tool => new Map(widths.map(width => [width, tool.render(width)])));
   const detach = attachTranscriptPresentation(root, {
     getTheme: () => ({ bold: s => s, fg: (_kind, s) => s }), requestRender: vi.fn(),
-    ...(grouped ? { rules: { bash: "explore" as const } } : {}),
+    ...(grouped ? { grouping: relatedGroupingPolicy({ bash: "explore" }) } : {}),
     resolveIntent: () => "검증 근거 기록과 작업 마무리",
   });
   try {

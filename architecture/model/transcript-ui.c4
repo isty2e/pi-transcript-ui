@@ -13,7 +13,7 @@ model {
       description 'Adapts mounted native components for compact rows, adjacency groups and navigation. Observes empty tool-only Pi responses, leaves opaque entries alone and owns direct group disclosure. Source: src/wiring.ts and src/navigation.ts.'
     }
     grouping = component 'Adjacent tool membership' {
-      description 'Selects default keys from normalized tool facts and exact preferences; computes local runs from keys and boundary roles. Does not own mounted components, bodies or folds. Source: src/classify.ts and src/adjacent-runs.ts.'
+      description 'Resolves rules and fallback keys from normalized tool facts. Computes local runs from keys and boundary roles without owning mounted components, bodies or folds. Source: src/grouping-policy.ts and src/adjacent-runs.ts.'
     }
     summaries = component 'Summary interpretation' {
       description 'Interprets request, phase and result evidence; determines operations, aggregates metrics and fits display text. Shared by direct tools and nested activity. Entry points: src/tool-summary.ts, src/group-summary.ts and src/display.ts. Capability and formatting helpers interpret patch requests, shell sessions, paths and command syntax.'
@@ -51,7 +51,7 @@ model {
     integration -[publicApi]-> pi.tui 'Registers commands, shortcut and attachment widget'
     integration -[hostSeam]-> pi.tui 'Discovers the interactive instance at source rendering'
     integration -[format]-> compositor 'Reads the active-mode flag for navigation; does not invoke the compositor'
-    integration -> rows 'Mounts and detaches; passes grouping rules, display limits and intent callbacks'
+    integration -> rows 'Mounts and detaches; passes the compiled grouping policy, display limits and intent callbacks'
     integration -> code.sources 'Owns the observation lifecycle and supplies the current Code layout choice'
     integration -> compaction 'Attaches checkpoint presentation to the discovered mode'
     integration -> settings 'Loads policy and opens the settings command'

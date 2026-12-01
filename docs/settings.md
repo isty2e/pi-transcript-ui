@@ -22,13 +22,46 @@ Enter one exact tool name per line, not the displayed label: for example, `read`
 | Mutation tools | `grouping.mutation` | `edit`, `write` |
 | Standalone tools — exclude auto-grouping | `grouping.standalone` | Empty |
 
-Compatible custom file-writing and editing tools can group automatically, even if their names are not listed. To keep one separate, remove it from any explicit grouping list and add it to **Standalone tools — exclude auto-grouping**.
+Compatible custom file-writing and editing tools can group automatically, even if their names are not listed. To keep a tool separate, add it to **Standalone tools — exclude auto-grouping**. If it appears in Exploration or Mutation, remove it from that list first.
 
-Removing a built-in tool from its default list disables its grouping. Saved list choices take precedence over automatic grouping. Bash and PowerShell normally stay separate unless explicitly grouped or recognized as file-mutation tools.
+Removing a built-in tool from its default list excludes it from automatic grouping. An explicit rule can still group it. The Standalone list excludes a tool from both rules and automatic grouping.
 
 The lists decide which calls can group together, not how a group labels their work. For example, two file reads in the Mutation list still show a Read summary. A group with different operations uses a general label.
 
 Mixed tool groups may have generic labels such as “Exploration … calls” or “Mutation … calls”, rather than claim that every member read or changed a file.
+
+### Grouping styles and rules in the settings file
+
+Edit the `grouping` object in the [settings file](#settings-file) to configure styles and rules. Add optional keys alongside the existing lists:
+
+| `grouping.style` | What happens to calls without a matching rule |
+| --- | --- |
+| `"related"` (default) | Group related work, such as neighboring reads and searches. |
+| `"same-operation"` | Within an automatic group, keep different operations separate, such as content search and path search. Calls without a recognized operation stay separate. |
+| `"rules-only"` | Keep unmatched calls separate. No rules means no groups. |
+| `"none"` | Keep all calls separate, including calls that would match a rule. |
+
+For example, this `grouping` object keeps the default lists and adds separate rules for file changes and Bash:
+
+```json
+{
+  "exploration": ["read", "grep", "find", "ls"],
+  "mutation": ["edit", "write"],
+  "standalone": [],
+  "rules": [
+    { "matchAny": { "operations": ["file-change"] } },
+    { "matchAny": { "tools": ["bash"] } }
+  ]
+}
+```
+
+A rule accepts exact tool names (`tools`), recognized operations (`operations`), or both. One matching entry is enough. If several rules match the same call, the first matching rule in the array wins. The Standalone list still takes precedence. Calls assigned to the same rule group only when adjacent; a rule does not collect calls from across the transcript.
+
+Operation selectors are `read`, `search`, `list`, `file-change`, `write`, `edit`, and `patch`. `file-change` covers recognized Write, Edit and Patch calls. `search` covers both content and path searches. A name-only match does not establish a file operation, and the contents of shell commands are not examined to classify file changes.
+
+Group headings describe the actual calls. For example, file changes use **Editing** / **Edited**, while grouped Bash calls use **Running** / **Ran**. These words report phase, not success.
+
+Do not add `style` or `rules` for the default behavior. Older releases that do not support these keys reject the settings file if either is present; remove both keys before reverting to such a release.
 
 ## Intent
 

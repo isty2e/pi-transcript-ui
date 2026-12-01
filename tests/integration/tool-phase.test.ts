@@ -57,7 +57,7 @@ it.each(cases)("uses native lifecycle facts for $name / $settled without changin
   const { root, chat } = nativeTranscript(); chat.addChild(component);
   const fg = vi.fn<RowTheme["fg"]>((kind, text) => theme.fg(kind, text));
   const rowTheme: RowTheme = { bold: text => theme.bold(text), fg };
-  const dispose = attachTranscriptPresentation(root, { getTheme: () => rowTheme, requestRender: vi.fn(), rules: null });
+  const dispose = attachTranscriptPresentation(root, { getTheme: () => rowTheme, requestRender: vi.fn() });
   const header = () => stripTerminalSequences(component.render(120)[1]!);
   try {
     expect(header()).toMatch(new RegExp(`^▸ ${scenario.pending}(?: |…)`));
@@ -93,7 +93,7 @@ it.each(cases)("uses native lifecycle facts for $name / $settled without changin
     const history = nativeTool({ name: def.name, id: "history", args: scenario.args, definition: def });
     history.updateResult(error);
     chat.clear(); chat.addChild(history);
-    const release = attachTranscriptPresentation(root, { getTheme: () => rowTheme, requestRender: vi.fn(), rules: null });
+    const release = attachTranscriptPresentation(root, { getTheme: () => rowTheme, requestRender: vi.fn() });
     try {
       expect(stripTerminalSequences(history.render(120)[1]!)).toMatch(new RegExp(`^▸ ${scenario.settled} `));
     } finally { release(); }
@@ -106,7 +106,7 @@ it("uses partial and final evidence when a host has no start flag, including par
   const component = nativeTool({ name: def.name, id: "patch", args: { input: patch }, definition: def });
   Reflect.deleteProperty(component, "executionStarted");
   const { root, chat } = nativeTranscript(); chat.addChild(component);
-  const release = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: null });
+  const release = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
   const header = () => stripTerminalSequences(component.render(120)[1]!);
   try {
     expect(header()).toBe("▸ Patch a.txt (requested +1 -0)…");
@@ -122,7 +122,7 @@ it.each(["Run", "Read", "Write", "Edit", "Patch", "Code"])("does not conjugate t
   const def = definition(name);
   const component = nativeTool({ name, id: name, args: {}, definition: def });
   const { root, chat } = nativeTranscript(); chat.addChild(component);
-  const release = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: null });
+  const release = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
   try {
     component.markExecutionStarted();
     expect(stripTerminalSequences(component.render(120)[1]!)).toBe(`▸ ${name}…`);

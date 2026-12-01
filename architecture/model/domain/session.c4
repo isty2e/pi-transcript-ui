@@ -15,7 +15,7 @@ model {
       description 'A normalized purpose stored as a Pi custom entry and indexed by call ID on the active branch. Provider-schema ownership distinguishes Transcript UI metadata from an identically named tool-owned field.'
     }
     settings = fact 'Validated settings' {
-      description 'Versioned grouping, intent and display policy. Grouping lists represent exact-name choices; display mode and widths do not change the execution record.'
+      description 'Versioned grouping, intent and display policy. Grouping settings select a fallback style, exact-name lists and ordered match-any rules.'
     }
     draft = projection 'Settings draft and source snapshot' {
       description 'The menu edits a detached draft against the file text read when opened. Save checks the source, validates and persists the draft, then applies the new settings to the running presentation.'
@@ -26,7 +26,7 @@ model {
     detail -> checkpointRow 'Contributes linked display detail, not native billing'
     draft -> settings 'Commits validated policy on successful Save'
     settings -> intent 'Controls extraction and display without owning the stored record'
-    settings -> toolsDomain.classification 'Supplies exact-name grouping policy'
+    settings -> toolsDomain.classification 'Supplies the ordered rules, exclusions and fallback style'
     settings -> toolsDomain.toolSummary 'Supplies display limits and preview policy'
     settings -> codeDomain.items 'Chooses indented, flat or Original layout'
   }

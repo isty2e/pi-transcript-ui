@@ -1,9 +1,18 @@
 import { GROUP_BARRIER } from "./adjacent-runs.js";
+import type { FileMutation } from "./file-mutation.js";
+import type { PatchRequest } from "./patch-request.js";
+import type { FileRead } from "./read-body.js";
 
 export type OperationKind = "read" | "search" | "list" | "mutate" | "execute" | "unknown";
+export type KnownToolOperation = "read" | "content-search" | "path-search" | "list" | "write" | "edit" | "patch" | "run";
+
+export interface FileCapabilities {
+  readonly mutation: FileMutation | undefined;
+  readonly read: FileRead | undefined;
+  readonly patch?: PatchRequest | undefined;
+}
 
 export type ToolFamily = "exploration" | "mutation";
-export type ToolGroupingRole = ToolFamily | typeof GROUP_BARRIER;
 
 interface GroupingFacts {
   readonly toolName: unknown;
@@ -17,10 +26,14 @@ export type ToolGroupingRules = Readonly<
 
 const MAX_TOOL_NAME_LENGTH = 512;
 
+export function validGroupingName(toolName: unknown): toolName is string {
+  return typeof toolName === "string" && toolName.length > 0 && toolName.length <= MAX_TOOL_NAME_LENGTH;
+}
+
 /** The related-activity policy consumes request evidence, not summary labels. */
 export function relatedGroupingRole({ toolName, hasFileMutationEvidence }: GroupingFacts,
-  rules?: ToolGroupingRules | null): ToolGroupingRole {
-  if (typeof toolName !== "string" || toolName.length === 0 || toolName.length > MAX_TOOL_NAME_LENGTH) return GROUP_BARRIER;
+  rules?: ToolGroupingRules | null): ToolFamily | typeof GROUP_BARRIER {
+  if (!validGroupingName(toolName)) return GROUP_BARRIER;
 
   let rule: unknown;
   try {
@@ -48,19 +61,45 @@ export function relatedGroupingRole({ toolName, hasFileMutationEvidence }: Group
   return operation === "read" || operation === "search" || operation === "list" ? "exploration" : GROUP_BARRIER;
 }
 
-export function builtInToolOperation(toolName: string): OperationKind {
+function namedOperation(toolName: string): KnownToolOperation | undefined {
   switch (toolName) {
-    case "read":
-      return "read";
     case "grep":
+      return "content-search";
     case "find":
-      return "search";
+      return "path-search";
     case "ls":
       return "list";
     case "bash":
     case "powershell":
+      return "run";
+    default:
+      return undefined;
+  }
+}
+
+export function recognizedToolOperation(toolName: string, capabilities: FileCapabilities): KnownToolOperation | undefined {
+  if (capabilities.mutation) return capabilities.mutation.action === "Write" ? "write" : "edit";
+  if (capabilities.patch) return "patch";
+  if (capabilities.read) return "read";
+  return namedOperation(toolName);
+}
+
+export function operationKind(operation: KnownToolOperation | undefined): OperationKind {
+  switch (operation) {
+    case "content-search":
+    case "path-search":
+      return "search";
+    case "write":
+    case "edit":
+    case "patch":
+      return "mutate";
+    case "run":
       return "execute";
     default:
-      return "unknown";
+      return operation ?? "unknown";
   }
+}
+
+export function builtInToolOperation(toolName: string): OperationKind {
+  return toolName === "read" ? "read" : operationKind(namedOperation(toolName));
 }

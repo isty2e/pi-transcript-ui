@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { Container, Text, visibleWidth, stripTerminalSequences } from "@earendil-works/pi-tui";
 import { initTheme, ToolExecutionComponent, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { relatedGroupingPolicy } from "../../src/grouping-policy.js";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
 
 it.each([false, true])("fits actual tool rows on resize without altering native bodies (grouped=%s)", (grouped) => {
@@ -16,7 +17,7 @@ it.each([false, true])("fits actual tool rows on resize without altering native 
   const widths = [1, 4, 12, 40, 80, 160, 240];
   const originals = tools.map((tool) => new Map(widths.map((width) => [width, tool.render(width)])));
   const dispose = attachTranscriptPresentation(root, { getTheme: () => ({ bold: (s) => `\x1b[1m${s}\x1b[22m`, fg: (_k, s) => s }),
-    requestRender: vi.fn(), ...(grouped ? { rules: { bash: "explore" as const } } : {}),
+    requestRender: vi.fn(), ...(grouped ? { grouping: relatedGroupingPolicy({ bash: "explore" }) } : {}),
     displayLimits: { commandMaxWidth: 120, intentMaxWidth: 20 }, resolveIntent: () => "테스트 환경과 실행 결과 확인" });
   try {
     for (const width of widths) for (const [index, tool] of tools.entries()) {

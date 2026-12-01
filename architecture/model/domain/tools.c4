@@ -8,8 +8,11 @@ model {
     result = fact 'Supplied result and lifecycle' {
       description 'Result content, details, error and final time are separate from request inputs. Direct tool observations supply pending / running / settled phase; activity supplies recorded status and whether its parent is final.'
     }
+    operation = fact 'Recognized operation' {
+      description 'File declarations and supported patch requests establish operation kinds independently of results. Search, list and shell use existing Pi name conventions. A configured membership choice does not establish an operation.'
+    }
     classification = fact 'Grouping admission' {
-      description 'The default policy uses the exact tool name, normalized mutation evidence and user preferences to select a family or keep a call separate. Membership does not establish an operation or measurement.'
+      description 'The attached policy uses the exact tool name, recognized operation and settings. An exclusion, first matching rule or fallback chooses a key or a barrier.'
     }
     ordering = fact 'Local order and boundary roles' {
       description 'The transcript adapter supplies mounted order, including barriers and recognized empty, completed tool-only responses. Code supplies sibling order inside one invocation. The adapters do not discover tools inside opaque transcript entries.'
@@ -30,7 +33,9 @@ model {
       description 'An attachment-local reference to a current row and its expansion actions. Navigation consumes these targets rather than owning tool state, result renderers or terminal input.'
     }
 
-    request -> classification 'Provides arguments to interpret against the tool declaration'
+    request -> operation 'Supplies supported patch request evidence'
+    operation -> classification 'Supplies an operation when recognized'
+    operation -> toolSummary 'Supports operation labels independently of group membership'
     request -> toolSummary 'Provides target and, where supported, requested quantities'
     result -> toolSummary 'Provides phase and outcome independently of input'
     result -> metrics 'Provides measurable outcome evidence'

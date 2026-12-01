@@ -3,7 +3,8 @@ import * as Pi from "@earendil-works/pi-coding-agent";
 import { isRecord } from "./intent.js";
 import { Container, Spacer, stripTerminalSequences, truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import { GROUP_BARRIER, GROUP_BRIDGE, stepAdjacentRun, type GroupingRole } from "./adjacent-runs.js";
-import { relatedGroupingRole, type ToolGroupingRules, type ToolGroupingRole, type ToolFamily } from "./classify.js";
+import { recognizedToolOperation, type FileCapabilities } from "./classify.js";
+import { relatedGroupingPolicy, type GroupingKey, type GroupingPolicy, type ToolGroupingRole } from "./grouping-policy.js";
 import { changeText, failureText, DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts, type CommandSpan } from "./display.js";
 import { createNativeSummaryReader, interpretToolSummary, toolSummaryLine, type ReadPathBase } from "./tool-summary.js";
 import { intentFromArgs } from "./intent.js";
@@ -11,7 +12,6 @@ import type { DisclosureTarget } from "./navigation.js";
 import { fileReadFor } from "./read-body.js";
 import { fileMutationFor } from "./file-mutation.js";
 import { createPatchRequestParser, type PatchRequest } from "./patch-request.js";
-import type { FileCapabilities } from "./tool-metrics.js";
 import { groupSummary, type GroupMemberSummary } from "./group-summary.js";
 import type { CodemodePresentation, CodemodeScope, GroupRow, ItemToolkit, CodemodeProjection } from "./codemode/view.js";
 import { createCommandColorizer } from "./shell-colors.js";
@@ -195,7 +195,7 @@ class ToolGroup extends DisclosureGroup {
     if (index >= 0) this.members.splice(index, 1);
     this.invalidate();
   }
-  constructor(id: number, readonly family: ToolFamily,
+  constructor(id: number, readonly key: GroupingKey,
     private readonly getMember: (tool: NativeToolComponent) => GroupMemberSummary | undefined,
     private readonly getPhase: (tool: NativeToolComponent) => ToolPhase,
     private readonly getTheme: () => RowTheme, requestRender: () => void, maxWidth: number | undefined) {
@@ -210,7 +210,7 @@ class ToolGroup extends DisclosureGroup {
   }
   private summary(): string {
     const members = this.members.map(tool => this.getMember(tool)!);
-    const parts = groupSummary({ family: this.family, members, expanded: this.expanded });
+    const parts = groupSummary({ key: this.key, members, expanded: this.expanded });
     return styleLine(this.getTheme(), parts);
   }
 }
@@ -218,7 +218,7 @@ class ToolGroup extends DisclosureGroup {
 export interface PresentationOptions {
   getTheme(): RowTheme;
   requestRender(): void;
-  rules?: ToolGroupingRules | null;
+  grouping?: GroupingPolicy;
   displayLimits?: Readonly<Partial<DisplayLimits>>;
   resolveIntent?(toolCallId: string, args: unknown): string | undefined;
   resolveParameters?(toolName: string): unknown;
@@ -602,13 +602,14 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   const scopes = new Map<NativeToolComponent, CodemodeScope>();
   const sources = new Map<Component, NativeToolComponent>();
   const childParameters = new Map<string, unknown>();
+  const selectGroup = options.grouping ?? relatedGroupingPolicy();
   const sourceChildren = () => container.children.map(child => sources.get(child) ?? child);
   let run: ToolGroup | null = null;
   let groupId = 0;
-  const newGroup = (family: ToolFamily) => new ToolGroup(groupId++, family, tool => decorations.get(tool)?.groupMember(),
+  const newGroup = (key: GroupingKey) => new ToolGroup(groupId++, key, tool => decorations.get(tool)?.groupMember(),
     tool => decorations.get(tool)?.phase() ?? phaseFor(tool), options.getTheme, options.requestRender, options.displayLimits?.rowMaxWidth);
-  const advanceGroup = (role: GroupingRole<ToolFamily>, start = newGroup): ToolGroup | null => {
-    const step = stepAdjacentRun(run?.family, role);
+  const advanceGroup = (role: GroupingRole<GroupingKey>, start = newGroup): ToolGroup | null => {
+    const step = stepAdjacentRun(run?.key, role);
     if (step.kind === "start") run = start(step.key);
     else if (step.kind === "end") run = null;
     return run;
@@ -641,7 +642,6 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
       const patchParser = !mutation && !read ? createPatchRequestParser(schema) : undefined;
       const patch = request?.complete ? patchParser?.(args) : undefined;
       const caps: FileCapabilities = { mutation, read, patch };
-      const groupingRole = relatedGroupingRole({ toolName: record.name, hasFileMutationEvidence: Boolean(mutation ?? patch) }, options.rules);
       const nativeCode = !mutation && !read && !patch ? codemodeSummary({toolName: record.name, args, result,
         phase: record.status === "running" && !parentFinal && !result ? "running" : "settled"}) : undefined;
       const summary = interpretToolSummary({toolName: record.name, request, result, parameters: schema, capabilities: caps,
@@ -649,6 +649,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
         readBase: input && (read || record.name === "read") ? liveReadBase(input.cwd) : undefined,
         lifecycle: {kind: "activity", status: record.status, parentFinal}, preview: record.preview,
         declaredAction: mutation?.action ?? (read ? "Read" : patchParser ? "Patch" : undefined)});
+      const groupingRole = selectGroup(record.name, summary.knownOperation);
       return { groupingRole, member: summary, patchRequest: patch, line(width) {
         const layout = { limits: options.displayLimits ?? DEFAULT_DISPLAY_LIMITS, ...(width === undefined ? {} : { width }) };
         const id = input?.id ?? record.id;
@@ -656,8 +657,8 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
         return toolSummaryLine(summary, { intent, layout });
       } };
     },
-    group(id, family, members, parent, indent) {
-      const header: DisclosureGroup = new DisclosureGroup(id, () => " ".repeat(indent()) + styleLine(options.getTheme(), groupSummary({ family,
+    group(id, key, members, parent, indent) {
+      const header: DisclosureGroup = new DisclosureGroup(id, () => " ".repeat(indent()) + styleLine(options.getTheme(), groupSummary({ key,
         members: members(), expanded: header.expanded })), () => members().some(member => member.phase !== "settled"),
       options.requestRender, options.displayLimits?.rowMaxWidth, parent);
       return header;
@@ -736,9 +737,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     } catch {
       // Opaque definitions retain native fallback.
     }
-    const readGroupingRole = () => relatedGroupingRole({
-      toolName: child.toolName, hasFileMutationEvidence: Boolean(capability.mutation ?? capability.patch),
-    }, options.rules);
+    const readGroupingRole = () => selectGroup(child.toolName, recognizedToolOperation(child.toolName, capability));
     const refresh = () => {
       const previous = groupingRoles.get(child);
       if (!active || previous === undefined) return;
@@ -830,8 +829,8 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
         continue;
       }
       const old = previous.get(child);
-      const group = advanceGroup(groupingRoles.get(child) ?? GROUP_BARRIER, family => {
-        const next = old && !used.has(old) && old.family === family ? old : newGroup(family);
+      const group = advanceGroup(groupingRoles.get(child) ?? GROUP_BARRIER, key => {
+        const next = old && !used.has(old) && old.key === key ? old : newGroup(key);
         used.add(next);
         return next;
       });

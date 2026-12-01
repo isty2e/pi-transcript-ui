@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Container, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { createWriteToolDefinition, createBashToolDefinition, createPowerShellToolDefinition, createReadToolDefinition,
   defineTool, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import { relatedGroupingPolicy } from "../../src/grouping-policy.js";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
 const theme = { bold: (s: string) => s, fg: (_kind: string, s: string) => s };
 
@@ -54,7 +55,7 @@ it("does not sum Write receipts when writers are explicitly grouped as explorati
     const tool = new ToolExecutionComponent('writer', id, { path: id, content: 'a\nb' }, {}, definition, { requestRender: vi.fn() } as never, '/tmp');
     tool.updateResult({ content: [{ type: 'text', text: 'receipt' }], isError: false }); chat.addChild(tool);
   }
-  const detach = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: { writer: 'explore' } });
+  const detach = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: relatedGroupingPolicy({ writer: 'explore' }) });
   try {
     expect(stripTerminalSequences(chat.render(120).join('\n'))).toBe('\n▸ Edited 2 calls');
     detach.targets()[0]!.setExpanded(true);
@@ -73,7 +74,7 @@ it.each([
     tool.updateResult({ content: [{ type: 'text', text: 'a\nb\nc' }], isError: i === 1 });
     chat.addChild(tool); return tool;
   });
-  const detach = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), ...(grouped ? { rules: { [name]: 'explore' as const } } : {}) });
+  const detach = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), ...(grouped ? { grouping: relatedGroupingPolicy({ [name]: 'explore' }) } : {}) });
   try {
     for (const tool of tools) {
       const summary = stripTerminalSequences(tool.render(120).slice(0, grouped && tool === tools[0] ? 3 : 2).join('\n'));
@@ -97,7 +98,7 @@ it("separates a generic empty result from missing and image output in both rows 
   a.updateResult({content: [text("one\ntwo")], isError: false});
   b.updateResult({content: [text("")], isError: false});
   for (const tool of [a, b]) chat.addChild(tool);
-  const detach = attachTranscriptPresentation(root, {getTheme: () => theme, requestRender: vi.fn(), rules: {query: "read"}});
+  const detach = attachTranscriptPresentation(root, {getTheme: () => theme, requestRender: vi.fn(), grouping: relatedGroupingPolicy({query: "read"})});
   const screen = () => stripTerminalSequences(chat.render(120).join("\n"));
   try {
     const group = detach.targets()[0]!;
@@ -126,7 +127,7 @@ it("keeps the real operation under a grouping override and never adds PowerShell
     tool.updateResult({content: [{type: "text", text: "text"}], isError: false});
     chat.addChild(tool);
   }
-  const detach = attachTranscriptPresentation(root, {getTheme: () => theme, requestRender: vi.fn(), rules: {read: "change", powershell: "change"}});
+  const detach = attachTranscriptPresentation(root, {getTheme: () => theme, requestRender: vi.fn(), grouping: relatedGroupingPolicy({read: "change", powershell: "change"})});
   try {
     const group = detach.targets()[0]!;
     expect(group.label).toBe("▸ Read 2 files (2 lines)");

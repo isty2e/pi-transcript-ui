@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { Container, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { initTheme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { theme } from "../fixtures/pi-theme.js";
+import { relatedGroupingPolicy } from "../../src/grouping-policy.js";
 import { attachTranscriptPresentation, type NativeToolComponent } from "../../src/wiring.js";
 import { ToolNavigation } from "../../src/navigation.js";
 import { nativeTool, nativeTranscript } from "./fixtures/native-components.js";
@@ -124,7 +125,7 @@ it("counts native parents under explicit grouping without adding nested calls or
   expect(first.targets().every(target => target.parent === undefined)).toBe(true);
   first();
 
-  const dispose = attachTranscriptPresentation(root, { ...options, rules: { codemode: "explore" } });
+  const dispose = attachTranscriptPresentation(root, { ...options, grouping: relatedGroupingPolicy({ codemode: "explore" }) });
   try {
     expect(text(chat)).toBe("\n▸ Explored 2 calls");
     const navigation = new ToolNavigation(dispose.targets);
