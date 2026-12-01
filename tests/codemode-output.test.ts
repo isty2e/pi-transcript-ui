@@ -58,6 +58,14 @@ describe("verified native script-output partitions", () => {
     expect(output.parts!.flatMap(part => outputPartContent(output, part)).map(block => block.text).join("")).toBe("A\nREDACTED");
   });
 
+  it("omits only recognized leading native framing and retains identical text later in the output", () => {
+    const content = [text("Different header\nOutput:\n"), text("payload"), header];
+    const unrecognized = scriptOutput({content}, witness([text("payload")]));
+    expect(unrecognized?.content).toEqual(content);
+    expect(unrecognized?.parts).toBeUndefined();
+    expect(scriptOutput(result(content))?.content).toEqual(content);
+  });
+
   it.each([
     "prefix ==> text 1/2 <==\nA\n==> text 2/2 <==\nB",
     "==> text 1/2 <== suffix\nA\n==> text 2/2 <==\nB",

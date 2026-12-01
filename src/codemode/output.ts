@@ -24,8 +24,8 @@ export type ScriptOutput = {
   readonly content: readonly OutputBlock[];
   readonly fullOutputPath: string | undefined;
 } & (
-  | {readonly parts: readonly OutputPart[]; readonly partition: "observed" | "formatted"}
-  | {readonly parts?: never; readonly partition?: never}
+  | {readonly parts: readonly OutputPart[]; readonly partition: "observed" | "formatted"; readonly leadingInformationBlocks?: never}
+  | {readonly parts?: never; readonly partition?: never; readonly leadingInformationBlocks?: 0 | 1 | 2}
 );
 
 class OutputCursor {

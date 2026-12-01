@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { isRecord } from "./intent.js";
-import { Spacer, Text, stripTerminalSequences, truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import { Spacer, stripTerminalSequences, truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import { classifyTool, type ToolGroupingRules, type ToolClassification, type ToolFamily } from "./classify.js";
 import { changeText, failureText, DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts, type CommandSpan } from "./display.js";
 import { createNativeSummaryReader, interpretToolSummary, toolSummaryLine, type ReadPathBase } from "./tool-summary.js";
@@ -110,22 +110,6 @@ export function styleLine(theme: RowTheme, parts: LineParts, error = false,
   const purpose = theme.fg("thinkingText", stripTerminalSequences(parts.rest.slice(offset, offset + length)));
   const ending = parts.rest.slice(offset + length);
   return prefix + purpose + (error && ending ? theme.fg("error", ending) : ending);
-}
-
-function requestedPatchBody(request: PatchRequest, theme: RowTheme): Text {
-  const lines = [theme.bold("Requested patch")];
-  for (const target of request.targets) {
-    const action = target.kind === "add" ? "Add" : target.kind === "delete" ? "Delete" : "Update";
-    const destination = target.kind === "update" && target.moveTo !== undefined ? ` → ${target.moveTo}` : "";
-    lines.push(theme.bold(action + " " + target.path + destination));
-    if (target.kind === "delete") continue;
-    for (const line of target.lines) {
-      const plain = stripTerminalSequences(line).replace(/[\x00-\x08\x0a-\x1f\x7f-\x9f]/g, "");
-      lines.push(plain.startsWith("+") ? theme.fg("toolDiffAdded", plain)
-        : plain.startsWith("-") ? theme.fg("toolDiffRemoved", plain) : plain);
-    }
-  }
-  return new Text(lines.join("\n"), 0, 0);
 }
 
 /** text is a getter so the delegate's content fingerprint observes partial updates. */
@@ -618,6 +602,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   const originalDescriptors = new Map(["addChild", "removeChild", "clear", "render"].map((key) => [key, Object.getOwnPropertyDescriptor(container, key)]));
   const toolkit: ItemToolkit = {
     row: read => createSummaryRow(read, options.getTheme, options.displayLimits?.rowMaxWidth),
+    getTheme: () => options.getTheme(),
     requestRender: options.requestRender,
     describe(record, matched, source, parentFinal) {
       const input = matched ? options.codemode?.runtime.input(matched) : undefined;
@@ -637,8 +622,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
         readBase: input && (read || record.name === "read") ? liveReadBase(input.cwd) : undefined,
         lifecycle: {kind: "activity", status: record.status, parentFinal}, preview: record.preview,
         declaredAction: mutation?.action ?? (read ? "Read" : patchParser ? "Patch" : undefined)});
-      const requestedPatch = patch && request?.complete ? () => requestedPatchBody(patch, options.getTheme()) : undefined;
-      return { classification, member: summary, requestedPatch, line(width) {
+      return { classification, member: summary, patchRequest: patch, line(width) {
         const layout = { limits: options.displayLimits ?? DEFAULT_DISPLAY_LIMITS, ...(width === undefined ? {} : { width }) };
         const id = input?.id ?? record.id;
         const intent = options.resolveIntent ? id ? options.resolveIntent(id, args) : undefined : intentFromArgs(args);

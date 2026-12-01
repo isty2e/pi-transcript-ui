@@ -4,7 +4,8 @@ import type { DisclosureTarget } from "../navigation.js";
 import type { ToolClassification, ToolFamily } from "../classify.js";
 import type { GroupMemberSummary } from "../group-summary.js";
 import type { LineParts } from "../display.js";
-import type { NativeToolComponent } from "../wiring.js";
+import type { NativeToolComponent, RowTheme } from "../wiring.js";
+import type { PatchRequest } from "../patch-request.js";
 import type { ActivityRecord, MatchedTerminal, SavedActivityPreview, ScriptOutput } from "./model.js";
 import { outputPartPreview, type OutputPart } from "./output.js";
 import type { CodemodeParent, CodemodeRuntime, CompletedBody, ActivitySummarySource } from "./pi.js";
@@ -12,7 +13,7 @@ import type { CodemodeParent, CodemodeRuntime, CompletedBody, ActivitySummarySou
 export interface ItemDescription {
   readonly classification: ToolClassification;
   readonly member: GroupMemberSummary;
-  readonly requestedPatch: (() => Component) | undefined;
+  readonly patchRequest: PatchRequest | undefined;
   line(width?: number): LineParts;
 }
 export interface GroupRow extends Component, DisclosureTarget {
@@ -22,6 +23,7 @@ export interface GroupRow extends Component, DisclosureTarget {
 }
 export interface ItemToolkit {
   row(read: (width: number | undefined, format: (parts: LineParts, error?: boolean) => string) => string): Component & { readonly text: string; dispose(): void };
+  getTheme(): RowTheme;
   describe(record: ActivityRecord, matched: MatchedTerminal | undefined, source: ActivitySummarySource | undefined,
     parentFinal: boolean): ItemDescription;
   group(id: string, family: ToolFamily, members: () => readonly GroupMemberSummary[], parent: () => DisclosureTarget,
@@ -35,6 +37,22 @@ export interface CodemodeProjection {
   current(width: number): boolean;
   observe(): void;
   changed(): void;
+}
+
+function requestedPatchBody(request: PatchRequest, theme: RowTheme): Text {
+  const lines = [theme.bold("Requested patch")];
+  for (const target of request.targets) {
+    const action = target.kind === "add" ? "Add" : target.kind === "delete" ? "Delete" : "Update";
+    const destination = target.kind === "update" && target.moveTo !== undefined ? ` → ${target.moveTo}` : "";
+    lines.push(theme.bold(action + " " + target.path + destination));
+    if (target.kind === "delete") continue;
+    for (const line of target.lines) {
+      const plain = stripTerminalSequences(line).replace(/[\x00-\x08\x0a-\x1f\x7f-\x9f]/g, "");
+      lines.push(plain.startsWith("+") ? theme.fg("toolDiffAdded", plain)
+        : plain.startsWith("-") ? theme.fg("toolDiffRemoved", plain) : plain);
+    }
+  }
+  return new Text(lines.join("\n"), 0, 0);
 }
 
 class SectionRow implements Component, DisclosureTarget {
@@ -170,11 +188,11 @@ class ItemRow implements Component, DisclosureTarget {
     const evidence = this.matched ?? this.saved ?? this.output;
     const detail = evidence ? this.ensureBody(evidence) : this.metadata;
     if (evidence) this.body?.appearance(this.scope.binding.runtime.appearance());
-    const requestedPatch = !this.matched && this.description?.requestedPatch;
+    const requestedPatch = !this.matched && this.description?.patchRequest;
     if (!requestedPatch) return detail;
     if (!this.recordedPatchBody) {
       this.recordedPatchBody = new Container();
-      this.recordedPatchBody.addChild(requestedPatch());
+      this.recordedPatchBody.addChild(requestedPatchBody(requestedPatch, this.scope.toolkit.getTheme()));
       if (detail) this.recordedPatchBody.addChild(detail);
     }
     return this.recordedPatchBody;

@@ -106,6 +106,17 @@ describe("script-output display formatting", () => {
     expect(display(source)).toEqual([text('{\n  "x": 1\n}'), text('{"a":'), text('2}')]);
   });
 
+  it("counts preserved leading information against the whole-result formatting budget", () => {
+    const compact = text('{"list":[1,2]}'), pretty = text('{\n  "list": [1, 2]\n}');
+    const info = "x".repeat(50 * 1024 - Buffer.byteLength(pretty.text));
+    const source = (status: string): ScriptOutput => ({
+      content: [text(status), compact], fullOutputPath: undefined, leadingInformationBlocks: 1,
+    });
+    expect(display(source(info))).toEqual([text(info), pretty]);
+    const over = source(info + "x");
+    expect(display(over)).toBe(over.content);
+  });
+
   it("returns the complete original result when aggregate indentation exceeds the byte budget", () => {
     const json = "[".repeat(250) + "0" + "]".repeat(250);
     const source = output(text('{"small":1}'), text(json));

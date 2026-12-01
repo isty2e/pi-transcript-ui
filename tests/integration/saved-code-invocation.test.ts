@@ -174,11 +174,11 @@ it("preserves image occurrences and does not mistake a printed native framing li
   } finally { setCapabilities(caps); }
 });
 
-it.each([true, false])("shows a saved patch request only with recorded schema evidence (declared: %s)", async declared => {
+it.each(["retained request", "unknown schema", "omitted arguments"] as const)("requires retained arguments and their schema for a requested diff: %s", async source => {
   const h = await compactionFixture({extraTools: ["exec"], beforeProduct: [fixtureTool()]});
   const input = "*** Begin Patch\n*** Update File: example.txt\n@@\n-old line\n+new \x1b[31mline\x1b[0m\n*** End Patch";
   const saved = receipt();
-  if (declared) h.manager.appendMessage({role: "system", content: "", timestamp: 0,
+  if (source !== "unknown schema") h.manager.appendMessage({role: "system", content: "", timestamp: 0,
     toolsAdded: [{name: "apply_patch", description: "Patch files", parameters: {
       type: "object", properties: {input: {type: "string"}}, required: ["input"],
     }}]});
@@ -186,19 +186,22 @@ it.each([true, false])("shows a saved patch request only with recorded schema ev
   h.manager.appendMessage({...saved,
     details: {...saved.details, traces: [
       {id: "patch", name: "apply_patch", status: "done", nativeCallIds: ["call/1"],
-        input, result: {content: [text("OK")]}},
+        input: {input}, result: {content: [text("OK")]}},
     ]},
-    nestedCalls: {complete: true, calls: [{id: "call/1", name: "apply_patch", status: "ok", arguments: {input}}]},
+    nestedCalls: {complete: source !== "omitted arguments", calls: [{id: "call/1", name: "apply_patch", status: "ok",
+      ...(source === "omitted arguments" ? {argumentsBytes: 9_000} : {arguments: {input}})}]},
   });
   h.draw(); h.mode.setToolsExpanded(true);
   expect(h.render()).not.toContain("-old line");
-  openItems(h, declared ? "▸ Patch example.txt" : "▸ Patched");
-  if (declared) {
+  openItems(h, source === "retained request" ? "▸ Patch example.txt" : "▸ Patched");
+  if (source === "retained request") {
     expect(h.lines()).toEqual(expect.arrayContaining(["Requested patch", "Update example.txt", "@@", "-old line", "+new line", "OK"]));
     expect(h.render().indexOf("-old line")).toBeLessThan(h.render().indexOf("Saved preview"));
   } else {
     expect(h.render()).toContain("Saved preview");
-    expect(h.render()).not.toMatch(/Requested patch|-old line/);
+    expect(h.lines()).not.toContain("-old line");
+    expect(h.render()).not.toContain("Requested patch");
+    if (source === "omitted arguments") expect(h.render()).toContain("Reported input:");
   }
 });
 
@@ -233,25 +236,56 @@ it("keeps ordinary compound tools, continuations and ambiguous/uncovered results
   expect(h.render().match(/PROVIDER AGGREGATE RESULT/g)).toHaveLength(records.length);
 });
 
-it("shows output with no invented call count, and distinguishes caught failure from script failure and yield", async () => {
-  const h = await compactionFixture({extraTools: ["exec"], beforeProduct: [fixtureTool()]});
+it("keeps missing, empty and incomplete activity distinct, including after a later wait", async () => {
+  const h = await compactionFixture({extraTools: ["exec", "wait"], beforeProduct: [fixtureTool(), fixtureTool("wait")]});
   const saved = receipt();
   h.manager.appendMessage(declaration("print"));
   h.manager.appendMessage({role: "toolResult", toolCallId: "print", toolName: "exec", isError: false, timestamp: 3,
     content: [text("JUST PRINTED")], details: {codeMode: true, cellId: "print", status: "result", statusPrefix: false}});
+  h.manager.appendMessage(declaration("empty"));
+  h.manager.appendMessage({role: "toolResult", toolCallId: "empty", toolName: "exec", isError: false, timestamp: 4,
+    content: [text("Finished without output."), text("")],
+    details: {codeMode: true, cellId: "empty", status: "result", statusPrefix: true},
+    nestedCalls: {complete: true, calls: []}});
   h.manager.appendMessage(declaration("call"));
-  h.manager.appendMessage({...saved, details: {...saved.details, statusPrefix: true, scriptError: "uncaught exception"},
-    content: [text("Script error: uncaught exception"), ...saved.content]});
+  h.manager.appendMessage({...saved, details: {...saved.details, statusPrefix: true,
+    scriptError: "uncaught exception", nestedFailureSummary: true},
+    content: [text("Execution failed."), text("Errors reported by child calls."), ...saved.content]});
   h.manager.appendMessage(declaration("yielded"));
   h.manager.appendMessage({role: "toolResult", toolCallId: "yielded", toolName: "exec", isError: false, timestamp: 5,
-    content: [text('Exec cell "cell" running. Call wait once near expected completion. Do not loop short waits or run a shell sleep.')],
+    content: [text("The cell yielded before completion.")],
     details: {codeMode: true, cellId: "cell", status: "yielded", statusPrefix: true}});
   h.draw(); h.mode.setToolsExpanded(true);
-  expect(h.lines().filter(line => line.includes("Ran code"))).toEqual([
+  const codeSummaries = () => h.lines().filter(line => line.includes("Ran code"));
+  const before = codeSummaries();
+  expect(before).toEqual([
     "▾ Ran code",
+    "▾ Ran code (0 calls)",
     "▾ Ran code fixture_read, fixture_fail — error (2 calls; 1 error; record incomplete)",
     "▾ Ran code (cell yielded)",
   ]);
+
+  h.manager.appendMessage(declaration("continued", "wait", {cell_id: "cell"}));
+  h.manager.appendMessage({...receipt("continued", "wait"), content: [text("The same cell has now completed.")]});
+  h.draw(); h.mode.setToolsExpanded(true);
+  expect(codeSummaries()).toEqual(before);
+  expect(h.render()).toContain("PROVIDER AGGREGATE RESULT");
+});
+
+it("displays leading information unchanged while formatting eligible saved Script output", async () => {
+  const h = await compactionFixture({extraTools: ["exec"], beforeProduct: [fixtureTool()]});
+  const status = '{"state":"stopped"}', information = '{"notes":["failure was handled"]}';
+  const saved = {...receipt(), content: [text(status), text(information), text('{"payload":[1,2]}'), text("  payload indent")],
+    details: {...receipt().details, status: "terminated", statusPrefix: true, nestedFailureSummary: true}};
+  const original = structuredClone(saved);
+  h.manager.appendMessage(declaration("call"));
+  const id = h.manager.appendMessage(saved);
+  h.draw(); h.mode.setToolsExpanded(true);
+  expect(h.lines().find(line => line.includes("Ran code"))).toContain("cell terminated");
+
+  openItems(h, "▸ Script output");
+  expect(h.lines()).toEqual(expect.arrayContaining([status, information, '  "payload": [1, 2]', "  payload indent"]));
+  expect(h.manager.getEntry(id)).toMatchObject({message: original});
 });
 
 it.each([false, true])("uses real recorded IDs and refuses undeclared descendants (delegating child: %s)", async delegates => {

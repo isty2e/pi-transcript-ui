@@ -35,22 +35,29 @@ function deliveredBlocks(value: unknown): readonly OutputBlock[] | undefined {
   return Object.freeze(blocks);
 }
 
-function prefixMatches(details: Record<string, unknown>, blocks: readonly OutputBlock[]): boolean {
+function nonemptyText(block: OutputBlock | undefined): boolean {
+  return block?.type === "text" && typeof block.text === "string" && block.text !== "";
+}
+
+function leadingInformation(details: Record<string, unknown>, blocks: readonly OutputBlock[]): 0 | 1 | 2 | undefined {
   const {status, statusPrefix, cellId, scriptError, nestedFailureSummary} = details;
-  const prefix = (index: number) => blocks[index]?.type === "text" ? blocks[index]?.text : undefined;
   if (typeof statusPrefix !== "boolean" || typeof cellId !== "string" || !cellId ||
       (scriptError !== undefined && (typeof scriptError !== "string" || !scriptError || status !== "result")) ||
-      (nestedFailureSummary !== undefined && nestedFailureSummary !== true)) return false;
-  const expected = status === "yielded"
-    ? 'Exec cell "' + cellId + '" running. Call wait once near expected completion. Do not loop short waits or run a shell sleep.'
-    : status === "terminated" ? "Script terminated" : scriptError ? "Script error: " + scriptError : undefined;
-  if (expected && (!statusPrefix || prefix(0) !== expected)) return false;
-  if (!expected && statusPrefix && (prefix(0) !== "OK" ||
-      blocks.slice(1).some(block => block.type !== "text" || block.text !== ""))) return false;
-  if (!statusPrefix && !blocks.some(block => block.type === "image" || block.text !== "")) return false;
-  const nestedFailure = prefix(statusPrefix ? 1 : 0);
-  return nestedFailureSummary !== true || (typeof nestedFailure === "string" &&
-    nestedFailure.startsWith("Nested tool failures (the cell may have handled them):\n"));
+      (nestedFailureSummary !== undefined && nestedFailureSummary !== true)) return undefined;
+
+  const needsStatus = status === "yielded" || status === "terminated" || scriptError !== undefined;
+  if (needsStatus && !statusPrefix) return undefined;
+  if (statusPrefix && !nonemptyText(blocks[0])) return undefined;
+
+  // A successful result only has a status prefix when the delivery is otherwise empty.
+  if (statusPrefix && !needsStatus) {
+    if (nestedFailureSummary || blocks.slice(1).some(block => block.type !== "text" || block.text !== "")) return undefined;
+    return 1;
+  }
+
+  if (nestedFailureSummary && !nonemptyText(blocks[statusPrefix ? 1 : 0])) return undefined;
+  if (!statusPrefix && !blocks.some(block => block.type === "image" || nonemptyText(block))) return undefined;
+  return statusPrefix ? (nestedFailureSummary ? 2 : 1) : (nestedFailureSummary ? 1 : 0);
 }
 
 function imageReferences(value: unknown, savedCount: number, outputImageCount: number, claimed: Set<number>): number | undefined {
@@ -76,7 +83,9 @@ export function readSavedCodeInvocation(source: Record<string, unknown>): SavedI
       [details.opaqueOutputs, details.opaqueDeliveryId, details.opaqueScope, details.deliveryPending,
         details.notification, details.droppedTraceCount].some(value => value !== undefined)) return undefined;
   const content = deliveredBlocks(source.content);
-  if (!content || !prefixMatches(details, content)) return undefined;
+  if (!content) return undefined;
+  const leadingInformationBlocks = leadingInformation(details, content);
+  if (leadingInformationBlocks === undefined) return undefined;
 
   const nested = source.nestedCalls;
   if (nested !== undefined && (!isRecord(nested) || typeof nested.complete !== "boolean" || !Array.isArray(nested.calls))) return undefined;
@@ -148,7 +157,7 @@ export function readSavedCodeInvocation(source: Record<string, unknown>): SavedI
   return {deliveredChildren, snapshot: Object.freeze({
     records: nested === undefined ? undefined : Object.freeze(records),
     previews, incomplete: nested?.complete === false,
-    output: content.length ? Object.freeze({content, fullOutputPath: undefined}) : undefined,
+    output: Object.freeze({content, fullOutputPath: undefined, leadingInformationBlocks}),
     outcome: Object.freeze({isError: source.isError === true || details.scriptError !== undefined,
       durationMs: toolDurationMs(source, false),
       ...(details.status === "yielded" ? {cell: "continuing" as const}
