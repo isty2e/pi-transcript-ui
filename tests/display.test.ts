@@ -3,7 +3,7 @@ import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
 import { createEditToolDefinition, createWriteToolDefinition } from "@earendil-works/pi-coding-agent";
 import { fileMutationFor } from "../src/file-mutation.js";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { countResultLines, displayFor, joinLine, recordedActivityLine, resultBody, runningLine, settledLine } from "../src/display.js";
+import { displayFor, joinLine, recordedActivityLine, resultBody, runningLine, settledLine } from "../src/display.js";
 
 describe("displayFor", () => {
   it("derives action plus target for every built-in shape", () => {
@@ -73,21 +73,19 @@ describe("row lines", () => {
   it("builds running and settled lines in our wording", () => {
     const display = displayFor("read", { path: "f.txt" })!;
     expect(joinLine(runningLine("read", display))).toBe("▸ Reading f.txt…");
-    expect(joinLine(settledLine({ toolName: "read", display, content, isError: false, metrics: NO_SUMMARY_METRICS }))).toBe("▸ Read f.txt (3 lines)");
-    expect(joinLine(settledLine({ toolName: "read", display, content, isError: true, metrics: NO_SUMMARY_METRICS }))).toBe("▸ Read f.txt — error (3 lines)");
-    expect(joinLine(settledLine({ toolName: "grep", display: displayFor("grep", { pattern: "p" }), content, isError: false, metrics: NO_SUMMARY_METRICS }))).toBe(
+    expect(joinLine(settledLine({ toolName: "read", display, outputLines: 3, isError: false, metrics: NO_SUMMARY_METRICS }))).toBe("▸ Read f.txt (3 lines)");
+    expect(joinLine(settledLine({ toolName: "read", display, outputLines: 3, isError: true, metrics: NO_SUMMARY_METRICS }))).toBe("▸ Read f.txt — error (3 lines)");
+    expect(joinLine(settledLine({ toolName: "grep", display: displayFor("grep", { pattern: "p" }), outputLines: 3, isError: false, metrics: NO_SUMMARY_METRICS }))).toBe(
       '▸ Searched "p" (3 matches)',
     );
   });
 
   it("falls back to the safe generic line without rendering arguments", () => {
     expect(joinLine(runningLine("read", null))).toBe("▸ read…");
-    expect(joinLine(settledLine({ toolName: "read", display: null, content, isError: false, metrics: NO_SUMMARY_METRICS }))).toBe("▸ read (3 lines)");
+    expect(joinLine(settledLine({ toolName: "read", display: null, outputLines: 3, isError: false, metrics: NO_SUMMARY_METRICS }))).toBe("▸ read (3 lines)");
   });
 
-  it("counts lines and joins bodies like the reference core", () => {
-    expect(countResultLines(content)).toBe(3);
-    expect(countResultLines([])).toBe(0);
+  it("joins text blocks like the reference core", () => {
     expect(resultBody(content)).toBe("a\nb\nc");
   });
 });
@@ -104,21 +102,19 @@ describe("long commands", () => {
 });
 
 describe("intent suffix", () => {
-  const content = [{ type: "text", text: "a\nb" }];
   it("appends model intent and omits it when absent", () => {
     const display = displayFor("read", { path: "f.txt", displaySummary: "Check setup" })!;
-    expect(joinLine(settledLine({ toolName: "read", display, content, isError: false, intent: "Check setup", metrics: NO_SUMMARY_METRICS }))).toBe(
+    expect(joinLine(settledLine({ toolName: "read", display, outputLines: 2, isError: false, intent: "Check setup", metrics: NO_SUMMARY_METRICS }))).toBe(
       "▸ Read f.txt (2 lines) — Check setup",
     );
-    expect(joinLine(settledLine({ toolName: "read", display, content, isError: false, metrics: NO_SUMMARY_METRICS }))).toBe("▸ Read f.txt (2 lines)");
+    expect(joinLine(settledLine({ toolName: "read", display, outputLines: 2, isError: false, metrics: NO_SUMMARY_METRICS }))).toBe("▸ Read f.txt (2 lines)");
     expect(joinLine(runningLine("read", display, "Check setup"))).toBe("▸ Reading f.txt — Check setup…");
   });
 });
 
 describe("pluralLines", () => {
   it("uses the singular for one line", () => {
-    const content = [{ type: "text", text: "solo" }];
     const display = displayFor("read", { path: "f.txt" })!;
-    expect(joinLine(settledLine({ toolName: "read", display, content, isError: false, metrics: NO_SUMMARY_METRICS }))).toBe("▸ Read f.txt (1 line)");
+    expect(joinLine(settledLine({ toolName: "read", display, outputLines: 1, isError: false, metrics: NO_SUMMARY_METRICS }))).toBe("▸ Read f.txt (1 line)");
   });
 });

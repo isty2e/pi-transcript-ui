@@ -164,7 +164,7 @@ it("summarizes actual host execution, progress and persisted results without rep
       expect(label).not.toContain("lines)");
       expect(label.includes("— error")).toBe(scenario.isError);
       if (scenario.statuses) {
-        expect(label).toContain("2 nested calls");
+        expect(label).toContain("2 calls");
         expect(label.includes("1 error")).toBe(scenario.statuses.includes("error"));
         const updates = progress.slice(progressStart);
         expect(updates.length).toBeGreaterThan(0);
@@ -173,7 +173,7 @@ it("summarizes actual host execution, progress and persisted results without rep
         if (piCapabilities(VERSION).recordedToolDuration) expect(receipt.durationMs).toBeGreaterThanOrEqual(0);
         else expect(receipt.durationMs).toBeUndefined();
       } else {
-        expect(label).not.toContain("nested call");
+        expect(label).not.toMatch(/\(\d+ calls?\b/);
       }
       if (scenario.name === "uncaught child error") {
         expect(receipt.content.some(block => block.type === "text" && block.text.includes("kept output"))).toBe(true);

@@ -17,7 +17,10 @@ function fixture() {
   const attachment = attachTranscriptPresentation(root, { getTheme: () => ({ bold: (s) => s, fg: (_k, s) => s }), requestRender: vi.fn() });
   const members = ["first", "second", "third"].map((id) => {
     const tool = new ToolExecutionComponent("read", id, { path: `${id}.txt` }, {}, def, { requestRender: vi.fn() } as never, "/tmp");
-    chat.addChild(tool); tool.updateResult({ content: [{ type: "text", text: id }], isError: false }); return tool as unknown as NativeToolComponent;
+    chat.addChild(tool);
+    tool.markExecutionStarted();
+    tool.updateResult({ content: [{ type: "text", text: id }], isError: false });
+    return tool as unknown as NativeToolComponent;
   });
   return { chat, document, root, attachment, members, navigation: new ToolNavigation(() => attachment.targets()) };
 }

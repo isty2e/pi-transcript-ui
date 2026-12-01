@@ -4,7 +4,6 @@ import { interpretToolSummary, toolSummaryLine } from "../src/tool-summary.js";
 import { argumentPreview } from "../src/codemode/argument-preview.js";
 import { fileReadFor } from "../src/read-body.js";
 import { fileMutationFor } from "../src/file-mutation.js";
-import { classifyTool } from "../src/classify.js";
 import { joinLine } from "../src/display.js";
 
 type Input = Parameters<typeof interpretToolSummary>[0];
@@ -13,9 +12,20 @@ function summarize(toolName: keyof typeof schemas, args: unknown, change: Partia
   const parameters = schemas[toolName], mutation = fileMutationFor(parameters), read = fileReadFor(parameters);
   return interpretToolSummary({toolName, request: {args, complete: true, source: "recorded"}, result: undefined,
     lifecycle: {kind: "activity", status: "ok", parentFinal: true}, parameters,
-    classification: classifyTool(toolName, undefined, mutation), capabilities: {mutation, read, patch: undefined}, ...change});
+    capabilities: {mutation, read, patch: undefined}, ...change});
 }
 const line = (summary: ReturnType<typeof summarize>) => joinLine(toolSummaryLine(summary));
+
+it("keeps a known Code duration, otherwise uses only a final observation of the same call", () => {
+  const verdict = (phase: "settled" | "running", durationMs: number | undefined) => summarize("read", {}, {
+    toolName: "codemode", capabilities: {read: undefined, mutation: undefined}, result: {durationMs: 1400, isError: false},
+    lifecycle: {kind: "native", phase},
+    code: {activity: {phase: "settled", calls: undefined}, outcome: {isError: false, durationMs}},
+  });
+  expect(line(verdict("settled", 0))).toBe("▸ Ran code (0.0s)");
+  expect(line(verdict("settled", undefined))).toBe("▸ Ran code (1.4s)");
+  expect(line(verdict("running", undefined))).toBe("▸ Ran code");
+});
 
 it("uses identical request meaning for direct, retained and complete-preview facts", () => {
   const args = {path: "/tmp/a.ts", offset: 3, limit: 2};
@@ -32,7 +42,7 @@ it("does not turn an absent read result into zero or replace a supplied unknown/
   expect(line(summarize("read", args))).toContain("requested lines 1–2");
   const zero = summarize("read", args, {result: {content: [{type: "text", text: ""}], isError: false}});
   expect(zero.metrics.read.kind).toBe("known"); expect(line(zero)).toContain("(0 lines)");
-  expect(line(summarize("read", args, {result: {content: [{type: "image", data: "image"}], isError: false}}))).toContain("(lines unknown)");
+  expect(line(summarize("read", args, {result: {content: [{type: "image", data: "image", mimeType: "image/png"}], isError: false}}))).toContain("(image)");
   const error = line(summarize("read", args, {result: {content: [{type: "text", text: "failure"}], isError: true}}));
   expect(error).toContain("— error"); expect(error).not.toContain("requested");
 });

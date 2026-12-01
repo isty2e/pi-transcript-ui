@@ -1,6 +1,6 @@
 import { isRecord } from "../intent.js";
 import type { ToolPhase } from "../tool-phase.js";
-import { activityRecords, type ActivityRecord } from "./model.js";
+import { activityRecords, type ActivityRecord, type ParentOutcome } from "./model.js";
 
 export interface CodemodeSummary {
   readonly phase: ToolPhase;
@@ -15,6 +15,11 @@ export interface CodemodeSummary {
     names: readonly Readonly<{ name: string; count: number }>[];
     moreNames: boolean;
   }> | undefined;
+}
+
+export interface CodeInvocationSummary {
+  readonly activity: CodemodeSummary;
+  readonly outcome: ParentOutcome | undefined;
 }
 
 function nestedCalls(records: readonly ActivityRecord[] | undefined, phase: ToolPhase, confirmed?: ReadonlyMap<number, boolean>): CodemodeSummary["calls"] {

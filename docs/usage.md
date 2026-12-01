@@ -93,7 +93,7 @@ Read 1 file (3 reads, 420 lines)
 Read 3 files — 1 failed (partial 2/3: 420 lines)
 ```
 
-- File counts distinguish requested paths. Different paths to the same physical file can count separately; the extension does not check filesystem aliases.
+- File counts distinguish comparable requested paths without checking filesystem aliases. If a relative path has no known working directory for that call, the group shows a call count instead. Measurable returned text still contributes to the line total.
 - Line totals add the returned text-body lines from each measured call. Repeated or overlapping reads count those lines again.
 - `3 reads` distinguishes repeated calls from distinct files.
 - `partial 2/3` means two of three calls contributed measurable counts. The denominator counts calls, not files.
@@ -178,7 +178,7 @@ This changes presentation only; full argument validation remains with the provid
 Pi's native `codemode` and compatible JavaScript `exec` calls use **Independent items (indented)** by default:
 
 ```text
-▾ Ran code read ×2, bash (3 nested calls) (1.2s)
+▾ Ran code read ×2, bash (3 calls) (1.2s)
   ▸ Call
   ▸ Read 2 calls
   ▸ Ran npm test (0.4s)
@@ -221,24 +221,22 @@ Items follow Pi's recorded order, not inferred script or completion order. Outpu
 
 Choose **Display → Codemode → Original** to keep the aggregate parent and its whole selected renderer, bypassing Script output formatting. Detected projection failures also return only that affected parent to original rendering, without resetting its code choice or disabling unrelated tools. Its existing outer disclosure flag is retained, so the original row may need to be expanded again. Opaque codemode overrides that combine or duplicate parent call/result content are not automatically certified for independent items; Original preserves their complete presentation.
 
-When either independent-item layout is selected, the ` (original)` marker identifies a projection that could not be displayed. For example, a saved Codemode call can fall back if the codemode tool is no longer registered. Unrecognized deliveries can keep their ordinary tool rows without a marker. The marker describes presentation availability, not execution failure. Explicitly choosing Original does not add it.
-
-The execution summary describes recorded activity; Original mode retains its aggregate summary:
+The compact summary for a recognized invocation describes the same recorded activity in either layout, even when independent items are unavailable:
 
 ```text
 Code…
-Running code read ×2 (2 nested calls so far; 1 running)…
-Ran code read ×2, bash (3 nested calls) (1.2s)
-Ran code read, bash (2 nested calls; 1 error) (1.2s)
-Ran code read, bash — error (2 nested calls; 1 error) (1.2s)
-Ran code (0 nested calls) (0.4s)
+Running code read ×2 (2 calls so far; 1 running)…
+Ran code read ×2, bash (3 calls) (1.2s)
+Ran code read, bash (2 calls; 1 error) (1.2s)
+Ran code read, bash — error (2 calls; 1 error) (1.2s)
+Ran code (0 calls) (0.4s)
 ```
 
 `×2` counts records with the same name. Up to three names are previewed; `…` can hide additional names, but the total still counts every recorded call. Names are not an execution-order diagram. Nested calls can include model operations such as `models.classify`, not just tools. They do not establish which files changed or how many edits were applied.
 
 While running, `so far` describes the current snapshot, not a planned total. Nested `error` and `cancelled` counts remain separate from the parent's `— error`: a script may catch a child error and finish successfully. Time follows the common [tool duration](#tool-duration) setting and describes the parent, not a sum of child durations.
 
-Missing or unusable call records omit the nested aggregate; they do not become zero. A recorded empty list shows `0 nested calls`. Codemode summaries do not show output-line totals; a group containing codemode also omits the group-wide output-line total. Codemode is standalone by default; explicit grouping settings still apply, and groups count native parents rather than their nested calls.
+Missing or unusable call records omit the call count. A recorded empty list shows `0 calls`. Codemode summaries do not show output-line totals; a group containing codemode also omits the group-wide output-line total. Codemode is standalone by default; explicit grouping settings still apply, and groups count native parents rather than their nested calls.
 
 Independent items require a supported code invocation and a usable Call renderer, not a particular tool name alone. They do not add codemode to older hosts or decompose arbitrary batch tools. Protected or ambiguously linked deliveries retain the original renderer. This includes `exec` records where a child called another tool and the saved records cannot all be linked to direct script activity. A yielded row describes how that invocation returned, not whether the cell is still running now. `wait` stays in its original view and does not move activities between rows. Transcript UI does not parse the script to predict calls or change execution, permissions, or session records. See the [codemode setting](settings.md#codemode).
 
@@ -246,9 +244,9 @@ Independent items require a supported code invocation and a usable Call renderer
 
 `— error` marks an individual failure; `— N failed` marks failures in a group. Failure status and partial measurement are separate: a successful call may still have no usable count.
 
-A known zero is shown as zero. An unavailable count is omitted or marked unknown. On narrow screens, some labels or totals may be clipped; expand the tool to inspect the original result.
+A measured empty text result can show `0 lines`. Missing results and generic results containing images do not count as zero. On narrow screens, some labels or totals may be clipped; expand the tool to inspect the original result.
 
-Bash summaries do not show output-line totals.
+Bash and PowerShell summaries omit output-line totals. Their output does not contribute lines to group summaries.
 
 ## Tool duration
 
@@ -257,7 +255,7 @@ Completed individual tool summaries show recorded execution time by default, aft
 ```text
 Read src/config.ts (12 lines) (0.1s)
 Ran npm test (exit 0) (2m 5s) — Verify changes
-Ran code read ×2 (2 nested calls) (1.2s)
+Ran code read ×2 (2 calls) (1.2s)
 ```
 
 Time comes from Pi's recorded final `durationMs`, available for top-level calls from Pi 1.1.0. Codemode activities use their observed terminal duration, or their supplied recorded duration when only metadata is available. Missing or unusable values, partial results and older saved calls without timing omit it; they do not imply zero. A recorded zero displays as `0.0s`. There is no separate live clock or fallback to provider receipt text. Shell-session time describes that `exec_command` or `write_stdin` invocation, not the lifetime of the process it may leave running. Groups do not sum member times, which can overlap.

@@ -69,6 +69,7 @@ it("keeps original Read path identity when distinct paths have identical abbrevi
   const paths = [sourcePath, sourcePath.replace("distant", "different"), sourcePath];
   for (const [index, path] of paths.entries()) {
     const tool = nativeTool({ name: "read", id: String(index), args: { path }, definition });
+    tool.markExecutionStarted();
     tool.updateResult({ content: [{ type: "text", text: "one\ntwo" }], isError: false });
     chat.addChild(tool);
   }

@@ -136,7 +136,7 @@ it.each(["cd repo\nrm -rf build\nnpm test", "python <<'PY'\nprint('body')\nPY", 
 it("uses multiline previews in final summaries without changing original arguments", () => {
   const command = "set -euo pipefail\nnpm test\ngit diff --check";
   const display = displayFor("bash", { command })!;
-  const line = joinLine(settledLine({ toolName: "bash", display, content: [], isError: false,
+  const line = joinLine(settledLine({ toolName: "bash", display, outputLines: 0, isError: false,
     layout: { width: 120 }, metrics: NO_SUMMARY_METRICS }));
   expect(line).toContain("npm test ↵ git diff --check");
   expect(visibleWidth(line)).toBeLessThanOrEqual(120);

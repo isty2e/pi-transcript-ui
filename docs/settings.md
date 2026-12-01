@@ -26,7 +26,7 @@ Compatible custom file-writing and editing tools can group automatically, even i
 
 Removing a built-in tool from its default list disables its grouping. Saved list choices take precedence over automatic grouping. Bash and PowerShell normally stay separate unless explicitly grouped or recognized as file-mutation tools.
 
-Mixed tool groups may have generic labels such as “Exploration … calls” or “Mutation … calls”, rather than claim that every member read or changed a file.
+The lists decide which calls group together, not what each call did. For example, two reads in the Mutation list still show a Read summary. Groups without a shared recognized operation use general labels such as “Exploration … calls” or “Mutation … calls”.
 
 ## Intent
 

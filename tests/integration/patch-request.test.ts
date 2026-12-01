@@ -154,7 +154,7 @@ it.each(["standalone", "mutation", "read"] as const)("preserves explicit %s grou
       expect(dispose.targets()).toHaveLength(2);
       expect(text(chat).match(/Patched src\/a.ts/g)).toHaveLength(2);
     } else {
-      expect(text(chat)).toContain(`${rule === "read" ? "Explored" : "Edited"} 2 calls (requested 2 targets: +2 -2)`);
+      expect(text(chat)).toContain("Edited 2 calls (requested 2 targets: +2 -2)");
     }
     expect(text(chat)).not.toContain("2 files");
     expect(text(chat)).not.toContain("(6 lines)");

@@ -328,7 +328,7 @@ it("reclaims the actual description budget when intent is omitted or a restored 
   const transport = new IntentTransport(vi.fn());
   transport.restore([{ type: "custom", customType: INTENT_ENTRY, data: [{ toolCallId: "c1", text: "Run command", source: "fallback" }] }]);
   const args = { command: "printf abcdefghijklmnopqrstuvwxyz0123456789" };
-  const row = (intent: string | undefined) => joinLine(settledLine({ toolName: "bash", display: displayFor("bash", args), content: [{ type: "text", text: "ok" }], isError: false, intent, layout: { width: 60 }, metrics: NO_SUMMARY_METRICS }));
+  const row = (intent: string | undefined) => joinLine(settledLine({ toolName: "bash", display: displayFor("bash", args), outputLines: 1, isError: false, intent, layout: { width: 60 }, metrics: NO_SUMMARY_METRICS }));
   const absent = row(transport.resolve("c1", args, 48));
   expect(absent).toBe(row(undefined));
   expect(absent).toContain("abcdefghijklmnopqrstuvwxyz0123456789");

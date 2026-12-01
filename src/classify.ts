@@ -83,21 +83,28 @@ function configured(
   }
 }
 
-function builtIn(toolName: string): ToolClassification {
+export function builtInToolOperation(toolName: string): OperationKind {
   switch (toolName) {
     case "read":
-      return Object.freeze({ family: "exploration", evidence: "built-in-read", operation: "read" });
+      return "read";
     case "grep":
     case "find":
-      return Object.freeze({ family: "exploration", evidence: "built-in-read", operation: "search" });
+      return "search";
     case "ls":
-      return Object.freeze({ family: "exploration", evidence: "built-in-read", operation: "list" });
+      return "list";
     case "bash":
     case "powershell":
-      return standalone("execute");
+      return "execute";
     default:
-      return standalone("unknown");
+      return "unknown";
   }
+}
+
+function builtIn(toolName: string): ToolClassification {
+  const operation = builtInToolOperation(toolName);
+  return operation === "read" || operation === "search" || operation === "list"
+    ? Object.freeze({ family: "exploration", evidence: "built-in-read", operation })
+    : standalone(operation);
 }
 
 /**

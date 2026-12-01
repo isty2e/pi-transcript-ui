@@ -57,7 +57,7 @@ it("uses a bounded, plain, non-sequential name preview and retains partial/inten
   expect(stripTerminalSequences(line)).not.toMatch(/[\r\n\u0007]/);
   expect(line).not.toContain("omitted");
   expect(line).not.toContain("0.0s");
-  expect(line).toContain("4 nested calls so far; 1 error");
+  expect(line).toContain("4 calls so far; 1 error");
   expect(line).toContain(" — Check actual activity…");
   expect(line).not.toContain("→");
   expect(visibleWidth(line)).toBeLessThanOrEqual(120);

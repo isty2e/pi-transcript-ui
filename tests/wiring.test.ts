@@ -70,7 +70,7 @@ describe.each(["data", "accessor"] as const)("%s children: actual ToolExecutionC
         tool.updateResult(output); chat.addChild(tool);
       }
       const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: groupingRules(settings) });
-      expect(chat.render(80)).toEqual(["", `▸ ${label} 2 calls${label === "Mutation" || names.some((name) => name === "read") ? "" : " (4 lines)"}`]);
+      expect(chat.render(80)).toEqual(["", `▸ ${label} 2 calls${names.some((name) => name === "read") ? "" : " (4 lines)"}`]);
       dispose();
     }
   });
@@ -198,7 +198,7 @@ describe.each(["data", "accessor"] as const)("%s children: actual transcript att
   it("makes configured custom tools groupable with an independent header and first member", () => {
     const h = grouped();
     expect(h.chat.children).toEqual([h.a, h.b]);
-    expect(h.chat.render(100)).toEqual(["", "▸ Read 2 calls"]);
+    expect(h.chat.render(100)).toEqual(["", "▸ Explored 2 calls (4 lines)"]);
     const header = h.a.children[1] as Component & { expanded: boolean; setExpanded(v: boolean): void };
     expect(header).not.toBe(h.a);
     expect(header.expanded).toBe(false);
@@ -211,7 +211,7 @@ describe.each(["data", "accessor"] as const)("%s children: actual transcript att
       member.setExpanded(false);
     }
     header.setExpanded(false);
-    expect(h.chat.render(100)).toEqual(["", "▸ Read 2 calls"]);
+    expect(h.chat.render(100)).toEqual(["", "▸ Explored 2 calls (4 lines)"]);
     h.dispose();
   });
   it("tracks partial results and updated totals without dropping native updates", () => {
@@ -219,7 +219,7 @@ describe.each(["data", "accessor"] as const)("%s children: actual transcript att
     h.b.updateResult(output, true);
     expect(h.chat.render(100)).toHaveLength(4);
     h.b.updateResult({ ...output, content: [{ type: "text", text: "1\n2\n3" }] });
-    expect(h.chat.render(100)).toEqual(["", "▸ Read 2 calls"]);
+    expect(h.chat.render(100)).toEqual(["", "▸ Explored 2 calls (5 lines)"]);
     h.dispose();
   });
   it("does not group across transcript boundaries; clear restores and reattaches new history", () => {

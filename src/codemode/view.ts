@@ -1,15 +1,13 @@
 import { Container, Text, stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { randomUUID } from "node:crypto";
 import type { DisclosureTarget } from "../navigation.js";
-import type { ToolClassification } from "../classify.js";
+import type { ToolClassification, ToolFamily } from "../classify.js";
 import type { GroupMemberSummary } from "../group-summary.js";
 import type { LineParts } from "../display.js";
-import type { ToolPhase } from "../tool-phase.js";
 import type { NativeToolComponent } from "../wiring.js";
-import type { ActivityRecord, MatchedTerminal, ParentOutcome, SavedActivityPreview, ScriptOutput } from "./model.js";
+import type { ActivityRecord, MatchedTerminal, SavedActivityPreview, ScriptOutput } from "./model.js";
 import { outputPartPreview, type OutputPart } from "./output.js";
 import type { CodemodeParent, CodemodeRuntime, CompletedBody, ActivitySummarySource } from "./pi.js";
-import { summarizeActivity, type CodemodeSummary } from "./summary.js";
 
 export interface ItemDescription {
   readonly classification: ToolClassification;
@@ -25,17 +23,13 @@ export interface GroupRow extends Component, DisclosureTarget {
 export interface ItemToolkit {
   row(read: (width: number | undefined, format: (parts: LineParts, error?: boolean) => string) => string): Component & { readonly text: string; dispose(): void };
   describe(record: ActivityRecord, matched: MatchedTerminal | undefined, source: ActivitySummarySource | undefined,
-    parent: Readonly<{cwd: string | undefined; final: boolean}>): ItemDescription;
-  group(id: string, classification: ToolClassification, members: () => readonly GroupMemberSummary[], parent: () => DisclosureTarget,
+    parentFinal: boolean): ItemDescription;
+  group(id: string, family: ToolFamily, members: () => readonly GroupMemberSummary[], parent: () => DisclosureTarget,
     indent: () => number): GroupRow;
   requestRender(): void;
 }
 export interface CodemodeProjection {
   readonly items: boolean;
-  readonly fallback: boolean;
-  readonly summaryRevision: number;
-  readonly outcome: ParentOutcome | undefined;
-  summary(phase: ToolPhase): CodemodeSummary;
   parentLines(width: number, read: () => string[]): string[];
   parentChildren(read: () => Component[]): Component[];
   current(width: number): boolean;
@@ -127,7 +121,7 @@ class ItemRow implements Component, DisclosureTarget {
       const parts = this.description?.line(width === undefined ? undefined : Math.max(0, width - indent))
         ?? { marker: "", action: this.outputCaption, rest: this.outputPreview ? ` — ${this.outputPreview}` : "" };
       return `${" ".repeat(indent)}${format({ ...parts, marker: this.expanded ? "▾" : "▸" },
-        this.description?.member.isError ?? scope.binding.facts.outcome?.isError === true)}`;
+        this.description ? this.description.member.status === "error" : scope.binding.facts.outcome?.isError === true)}`;
     });
   }
   get header(): Component & { readonly text: string } { return this.headerValue; }
@@ -148,7 +142,7 @@ class ItemRow implements Component, DisclosureTarget {
     this.matched = matched;
     this.saved = saved;
     this.description = this.scope.toolkit.describe(record, matched, matched ? undefined : binding.summarySource(record),
-      {cwd: this.scope.original.cwd, final: binding.facts.final});
+      binding.facts.final);
     this.metadata = new Text([
       record.preview === undefined ? undefined : `Arguments preview: ${record.preview}`,
       `Status: ${record.status}`, record.error,
@@ -265,7 +259,10 @@ export class CodemodeScope implements Component, CodemodeProjection {
       this.frame = undefined; this.parentFrame = undefined; this.parentNodes = undefined;
       this.sourceBodyLines = undefined; this.sourceSlot = undefined; this.dataRevision = -1;
       if (binding.facts.faulted) this.releaseRows();
-      else this.sync();
+      else if (this.items) {
+        try { this.sync(); }
+        catch { this.fault = true; this.releaseRows(); }
+      }
       this.changed();
     };
     binding.onSettled = () => {
@@ -296,21 +293,8 @@ export class CodemodeScope implements Component, CodemodeProjection {
   get original(): NativeToolComponent { return this.binding.parent; }
   get isAttached(): boolean { return this.attached; }
   get headingIndent(): number { return (this.parentTarget.parent ? 2 : 0) + (this.binding.runtime.requested() === "items" ? 2 : 0); }
-  get outcome(): ParentOutcome | undefined { return this.binding.facts.outcome; }
   get outputCount(): number { return this.binding.facts.output?.parts?.length ?? 0; }
   get formattedOutput(): boolean { return this.binding.facts.output?.partition === "formatted"; }
-  get summaryRevision(): number { return this.revision; }
-  summary(phase: ToolPhase): CodemodeSummary {
-    const confirmed = new Map<number, boolean>();
-    for (const record of this.binding.facts.records ?? []) {
-      if (record.status !== "running") continue;
-      const matched = this.binding.facts.matched(record);
-      const input = matched ? this.binding.runtime.input(matched) : undefined;
-      if (input) confirmed.set(record.ordinal, input.result.isError);
-    }
-    return { ...summarizeActivity(this.binding.facts.records, this.binding.facts.final ? "settled" : phase, confirmed),
-      incomplete: this.binding.facts.incomplete, cell: this.outcome?.cell };
-  }
   private layoutState(): string {
     let appearance = "unavailable";
     if (this.attached) try {
@@ -332,9 +316,6 @@ export class CodemodeScope implements Component, CodemodeProjection {
     const available = this.binding.facts.available && supported;
     this.admitted ||= available;
     return available;
-  }
-  get fallback(): boolean {
-    return this.binding.runtime.requested() !== "native" && (this.binding.facts.available || this.binding.facts.faulted) && !this.items;
   }
   reattach(target: DisclosureTarget, toolkit: ItemToolkit, visible: () => boolean): void {
     this.parentTarget = target; this.toolkit = toolkit; this.parentVisible = visible; this.attached = true;
@@ -396,7 +377,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
         this.groupMembers.set(id, members);
         let group = this.groups.get(id);
         if (!group) {
-          group = this.toolkit.group(id, classification, () => (this.groupMembers.get(id) ?? []).map(row => row.summary),
+          group = this.toolkit.group(id, classification.family, () => (this.groupMembers.get(id) ?? []).map(row => row.summary),
             () => this.parentTarget, () => this.headingIndent);
           if (members.some(row => row.expanded && (!previous.get(row) || previous.get(row)!.expanded))) group.setExpanded(true);
           this.groups.set(id, group);
@@ -545,7 +526,6 @@ export class CodemodeScope implements Component, CodemodeProjection {
   dispose(): void {
     this.suspend(); this.releaseRows();
     this.binding.onChange = this.binding.onSettled = () => {};
-    this.binding.runtime.retire(this.original);
   }
 }
 
@@ -554,9 +534,8 @@ export class CodemodePresentation {
   private serial = 0;
   private readonly nonce = randomUUID();
   constructor(readonly runtime: CodemodeRuntime) {}
-  attach(parent: NativeToolComponent, target: DisclosureTarget, toolkit: ItemToolkit, visible: () => boolean): CodemodeScope | undefined {
-    const binding = this.runtime.bind(parent);
-    if (!binding) return undefined;
+  attach(binding: CodemodeParent, target: DisclosureTarget, toolkit: ItemToolkit, visible: () => boolean): CodemodeScope {
+    const parent = binding.parent;
     let scope = this.scopes.get(parent);
     if (scope) scope.reattach(target, toolkit, visible);
     else { scope = new CodemodeScope(binding, target, toolkit, visible, `pi-transcript-ui:codemode:${this.nonce}:${this.serial++}`); this.scopes.set(parent, scope); }
@@ -564,7 +543,8 @@ export class CodemodePresentation {
   }
   prune(parents: ReadonlySet<NativeToolComponent>): void {
     for (const [parent, scope] of this.scopes) if (!parents.has(parent)) { scope.dispose(); this.scopes.delete(parent); }
+    this.runtime.retainParents(parents);
   }
   suspend(): void { for (const scope of this.scopes.values()) scope.suspend(); }
-  dispose(): void { for (const scope of this.scopes.values()) scope.dispose(); this.scopes.clear(); }
+  dispose(): void { this.prune(new Set()); }
 }

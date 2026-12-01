@@ -1,21 +1,20 @@
 import { homedir } from "node:os";
-import { isAbsolute, normalize, resolve } from "node:path";
 import { isRecord } from "./intent.js";
 import { Spacer, Text, stripTerminalSequences, truncateToWidth, type Component } from "@earendil-works/pi-tui";
-import { classifyTool, type ToolGroupingRules, type ToolClassification } from "./classify.js";
-import { changeText, failureText, countResultLines, codemodeLine, displayFor, DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts, type CommandSpan } from "./display.js";
-import { interpretToolSummary, toolSummaryLine } from "./tool-summary.js";
+import { classifyTool, type ToolGroupingRules, type ToolClassification, type ToolFamily } from "./classify.js";
+import { changeText, failureText, DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts, type CommandSpan } from "./display.js";
+import { createNativeSummaryReader, interpretToolSummary, toolSummaryLine, type ReadPathBase } from "./tool-summary.js";
 import { intentFromArgs } from "./intent.js";
 import type { DisclosureTarget } from "./navigation.js";
 import { fileReadFor } from "./read-body.js";
 import { fileMutationFor } from "./file-mutation.js";
 import { createPatchRequestParser, type PatchRequest } from "./patch-request.js";
-import { summaryMetrics, type FileCapabilities } from "./tool-metrics.js";
-import { groupSummary, groupSummaryRequirements, type GroupMemberSummary } from "./group-summary.js";
+import type { FileCapabilities } from "./tool-metrics.js";
+import { groupSummary, type GroupMemberSummary } from "./group-summary.js";
 import type { CodemodePresentation, CodemodeScope, GroupRow, ItemToolkit, CodemodeProjection } from "./codemode/view.js";
 import { createCommandColorizer } from "./shell-colors.js";
-import { codemodeSummary } from "./codemode/summary.js";
-import { shellSessionSummary } from "./shell-session-summary.js";
+import { codemodeSummary, type CodeInvocationSummary } from "./codemode/summary.js";
+import type { CodemodeParent } from "./codemode/pi.js";
 import { toolDurationMs } from "./tool-duration.js";
 import { toolPhase, type ToolPhase } from "./tool-phase.js";
 import type { Theme } from "@earendil-works/pi-coding-agent";
@@ -66,13 +65,8 @@ function phaseFor(tool: NativeToolComponent): ToolPhase {
   return toolPhase({ hasResult: Boolean(tool.result), isPartial: tool.isPartial, executionStarted: tool.executionStarted === true });
 }
 
-type SummaryTool = Pick<NativeToolComponent, "toolName" | "toolCallId" | "args" | "result" | "cwd">;
-
-function shellSessionFor(tool: SummaryTool, capabilities: FileCapabilities, phase: ToolPhase, parameters?: unknown) {
-  if (tool.toolName !== "exec_command" && tool.toolName !== "write_stdin") return undefined;
-  if (capabilities.mutation || capabilities.read || capabilities.patch) return undefined;
-  return shellSessionSummary({ toolName: tool.toolName, parameters, args: tool.args,
-    result: tool.result, isPartial: phase !== "settled" });
+function liveReadBase(cwd: string | undefined): ReadPathBase {
+  return { cwd, home: homedir() };
 }
 
 interface NativeAssistantComponent extends Component {
@@ -92,16 +86,6 @@ function transparentAssistant(component: Component): boolean {
   return isAssistant(component) && !component.isStreaming && component.hasToolCalls &&
     component.children.length === 1 && component.children[0] === component.contentContainer && component.contentContainer.children.length === 0;
 }
-function readPathKey(tool: Pick<NativeToolComponent, "args" | "cwd">, requireBase = false): string | undefined {
-  if (!isRecord(tool.args) || typeof tool.args.path !== "string" || !tool.args.path || tool.args.path.includes("\0")) return undefined;
-  let path = tool.args.path.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ").replace(/^@/, "");
-  if (!path || path.startsWith("file:") || (process.platform === "win32" && path.startsWith("/"))) return undefined;
-  if (path === "~" || path.startsWith("~/")) path = homedir() + path.slice(1);
-  if (isAbsolute(path)) return JSON.stringify(["absolute", normalize(path)]);
-  return typeof tool.cwd === "string" && isAbsolute(tool.cwd)
-    ? JSON.stringify(["absolute", resolve(tool.cwd, path)]) : requireBase ? undefined : JSON.stringify(["relative", normalize(path)]);
-}
-
 export function styleLine(theme: RowTheme, parts: LineParts, error = false,
   colorCommand?: (command: CommandSpan, text: string, theme: RowTheme) => string): string {
   let rest = parts.intent ? parts.rest.slice(0, parts.intent.offset) : parts.rest;
@@ -198,64 +182,36 @@ class DisclosureGroup extends SummaryRow implements GroupRow {
 
 class ToolGroup extends DisclosureGroup {
   readonly members: NativeToolComponent[] = [];
-  private readonly classifications = new Map<NativeToolComponent, ToolClassification>();
   private revision = 0;
   private busySnapshot: { revision: number; value: boolean } | undefined;
   override invalidate(): void { this.revision++; this.busySnapshot = undefined; super.invalidate(); }
-  addMember(tool: NativeToolComponent, classification: ToolClassification, inheritMemberExpansion = true): void {
+  addMember(tool: NativeToolComponent, inheritMemberExpansion = true): void {
     this.members.push(tool);
-    this.classifications.set(tool, classification);
     if (inheritMemberExpansion) this.open ||= tool.expanded;
     this.invalidate();
   }
-  resetMembers(): void { this.members.length = 0; this.classifications.clear(); this.invalidate(); }
+  resetMembers(): void { this.members.length = 0; this.invalidate(); }
   removeMember(tool: NativeToolComponent): void {
     const index = this.members.indexOf(tool);
     if (index >= 0) this.members.splice(index, 1);
-    this.classifications.delete(tool);
     this.invalidate();
   }
-  constructor(id: number, readonly classification: ToolClassification,
-    private readonly getCapability: (tool: NativeToolComponent) => FileCapabilities | undefined,
-    private readonly getTheme: () => RowTheme, requestRender: () => void, maxWidth: number | undefined,
-    private readonly getParameters: (tool: NativeToolComponent) => unknown,
-    private readonly getCode: (tool: NativeToolComponent) => CodemodeProjection | undefined) {
+  constructor(id: number, readonly family: ToolFamily,
+    private readonly getMember: (tool: NativeToolComponent) => GroupMemberSummary | undefined,
+    private readonly getPhase: (tool: NativeToolComponent) => ToolPhase,
+    private readonly getTheme: () => RowTheme, requestRender: () => void, maxWidth: number | undefined) {
     super(`pi-transcript-ui:group:${id}`, () => this.summary(), () => this.isBusy(), requestRender, maxWidth);
   }
   private isBusy(): boolean {
     const revision = this.revision;
     if (this.busySnapshot?.revision === revision) return this.busySnapshot.value;
-    const value = this.members.some(member => phaseFor(member) !== "settled");
+    const value = this.members.some(member => this.getPhase(member) !== "settled");
     this.busySnapshot = { revision, value };
     return value;
   }
   private summary(): string {
-    const members = this.members.map(tool => {
-      const classification = this.classifications.get(tool)!;
-      const capabilities = this.getCapability(tool) ?? { mutation: undefined, read: undefined };
-      const phase = phaseFor(tool);
-      const code = this.getCode(tool);
-      const codeInvocation = code?.items === true;
-      return {
-        toolName: tool.toolName,
-        classification,
-        capabilities,
-        shellSession: shellSessionFor(tool, capabilities, phase, this.getParameters(tool)) !== undefined,
-        phase,
-        codeInvocation,
-        isError: (codeInvocation ? code.outcome?.isError : undefined) ?? tool.result?.isError === true,
-        metrics: summaryMetrics({ toolName: tool.toolName, args: tool.args, result: tool.result,
-          isPartial: phase !== "settled", classification, capabilities }),
-      };
-    });
-    const input = { classification: this.classification, members, expanded: this.expanded };
-    const required = groupSummaryRequirements(input);
-    const completeMembers = members.map((member, index) => ({
-      ...member,
-      readPath: required.readIdentity ? readPathKey(this.members[index]!) : undefined,
-      outputLines: required.outputLines && Array.isArray(this.members[index]!.result?.content) ? countResultLines(this.members[index]!.result?.content) : undefined,
-    }));
-    const parts = groupSummary({ ...input, members: completeMembers });
+    const members = this.members.map(tool => this.getMember(tool)!);
+    const parts = groupSummary({ family: this.family, members, expanded: this.expanded });
     return styleLine(this.getTheme(), parts);
   }
 }
@@ -378,8 +334,10 @@ type ToolDecoration = {
   target: DisclosureTarget;
   readonly group: ToolGroup | null;
   setGroup(group: ToolGroup | null): void;
-  setClassification(classification: ToolClassification): void;
+  setCode(code: CodemodeParent): void;
   setProjection(projection: CodemodeProjection): void;
+  groupMember(): GroupMemberSummary;
+  phase(): ToolPhase;
   release(): CleanupOutcome;
 };
 type DecorationAttempt = { kind: "decorated"; binding: ToolDecoration } |
@@ -387,11 +345,10 @@ type DecorationAttempt = { kind: "decorated"; binding: ToolDecoration } |
 
 /** Scoped native-tree access leaves Pi's state, definition, shell and lifecycle authoritative. */
 function decorateTool(tool: NativeToolComponent, initialGroup: ToolGroup | null, options: PresentationOptions, capabilities: FileCapabilities,
-  classification: ToolClassification, onUpdate: (() => void) | undefined,
+  onUpdate: (() => void) | undefined,
   onFailure: (error: unknown, cleanup: CleanupOutcome) => void, parameters?: unknown): DecorationAttempt {
   let group = initialGroup;
   const toolName = tool.toolName;
-  const capability = capabilities.mutation;
   const children = captureNativeChildren(tool);
   const methodKeys = ["render", "invalidate", "updateDisplay", "updateArgs", "updateResult", "handleMouse", "setExpanded", "addChild", "removeChild", "clear"] as const;
   if (!Object.isExtensible(tool) || methodKeys.some((key) => {
@@ -421,14 +378,33 @@ function decorateTool(tool: NativeToolComponent, initialGroup: ToolGroup | null,
     descriptors.set(key, Object.getOwnPropertyDescriptor(tool, key));
   }
   let projection: CodemodeProjection | undefined;
+  let codeParent: CodemodeParent | undefined;
+  const readCode = (phase: ToolPhase): CodeInvocationSummary | undefined => {
+    if (capabilities.mutation || capabilities.read || capabilities.patch) return undefined;
+    if (codeParent) return codeParent.summary(phase);
+    const activity = toolName === "codemode" ? codemodeSummary({ toolName, args: tool.args, result: tool.result, phase }) : undefined;
+    return activity ? { activity, outcome: undefined } : undefined;
+  };
+  const summarize = createNativeSummaryReader();
+  const currentSummary = (phase = phaseFor(tool), code = readCode(phase)) => {
+    const executionObserved = tool.executionStarted === true;
+    return summarize({toolName, request: {args: tool.args, complete: true, source: executionObserved ? "live" : "recorded"},
+      result: tool.result, lifecycle: {kind: "native", phase}, parameters, capabilities, code,
+      // Pi's restored and pending cards also carry the viewing directory.
+      readBase: executionObserved && (capabilities.read || toolName === "read") ? liveReadBase(tool.cwd) : undefined});
+  };
   let summaryRevision = 0;
   let summaries: { revision: number; width: number | undefined; intent: string | undefined; phase: ToolPhase;
-    sourceRevision: number | undefined; items: boolean; limits: string; home: string | undefined; parts: LineParts; isError: boolean;
+    code: CodeInvocationSummary | undefined; limits: string; home: string | undefined; parts: LineParts; isError: boolean;
     command: string | undefined; durationMs: number | undefined }[] = [];
   const dirtySummary = () => {
     if (!active) return;
     summaryRevision++; summaries = [];
     row.invalidate(); group?.invalidate();
+  };
+  const codeChanged = () => {
+    dirtySummary();
+    if (active && !projection) reportSafely(options.requestRender);
   };
   const row = createSummaryRow((width, format) => {
     const revision = summaryRevision;
@@ -438,35 +414,30 @@ function decorateTool(tool: NativeToolComponent, initialGroup: ToolGroup | null,
     const limitsKey = `${limits.rowMaxWidth}:${limits.commandMaxWidth}:${limits.intentMaxWidth}:${limits.commandPreview}:${limits.toolDuration}`;
     const home = process.env["HOME"];
     const intent = options.resolveIntent ? options.resolveIntent(tool.toolCallId, tool.args) : intentFromArgs(tool.args);
-    const itemProjection = projection?.items ? projection : undefined;
-    const outcome = itemProjection?.outcome;
-    const phase = outcome ? "settled" : phaseFor(tool);
-    const sourceRevision = itemProjection?.summaryRevision, items = itemProjection !== undefined;
+    const nativePhase = phaseFor(tool);
+    const code = readCode(nativePhase);
+    const phase = code?.activity.phase ?? nativePhase;
+    const outcome = code?.outcome;
     const commandValue = tool.toolName === "bash" && isRecord(tool.args) ? tool.args.command : undefined;
     const command = typeof commandValue === "string" ? commandValue : undefined;
-    const cacheable = items || (command !== undefined && !capabilities.mutation && !capabilities.read && !capabilities.patch && classification.operation !== "read");
+    const cacheable = (code !== undefined && codeParent !== undefined) ||
+      (command !== undefined && !capabilities.mutation && !capabilities.read && !capabilities.patch);
     const isError = outcome?.isError ?? tool.result?.isError === true;
-    const durationMs = outcome ? outcome.durationMs : toolDurationMs(tool.result, tool.isPartial);
+    const durationMs = outcome?.durationMs ?? toolDurationMs(tool.result, nativePhase !== "settled");
     let cachedSummary = cacheable ? summaries.find(entry => entry.revision === revision && entry.width === contentWidth &&
-      entry.intent === intent && entry.phase === phase && entry.sourceRevision === sourceRevision && entry.items === items &&
+      entry.intent === intent && entry.phase === phase && entry.code === code &&
       entry.limits === limitsKey && entry.home === home && entry.command === command && entry.isError === isError && entry.durationMs === durationMs) : undefined;
     if (!cachedSummary) {
       const layout = { limits, ...(contentWidth === undefined ? {} : { width: contentWidth }) };
-      const display = displayFor(tool.toolName, tool.args, capability, capabilities.read, capabilities.patch);
-      const code = itemProjection ? itemProjection.summary(phase) : display === null ? codemodeSummary({ toolName: tool.toolName, args: tool.args,
-        result: tool.result, phase }) : undefined;
-      const context = { intent, layout, durationMs };
-      const parts = code ? codemodeLine({ summary: code, isError, ...context })
-        : toolSummaryLine(interpretToolSummary({toolName: tool.toolName, request: {args: tool.args, complete: true, source: "live"},
-          result: tool.result, lifecycle: {kind: "native", phase}, parameters, classification, capabilities}), context);
-      cachedSummary = { revision, width: contentWidth, intent, phase, sourceRevision, items, limits: limitsKey, home, parts, isError, command, durationMs };
+      const summary = currentSummary(nativePhase, code);
+      const parts = toolSummaryLine(summary, { intent, layout });
+      cachedSummary = { revision, width: contentWidth, intent, phase, code, limits: limitsKey, home, parts,
+        isError: summary.status === "error", command, durationMs };
       if (cacheable) { summaries.unshift(cachedSummary); summaries.length = Math.min(summaries.length, 2); }
       else summaries = [];
     }
     const { parts } = cachedSummary;
-    return `${indent}${format({ ...parts, rest: `${parts.rest}${projection?.fallback ? " (original)" : ""}`,
-      ...(itemProjection ? { action: phase === "pending" ? "Run code" : phase === "running" ? "Running code" : "Ran code" } : {}),
-      marker: tool.expanded ? "▾" : "▸" }, isError)}`;
+    return `${indent}${format({ ...parts, marker: tool.expanded ? "▾" : "▸" }, cachedSummary.isError)}`;
   }, options.getTheme, options.displayLimits?.rowMaxWidth);
   // Items mode paints the live call slot only through its separate Call row.
   const body: Component & { readonly children: Component[] } = {
@@ -510,7 +481,11 @@ function decorateTool(tool: NativeToolComponent, initialGroup: ToolGroup | null,
   const changedData = () => {
     if (!active) return;
     dirtySummary();
-    try { onUpdate?.(); projection?.observe(); }
+    try {
+      onUpdate?.();
+      if (projection) projection.observe();
+      else codeParent?.observe();
+    }
     catch (error) { onFailure(error, release()); }
   };
   const updateArgs: NativeToolComponent["updateArgs"] = args => { dirtySummary(); native(() => originalArgs.call(tool, args)); changedData(); };
@@ -552,6 +527,7 @@ function decorateTool(tool: NativeToolComponent, initialGroup: ToolGroup | null,
   const installed = new Map<string, PropertyDescriptor>();
   function release(): CleanupOutcome {
     active = false;
+    if (codeParent?.onSummaryChange === codeChanged) codeParent.onSummaryChange = () => {};
     summaries = []; row.invalidate();
     const outcomes = [attemptCleanup("command colorizer", () => row.dispose())];
     for (const [key, expected] of installed) {
@@ -573,7 +549,20 @@ function decorateTool(tool: NativeToolComponent, initialGroup: ToolGroup | null,
     return cleanup.kind === "complete" ? { kind: "native", error } : { kind: "cleanup-incomplete", error, cleanup };
   }
   return { kind: "decorated", binding: { toolName, target, get group() { return group; }, setGroup(next) { group = next; dirtySummary(); },
-    setClassification(next) { classification = next; dirtySummary(); }, setProjection(next) { projection = next; dirtySummary(); }, release } };
+    setCode(next) {
+      if (codeParent === next) return;
+      if (codeParent?.onSummaryChange === codeChanged) codeParent.onSummaryChange = () => {};
+      codeParent = next;
+      next.onSummaryChange = codeChanged;
+      dirtySummary();
+    },
+    setProjection(next) { projection = next; dirtySummary(); },
+    groupMember: currentSummary,
+    phase() {
+      const phase = phaseFor(tool);
+      return readCode(phase)?.activity.phase ?? phase;
+    },
+    release } };
 }
 
 export class UnsupportedTranscriptContainerError extends Error {
@@ -610,7 +599,6 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   const decorations = new Map<NativeToolComponent, ToolDecoration>();
   const classifications = new Map<NativeToolComponent, ToolClassification>();
   const assistants = new Set<Component>();
-  const capabilities = new Map<NativeToolComponent, FileCapabilities>();
   const parameters = new Map<NativeToolComponent, unknown>();
   const scopes = new Map<NativeToolComponent, CodemodeScope>();
   const sources = new Map<Component, NativeToolComponent>();
@@ -618,9 +606,8 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   const sourceChildren = () => container.children.map(child => sources.get(child) ?? child);
   let run: ToolGroup | null = null;
   let groupId = 0;
-  const newGroup = (classification: ToolClassification) => new ToolGroup(groupId++, classification,
-    tool => capabilities.get(tool), options.getTheme, options.requestRender, options.displayLimits?.rowMaxWidth,
-    tool => parameters.get(tool), tool => scopes.get(tool));
+  const newGroup = (family: ToolFamily) => new ToolGroup(groupId++, family, tool => decorations.get(tool)?.groupMember(),
+    tool => decorations.get(tool)?.phase() ?? phaseFor(tool), options.getTheme, options.requestRender, options.displayLimits?.rowMaxWidth);
   let active = true;
   let structureDirty = true;
   let observedChildren: Component[] = [];
@@ -632,7 +619,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   const toolkit: ItemToolkit = {
     row: read => createSummaryRow(read, options.getTheme, options.displayLimits?.rowMaxWidth),
     requestRender: options.requestRender,
-    describe(record, matched, source, parent) {
+    describe(record, matched, source, parentFinal) {
       const input = matched ? options.codemode?.runtime.input(matched) : undefined;
       if (source?.kind !== "history" && !childParameters.has(record.name)) childParameters.set(record.name, options.resolveParameters?.(record.name));
       const schema = source?.kind === "history" ? source.parameters : childParameters.get(record.name);
@@ -640,30 +627,26 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
       const args = request?.args, result = input?.result;
       const mutation = fileMutationFor(schema), read = fileReadFor(schema);
       const patchParser = !mutation && !read ? createPatchRequestParser(schema) : undefined;
-      const patch = patchParser?.(args);
+      const patch = request?.complete ? patchParser?.(args) : undefined;
       const caps: FileCapabilities = { mutation, read, patch };
       const classification = classifyTool(record.name, options.rules, mutation ?? patch);
-      const summary = interpretToolSummary({toolName: record.name, request, result, parameters: schema, classification, capabilities: caps,
-        lifecycle: {kind: "activity", status: record.status, parentFinal: parent.final}, preview: record.preview,
+      const nativeCode = !mutation && !read && !patch ? codemodeSummary({toolName: record.name, args, result,
+        phase: record.status === "running" && !parentFinal && !result ? "running" : "settled"}) : undefined;
+      const summary = interpretToolSummary({toolName: record.name, request, result, parameters: schema, capabilities: caps,
+        code: nativeCode ? {activity: nativeCode, outcome: undefined} : undefined, recordedDurationMs: record.durationMs,
+        readBase: input && (read || record.name === "read") ? liveReadBase(input.cwd) : undefined,
+        lifecycle: {kind: "activity", status: record.status, parentFinal}, preview: record.preview,
         declaredAction: mutation?.action ?? (read ? "Read" : patchParser ? "Patch" : undefined)});
-      const member: GroupMemberSummary = { toolName: record.name, classification, capabilities: caps, phase: summary.phase,
-        isError: summary.status === "error", completion: summary.status === "unknown" || summary.status === "cancelled" ? summary.status : undefined,
-        metrics: summary.metrics,
-        readPath: summary.display?.action === "Read" && summary.display.target.kind === "path"
-          ? readPathKey({ args, ...(parent.cwd === undefined ? {} : { cwd: parent.cwd }) }, true) : undefined,
-        outputLines: Array.isArray(result?.content) ? countResultLines(result.content) : undefined,
-        shellSession: summary.shell !== undefined };
       const requestedPatch = patch && request?.complete ? () => requestedPatchBody(patch, options.getTheme()) : undefined;
-      return { classification, member, requestedPatch, line(width) {
+      return { classification, member: summary, requestedPatch, line(width) {
         const layout = { limits: options.displayLimits ?? DEFAULT_DISPLAY_LIMITS, ...(width === undefined ? {} : { width }) };
         const id = input?.id ?? record.id;
         const intent = options.resolveIntent ? id ? options.resolveIntent(id, args) : undefined : intentFromArgs(args);
-        const context = { intent, layout, durationMs: result?.durationMs ?? record.durationMs };
-        return toolSummaryLine(summary, context);
+        return toolSummaryLine(summary, { intent, layout });
       } };
     },
-    group(id, classification, members, parent, indent) {
-      const header: DisclosureGroup = new DisclosureGroup(id, () => " ".repeat(indent()) + styleLine(options.getTheme(), groupSummary({ classification,
+    group(id, family, members, parent, indent) {
+      const header: DisclosureGroup = new DisclosureGroup(id, () => " ".repeat(indent()) + styleLine(options.getTheme(), groupSummary({ family,
         members: members(), expanded: header.expanded })), () => members().some(member => member.phase !== "settled"),
       options.requestRender, options.displayLimits?.rowMaxWidth, parent);
       return header;
@@ -679,7 +662,6 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     releases.delete(child);
     decorations.delete(child);
     classifications.delete(child);
-    capabilities.delete(child);
     parameters.delete(child);
     return attemptCleanup("group membership", () => binding.group?.removeMember(child));
   };
@@ -753,23 +735,24 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
       const next = classify();
       if (previous.family === next.family && previous.operation === next.operation && previous.evidence === next.evidence) return;
       classifications.set(child, next);
-      decorations.get(child)?.setClassification(next);
       reconcile();
     };
     const classification = classify();
     if (classification.family === null) run = null;
-    else if (run === null || run.classification.family !== classification.family) {
-      run = newGroup(classification);
+    else if (run === null || run.family !== classification.family) {
+      run = newGroup(classification.family);
     }
     const group = run;
     const name = child.toolName;
     let decorated: ToolDecoration | undefined;
     const attachCodeScope = () => {
-      if (!canProject || !decorated || scopes.has(child)) return;
-      const binding = decorated;
-      const scope = options.codemode?.attach(child, binding.target, toolkit,
+      if (!decorated || !options.codemode) return;
+      const binding = decorated, parent = options.codemode.runtime.bind(child);
+      if (!parent) return;
+      binding.setCode(parent);
+      if (!canProject || scopes.has(child)) return;
+      const scope = options.codemode.attach(parent, binding.target, toolkit,
         () => !binding.group || binding.group.members.length < 2 || binding.group.expanded);
-      if (!scope) return;
       scopes.set(child, scope); sources.set(scope, child); binding.setProjection(scope);
     };
     const failed = (error: unknown, cleanup: CleanupOutcome) => {
@@ -786,7 +769,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     };
     let attempt: DecorationAttempt;
     try {
-      attempt = decorateTool(child, group, options, capability, classification, () => {
+      attempt = decorateTool(child, group, options, capability, () => {
         if (parsePatch) refresh();
         attachCodeScope();
       }, failed, parameters.get(child));
@@ -806,9 +789,8 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     decorated = binding;
     try {
       decorations.set(child, binding);
-      capabilities.set(child, capability);
       classifications.set(child, classification);
-      group?.addMember(child, classification);
+      group?.addMember(child);
       attachCodeScope();
       releases.set(child, () => {
         parsePatch = undefined;
@@ -844,14 +826,14 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
       const classification = classifications.get(child)!;
       const old = previous.get(child);
       if (classification.family === null) run = null;
-      else if (!run || run.classification.family !== classification.family) {
-        run = old && !used.has(old) && old.classification.family === classification.family ? old
-          : newGroup(classification);
+      else if (!run || run.family !== classification.family) {
+        run = old && !used.has(old) && old.family === classification.family ? old
+          : newGroup(classification.family);
         used.add(run);
       }
       if (run && old) run.inheritExpansion(old);
       binding.setGroup(run);
-      run?.addMember(child, classification, visibleExpanded.has(child));
+      run?.addMember(child, visibleExpanded.has(child));
     }
   };
   const reconcile = () => { reconcileGroups(); options.requestRender(); };
@@ -870,7 +852,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   };
   let reconciling = false;
   const project = () => {
-    if (!active || reconciling || !canProject || !options.codemode) return;
+    if (!active || reconciling || !options.codemode) return;
     if (!structureDirty && sameChildSequence()) return;
     reconciling = true;
     structureDirty = false;

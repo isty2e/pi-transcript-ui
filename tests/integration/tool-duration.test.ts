@@ -51,7 +51,7 @@ it.each(cases)("uses the same timing option for native $name without changing it
       const row = stripTerminalSequences(tool.render(120)[1]!);
       expect(row.includes("(2m 5s)")).toBe(toolDuration);
       expect(row.split("2m 5s")).toHaveLength(toolDuration ? 2 : 1);
-      if (entry.name === "codemode") expect(row).toContain("(1 nested call)");
+      if (entry.name === "codemode") expect(row).toContain("(1 call)");
       if (entry.name === "apply_patch") expect(row).toContain("requested");
       for (const width of widths) {
         const rendered = tool.render(width);

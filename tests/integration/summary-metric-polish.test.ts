@@ -2,8 +2,9 @@ import { expect, it, vi } from "vitest";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import { createWriteToolDefinition, createBashToolDefinition, defineTool, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import { Container, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { createWriteToolDefinition, createBashToolDefinition, createPowerShellToolDefinition, createReadToolDefinition,
+  defineTool, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
 const theme = { bold: (s: string) => s, fg: (_kind: string, s: string) => s };
 
@@ -55,26 +56,87 @@ it("does not sum Write receipts when writers are explicitly grouped as explorati
   }
   const detach = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: { writer: 'explore' } });
   try {
-    expect(stripTerminalSequences(chat.render(120).join('\n'))).toBe('\n▸ Explored 2 calls');
+    expect(stripTerminalSequences(chat.render(120).join('\n'))).toBe('\n▸ Edited 2 calls');
     detach.targets()[0]!.setExpanded(true);
     expect(stripTerminalSequences(chat.render(120).join('\n'))).toContain('Wrote one (2 lines)');
   } finally { detach(); }
 });
 
-it.each([false, true])("removes Bash output totals including failures and explicitly grouped calls (%s)", grouped => {
+it.each([
+  ["bash", false], ["bash", true], ["powershell", false], ["powershell", true],
+] as const)("omits %s output totals on success and failure (grouped: %s)", (name, grouped) => {
   initTheme();
   const root = new Container(), chat = new Container(); root.addChild(chat);
+  const definition = (name === "bash" ? createBashToolDefinition : createPowerShellToolDefinition)("/tmp");
   const tools = [0, 1].map(i => {
-    const tool = new ToolExecutionComponent('bash', String(i), { command: 'echo example' }, {}, createBashToolDefinition('/tmp'), { requestRender: vi.fn() } as never, '/tmp');
+    const tool = new ToolExecutionComponent(name, String(i), { command: 'echo example' }, {}, definition, { requestRender: vi.fn() } as never, '/tmp');
     tool.updateResult({ content: [{ type: 'text', text: 'a\nb\nc' }], isError: i === 1 });
     chat.addChild(tool); return tool;
   });
-  const detach = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), ...(grouped ? { rules: { bash: 'explore' as const } } : {}) });
+  const detach = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), ...(grouped ? { rules: { [name]: 'explore' as const } } : {}) });
   try {
     for (const tool of tools) {
       const summary = stripTerminalSequences(tool.render(120).slice(0, grouped && tool === tools[0] ? 3 : 2).join('\n'));
       expect(summary).not.toMatch(/\(\d+ lines?\)/);
     }
-    expect(stripTerminalSequences(chat.render(120).join('\n'))).toContain(grouped ? '1 failed' : 'error');
+    const screen = stripTerminalSequences(chat.render(120).join('\n'));
+    expect(screen).toContain(grouped ? 'Explored 2 calls — 1 failed' : 'Ran echo example — error');
+    expect(screen).not.toMatch(/\(\d+ lines?\)/);
+  } finally { detach(); }
+});
+
+it("separates a generic empty result from missing and image output in both rows and group totals", () => {
+  initTheme();
+  const root = new Container(), chat = new Container(); root.addChild(chat);
+  const definition = defineTool({name: "query", label: "Query", description: "Fixture", parameters: {type: "object"},
+    execute: async () => { throw new Error("Unexpected execution"); },
+    renderResult: () => new Text("ORIGINAL OUTPUT", 0, 0)});
+  const make = (id: string) => new ToolExecutionComponent("query", id, {}, {showImages: false}, definition, {requestRender: vi.fn()} as never, "/tmp");
+  const a = make("a"), b = make("b");
+  const text = (value: string) => ({type: "text" as const, text: value});
+  a.updateResult({content: [text("one\ntwo")], isError: false});
+  b.updateResult({content: [text("")], isError: false});
+  for (const tool of [a, b]) chat.addChild(tool);
+  const detach = attachTranscriptPresentation(root, {getTheme: () => theme, requestRender: vi.fn(), rules: {query: "read"}});
+  const screen = () => stripTerminalSequences(chat.render(120).join("\n"));
+  try {
+    const group = detach.targets()[0]!;
+    group.setExpanded(true);
+    expect(group.label).toBe("▾ Explored 2 calls (2 lines)");
+    expect(screen()).toContain("query (0 lines)");
+    b.updateResult({content: [], isError: false});
+    expect(group.label).toBe("▾ Explored 2 calls");
+    expect(screen()).not.toMatch(/0 lines|lines unknown|no output/i);
+
+    const image = {type: "image" as const, data: "payload", mimeType: "image/png"};
+    b.updateResult({content: [text("caption\nsecond caption line"), image], isError: true});
+    expect(group.label).toBe("▾ Explored 2 calls — 1 failed");
+    expect(screen()).toContain("query — error (image)");
+    b.setExpanded(true);
+    expect(screen()).toContain("ORIGINAL OUTPUT");
+    expect(screen()).not.toContain("Explored 2 calls — 1 failed (");
+  } finally { detach(); }
+});
+
+it("keeps the real operation under a grouping override and never adds PowerShell output to Read totals", () => {
+  initTheme();
+  const root = new Container(), chat = new Container(); root.addChild(chat);
+  for (const path of ["/tmp/first", "/tmp/second"]) {
+    const tool = new ToolExecutionComponent("read", path, {path}, {}, createReadToolDefinition("/tmp"), {requestRender: vi.fn()} as never, "/tmp");
+    tool.updateResult({content: [{type: "text", text: "text"}], isError: false});
+    chat.addChild(tool);
+  }
+  const detach = attachTranscriptPresentation(root, {getTheme: () => theme, requestRender: vi.fn(), rules: {read: "change", powershell: "change"}});
+  try {
+    const group = detach.targets()[0]!;
+    expect(group.label).toBe("▸ Read 2 files (2 lines)");
+    const shell = new ToolExecutionComponent("powershell", "shell", {command: "Get-ChildItem"}, {}, createPowerShellToolDefinition("/tmp"),
+      {requestRender: vi.fn()} as never, "/tmp");
+    shell.updateResult({content: [{type: "text", text: "NATIVE-PS\nsecond line"}], isError: true, durationMs: 1200});
+    chat.addChild(shell);
+    shell.setExpanded(true);
+    expect(group.label).toBe("▾ Mutation 3 calls — 1 failed (partial 2/3: 2 lines)");
+    expect(stripTerminalSequences(shell.render(120).join("\n"))).toContain("Ran Get-ChildItem — error (1.2s)");
+    expect(stripTerminalSequences(shell.render(120).join("\n"))).toContain("NATIVE-PS");
   } finally { detach(); }
 });
