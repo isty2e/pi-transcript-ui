@@ -616,7 +616,7 @@ describe("retained Codemode request summaries", () => {
     h.definitions.set("write", createWriteTool("/tmp"));
     h.parent.updateResult(saved, false);
     const screen = h.render();
-    expect(screen).toContain("▸ 2 calls");
+    expect(screen).toContain("▸ Called · 2 calls");
     expect(screen).not.toContain("Edited 2 calls");
     expect(h.targets().filter(target => target.kind === "group")).toHaveLength(1);
   });

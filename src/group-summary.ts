@@ -19,6 +19,7 @@ const verbs = {
   list: { pending: "List", running: "Listing", settled: "Listed", unit: "paths" },
   mutate: { pending: "Edit", running: "Editing", settled: "Edited", unit: "calls" },
   execute: { pending: "Run", running: "Running", settled: "Ran", unit: "calls" },
+  call: { pending: "Tools", running: "Calling", settled: "Called", unit: "calls" },
   explore: { pending: "Exploration", running: "Exploring", settled: "Explored", unit: "calls" },
   change: { pending: "Mutation", running: "Mutation", settled: "Mutation", unit: "calls" },
 } as const;
@@ -32,25 +33,30 @@ function selectSummary(input: GroupSummaryInput) {
   const first = members[0] && kind(members[0]);
   const specific = first === "read" || first === "search" || first === "list" || first === "mutate" || (!legacy && first === "execute");
   const verb = specific && members.every(member => kind(member) === first) ? verbs[first]
-    : key === "mutation" ? verbs.change : key === "exploration" ? verbs.explore : undefined;
-  return { done: phase === "settled", phase, verb, readGroup: members.some(member => member.operation === "read") };
+    : key === "mutation" ? verbs.change : key === "exploration" ? verbs.explore : verbs.call;
+  return { phase, verb };
 }
 
 /** Aggregate current evidence only; native identity, membership and disclosure live in the adapter. */
 export function groupSummary(input: GroupSummaryInput): LineParts {
   const { members, expanded } = input;
-  const { done, phase, verb, readGroup } = selectSummary(input);
+  const { phase, verb } = selectSummary(input);
+  const done = phase === "settled";
   const paths = verb === verbs.read ? members.map(member => member.readPath) : [];
   const files = paths.length > 0 && paths.every(path => path !== undefined) ? new Set(paths).size : undefined;
-  const quantity = files === undefined ? `${members.length} ${verb?.unit ?? "calls"}` : `${files} ${files === 1 ? "file" : "files"}`;
+  const quantity = files === undefined ? `${members.length} ${verb.unit}` : `${files} ${files === 1 ? "file" : "files"}`;
   const repeated = files !== undefined && files < members.length;
   const failed = members.filter(member => member.phase === "settled" && member.status === "error").length;
   const unknown = members.filter(member => member.status === "unknown").length;
   const cancelled = members.filter(member => member.status === "cancelled").length;
-  const action = verb?.[(unknown || cancelled) && done ? "pending" : phase] ?? quantity;
-  const count = verb ? ` ${quantity}` : "";
+  const action = verb[(unknown || cancelled) && done ? "pending" : phase];
+  const count = `${verb === verbs.call ? " · " : " "}${quantity}`;
   const failure = failed ? { count: failed, offset: count.length + " — ".length } : undefined;
   const prefix = `${count}${failed ? ` — ${failureText(failed)}` : ""}${cancelled ? ` — ${cancelled} cancelled` : ""}${unknown ? ` — ${unknown} completion unknown` : ""}`;
+  const header = { marker: expanded ? "▾" : "▸", action, ...(failure ? { failure } : {}) };
+  const suffix = done ? "" : "…";
+
+  if (verb === verbs.call) return { ...header, rest: prefix + suffix };
 
   const requests = members.map(member => member.requestedPatch);
   if (requests.length && requests.every(request => request !== undefined)) {
@@ -58,14 +64,10 @@ export function groupSummary(input: GroupSummaryInput): LineParts {
     const delta = requests.every(request => request.delta !== undefined) ? requests.reduce((total, request) => ({
       added: total.added + request.delta!.added, removed: total.removed + request.delta!.removed,
     }), { added: 0, removed: 0 }) : undefined;
-    return {
-      marker: expanded ? "▾" : "▸",
-      action,
-      rest: `${prefix} ${requestedPatchText(delta, targets)}${done ? "" : "…"}`,
-      ...(failure ? { failure } : {}),
-    };
+    return { ...header, rest: `${prefix} ${requestedPatchText(delta, targets)}${suffix}` };
   }
 
+  const readGroup = members.some(member => member.operation === "read");
   let added = 0;
   let removed = 0;
   let counted = 0;
@@ -97,10 +99,8 @@ export function groupSummary(input: GroupSummaryInput): LineParts {
   }
 
   return {
-    marker: expanded ? "▾" : "▸",
-    action,
-    rest: `${prefix}${metric ? ` ${metric}` : ""}${done ? "" : "…"}`,
+    ...header,
+    rest: `${prefix}${metric ? ` ${metric}` : ""}${suffix}`,
     ...(change ? { change } : {}),
-    ...(failure ? { failure } : {}),
   };
 }

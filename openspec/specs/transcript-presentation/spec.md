@@ -50,7 +50,7 @@ Style none SHALL leave every call separate. Otherwise standalone SHALL veto grou
 #### Scenario: Earlier matching rule wins
 
 - **WHEN** one rule names write and a later rule matches file-change
-- **THEN** recognized Write calls join the earlier rule and other recognized file changes use the later rule
+- **THEN** calls named write join the earlier rule even without a known operation, while other calls recognized as file-change use the later rule
 
 #### Scenario: Explicit rule admits a tool outside its default list
 
@@ -82,7 +82,7 @@ Recognized Read, Write and Edit operations SHALL use applicable tool definitions
 
 ### Requirement: Summarize actual members of configured groups
 
-Explicit and same-operation runs SHALL derive their automatic headings from member facts, without deriving an operation from the rule. Confirmed file changes SHALL use Edit, Editing, or Edited; recognized Bash and PowerShell execution SHALL use Run, Running, or Ran. Other mixed or unrecognized groups SHALL use a neutral count. Counts, phase, failure and requested or applied quantities remain separate.
+Explicit and same-operation runs SHALL derive headings from the members, not the rule. Recognized file changes SHALL use Edit, Editing, or Edited; recognized Bash and PowerShell calls SHALL use Run, Running, or Ran. Without a shared recognized operation category, the heading SHALL use Tools, Calling, or Called with the call count and status, omitting measurement totals. Phase wording SHALL NOT imply success.
 
 #### Scenario: Group different file tools and shell calls
 
@@ -92,7 +92,12 @@ Explicit and same-operation runs SHALL derive their automatic headings from memb
 #### Scenario: Names do not establish a common operation
 
 - **WHEN** a rule groups a recognized edit with an unclassified tool
-- **THEN** it does not label both calls as edits
+- **THEN** it describes the phase and call count without labeling both calls as edits or showing an edit total
+
+#### Scenario: A rule groups different known operations
+
+- **WHEN** a read with a measured line count and a Bash call are grouped by the same rule
+- **THEN** the heading shows Calling · 2 calls… while a member is running and Called · 2 calls once both have a known outcome, without a partial read total
 
 #### Scenario: A configured group contains cancelled activity
 

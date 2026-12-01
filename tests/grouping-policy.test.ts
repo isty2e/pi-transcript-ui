@@ -14,6 +14,8 @@ it("uses the first name or operation match and keeps different rules separate", 
   const sequence = [["write", "write"], ["patch_tool", "patch"], ["bash", "run"], ["edit", "edit"]] as const;
   expect([...adjacentRuns(sequence, ([name, operation]) => first(name, operation))].map(run => run.members.length)).toEqual([3, 1]);
   expect([...adjacentRuns(sequence, ([name, operation]) => second(name, operation))].map(run => run.members.length)).toEqual([2, 1, 1]);
+  expect(first("remote_writer", "write")).toBe(first("edit", "edit"));
+  expect(first("remote_writer", "write")).not.toBe(first("write", "write"));
   expect(second("write", undefined)).toBe(second("bash", "run"));
   expect(second("edit", "edit")).not.toBe(second("edit", undefined));
 });

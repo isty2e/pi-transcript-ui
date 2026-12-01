@@ -55,7 +55,7 @@ For example, this `grouping` object keeps the default lists and adds separate ru
 }
 ```
 
-A rule accepts exact tool names (`tools`), recognized operations (`operations`), or both. One matching entry is enough. If several rules match the same call, the first matching rule in the array wins. The Standalone list still takes precedence. Calls assigned to the same rule group only when adjacent; a rule does not collect calls from across the transcript.
+A rule accepts exact tool names (`tools`), recognized operations (`operations`), or both. One matching entry is enough. If several rules match the same call, the first matching rule in the array wins. The Standalone list still takes precedence. Calls assigned to the same rule group only when adjacent. A call that falls back to the automatic style does not join a rule's group, even if both groups have the same heading.
 
 Operation selectors are `read`, `search`, `list`, `file-change`, `write`, `edit`, and `patch`. `file-change` covers recognized Write, Edit and Patch calls. `search` covers both content and path searches. A name-only match does not establish a file operation, and the contents of shell commands are not examined to classify file changes.
 
