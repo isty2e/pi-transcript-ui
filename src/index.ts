@@ -5,7 +5,8 @@ import { attachTranscriptPresentation, UnsupportedTranscriptContainerError, type
 import { ToolNavigation, navigationComponent } from "./navigation.js";
 import { intentGuideline, isRecord } from "./intent.js";
 import { INTENT_ENTRY, IntentTransport } from "./intent-transport.js";
-import { defaultSettings, groupingRules, SettingsFile } from "./settings.js";
+import { groupingPolicy } from "./grouping-policy.js";
+import { defaultSettings, SettingsFile } from "./settings.js";
 import { editSettings } from "./settings-ui.js";
 import { CodemodeRuntime } from "./codemode/pi.js";
 import { CodemodePresentation } from "./codemode/view.js";
@@ -104,7 +105,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
         if (attachmentFailure) { codemode.start(ctx); codemode.captureMode(nativeObservation?.mode); codemode.setRoot(tui); }
         try {
           detach = attachTranscriptPresentation(tui, {
-            getTheme: () => ctx.ui.theme, requestRender: () => tui.requestRender(), rules: groupingRules(settings), displayLimits: settings.display,
+            getTheme: () => ctx.ui.theme, requestRender: () => tui.requestRender(), grouping: groupingPolicy(settings.grouping), displayLimits: settings.display,
             codemode: codemodePresentation,
             resolveParameters: name => pi.getAllTools().find(tool => tool.name === name)?.parameters,
             resolveIntent: (id, args) => intentEnabled() ? intents.resolve(id, args, settings.intent.maxLength) : undefined,

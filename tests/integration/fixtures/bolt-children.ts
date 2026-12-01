@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { initTheme, ToolExecutionComponent, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Container, Text, getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
+import { relatedGroupingPolicy } from "../../../src/grouping-policy.js";
 import { attachTranscriptPresentation } from "../../../src/wiring.js";
 
 export default function nativeChildrenFixture(pi: ExtensionAPI) {
@@ -41,7 +42,7 @@ export default function nativeChildrenFixture(pi: ExtensionAPI) {
         const chat = new Container(), root = new Container(); root.addChild(chat); chat.addChild(native);
         const warnings: unknown[] = [];
         const attach = (grouped = false) => attachTranscriptPresentation(root, { getTheme: () => theme, requestRender() {},
-          ...(grouped ? { rules: { runtime_fixture: "read" as const } } : {}),
+          ...(grouped ? { grouping: relatedGroupingPolicy({ runtime_fixture: "read" }) } : {}),
           onUnsupported: (_name, error) => warnings.push(error), onCleanupIncomplete: (_source, error) => warnings.push(error) });
         const dispose = attach();
         try {

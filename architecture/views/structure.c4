@@ -16,6 +16,6 @@ views {
     title 'Code observation, normalization and rendering'
     description 'Native Codemode and compatible saved exec feed the same facts and item view. Matched calls use Pi renderer resolution. Script output and saved previews use local text/media display. A requested patch diff is composed by the row toolkit from request evidence.'
     include transcript.code.*
-    include transcript.rows, transcript.summaries, pi.agent, pi.codeTool, pi.session, pi.registry, pi.tui, toolViews, workerSubscriptions
+    include transcript.rows, transcript.summaries, transcript.grouping, pi.agent, pi.codeTool, pi.session, pi.registry, pi.tui, toolViews, workerSubscriptions
   }
 }

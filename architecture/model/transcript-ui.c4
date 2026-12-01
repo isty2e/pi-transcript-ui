@@ -10,10 +10,13 @@ model {
       description 'Registers Pi hooks, commands and shortcut; discovers the native interactive instance and owns session attachment, reconfiguration and teardown. Source: src/index.ts and src/native-mode.ts.'
     }
     rows = component 'Transcript rows and disclosure' {
-      description 'Adapts mounted native components for compact rows, adjacency groups and navigation. Owns presentation state, not the native result body or terminal. Source: src/wiring.ts and src/navigation.ts.'
+      description 'Adapts mounted native components for compact rows, adjacency groups and navigation. Observes empty tool-only Pi responses, leaves opaque entries alone and owns direct group disclosure. Source: src/wiring.ts and src/navigation.ts.'
+    }
+    grouping = component 'Adjacent tool membership' {
+      description 'Resolves rules and fallback keys from normalized tool facts. Computes local runs from keys and boundary roles without owning mounted components, bodies or folds. Source: src/grouping-policy.ts and src/adjacent-runs.ts.'
     }
     summaries = component 'Summary interpretation' {
-      description 'Interprets request, phase and result evidence; classifies operations, aggregates metrics and fits display text. Shared by direct tools and nested activity. Entry points: src/tool-summary.ts, src/classify.ts, src/group-summary.ts and src/display.ts. Capability and formatting helpers interpret patch requests, shell sessions, paths and command syntax.'
+      description 'Interprets request, phase and result evidence; determines operations, aggregates metrics and fits display text. Shared by direct tools and nested activity. Entry points: src/tool-summary.ts, src/group-summary.ts and src/display.ts. Capability and formatting helpers interpret patch requests, shell sessions, paths and command syntax.'
     }
     code = component 'Code invocation presentation' {
       description 'One presentation boundary for native codemode and compatible JavaScript exec. Source: src/codemode/.'
@@ -28,7 +31,7 @@ model {
         description 'CodemodeFacts is scoped to one invocation. It keeps ordered activity, parent outcome, Script output and separately admitted evidence handles. Raw renderer inputs stay with the binding. Source: model.ts and output.ts.'
       }
       items = component 'Shared Code items' {
-        description 'Composes Call, activity and Script output rows and owns their disclosure. Reuses the existing parent renderer for Call or Original. On a settled notification, prepares matched child renderers even when rows are still folded; other admitted bodies can be lazy. Source: view.ts.'
+        description 'Composes Call, activity and Script output rows and owns their disclosure, including groups of siblings inside this invocation. Reuses the existing parent renderer for Call or Original. On a settled notification, prepares matched child renderers even when rows are still folded; other admitted bodies can be lazy. Source: view.ts.'
       }
       bodies = component 'Child and output body adapter' {
         description 'For a verified child, builds a display component from the real arguments and result using the renderer Pi selects. Script output and saved previews use a local native text/media surface without a registry lookup. Source: CodemodeParent in pi.ts and native-body.ts.'
@@ -48,7 +51,7 @@ model {
     integration -[publicApi]-> pi.tui 'Registers commands, shortcut and attachment widget'
     integration -[hostSeam]-> pi.tui 'Discovers the interactive instance at source rendering'
     integration -[format]-> compositor 'Reads the active-mode flag for navigation; does not invoke the compositor'
-    integration -> rows 'Mounts and detaches; passes grouping rules, display limits and intent callbacks'
+    integration -> rows 'Mounts and detaches; passes the compiled grouping policy, display limits and intent callbacks'
     integration -> code.sources 'Owns the observation lifecycle and supplies the current Code layout choice'
     integration -> compaction 'Attaches checkpoint presentation to the discovered mode'
     integration -> settings 'Loads policy and opens the settings command'
@@ -56,12 +59,14 @@ model {
 
     rows -[hostSeam]-> pi.tui 'Decorates mounted chat and tool components'
     rows -[publicApi]-> pi.tui 'Uses native text, theme and Bash syntax highlighting'
+    rows -> grouping 'Supplies normalized call facts and mounted order with boundary roles'
     rows -> summaries 'Interprets direct and nested tool evidence through the same summary path'
     rows -> code.items 'Attaches Code scopes and supplies the row and grouping toolkit'
     rows -> code.sources 'Reports mounted parents and reads matched input for summaries'
     code.items -> code.sources 'Binds the mounted parent and reads its presentation evidence'
     code.items -> code.facts 'Reads recorded activity, output and admitted evidence'
-    code.items -> summaries 'Uses common display and grouping interpretation'
+    code.items -> grouping 'Partitions ordered siblings with the same adjacency rule'
+    code.items -> summaries 'Uses common summary interpretation through the row toolkit'
     code.items -> code.bodies 'Opens a child body, saved preview or Script output'
     code.items -> rows 'Calls the injected row toolkit for summaries and requested patch bodies'
     code.sources -[observation]-> pi.agent 'Subscribes to nested tool events and post-recording boundaries'

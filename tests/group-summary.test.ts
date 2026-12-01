@@ -1,19 +1,79 @@
 import { expect, it } from "vitest";
-import type { ToolFamily } from "../src/classify.js";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import type { GroupingKey } from "../src/grouping-policy.js";
 import { joinLine } from "../src/display.js";
 import { groupSummary, type GroupMemberSummary } from "../src/group-summary.js";
 import { NO_SUMMARY_METRICS, UNAVAILABLE_OUTPUT } from "../src/tool-metrics.js";
 
 function member(fields: Partial<GroupMemberSummary> = {}): GroupMemberSummary {
-  return { operation: "unknown", phase: "settled", status: "ok", readPath: undefined, metrics: NO_SUMMARY_METRICS,
+  return { operation: "unknown", knownOperation: undefined, phase: "settled", status: "ok", readPath: undefined, metrics: NO_SUMMARY_METRICS,
     requestedPatch: undefined, output: UNAVAILABLE_OUTPUT, ...fields };
 }
 function readMember(path: string, lines: number): GroupMemberSummary {
-  return member({operation: "read", readPath: path,
+  return member({operation: "read", knownOperation: "read", readPath: path,
     metrics: {...NO_SUMMARY_METRICS, read: {kind: "known", value: {lines, source: "body"}}}});
 }
-const summarize = (members: GroupMemberSummary[], family: ToolFamily = "exploration", expanded = false) =>
-  groupSummary({ members, family, expanded });
+const summarize = (members: GroupMemberSummary[], key: GroupingKey = "exploration", expanded = false) =>
+  groupSummary({ members, key, expanded });
+
+it("uses the shell execution phases for a rule with only recognized shell calls", () => {
+  const run = member({operation: "execute", knownOperation: "run"});
+  const running = {...run, phase: "running", status: "running"} as const;
+  const cancelled = {...run, status: "cancelled"} as const;
+  expect(joinLine(summarize([running, run], "rule:0"))).toBe("▸ Running 2 calls…");
+  expect(joinLine(summarize([run, run], "rule:0"))).toBe("▸ Ran 2 calls");
+  expect(joinLine(summarize([run, cancelled], "rule:0"))).toBe("▸ Run 2 calls — 1 cancelled");
+});
+
+it("shows phase and status without implying a common measurement for mixed rules", () => {
+  const read = readMember("a", 30);
+  const bash = member({operation: "execute", knownOperation: "run"});
+  const edit = member({operation: "mutate", knownOperation: "edit",
+    metrics: {...NO_SUMMARY_METRICS, patch: {kind: "known", value: {added: 4, removed: 1}}}});
+  const heading = (other: GroupMemberSummary) => joinLine(summarize([read, other], "rule:0"));
+
+  expect(heading(bash)).toBe("▸ Called · 2 calls");
+  expect(heading(edit)).toBe("▸ Called · 2 calls");
+  expect(heading({...bash, phase: "running", status: "running"})).toBe("▸ Calling · 2 calls…");
+  expect(heading({...bash, status: "cancelled"})).toBe("▸ Tools · 2 calls — 1 cancelled");
+
+  const parts = summarize([read, {...bash, status: "error"}], "rule:0");
+  expect(joinLine(parts)).toBe("▸ Called · 2 calls — 1 failed");
+  expect(parts.rest.slice(parts.failure?.offset)).toBe("1 failed");
+
+  const unavailableRead = member({operation: "read", knownOperation: "read",
+    metrics: {...NO_SUMMARY_METRICS, read: {kind: "unavailable"}}});
+  expect(heading(unavailableRead)).toBe("▸ Read 2 calls (partial 1/2: 30 lines)");
+});
+
+it("overrides only the known phase wording of an explicit group", () => {
+  const read = readMember("a", 4);
+  const heading = {inProgress: "Inspecting", completed: "Checked"};
+  const summary = (other: GroupMemberSummary) => joinLine(groupSummary({
+    key: "rule:0", members: [read, other], expanded: false, heading,
+  }));
+  expect(summary({...read, phase: "running", status: "running"})).toBe("▸ Inspecting 1 file (2 reads, 8 lines)…");
+  expect(summary({...read, status: "error"})).toBe("▸ Checked 1 file — 1 failed (2 reads, 8 lines)");
+  expect(summary({...read, status: "unknown"})).toBe("▸ Read 1 file — 1 completion unknown (2 reads, 8 lines)");
+  expect(summary({...read, status: "cancelled"})).toBe("▸ Read 1 file — 1 cancelled (2 reads, 8 lines)");
+});
+
+it("preserves the count and status even when there is no room for a custom heading or metric", () => {
+  const read = readMember("a", 4);
+  const failed = member({operation: "read", knownOperation: "read", status: "error", readPath: "a"});
+  const input = {key: "rule:0", members: [read, failed], expanded: false,
+    heading: {completed: "결과 확인 ".repeat(6).trim()}} as const;
+  const essential = "▸ 1 file — 1 failed";
+
+  const tight = groupSummary({...input, width: visibleWidth(essential)});
+  expect(joinLine(tight)).toBe(essential);
+  expect(tight.rest.slice(tight.failure?.offset)).toBe("1 failed");
+
+  const normal = joinLine(groupSummary({...input, heading: undefined}));
+  const withMetric = joinLine(groupSummary({...input, width: visibleWidth(normal)}));
+  expect(withMetric).toContain("1 file — 1 failed (partial 1/2: 2 reads, 4 lines)");
+  expect(visibleWidth(withMetric)).toBeLessThanOrEqual(visibleWidth(normal));
+});
 
 it("uses original identity for file count, calls for coverage and preserves known zero", () => {
   const first = readMember("same", 0);

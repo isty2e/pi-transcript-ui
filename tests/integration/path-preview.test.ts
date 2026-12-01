@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { createReadToolDefinition, createWriteToolDefinition, createEditToolDefinition, createLsToolDefinition, initTheme } from "@earendil-works/pi-coding-agent";
+import { relatedGroupingPolicy } from "../../src/grouping-policy.js";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
 import { nativeTool, nativeTranscript } from "./fixtures/native-components.js";
 
@@ -33,7 +34,7 @@ it.each(definitions.flatMap(definition => [false, true].map(grouped => ({ defini
     const results = tools.map(tool => Reflect.get(tool, "result"));
     const attach = () => attachTranscriptPresentation(root, {
       getTheme: () => theme, requestRender: vi.fn(), resolveIntent: () => "Inspect file",
-      ...(grouped && definition.name === "remote_reader" ? { rules: { remote_reader: "explore" as const } } : {}),
+      ...(grouped && definition.name === "remote_reader" ? { grouping: relatedGroupingPolicy({ remote_reader: "explore" }) } : {}),
     });
     for (let cycle = 0; cycle < 2; cycle++) {
       const detach = attach();

@@ -193,7 +193,9 @@ Use **Display → Codemode → Independent items (flat)** to remove the extra he
 
 `— error` marks an individual failure; `— N failed` marks failures in a group. Failure status and partial measurement are separate: a successful call may still have no usable count.
 
-A measured zero can display as `0 lines`. An image can display as `(image)`, even with a text caption; missing output does not count as zero. A generic group shows a line total only when every member has a usable text count. Read groups can show partial totals as described above. On narrow screens, some labels or totals may be clipped; expand the tool to inspect the original result.
+A measured zero can display as `0 lines`. An image can display as `(image)`, even with a text caption; missing output does not count as zero. A group can total generic text output only if every member has a usable text count. Read groups can show partial totals as described above. On narrow screens, some labels or totals may be clipped; expand the tool to inspect the original result.
+
+When a rule groups calls without a shared recognized operation, the heading shows `Calling · 2 calls…` while a call is running or `Called · 2 calls` once both finish with known outcomes. A group that ends with a cancelled call shows `Tools · 2 calls — 1 cancelled`. These headings omit line and change totals.
 
 Bash, PowerShell, recognized shell-session calls and recognized Code invocations do not add output-line totals to their rows or groups.
 

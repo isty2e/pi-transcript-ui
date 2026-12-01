@@ -1,15 +1,8 @@
-import type { OperationKind } from "./classify.js";
+import type { FileCapabilities, OperationKind } from "./classify.js";
 import { isRecord } from "./intent.js";
-import type { PatchRequest } from "./patch-request.js";
 import { editDeltaFor, type EditDelta } from "./edit-delta.js";
-import { writtenLineCount, type FileMutation } from "./file-mutation.js";
-import { measureReadBody, observeReadBody, type FileRead, type ReadBodyCount, type ReadBodyEvidence } from "./read-body.js";
-
-export interface FileCapabilities {
-  readonly mutation: FileMutation | undefined;
-  readonly read: FileRead | undefined;
-  readonly patch?: PatchRequest | undefined;
-}
+import { writtenLineCount } from "./file-mutation.js";
+import { measureReadBody, observeReadBody, type ReadBodyCount, type ReadBodyEvidence } from "./read-body.js";
 
 export type Measurement<T> =
   | Readonly<{ kind: "not-applicable" }>

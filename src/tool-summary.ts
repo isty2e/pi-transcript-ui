@@ -1,10 +1,11 @@
 import { isAbsolute, normalize, resolve } from "node:path";
 import { isRecord } from "./intent.js";
-import { builtInToolOperation, type OperationKind } from "./classify.js";
+import { builtInToolOperation, operationKind, recognizedToolOperation,
+  type FileCapabilities, type KnownToolOperation, type OperationKind } from "./classify.js";
 import { codemodeLine, displayFor, recordedActivityLine, requestOnlyLine, runningLine, settledLine, shellSessionDisplay,
   type LineParts, type ToolDisplay, type RowLayout } from "./display.js";
 import { countTextLines, returnedOutput, summaryMetrics, UNAVAILABLE_OUTPUT,
-  type FileCapabilities, type ReturnedOutput, type SummaryMetrics } from "./tool-metrics.js";
+  type ReturnedOutput, type SummaryMetrics } from "./tool-metrics.js";
 import { requestedWrittenLineCount } from "./file-mutation.js";
 import { shellSessionSummary, type ShellSessionSummary } from "./shell-session-summary.js";
 import { observeReadBody, type ReadBodyEvidence } from "./read-body.js";
@@ -37,6 +38,7 @@ interface SummaryInput {
 export interface ToolSummary {
   readonly toolName: string;
   readonly operation: OperationKind | "code";
+  readonly knownOperation: KnownToolOperation | undefined;
   readonly display: ToolDisplay | null;
   readonly metrics: SummaryMetrics;
   readonly shell: ShellSessionSummary | undefined;
@@ -112,8 +114,9 @@ export function interpretToolSummary(input: SummaryInput, observedRead?: ReadObs
     : shellSessionSummary({toolName, parameters, args, result, isPartial: phase !== "settled", completeRequest: request?.complete ?? false});
   if (shell) display = shellSessionDisplay(shell);
 
-  const operation = code ? "code" : capabilities.mutation || capabilities.patch ? "mutate"
-    : capabilities.read ? "read" : shell ? "execute" : builtInToolOperation(toolName);
+  const knownOperation = code || shell ? undefined : recognizedToolOperation(toolName, capabilities);
+  const operation = code ? "code" : shell ? "execute"
+    : knownOperation === undefined ? builtInToolOperation(toolName) : operationKind(knownOperation);
   const metrics = summaryMetrics({operation, args, result, isPartial: phase !== "settled", capabilities}, observedRead);
   const output = phase !== "settled" || operation === "execute" || operation === "code" || operation === "mutate" ? UNAVAILABLE_OUTPUT
     : observedRead?.output ?? returnedOutput(result?.content, operation === "read" ? undefined : countText);
@@ -124,7 +127,7 @@ export function interpretToolSummary(input: SummaryInput, observedRead?: ReadObs
     ? code?.outcome?.durationMs ?? observedDuration ?? input.recordedDurationMs
     : undefined;
 
-  return {toolName, operation, display, shell, phase, status, resultReceived: result !== undefined, readPath, output, metrics,
+  return {toolName, operation, knownOperation, display, shell, phase, status, resultReceived: result !== undefined, readPath, output, metrics,
     durationMs, code: code?.activity, preview, declaredAction: input.declaredAction,
     requestedPatch: display?.target.kind === "patch-request" ? display.target.request : undefined,
     requestedExtent: !result && phase === "settled" && display?.action === "Read" ? requestedExtent(request) : undefined,

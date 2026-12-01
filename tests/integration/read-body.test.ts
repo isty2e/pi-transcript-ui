@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { createReadToolDefinition, createWriteToolDefinition, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import * as readBody from "../../src/read-body.js";
+import { groupingPolicy, relatedGroupingPolicy } from "../../src/grouping-policy.js";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
-import { defaultSettings, groupingRules } from "../../src/settings.js";
+import { defaultSettings } from "../../src/settings.js";
 
 const { fileReadFor, readBodyCount } = readBody;
 const footer = "[9 more lines in file. Use offset=5 to continue.]";
@@ -151,12 +152,12 @@ it("uses compatible renamed readers but not path-only lookalikes; respects saved
   opaque.updateResult({ content: [{ type: "text", text: "not a proven read" }], isError: false });
   chat.addChild(a); chat.addChild(opaque);
   const settings = defaultSettings(); settings.grouping.exploration.push("external_reader", "opaque");
-  let dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: groupingRules(settings) });
+  let dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: groupingPolicy(settings.grouping) });
   expect(render(chat)).toContain("Explored 2 calls (partial 1/2: 2 lines)");
   dispose();
   settings.grouping.exploration = settings.grouping.exploration.filter((name) => name !== "external_reader");
   settings.grouping.standalone = ["external_reader"];
-  dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: groupingRules(settings) });
+  dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: groupingPolicy(settings.grouping) });
   expect(render(chat)).toContain("Read same (2 lines)");
   expect(render(chat)).not.toContain("2 calls");
   dispose();
@@ -165,7 +166,7 @@ it("uses compatible renamed readers but not path-only lookalikes; respects saved
   mutation.updateResult({ content: [{ type: "text", text: "success" }], isError: false, details: { patch: "--- same\n+++ same\n@@ -1 +1 @@\n-old\n+new\n" } });
   chat.removeChild(opaque); chat.addChild(mutation);
   settings.grouping.standalone = []; settings.grouping.exploration.push("external_reader", "write"); settings.grouping.mutation = settings.grouping.mutation.filter((name) => name !== "write");
-  dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: groupingRules(settings) });
+  dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: groupingPolicy(settings.grouping) });
   expect(render(chat)).toContain("Explored 2 calls (partial 1/2: +1 -1)");
   dispose();
 });
@@ -212,7 +213,7 @@ it("does not present output-line counts for excluded schema-unknown reads or lab
   const opaqueDef = { ...def, parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } } as typeof def;
   const opaque = native(opaqueDef, "opaque", { path: "same" });
   opaque.updateResult({ content: [{ type: "text", text: "unproven\nbody\n" }], isError: false }); chat.addChild(opaque);
-  let dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: { read: "standalone" } });
+  let dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: relatedGroupingPolicy({ read: "standalone" }) });
   expect(render(chat)).toContain("Read same (lines unknown)");
   dispose(); chat.clear();
   const renamed = native({ ...def, name: "grep" }, "renamed", { path: "same" });

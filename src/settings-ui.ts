@@ -1,7 +1,9 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { editGroupingRules, GROUPING_STYLES } from "./grouping-settings-ui.js";
+import type { GroupingStyle } from "./grouping-policy.js";
 import { parseSettings, type Settings, type SettingsFile } from "./settings.js";
 
-type SettingsUI = Pick<ExtensionContext["ui"], "select" | "editor" | "input" | "notify">;
+type SettingsUI = Pick<ExtensionContext["ui"], "select" | "editor" | "input" | "notify" | "custom">;
 const CATEGORIES = ["Grouping", "Intent", "Display"] as const;
 type SettingsCategory = typeof CATEGORIES[number];
 const CODEMODE_CHOICES = [
@@ -26,16 +28,21 @@ export async function editSettings(ui: SettingsUI, file: SettingsFile): Promise<
       continue;
     }
 
+    const style = draft.grouping.style ?? "related";
+    const inactiveLists = style === "rules-only" || style === "none" ? " — inactive" : "";
+    const inactiveRules = style === "none" ? " — inactive" : "";
     const options = [
-      { category: "Grouping", id: "exploration", label: `Exploration tools (${draft.grouping.exploration.length})` },
-      { category: "Grouping", id: "mutation", label: `Mutation tools (${draft.grouping.mutation.length})` },
+      { category: "Grouping", id: "grouping-style", label: `Style: ${GROUPING_STYLES[style]}` },
+      { category: "Grouping", id: "grouping-rules", label: `Rules (${draft.grouping.rules?.length ?? 0})${inactiveRules}` },
+      { category: "Grouping", id: "exploration", label: `Exploration tools (${draft.grouping.exploration.length})${inactiveLists}` },
+      { category: "Grouping", id: "mutation", label: `Mutation tools (${draft.grouping.mutation.length})${inactiveLists}` },
       { category: "Intent", id: "intent-enabled", label: `Intent: ${draft.intent.enabled ? "on" : "off"}` },
       { category: "Intent", id: "intent-language", label: `Intent language: ${draft.intent.language}` },
       { category: "Intent", id: "intent-length", label: `Intent generation length: ${draft.intent.maxLength}` },
       { category: "Display", id: "commandMaxWidth", label: `Command display width: ${draft.display.commandMaxWidth}` },
       { category: "Display", id: "intentMaxWidth", label: `Intent display width: ${draft.display.intentMaxWidth}` },
       { category: "Display", id: "rowMaxWidth", label: `Total row width: ${draft.display.rowMaxWidth}` },
-      { category: "Grouping", id: "standalone", label: `Standalone tools — exclude auto-grouping (${draft.grouping.standalone?.length ?? 0})` },
+      { category: "Grouping", id: "standalone", label: `Standalone tools (${draft.grouping.standalone?.length ?? 0})${inactiveRules}` },
       { category: "Display", id: "command-preview", label: `Command preview: ${draft.display.commandPreview === "raw" ? "Raw" : "Compact"}` },
       { category: "Display", id: "tool-duration", label: `Tool duration: ${draft.display.toolDuration ? "on" : "off"}` },
       { category: "Display", id: "codemode", label: `Codemode: ${CODEMODE_CHOICES.find(choice => choice.value === draft.display.codemode)!.label}` },
@@ -56,12 +63,22 @@ export async function editSettings(ui: SettingsUI, file: SettingsFile): Promise<
       display: { ...draft.display },
     };
     switch (selection.id) {
+      case "grouping-style": {
+        const label = await ui.select("Grouping style", Object.values(GROUPING_STYLES));
+        const next = (Object.entries(GROUPING_STYLES) as [GroupingStyle, string][]).find(([, title]) => title === label)?.[0];
+        if (next === undefined) continue;
+        candidate.grouping.style = next;
+        break;
+      }
+      case "grouping-rules":
+        candidate.grouping.rules = await editGroupingRules(ui, draft.grouping.rules ?? [], style);
+        break;
       case "exploration":
       case "mutation":
       case "standalone": {
         const key = selection.id;
         const title = key === "standalone"
-          ? "Standalone tools — exclude auto-grouping; one exact name per line"
+          ? "Standalone tools — keep separate; one exact name per line"
           : `${key} tools — one exact name per line`;
         const text = await ui.editor(title, (draft.grouping[key] ?? []).join("\n"));
         if (text === undefined) continue;

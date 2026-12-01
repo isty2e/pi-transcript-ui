@@ -4,7 +4,7 @@
 
 Run `/transcript-ui settings` inside Pi and choose a category:
 
-- **Grouping** — Exploration, Mutation and Standalone tool lists.
+- **Grouping** — Style, rules, and tool inclusion and exclusion lists.
 - **Intent** — Purpose text, language and generation length.
 - **Display** — Codemode presentation, tool duration, command preview mode and summary widths.
 
@@ -14,21 +14,64 @@ At the main settings menu, **Save** saves and applies all draft changes immediat
 
 ## Grouping
 
-Enter one exact tool name per line, not the displayed label: for example, `read`, not `Read`. Custom and MCP tools use the names supplied by their extensions or servers. A name cannot appear in more than one list.
+Choose **Style** to control what happens to calls that match no rule. **Rules only** leaves them separate; **No grouping** also turns off the rules. Inactive lists and rules stay editable and are kept when you switch styles.
+
+Choose **Rules** to add a rule or select one to edit, move, or delete it. Rules are tried from top to bottom. In a rule, **Match any** lists exact tool names and recognized operations; each entry can be changed or removed. **Edit heading…** can replace the automatic **In progress** or **Completed** wording. **Use default (Auto)** resets one phase.
+
+**Done** keeps the rule in the current draft. Escape from the rule discards its edits; **Save** on the main screen applies the draft. Rules and the file use the same settings.
+
+### Tool lists
+
+Enter one exact tool name per line, not the displayed label: for example, `read`, not `Read`. Custom and MCP tools use the names supplied by their extensions or servers. A name cannot appear in more than one of the three lists.
 
 | Menu option | JSON key | Default |
 | --- | --- | --- |
 | Exploration tools | `grouping.exploration` | `read`, `grep`, `find`, `ls` |
 | Mutation tools | `grouping.mutation` | `edit`, `write` |
-| Standalone tools — exclude auto-grouping | `grouping.standalone` | Empty |
+| Standalone tools | `grouping.standalone` | Empty |
 
-Compatible custom file-writing and editing tools can group automatically, even if their names are not listed. To keep one separate, remove it from any explicit grouping list and add it to **Standalone tools — exclude auto-grouping**.
+Compatible custom file-writing and editing tools can group automatically, even if their names are not listed. To keep a tool separate, add it to **Standalone tools**. If it appears in Exploration or Mutation, remove it from that list first.
 
-Removing a built-in tool from its default list disables its grouping. Saved list choices take precedence over automatic grouping. Bash and PowerShell normally stay separate unless explicitly grouped or recognized as file-mutation tools.
+Removing a built-in tool from its default list excludes it from automatic grouping. An explicit rule can still group it. The Standalone list excludes a tool from both rules and automatic grouping.
 
 The lists decide which calls can group together, not how a group labels their work. For example, two file reads in the Mutation list still show a Read summary. A group with different operations uses a general label.
 
 Mixed tool groups may have generic labels such as “Exploration … calls” or “Mutation … calls”, rather than claim that every member read or changed a file.
+
+### Grouping styles and rules in the settings file
+
+When editing the [settings file](#settings-file), use the following values in the `grouping` object:
+
+| `grouping.style` | What happens to calls without a matching rule |
+| --- | --- |
+| `"related"` (default) | Group related work, such as neighboring reads and searches. |
+| `"same-operation"` | Within an automatic group, keep different operations separate, such as content search and path search. Calls without a recognized operation stay separate. |
+| `"rules-only"` | Keep unmatched calls separate. No rules means no groups. |
+| `"none"` | Keep all calls separate, including calls that would match a rule. |
+
+For example, this `grouping` object keeps the default lists and adds separate rules for file changes and Bash:
+
+```json
+{
+  "exploration": ["read", "grep", "find", "ls"],
+  "mutation": ["edit", "write"],
+  "standalone": [],
+  "rules": [
+    { "matchAny": { "operations": ["file-change"] } },
+    { "matchAny": { "tools": ["bash"] } }
+  ]
+}
+```
+
+A rule accepts exact tool names (`tools`), recognized operations (`operations`), or both. One matching entry is enough. If several rules match the same call, the first matching rule in the array wins. The Standalone list still takes precedence. Calls assigned to the same rule group only when adjacent. A call that falls back to the automatic style does not join a rule's group, even if both groups have the same heading.
+
+Operation selectors are `read`, `search`, `list`, `file-change`, `write`, `edit`, and `patch`. `file-change` covers recognized Write, Edit and Patch calls. `search` covers both content and path searches. A name-only match does not establish a file operation, and the contents of shell commands are not examined to classify file changes.
+
+Group headings describe the actual calls. For example, file changes use **Editing** / **Edited**, while grouped Bash calls use **Running** / **Ran**. These words report phase, not success.
+
+To change a rule's wording, add `"heading": { "inProgress": "Checking", "completed": "Checked" }` next to its `matchAny`. Omit either field to use automatic wording for that phase. Use one line of up to 48 characters per override. Wording changes neither membership nor the reported count and status. On narrow rows the heading shortens first, without changing the saved text. Cancelled groups and groups with unknown completion keep the automatic non-completed wording.
+
+Do not add `style` or `rules` for the default behavior. Older releases reject fields they do not support. To revert to a version without rule headings, remove each rule's `heading`. For a version without styles and rules, remove `style` and `rules`.
 
 ## Intent
 

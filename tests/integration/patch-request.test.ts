@@ -2,6 +2,8 @@ import { expect, it, vi } from "vitest";
 import { Container, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { createEditToolDefinition, createReadToolDefinition, createWriteToolDefinition, generateUnifiedPatch, initTheme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { theme } from "../fixtures/pi-theme.js";
+import { groupingPolicy, relatedGroupingPolicy } from "../../src/grouping-policy.js";
+import { defaultSettings } from "../../src/settings.js";
 import { attachTranscriptPresentation, type NativeToolComponent } from "../../src/wiring.js";
 import type { ToolGroupingRules } from "../../src/classify.js";
 import { ToolNavigation } from "../../src/navigation.js";
@@ -11,7 +13,7 @@ const patch = (...lines: string[]) => ["*** Begin Patch", ...lines, "*** End Pat
 const input = patch("*** Update File: src/a.ts", "@@", " context", "-old", "+new");
 const receipt = (isError = false) => ({ content: [{ type: "text" as const, text: "native receipt\nsecond line\n" }], isError, details: { arbitrary: "provider-owned" } });
 const text = (chat: Container, width = 120) => stripTerminalSequences(chat.render(width).join("\n"));
-const attach = (root: Container, rules?: ToolGroupingRules) => attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: rules ?? null });
+const attach = (root: Container, rules?: ToolGroupingRules) => attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: relatedGroupingPolicy(rules) });
 
 function definition(key = "input", name = "apply_patch"): ToolDefinition {
   return {
@@ -175,6 +177,38 @@ it("renders structured single-file requests without confusing them with native e
     expect(text(chat)).toContain("Patched a.txt (requested)");
     component.updateArgs({ type: "update_file", path: "a.txt", diff: "@@\n-old\n+new" });
     expect(text(chat)).toContain("Patched a.txt (requested +1 -1)");
+  } finally { dispose(); }
+});
+
+it("applies file and Bash rules to ordinary cards without guessing from shell contents", () => {
+  initTheme();
+  const {root, chat} = nativeTranscript();
+  const write = nativeTool({name: "write", id: "write", definition: createWriteToolDefinition("/tmp"), args: {path: "a.ts", content: "line"}});
+  const patchTool = tool("patch");
+  const bash = (id: string) => nativeTool({name: "bash", id, definition: undefined, args: {command: "printf text > file.txt"}});
+  for (const child of [write, patchTool, bash("b1"), bash("b2")]) {
+    child.updateResult(receipt());
+    chat.addChild(child);
+  }
+  const settings = defaultSettings().grouping;
+  settings.rules = [{matchAny: {operations: ["file-change"]}}, {matchAny: {tools: ["bash"]}}];
+  const attachWithSettings = () => attachTranscriptPresentation(root, {
+    getTheme: () => theme, requestRender: vi.fn(), grouping: groupingPolicy(settings),
+  });
+
+  let dispose = attachWithSettings();
+  try {
+    const labels = () => dispose.targets().map(target => stripTerminalSequences(target.label));
+    expect(labels()).toEqual([expect.stringContaining("Edited 2 calls"), expect.stringContaining("Ran 2 calls")]);
+    patchTool.updateArgs({input: "not a patch"});
+    expect(labels().some(label => label.includes("Edited 2 calls"))).toBe(false);
+    patchTool.updateArgs({input});
+    expect(labels()).toEqual([expect.stringContaining("Edited 2 calls"), expect.stringContaining("Ran 2 calls")]);
+
+    dispose();
+    settings.style = "none";
+    dispose = attachWithSettings();
+    expect(dispose.targets().map(target => target.kind)).toEqual(["tool", "tool", "tool", "tool"]);
   } finally { dispose(); }
 });
 

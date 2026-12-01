@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { initTheme, createBashToolDefinition } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
+import { relatedGroupingPolicy } from "../../src/grouping-policy.js";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
 import { nativeTool, nativeTranscript } from "./fixtures/native-components.js";
 
@@ -23,7 +24,7 @@ it.each([false, true].flatMap(grouped => ["running", "success", "error"].map(sta
       fg: (kind: string, text: string) => `\x1b[${kind === "thinkingText" ? intentColor : "31"}m${text}\x1b[39m` };
     const detach = attachTranscriptPresentation(root, {
       getTheme: () => theme, requestRender: vi.fn(), resolveIntent: () => "출력 확인",
-      ...(grouped ? { rules: { bash: "explore" as const } } : {}),
+      ...(grouped ? { grouping: relatedGroupingPolicy({ bash: "explore" }) } : {}),
     });
     try {
       for (const color of ["90", "94"]) {

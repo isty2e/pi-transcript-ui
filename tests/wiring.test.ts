@@ -4,8 +4,9 @@ import { Container, Text, getCapabilities, setCapabilities, type Component } fro
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { groupingPolicy, relatedGroupingPolicy } from "../src/grouping-policy.js";
 import { attachTranscriptPresentation, type NativeToolComponent } from "../src/wiring.js";
-import { defaultSettings, groupingRules } from "../src/settings.js";
+import { defaultSettings } from "../src/settings.js";
 import { withAccessorChildren } from "./fixtures/native-children.js";
 
 initTheme();
@@ -69,7 +70,7 @@ describe.each(["data", "accessor"] as const)("%s children: actual ToolExecutionC
         const tool = component({ ...definition(), name }, `c${index}`);
         tool.updateResult(output); chat.addChild(tool);
       }
-      const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: groupingRules(settings) });
+      const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: groupingPolicy(settings.grouping) });
       expect(chat.render(80)).toEqual(["", `▸ ${label} 2 calls${names.some((name) => name === "read") ? "" : " (4 lines)"}`]);
       dispose();
     }
@@ -189,7 +190,7 @@ describe.each(["data", "accessor"] as const)("%s children: actual transcript att
   function grouped() {
     const chat = new Container(); const root = new Container(); root.addChild(chat);
     const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(),
-      rules: { mcp__any: "read" } });
+      grouping: relatedGroupingPolicy({ mcp__any: "read" }) });
     const a = component(definition(), "a"); const b = component(definition(), "b");
     chat.addChild(a); chat.addChild(b);
     a.updateResult(output); b.updateResult(output);

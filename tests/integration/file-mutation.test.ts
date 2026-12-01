@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { createEditToolDefinition, createReadToolDefinition, createWriteToolDefinition, defineTool, generateUnifiedPatch, initTheme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { theme } from "../fixtures/pi-theme.js";
+import { groupingPolicy, relatedGroupingPolicy } from "../../src/grouping-policy.js";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
-import { defaultSettings, groupingRules } from "../../src/settings.js";
+import { defaultSettings } from "../../src/settings.js";
 import { nativeTool, nativeTranscript as tree } from "./fixtures/native-components.js";
 
 const result = (before = "old\n", after = "new\n") => ({ content: [{ type: "text" as const, text: "success" }], isError: false, details: { patch: generateUnifiedPatch("same.txt", before, after) } });
@@ -168,7 +169,7 @@ it("labels read-shaped and definitionless tools from their evidence under explic
     expect(text(chat)).not.toContain("(+");
     expect(dispose.targets().filter((t) => t.kind === "group")).toHaveLength(0);
     dispose();
-    dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: { edit: "mutation" } });
+    dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: relatedGroupingPolicy({ edit: "mutation" }) });
     expect(text(chat)).toContain(definition ? "Read 2 calls (2 lines)" : "Mutation 2 calls (2 lines)");
     expect(text(chat)).not.toContain("files");
     expect(text(chat)).not.toContain("(+");
@@ -186,14 +187,14 @@ it.each(["read", "grep"])("does not mislabel file-changing schemas under saved %
   const other = component(createReadToolDefinition("/tmp"), "read", { path: "same.txt" });
   write.updateResult(result()); other.updateResult({ content: [], isError: false });
   chat.addChild(write); chat.addChild(other);
-  let dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: groupingRules(defaultSettings()) });
+  let dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: groupingPolicy(defaultSettings().grouping) });
   try {
     expect(text(chat)).toContain("Explored 2 calls (partial 1/2: +1 -1)");
     chat.removeChild(other);
     const second = component(definition, "second", { path: "same.txt", content: "next\n" });
     second.updateResult(result()); chat.addChild(second);
     dispose();
-    dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: groupingRules(defaultSettings()) });
+    dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: groupingPolicy(defaultSettings().grouping) });
     expect(text(chat)).toContain("Edited 2 calls (+2 -2)");
   } finally { dispose(); }
 });
@@ -206,19 +207,19 @@ it("honors saved custom family and exclusion choices across detach/reload with h
   const other = component(unknownDef, "b");
   file.updateResult(result()); other.updateResult(result()); chat.addChild(file); chat.addChild(other);
   const settings = defaultSettings(); settings.grouping.mutation.push("external", "nonfile");
-  let dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: groupingRules(settings) });
+  let dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: groupingPolicy(settings.grouping) });
   expect(text(chat)).toContain("Mutation 2 calls (partial 1/2: +1 -1)");
   chat.removeChild(other);
   const second = component({ ...createEditToolDefinition("/tmp"), name: "external" }, "c"); second.updateResult(result()); chat.addChild(second);
   dispose();
   settings.grouping.mutation = settings.grouping.mutation.filter((name) => name !== "external");
   settings.grouping.standalone = ["external"];
-  dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: groupingRules(settings) });
+  dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: groupingPolicy(settings.grouping) });
   expect(dispose.targets().filter((t) => t.kind === "group")).toHaveLength(0);
   expect(text(chat)).toContain("Wrote same.txt (1 line)");
   dispose();
   settings.grouping.standalone = []; settings.grouping.exploration.push("external");
-  dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: groupingRules(settings) });
+  dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: groupingPolicy(settings.grouping) });
   expect(text(chat)).toContain("Edited 2 calls (+2 -2)");
   dispose();
 });

@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { Container, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { initTheme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { theme } from "../fixtures/pi-theme.js";
+import { relatedGroupingPolicy } from "../../src/grouping-policy.js";
 import { attachTranscriptPresentation, type NativeToolComponent } from "../../src/wiring.js";
 import { nativeTool, nativeTranscript } from "./fixtures/native-components.js";
 import { ToolNavigation } from "../../src/navigation.js";
@@ -284,7 +285,7 @@ it("counts native calls, not protocol lines, under explicit shell grouping", () 
     chat.addChild(tool);
   }
   const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(),
-    rules: { exec_command: "explore", write_stdin: "explore" } });
+    grouping: relatedGroupingPolicy({ exec_command: "explore", write_stdin: "explore" }) });
   try {
     expect(stripTerminalSequences(chat.render(120).join("\n"))).toContain("2 calls");
     expect(stripTerminalSequences(chat.render(120).join("\n"))).not.toContain("lines");
@@ -318,7 +319,7 @@ it.each(["exec_command", "write_stdin"] as const)("keeps incomplete required %s 
   other.updateResult({ content: [{ type: "text", text: "ok" }], isError: false });
   chat.addChild(tool); chat.addChild(other);
   const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(),
-    rules: { [name]: "explore", diagnostic: "explore" } });
+    grouping: relatedGroupingPolicy({ [name]: "explore", diagnostic: "explore" }) });
   try {
     dispose.targets()[0]!.setExpanded(true);
     const text = () => stripTerminalSequences(chat.render(120).join("\n"));
