@@ -1,7 +1,9 @@
 import { homedir } from "node:os";
+import * as Pi from "@earendil-works/pi-coding-agent";
 import { isRecord } from "./intent.js";
-import { Spacer, stripTerminalSequences, truncateToWidth, type Component } from "@earendil-works/pi-tui";
-import { classifyTool, type ToolGroupingRules, type ToolClassification, type ToolFamily } from "./classify.js";
+import { Container, Spacer, stripTerminalSequences, truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import { GROUP_BARRIER, GROUP_BRIDGE, stepAdjacentRun, type GroupingRole } from "./adjacent-runs.js";
+import { relatedGroupingRole, type ToolGroupingRules, type ToolGroupingRole, type ToolFamily } from "./classify.js";
 import { changeText, failureText, DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts, type CommandSpan } from "./display.js";
 import { createNativeSummaryReader, interpretToolSummary, toolSummaryLine, type ReadPathBase } from "./tool-summary.js";
 import { intentFromArgs } from "./intent.js";
@@ -76,15 +78,28 @@ interface NativeAssistantComponent extends Component {
   children: Component[];
   contentContainer: Component & { children: Component[] };
 }
+
+type BoundaryRole = typeof GROUP_BARRIER | typeof GROUP_BRIDGE;
+const assistantPrototype = Pi.AssistantMessageComponent?.prototype;
+const assistantRender = assistantPrototype?.render;
+const containerRender = Container.prototype.render;
+
 function isAssistant(component: Component): component is NativeAssistantComponent {
+  if (!assistantPrototype || Reflect.getPrototypeOf(component) !== assistantPrototype) return false;
   const value = component as Partial<NativeAssistantComponent>;
-  return component.constructor?.name === "AssistantMessageComponent" && typeof value.updateContent === "function" &&
+  return typeof value.updateContent === "function" &&
     typeof value.isStreaming === "boolean" && typeof value.hasToolCalls === "boolean" &&
     Array.isArray(value.children) && Array.isArray(value.contentContainer?.children);
 }
-function transparentAssistant(component: Component): boolean {
-  return isAssistant(component) && !component.isStreaming && component.hasToolCalls &&
-    component.children.length === 1 && component.children[0] === component.contentContainer && component.contentContainer.children.length === 0;
+
+function assistantGroupingRole(component: Component): BoundaryRole {
+  if (!isAssistant(component) || component.isStreaming || !component.hasToolCalls) return GROUP_BARRIER;
+  const content = component.contentContainer;
+  // The empty layout is meaningful only through the observed native render path.
+  return component.render === assistantRender && Container.prototype.render === containerRender &&
+    Reflect.getPrototypeOf(content) === Container.prototype && content.render === containerRender &&
+    component.children.length === 1 && component.children[0] === content && content.children.length === 0
+    ? GROUP_BRIDGE : GROUP_BARRIER;
 }
 export function styleLine(theme: RowTheme, parts: LineParts, error = false,
   colorCommand?: (command: CommandSpan, text: string, theme: RowTheme) => string): string {
@@ -581,8 +596,8 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   const releases = new Map<Component, () => CleanupOutcome>();
   const declined = new WeakSet<Component>();
   const decorations = new Map<NativeToolComponent, ToolDecoration>();
-  const classifications = new Map<NativeToolComponent, ToolClassification>();
-  const assistants = new Set<Component>();
+  const groupingRoles = new Map<NativeToolComponent, ToolGroupingRole>();
+  const assistantRoles = new Map<Component, BoundaryRole>();
   const parameters = new Map<NativeToolComponent, unknown>();
   const scopes = new Map<NativeToolComponent, CodemodeScope>();
   const sources = new Map<Component, NativeToolComponent>();
@@ -592,6 +607,18 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   let groupId = 0;
   const newGroup = (family: ToolFamily) => new ToolGroup(groupId++, family, tool => decorations.get(tool)?.groupMember(),
     tool => decorations.get(tool)?.phase() ?? phaseFor(tool), options.getTheme, options.requestRender, options.displayLimits?.rowMaxWidth);
+  const advanceGroup = (role: GroupingRole<ToolFamily>, start = newGroup): ToolGroup | null => {
+    const step = stepAdjacentRun(run?.family, role);
+    if (step.kind === "start") run = start(step.key);
+    else if (step.kind === "end") run = null;
+    return run;
+  };
+  const readAssistantRole = (child: Component): BoundaryRole => {
+    if (!assistantRoles.has(child)) return GROUP_BARRIER;
+    const role = assistantGroupingRole(child);
+    assistantRoles.set(child, role);
+    return role;
+  };
   let active = true;
   let structureDirty = true;
   let observedChildren: Component[] = [];
@@ -614,7 +641,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
       const patchParser = !mutation && !read ? createPatchRequestParser(schema) : undefined;
       const patch = request?.complete ? patchParser?.(args) : undefined;
       const caps: FileCapabilities = { mutation, read, patch };
-      const classification = classifyTool(record.name, options.rules, mutation ?? patch);
+      const groupingRole = relatedGroupingRole({ toolName: record.name, hasFileMutationEvidence: Boolean(mutation ?? patch) }, options.rules);
       const nativeCode = !mutation && !read && !patch ? codemodeSummary({toolName: record.name, args, result,
         phase: record.status === "running" && !parentFinal && !result ? "running" : "settled"}) : undefined;
       const summary = interpretToolSummary({toolName: record.name, request, result, parameters: schema, capabilities: caps,
@@ -622,7 +649,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
         readBase: input && (read || record.name === "read") ? liveReadBase(input.cwd) : undefined,
         lifecycle: {kind: "activity", status: record.status, parentFinal}, preview: record.preview,
         declaredAction: mutation?.action ?? (read ? "Read" : patchParser ? "Patch" : undefined)});
-      return { classification, member: summary, patchRequest: patch, line(width) {
+      return { groupingRole, member: summary, patchRequest: patch, line(width) {
         const layout = { limits: options.displayLimits ?? DEFAULT_DISPLAY_LIMITS, ...(width === undefined ? {} : { width }) };
         const id = input?.id ?? record.id;
         const intent = options.resolveIntent ? id ? options.resolveIntent(id, args) : undefined : intentFromArgs(args);
@@ -645,7 +672,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     structureDirty = true;
     releases.delete(child);
     decorations.delete(child);
-    classifications.delete(child);
+    groupingRoles.delete(child);
     parameters.delete(child);
     return attemptCleanup("group membership", () => binding.group?.removeMember(child));
   };
@@ -660,22 +687,19 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   const observe = (child: Component): void => {
     if (!active || releases.has(child) || declined.has(child)) return;
     if (!isTool(child)) {
-      if (isAssistant(child) && !assistants.has(child)) {
+      if (isAssistant(child)) {
         const original = child.updateContent;
         const descriptor = Object.getOwnPropertyDescriptor(child, "updateContent");
         let observing = true;
         const update: typeof original = function (this: NativeAssistantComponent, ...args) {
           if (!active || !observing) return original.apply(this, args);
-          let before: boolean | undefined;
-          let observationError: unknown;
-          try { before = transparentAssistant(child); } catch (error) { observationError = error; }
+          const previous = assistantRoles.get(child);
           const result = original.apply(this, args);
           try {
-            if (before === undefined) throw observationError;
-            if (active && before !== transparentAssistant(child)) reconcile();
+            if (active && observing && previous !== readAssistantRole(child)) reconcile();
           } catch (error) {
             declined.add(child);
-            const cleanup = releaseChild(child);
+            const cleanup = combineCleanup([releaseChild(child), attemptCleanup("group reconciliation", reconcileGroups)]);
             if (cleanup.kind === "complete") reportUnsupported("assistant", error);
             else reportCleanup({ kind: "attachment" }, cleanup);
           }
@@ -684,12 +708,12 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
         const expected = { ...(descriptor ?? { configurable: true, enumerable: true, writable: true }), value: update };
         const release = () => {
           observing = false;
-          assistants.delete(child);
+          assistantRoles.delete(child);
           return restoreIfOwned(child, "updateContent", expected, () => restoreDescriptor(child, "updateContent", descriptor));
         };
         try {
           Object.defineProperty(child, "updateContent", expected);
-          assistants.add(child);
+          assistantRoles.set(child, assistantGroupingRole(child));
           releases.set(child, release);
         } catch (error) {
           declined.add(child);
@@ -698,7 +722,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
           else reportCleanup({ kind: "attachment" }, cleanup);
         }
       }
-      if (!assistants.has(child) || !transparentAssistant(child)) run = null;
+      advanceGroup(readAssistantRole(child));
       return;
     }
     let capability: FileCapabilities = { mutation: undefined, read: undefined };
@@ -712,21 +736,19 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     } catch {
       // Opaque definitions retain native fallback.
     }
-    const classify = () => classifyTool(child.toolName, options.rules, capability.mutation ?? capability.patch);
+    const readGroupingRole = () => relatedGroupingRole({
+      toolName: child.toolName, hasFileMutationEvidence: Boolean(capability.mutation ?? capability.patch),
+    }, options.rules);
     const refresh = () => {
-      const previous = classifications.get(child);
-      if (!active || !previous) return;
-      const next = classify();
-      if (previous.family === next.family && previous.operation === next.operation && previous.evidence === next.evidence) return;
-      classifications.set(child, next);
+      const previous = groupingRoles.get(child);
+      if (!active || previous === undefined) return;
+      const next = readGroupingRole();
+      if (previous === next) return;
+      groupingRoles.set(child, next);
       reconcile();
     };
-    const classification = classify();
-    if (classification.family === null) run = null;
-    else if (run === null || run.family !== classification.family) {
-      run = newGroup(classification.family);
-    }
-    const group = run;
+    const groupingRole = readGroupingRole();
+    const group = advanceGroup(groupingRole);
     const name = child.toolName;
     let decorated: ToolDecoration | undefined;
     const attachCodeScope = () => {
@@ -742,7 +764,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     const failed = (error: unknown, cleanup: CleanupOutcome) => {
       declined.add(child);
       parameters.delete(child);
-      run = null;
+      advanceGroup(GROUP_BARRIER);
       parsePatch = undefined;
       const published = decorated !== undefined && decorations.get(child) === decorated;
       const outcomes = [cleanup, decorated ? unpublishTool(child, decorated) : COMPLETE];
@@ -761,7 +783,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     catch (error) {
       declined.add(child);
       parameters.delete(child);
-      run = null;
+      advanceGroup(GROUP_BARRIER);
       reportUnsupported(name, error);
       return;
     }
@@ -773,7 +795,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     decorated = binding;
     try {
       decorations.set(child, binding);
-      classifications.set(child, classification);
+      groupingRoles.set(child, groupingRole);
       group?.addMember(child);
       attachCodeScope();
       releases.set(child, () => {
@@ -787,7 +809,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     catch (error) {
       declined.add(child);
       parameters.delete(child as NativeToolComponent);
-      run = null;
+      advanceGroup(GROUP_BARRIER);
       const cleanup = releaseChild(child);
       if (cleanup.kind === "complete") reportUnsupported("component", error);
       else reportCleanup({ kind: "attachment" }, cleanup);
@@ -804,20 +826,18 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     for (const child of sourceChildren()) {
       const binding = isTool(child) ? decorations.get(child) : undefined;
       if (!binding || !isTool(child)) {
-        if (!assistants.has(child) || !transparentAssistant(child)) run = null;
+        advanceGroup(readAssistantRole(child));
         continue;
       }
-      const classification = classifications.get(child)!;
       const old = previous.get(child);
-      if (classification.family === null) run = null;
-      else if (!run || run.family !== classification.family) {
-        run = old && !used.has(old) && old.family === classification.family ? old
-          : newGroup(classification.family);
-        used.add(run);
-      }
-      if (run && old) run.inheritExpansion(old);
-      binding.setGroup(run);
-      run?.addMember(child, visibleExpanded.has(child));
+      const group = advanceGroup(groupingRoles.get(child) ?? GROUP_BARRIER, family => {
+        const next = old && !used.has(old) && old.family === family ? old : newGroup(family);
+        used.add(next);
+        return next;
+      });
+      if (group && old) group.inheritExpansion(old);
+      binding.setGroup(group);
+      group?.addMember(child, visibleExpanded.has(child));
     }
   };
   const reconcile = () => { reconcileGroups(); options.requestRender(); };

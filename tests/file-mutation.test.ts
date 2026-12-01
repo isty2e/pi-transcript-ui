@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 import { createEditToolDefinition, createReadToolDefinition, createWriteToolDefinition } from "@earendil-works/pi-coding-agent";
 import { fileMutationFor, fileMutationPath } from "../src/file-mutation.js";
-import { classifyTool } from "../src/classify.js";
+import { GROUP_BARRIER } from "../src/adjacent-runs.js";
+import { relatedGroupingRole } from "../src/classify.js";
 import { displayFor } from "../src/display.js";
 import { defaultSettings, groupingRules } from "../src/settings.js";
 
@@ -13,13 +14,13 @@ it("recognizes actual native schemas independent of names, never read by its edi
   for (const definition of [createEditToolDefinition("/tmp"), createWriteToolDefinition("/tmp")]) {
     const capability = fileMutationFor(definition.parameters);
     expect(capability?.action).toBe(definition.name === "edit" ? "Edit" : "Write");
-    for (const name of [definition.name, "anything", "mcp__files__replace", "read"]) {
-      expect(classifyTool(name, null, capability)).toEqual({ family: "mutation", evidence: "file-mutation-schema", operation: "mutate" });
+    for (const toolName of [definition.name, "anything", "mcp__files__replace", "read"]) {
+      expect(relatedGroupingRole({ toolName, hasFileMutationEvidence: capability !== undefined })).toBe("mutation");
     }
   }
   const read = fileMutationFor(createReadToolDefinition("/tmp").parameters);
   expect(read).toBeUndefined();
-  expect(classifyTool("edit", null, read).family).toBeNull();
+  expect(relatedGroupingRole({ toolName: "edit", hasFileMutationEvidence: read !== undefined })).toBe(GROUP_BARRIER);
   expect(displayFor("edit", { path: "file", edits: [] }, read)).toBeNull();
   expect(displayFor("write", { path: "file", content: "new" })).toBeNull();
 });
@@ -78,12 +79,11 @@ it("respects explicit family/standalone preferences without converting them to s
   settings.grouping.exploration.push("external");
   settings.grouping.standalone = ["excluded"];
   const rules = groupingRules(settings);
-  expect(classifyTool("write", rules, cap).family).toBeNull();
-  expect(classifyTool("edit", rules, cap).family).toBeNull();
-  expect(classifyTool("excluded", rules, cap).family).toBeNull();
-  expect(classifyTool("external", rules, cap).family).toBe("exploration");
-  expect(classifyTool("automatic", rules, cap).family).toBe("mutation");
-  expect(classifyTool("other", { other: "change" }).family).toBe("mutation");
+  const role = (toolName: string) => relatedGroupingRole({ toolName, hasFileMutationEvidence: cap !== undefined }, rules);
+  for (const toolName of ["write", "edit", "excluded"]) expect(role(toolName)).toBe(GROUP_BARRIER);
+  expect(role("external")).toBe("exploration");
+  expect(role("automatic")).toBe("mutation");
+  expect(relatedGroupingRole({ toolName: "other" }, { other: "change" })).toBe("mutation");
   expect(displayFor("other", { path: "f", content: "x" })).toBeNull();
   expect(displayFor("external", { path: "f", content: "x" }, cap)?.action).toBe("Write");
 });

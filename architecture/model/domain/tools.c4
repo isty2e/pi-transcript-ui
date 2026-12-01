@@ -9,7 +9,10 @@ model {
       description 'Result content, details, error and final time are separate from request inputs. Direct tool observations supply pending / running / settled phase; activity supplies recorded status and whether its parent is final.'
     }
     classification = fact 'Grouping admission' {
-      description 'ToolClassification uses the tool name, supported mutation or patch capability and exact-name preferences to select a family or keep a call separate. The selected family does not establish the operation or its measurements.'
+      description 'The default policy uses the exact tool name, normalized mutation evidence and user preferences to select a family or keep a call separate. Membership does not establish an operation or measurement.'
+    }
+    ordering = fact 'Local order and boundary roles' {
+      description 'The transcript adapter supplies mounted order, including barriers and recognized empty, completed tool-only responses. Code supplies sibling order inside one invocation. The adapters do not discover tools inside opaque transcript entries.'
     }
     metrics = fact 'Measured and requested quantities' {
       description 'Returned Read text, successful Write input size and applied result diff are separate measurements. Generic output distinguishes text, image and unavailable output. A known zero is not an absent measurement. Requested quantities describe inputs, not application.'
@@ -17,8 +20,11 @@ model {
     toolSummary = projection 'Tool summary' {
       description 'ToolSummary joins the evidenced operation, selected request facts, independent outcome and derived metrics without retaining the result body. The row and group use those same facts. Width and optional purpose are applied when laying out the row.'
     }
+    runs = projection 'Adjacent runs' {
+      description 'A common rule joins neighboring members with the same key. A transparent boundary passes without becoming a member; any other intervening item ends the run. A run can contain one member.'
+    }
     group = projection 'Adjacent tool group' {
-      description 'An eligible run within a transcript or a single Code invocation. Read groups count comparable requested paths, or calls when paths cannot be compared. Line coverage is independent. Group and member folds are independent of stored execution.'
+      description 'Each adapter presents runs with multiple members and owns their group and member folds. Read groups count comparable requested paths, or calls when paths cannot be compared. Line coverage is independent.'
     }
     disclosure = projection 'Disclosure target' {
       description 'An attachment-local reference to a current row and its expansion actions. Navigation consumes these targets rather than owning tool state, result renderers or terminal input.'
@@ -29,7 +35,9 @@ model {
     result -> toolSummary 'Provides phase and outcome independently of input'
     result -> metrics 'Provides measurable outcome evidence'
     metrics -> toolSummary 'Keeps metric availability and kind in the summary'
-    classification -> group 'Admits adjacent compatible calls'
+    classification -> runs 'Supplies a membership key or barrier for each call'
+    ordering -> runs 'Supplies the local sequence'
+    runs -> group 'The local adapter presents runs with multiple members'
     toolSummary -> group 'Contributes compatible counts and coverage'
     toolSummary -> disclosure 'Can appear as an individual row'
     group -> disclosure 'Adds an independent header target'

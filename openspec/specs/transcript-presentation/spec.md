@@ -26,7 +26,7 @@ Transcript UI SHALL work without any optional renderer extension and SHALL NOT i
 
 ### Requirement: Group adjacent eligible calls
 
-Grouping SHALL use adjacency and the selected exploration or mutation family. Exact-name settings SHALL take precedence over automatic recognition of compatible mutations. Counts SHALL count calls, not operations inside a call. Mixed groups SHALL NOT label every member as the same operation.
+Grouping SHALL use adjacency and the selected exploration or mutation family within the transcript or within a single Code invocation. Exact-name settings SHALL take precedence over automatic recognition of compatible mutations. Counts SHALL count calls, not operations inside a call. Mixed groups SHALL NOT label every member as the same operation.
 
 #### Scenario: A standalone writer separates two mutations
 
@@ -35,8 +35,22 @@ Grouping SHALL use adjacency and the selected exploration or mutation family. Ex
 
 #### Scenario: Tool-only response boundaries
 
-- **WHEN** eligible calls span completed tool-only assistant responses
+- **WHEN** eligible calls span completed tool-only assistant responses that contribute no visible content
 - **THEN** those responses do not split the run, but prose, thinking, notices, streaming assistant responses and family changes do
+
+#### Scenario: An unrecognized item sits between eligible calls
+
+- **WHEN** a transcript item has no recognized role in grouping
+- **THEN** it stays in place with its original rendering and ends the run, even if it draws no rows
+
+### Requirement: Keep tools in opaque containers with their renderer
+
+Transcript UI SHALL leave tools inside opaque entries of the attached transcript to the container that owns them. It SHALL NOT discover or regroup those tools or add them to its navigator.
+
+#### Scenario: A renderer owns a container of tools
+
+- **WHEN** an opaque transcript component contains calls that would otherwise be eligible for grouping
+- **THEN** the component keeps its rendering and controls, and the calls inside it do not participate in surrounding groups or Transcript UI navigation
 
 ### Requirement: Keep disclosures independent
 

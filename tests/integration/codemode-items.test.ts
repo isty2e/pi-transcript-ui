@@ -425,6 +425,33 @@ describe("current Codemode parent revisions", () => {
     expect(h.targets().some(target => target.label.includes("/first"))).toBe(false);
   });
 
+  it("splits and rejoins Code siblings around a standalone call without losing child disclosure", () => {
+    const h = fixture();
+    const first = call("p/1"), last = call("p/3");
+    h.start();
+    h.nestedStart(first.id, "read", {path: "/first"}); h.nestedEnd(first.id, "read", "FIRST BODY");
+    h.nestedStart(last.id, "read", {path: "/last"}); h.nestedEnd(last.id, "read", "LAST BODY");
+
+    h.parent.updateResult(result([first, last]), false); h.render();
+    const group = h.targets().find(target => target.kind === "group")!;
+    group.setExpanded(true); h.render();
+    const child = h.targets().find(target => target.label.includes("Read /last"))!;
+    child.setExpanded(true);
+    expect(h.render()).toContain("LAST BODY");
+
+    h.parent.updateResult(result([first, call("p/2", "bash"), last]), false);
+    const split = h.render();
+    expect(split).toContain("LAST BODY");
+    expect(split).not.toContain("FIRST BODY");
+    expect(h.targets().some(target => target.kind === "group")).toBe(false);
+    expect(h.targets()).toContain(child);
+
+    h.parent.updateResult(result([first, last]), false);
+    expect(h.render()).toContain("LAST BODY");
+    expect(h.targets()).toContain(group);
+    expect(child.parent).toBe(group);
+  });
+
   it("preserves actual native callback pairs and row state when final activities reorder", () => {
     const callRenderer = vi.fn((args: unknown, _theme: unknown, ctx: {state: Record<string, unknown>; toolCallId: string}) => {
       ctx.state.marker ??= `STATE-${ctx.toolCallId}`;

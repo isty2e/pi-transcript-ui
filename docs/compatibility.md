@@ -60,6 +60,8 @@ Pi Transcript UI and renderer extensions such as Tool Views can be used separate
 
 Unsupported components can retain native presentation. The tested host list does not guarantee compatibility with arbitrary renderer or compaction overrides, image environments or very large session histories.
 
+When another renderer combines tool calls into its own transcript component, that component keeps its rendering and controls. Transcript UI does not add the enclosed calls to its groups or navigator.
+
 ## Intent prompt composition
 
 Intent still depends on provider and tool support, and the model can leave it out. Another extension's complete prompt override can also leave out purpose guidance. See the [intent specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/tool-intent/spec.md) for schema eligibility, structured prompt composition and legacy behavior, and [tested hosts](#tested-hosts) for the releases exercised.

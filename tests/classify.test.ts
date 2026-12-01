@@ -1,51 +1,33 @@
 import { describe, expect, it } from "vitest";
-import { classifyTool } from "../src/classify.js";
+import { GROUP_BARRIER } from "../src/adjacent-runs.js";
+import { relatedGroupingRole } from "../src/classify.js";
 
-describe("classifyTool", () => {
-  it("maps built-in exploration tools to the exploration family", () => {
-    expect(classifyTool("read")).toEqual({ family: "exploration", evidence: "built-in-read", operation: "read" });
-    expect(classifyTool("grep")).toEqual({ family: "exploration", evidence: "built-in-read", operation: "search" });
-    expect(classifyTool("find")).toEqual({ family: "exploration", evidence: "built-in-read", operation: "search" });
-    expect(classifyTool("ls")).toEqual({ family: "exploration", evidence: "built-in-read", operation: "list" });
-  });
-
-  it("does not infer file mutation from edit/write names; bash stays standalone", () => {
-    expect(classifyTool("edit")).toEqual({ family: null, evidence: "none", operation: "unknown" });
-    expect(classifyTool("write")).toEqual({ family: null, evidence: "none", operation: "unknown" });
-    expect(classifyTool("bash")).toEqual({ family: null, evidence: "none", operation: "execute" });
-    expect(classifyTool("powershell")).toEqual({ family: null, evidence: "none", operation: "execute" });
-  });
-
-  it("leaves custom tools standalone and fails closed on hostile input", () => {
-    expect(classifyTool("my-tool")).toEqual({ family: null, evidence: "none", operation: "unknown" });
-    for (const hostile of [undefined, null, 42, "", "x".repeat(513), {}, []] as const) {
-      expect(classifyTool(hostile)).toEqual({ family: null, evidence: "none", operation: "unknown" });
+describe("related grouping", () => {
+  it("admits the default exploration tools and leaves unrecognized writes and shell calls standalone", () => {
+    for (const toolName of ["read", "grep", "find", "ls"]) expect(relatedGroupingRole({ toolName })).toBe("exploration");
+    for (const toolName of ["edit", "write", "bash", "powershell", "my-tool"]) {
+      expect(relatedGroupingRole({ toolName })).toBe(GROUP_BARRIER);
     }
   });
 
-  it("lets exact-name user rules supersede the built-ins", () => {
-    const rules = { "my-tool": "read", read: "standalone", bash: "mutation" } as const;
-    expect(classifyTool("my-tool", rules)).toEqual({
-      family: "exploration",
-      evidence: "user-configured",
-      operation: "read",
-    });
-    expect(classifyTool("read", rules)).toEqual({ family: null, evidence: "none", operation: "unknown" });
-    expect(classifyTool("bash", rules)).toEqual({ family: "mutation", evidence: "user-configured", operation: "mutate" });
-    expect(classifyTool("ls", rules)).toEqual({ family: "exploration", evidence: "built-in-read", operation: "list" });
+  it("does not admit invalid tool names even with mutation evidence", () => {
+    for (const toolName of [undefined, null, 42, "", "x".repeat(513), {}, []] as const) {
+      expect(relatedGroupingRole({ toolName, hasFileMutationEvidence: true })).toBe(GROUP_BARRIER);
+    }
   });
 
-  it("fails closed on hostile rule tables", () => {
-    expect(classifyTool("read", null)).toEqual({
-      family: "exploration",
-      evidence: "built-in-read",
-      operation: "read",
-    });
-    const evil = Object.freeze({ __proto__: { read: "mutation" } });
-    expect(classifyTool("read", evil as never)).toEqual({
-      family: "exploration",
-      evidence: "built-in-read",
-      operation: "read",
-    });
+  it("lets exact-name preferences supersede both default evidence sources", () => {
+    const rules = { "my-tool": "read", read: "standalone", bash: "mutation" } as const;
+    expect(relatedGroupingRole({ toolName: "my-tool", hasFileMutationEvidence: true }, rules)).toBe("exploration");
+    expect(relatedGroupingRole({ toolName: "read" }, rules)).toBe(GROUP_BARRIER);
+    expect(relatedGroupingRole({ toolName: "bash" }, rules)).toBe("mutation");
+    expect(relatedGroupingRole({ toolName: "ls" }, rules)).toBe("exploration");
+  });
+
+  it("ignores inherited preferences and leaves the call separate if its own rule cannot be read", () => {
+    const inherited: Record<string, "mutation"> = Object.create({ read: "mutation" });
+    const unreadable = Object.defineProperty({}, "read", { get() { throw new Error("unreadable"); } });
+    expect(relatedGroupingRole({ toolName: "read" }, inherited)).toBe("exploration");
+    expect(relatedGroupingRole({ toolName: "read" }, unreadable)).toBe(GROUP_BARRIER);
   });
 });

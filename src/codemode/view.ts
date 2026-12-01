@@ -1,7 +1,8 @@
 import { Container, Text, stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { randomUUID } from "node:crypto";
+import { adjacentRuns } from "../adjacent-runs.js";
 import type { DisclosureTarget } from "../navigation.js";
-import type { ToolClassification, ToolFamily } from "../classify.js";
+import type { ToolGroupingRole, ToolFamily } from "../classify.js";
 import type { GroupMemberSummary } from "../group-summary.js";
 import type { LineParts } from "../display.js";
 import type { NativeToolComponent, RowTheme } from "../wiring.js";
@@ -11,7 +12,7 @@ import { outputPartPreview, type OutputPart } from "./output.js";
 import type { CodemodeParent, CodemodeRuntime, CompletedBody, ActivitySummarySource } from "./pi.js";
 
 export interface ItemDescription {
-  readonly classification: ToolClassification;
+  readonly groupingRole: ToolGroupingRole;
   readonly member: GroupMemberSummary;
   readonly patchRequest: PatchRequest | undefined;
   line(width?: number): LineParts;
@@ -258,7 +259,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
   private outputRows: ItemRow[] = [];
   private ordered: ItemRow[] = [];
   private groups = new Map<string, GroupRow>();
-  private readonly groupMembers = new Map<string, ItemRow[]>();
+  private readonly groupMembers = new Map<string, readonly ItemRow[]>();
   private fault = false;
   private admitted = false;
   private attached = true;
@@ -384,25 +385,23 @@ export class CodemodeScope implements Component, CodemodeProjection {
     const previous = new Map(this.ordered.map(row => [row, row.group]));
     this.groupMembers.clear();
     for (const row of this.ordered) row.group = undefined;
-    let index = 0;
-    while (index < this.ordered.length) {
-      const first = this.ordered[index]!, classification = first.description!.classification;
-      let end = index + 1;
-      if (classification.family !== null) while (end < this.ordered.length &&
-        this.ordered[end]!.description!.classification.family === classification.family) end++;
-      if (classification.family !== null && end - index > 1) {
-        const members = this.ordered.slice(index, end), id = `${this.key}:group:${first.ordinal}:${classification.family}`;
-        this.groupMembers.set(id, members);
-        let group = this.groups.get(id);
-        if (!group) {
-          group = this.toolkit.group(id, classification.family, () => (this.groupMembers.get(id) ?? []).map(row => row.summary),
-            () => this.parentTarget, () => this.headingIndent);
-          if (members.some(row => row.expanded && (!previous.get(row) || previous.get(row)!.expanded))) group.setExpanded(true);
-          this.groups.set(id, group);
-        }
-        for (const row of members) { const prior = previous.get(row); if (prior) group.inheritExpansion(prior); row.group = group; }
+
+    for (const { key: family, members } of adjacentRuns(this.ordered, row => row.description!.groupingRole)) {
+      if (members.length < 2) continue;
+      const id = `${this.key}:group:${members[0]!.ordinal}:${family}`;
+      this.groupMembers.set(id, members);
+      let group = this.groups.get(id);
+      if (!group) {
+        group = this.toolkit.group(id, family, () => (this.groupMembers.get(id) ?? []).map(row => row.summary),
+          () => this.parentTarget, () => this.headingIndent);
+        if (members.some(row => row.expanded && (previous.get(row)?.expanded ?? true))) group.setExpanded(true);
+        this.groups.set(id, group);
       }
-      index = end;
+      for (const row of members) {
+        const prior = previous.get(row);
+        if (prior) group.inheritExpansion(prior);
+        row.group = group;
+      }
     }
     if (facts.output) {
       const output = facts.output;

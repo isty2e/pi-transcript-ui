@@ -2,7 +2,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { classifyTool } from "../src/classify.js";
+import { GROUP_BARRIER } from "../src/adjacent-runs.js";
+import { relatedGroupingRole } from "../src/classify.js";
 import { defaultSettings, groupingRules, parseSettings, SettingsFile } from "../src/settings.js";
 import { editSettings } from "../src/settings-ui.js";
 const dirs: string[] = [];
@@ -16,10 +17,9 @@ it("uses defaults without creating a file, then atomically saves and reloads", a
   settings.grouping.exploration = ["mcp_docs", "__proto__", "server/tool,with space"];
   await store.save(settings, original);
   expect((await store.load()).settings).toEqual(settings);
-  expect(classifyTool("read", groupingRules(settings)).family).toBeNull();
-  expect(classifyTool("mcp_docs", groupingRules(settings)).family).toBe("exploration");
-  expect(classifyTool("__proto__", groupingRules(settings)).family).toBe("exploration");
-  expect(classifyTool("server/tool,with space", groupingRules(settings)).family).toBe("exploration");
+  const rules = groupingRules(settings);
+  expect(relatedGroupingRole({ toolName: "read" }, rules)).toBe(GROUP_BARRIER);
+  for (const toolName of settings.grouping.exploration) expect(relatedGroupingRole({ toolName }, rules)).toBe("exploration");
 });
 it("loads old positive-only settings without rewriting intent limits or saved bytes", async () => {
   const store = await file();

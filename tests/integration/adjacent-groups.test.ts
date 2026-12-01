@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { Container, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import { AssistantMessageComponent, ToolExecutionComponent, createReadToolDefinition, createWriteToolDefinition, createEditToolDefinition, initTheme } from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, CustomMessageComponent, ToolExecutionComponent, createReadToolDefinition, createWriteToolDefinition, createEditToolDefinition, initTheme } from "@earendil-works/pi-coding-agent";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
 
 const theme = { bold: (s: string) => s, fg: (_kind: string, s: string) => s };
@@ -74,11 +74,60 @@ it.each(["read", "write", "edit"])("groups restored %s calls across separate emp
 
 it("keeps real text, thinking, truncation notices, opaque empty components and user text as boundaries", () => {
   const { chat, attach } = fixture();
-  const boundaries = [assistant([call, { type: "text", text: "explanation" }]), assistant([call, { type: "thinking", thinking: "reasoning" }]), assistant([call], false, "length"), new Container(), new Text("User message", 0, 0)];
+  const notice = new CustomMessageComponent({ role: "custom", customType: "fixture-notice", content: "Native transcript notice", display: true, timestamp: 0 });
+  const boundaries = [assistant([call, { type: "text", text: "explanation" }]), assistant([call, { type: "thinking", thinking: "reasoning" }]),
+    assistant([call], false, "length"), notice, new Container(), new Text("User message", 0, 0)];
   for (const boundary of boundaries) {
-    chat.clear(); chat.addChild(tool("a")); chat.addChild(boundary); chat.addChild(tool("b"));
-    const detach = attach(); expect(render(chat)).not.toContain("Read 2 files"); detach();
+    chat.clear();
+    const first = tool("a"), last = tool("b"), native = boundary.render(120);
+    chat.addChild(first); chat.addChild(boundary); chat.addChild(last);
+    const detach = attach();
+    expect(detach.targets().map(target => target.kind)).toEqual(["tool", "tool"]);
+    expect(chat.render(120)).toEqual([...first.render(120), ...native, ...last.render(120)]);
+    detach();
   }
+});
+
+it("does not bridge across an assistant lookalike or a native assistant with replaced drawing", () => {
+  const { chat, attach } = fixture();
+  const lookalike = new (class AssistantMessageComponent extends Container {
+    readonly isStreaming = false;
+    readonly hasToolCalls = true;
+    readonly contentContainer = new Container();
+    constructor() { super(); this.addChild(this.contentContainer); }
+    updateContent() {}
+  })();
+  const bridge = assistant();
+  const a = tool("a"), b = tool("b"), c = tool("c");
+  chat.addChild(a); chat.addChild(lookalike); chat.addChild(b); chat.addChild(bridge); chat.addChild(c);
+  const detach = attach();
+  expect(detach.targets().map(target => target.kind)).toEqual(["tool", "group"]);
+
+  bridge.render = () => ["Foreign assistant text"];
+  bridge.updateContent(message(), false);
+  expect(render(chat)).toContain("Foreign assistant text");
+  expect(detach.targets().map(target => target.kind)).toEqual(["tool", "tool", "tool"]);
+  detach();
+});
+
+it("leaves a renderer-owned container and its tools intact during append and reconciliation", () => {
+  const { chat, attach } = fixture();
+  const opaque = new Container();
+  opaque.addChild(new Text("Renderer-owned tool list", 0, 0));
+  const nested = tool("nested");
+  opaque.addChild(nested);
+  const native = opaque.render(120);
+
+  const detach = attach();
+  const first = tool("a"), last = tool("b");
+  chat.addChild(first); chat.addChild(opaque); chat.addChild(last);
+  expect(detach.targets().map(target => target.label)).toEqual([expect.stringContaining("Read a"), expect.stringContaining("Read b")]);
+  expect(chat.render(120)).toEqual([...first.render(120), ...native, ...last.render(120)]);
+
+  chat.removeChild(opaque);
+  expect(detach.targets().map(target => target.kind)).toEqual(["group"]);
+  expect(opaque.render(120)).toEqual(native);
+  detach();
 });
 
 it("counts lexical requested files, preserves call-based partial provenance and width limits", () => {
