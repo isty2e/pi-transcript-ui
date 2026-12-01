@@ -89,7 +89,8 @@ model {
       description '''
         CodemodeScope publishes Call, ordered activity and Script output beneath the existing parent. Call keeps the selected call component, whose content can overlap with independently supplied Script output. Original keeps the whole parent renderer.
         Section and row disclosure, Pi\'s normal expansion flag and renderer-local controls have distinct owners. A parent fold preserves member choices; Pi\'s bulk action forwards normal expansion without operating local renderer controls.
-        Row keys are local to the scope. When final records are reordered, surviving admitted children can keep the existing row and renderer state through the matching receipt; display order still follows the supplied records.
+        Navigation uses the presented row objects and their parents. Call, Script output, output parts and group headers have disclosure roles, not tool identities.
+        Group keys are local to the scope. When final records are reordered, surviving admitted children can keep the existing row and renderer state through the matching receipt; display order still follows the supplied records.
       '''
     }
 

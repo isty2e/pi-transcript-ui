@@ -33,17 +33,17 @@ it("merges only after native streaming completion, splits on later text, and pre
   const detach = attach();
   const bridge = new AssistantMessageComponent(); chat.addChild(bridge);
   bridge.updateContent(message(), true); chat.addChild(b);
-  const targets = detach.targets().filter(t => t.kind === "tool");
+  const targets = detach.targets().filter(t => t.kind !== "group");
   expect(render(chat)).not.toContain("2 reads");
   bridge.updateContent(message(), false);
   expect(render(chat)).toContain("Read 1 file (2 reads, 2 lines)");
   detach.targets()[0]!.setExpanded(true);
-  expect(detach.targets().filter(t => t.kind === "tool")).toEqual(targets);
+  expect(detach.targets().filter(t => t.kind !== "group")).toEqual(targets);
   b.setExpanded(true); expect(b.render(120).slice(1)).toEqual(body);
   bridge.updateContent(message([call, { type: "text", text: "Actual explanation" }]), false);
   expect(render(chat)).not.toContain("2 reads");
   expect(render(chat)).toContain("Actual explanation");
-  expect(detach.targets().filter(t => t.kind === "tool")).toEqual(targets);
+  expect(detach.targets().filter(t => t.kind !== "group")).toEqual(targets);
   expect(b.render(120).slice(2)).toEqual(body);
   chat.removeChild(bridge);
   expect(render(chat)).toContain("Read 1 file (2 reads, 2 lines)");
@@ -82,7 +82,7 @@ it("keeps real text, thinking, truncation notices, opaque empty components and u
     const first = tool("a"), last = tool("b"), native = boundary.render(120);
     chat.addChild(first); chat.addChild(boundary); chat.addChild(last);
     const detach = attach();
-    expect(detach.targets().map(target => target.kind)).toEqual(["tool", "tool"]);
+    expect(detach.targets().map(target => target.kind === "group")).toEqual([false, false]);
     expect(chat.render(120)).toEqual([...first.render(120), ...native, ...last.render(120)]);
     detach();
   }
@@ -101,12 +101,12 @@ it("does not bridge across an assistant lookalike or a native assistant with rep
   const a = tool("a"), b = tool("b"), c = tool("c");
   chat.addChild(a); chat.addChild(lookalike); chat.addChild(b); chat.addChild(bridge); chat.addChild(c);
   const detach = attach();
-  expect(detach.targets().map(target => target.kind)).toEqual(["tool", "group"]);
+  expect(detach.targets().map(target => target.kind === "group")).toEqual([false, true]);
 
   bridge.render = () => ["Foreign assistant text"];
   bridge.updateContent(message(), false);
   expect(render(chat)).toContain("Foreign assistant text");
-  expect(detach.targets().map(target => target.kind)).toEqual(["tool", "tool", "tool"]);
+  expect(detach.targets().map(target => target.kind === "group")).toEqual([false, false, false]);
   detach();
 });
 

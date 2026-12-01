@@ -31,15 +31,15 @@ function fixture(name: "bash" | "read", count: number, limits: Partial<DisplayLi
   const detach = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender() {}, displayLimits: settings,
     resolveParameters: name => definitions.get(name)?.parameters, resolveIntent: () => purpose });
   cleanups.push(detach);
-  return { chat, args, results, tools, settings, render: (width = 80) => chat.render(width),
+  return { chat, args, results, tools, settings, targets: detach.targets, render: (width = 80) => chat.render(width),
     setColor: (next: number) => { color = next; }, setPurpose: (next: string | undefined) => { purpose = next; } };
 }
 
 describe("revision-driven summary work", () => {
-  it("reuses settled summaries across unchanged frames and the compositor's independent label width", () => {
+  it("reuses settled summaries across unchanged frames and navigator labels", () => {
     const h = fixture("bash", 40), summarize = vi.spyOn(display, "settledLine");
     const first = h.render();
-    const label = () => Reflect.get(h.tools[0]!.children[0]!, "text") as string;
+    const label = () => h.targets()[0]!.label;
     const fullLabel = label();
     summarize.mockClear();
     for (let i = 0; i < 4; i++) { expect(h.render()).toEqual(first); expect(label()).toBe(fullLabel); }

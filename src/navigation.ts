@@ -1,7 +1,7 @@
 import { matchesKey, truncateToWidth, type Component } from "@earendil-works/pi-tui";
 
 export interface DisclosureTarget {
-  readonly kind: "group" | "tool";
+  readonly kind: "group" | "item";
   readonly label: string;
   readonly expanded: boolean;
   readonly parent?: DisclosureTarget | undefined;

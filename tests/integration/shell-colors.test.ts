@@ -103,13 +103,13 @@ it("clears on missing input/removal and cannot recreate caches through inactive 
     tool.updateArgs({}); tool.render(120);
     tool.updateArgs(args); tool.render(120);
     expect(highlight).toHaveBeenCalledTimes(2);
-    const removedTarget = detach.targets().find(target => target.kind === "tool")!;
+    const removedTarget = detach.targets().find(target => target.kind !== "group")!;
     chat.removeChild(tool);
     expect(removedTarget.label).toContain("echo");
     expect(highlight).toHaveBeenCalledTimes(2);
     chat.addChild(tool); tool.render(120);
     expect(highlight).toHaveBeenCalledTimes(3);
-    const target = detach.targets().find(target => target.kind === "tool")!;
+    const target = detach.targets().find(target => target.kind !== "group")!;
     detach();
     expect(target.label).toContain("echo");
     expect(highlight).toHaveBeenCalledTimes(3);

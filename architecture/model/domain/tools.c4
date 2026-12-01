@@ -30,7 +30,7 @@ model {
       description 'Each adapter presents runs with multiple members and owns their group and member folds. Read groups count comparable requested paths, or calls when paths cannot be compared. Line coverage is independent.'
     }
     disclosure = projection 'Disclosure target' {
-      description 'An attachment-local reference to a current row and its expansion actions. Navigation consumes these targets rather than owning tool state, result renderers or terminal input.'
+      description 'An attachment-local reference to a row, its parent and its expansion actions. The group role allows keyboard entry into its members. Neither role identifies an execution or selects a renderer.'
     }
 
     request -> operation 'Supplies supported patch request evidence'

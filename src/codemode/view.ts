@@ -1,5 +1,4 @@
 import { Container, Text, stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
-import { randomUUID } from "node:crypto";
 import { adjacentRuns } from "../adjacent-runs.js";
 import type { DisclosureTarget } from "../navigation.js";
 import type { GroupingKey, ToolGroupingRole } from "../grouping-policy.js";
@@ -18,8 +17,7 @@ export interface ItemDescription {
   line(width?: number): LineParts;
 }
 export interface GroupRow extends Component, DisclosureTarget {
-  readonly toolName: string;
-  readonly toolCallId: string;
+  readonly kind: "group";
   inheritExpansion(other: GroupRow): void;
 }
 export interface ItemToolkit {
@@ -27,7 +25,7 @@ export interface ItemToolkit {
   getTheme(): RowTheme;
   describe(record: ActivityRecord, matched: MatchedTerminal | undefined, source: ActivitySummarySource | undefined,
     parentFinal: boolean): ItemDescription;
-  group(id: string, key: GroupingKey, members: () => readonly GroupMemberSummary[], parent: () => DisclosureTarget,
+  group(key: GroupingKey, members: () => readonly GroupMemberSummary[], parent: () => DisclosureTarget,
     indent: () => number): GroupRow;
   requestRender(): void;
 }
@@ -57,17 +55,13 @@ function requestedPatchBody(request: PatchRequest, theme: RowTheme): Text {
 }
 
 class SectionRow implements Component, DisclosureTarget {
-  readonly kind = "tool" as const;
-  readonly toolName: string;
-  readonly toolCallId: string;
+  readonly kind = "item" as const;
   expanded: boolean;
   private headerValue: ReturnType<ItemToolkit["row"]>;
   private live = true;
   private published: { width: number; children: Component[]; lines: string[] } | undefined;
 
   constructor(private readonly scope: CodemodeScope, private readonly role: "source" | "output") {
-    this.toolCallId = `${scope.key}:${role}`;
-    this.toolName = `__codemode_${role}__`;
     this.expanded = scope.binding.runtime.initiallyExpanded();
     this.headerValue = this.makeHeader();
   }
@@ -108,9 +102,7 @@ class SectionRow implements Component, DisclosureTarget {
 }
 
 class ItemRow implements Component, DisclosureTarget {
-  readonly kind = "tool" as const;
-  readonly toolCallId: string;
-  readonly toolName: string;
+  readonly kind = "item" as const;
   private headerValue: ReturnType<ItemToolkit["row"]>;
   group: GroupRow | undefined;
   section: SectionRow | undefined;
@@ -127,9 +119,7 @@ class ItemRow implements Component, DisclosureTarget {
   private live = true;
   private published: { width: number; children: Component[]; lines: string[] } | undefined;
 
-  constructor(readonly scope: CodemodeScope, readonly ordinal: number | "output" | `output:${number}`) {
-    this.toolCallId = `${scope.key}:${ordinal}`;
-    this.toolName = typeof ordinal === "number" ? "__codemode_activity__" : "__codemode_output__";
+  constructor(readonly scope: CodemodeScope, readonly serial: number) {
     this.expanded = scope.binding.runtime.initiallyExpanded();
     this.headerValue = this.makeHeader();
   }
@@ -265,14 +255,11 @@ export class CodemodeScope implements Component, CodemodeProjection {
   private attached = true;
   private wasNative = false;
   private model;
-  private epoch = 0;
   private dataRevision = -1;
-  private readonly prefix: string;
   readonly sourceBody: Component & { readonly children: Component[] };
 
   constructor(readonly binding: CodemodeParent, public parentTarget: DisclosureTarget, public toolkit: ItemToolkit,
-    private parentVisible: () => boolean, key: string) {
-    this.prefix = key;
+    private parentVisible: () => boolean) {
     this.model = binding.facts;
     binding.onChange = () => {
       this.frame = undefined; this.parentFrame = undefined; this.parentNodes = undefined;
@@ -308,7 +295,6 @@ export class CodemodeScope implements Component, CodemodeProjection {
         ? this.sourceSlot?.handleMouse?.(event) : (this.toolkit.requestRender(), { handled: true }),
     };
   }
-  get key(): string { return `${this.prefix}:${this.epoch}`; }
   get original(): NativeToolComponent { return this.binding.parent; }
   get isAttached(): boolean { return this.attached; }
   get headingIndent(): number { return (this.parentTarget.parent ? 2 : 0) + (this.binding.runtime.requested() === "items" ? 2 : 0); }
@@ -356,7 +342,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
 
   private sync(): void {
     const facts = this.binding.facts;
-    if (this.model !== facts) { this.releaseRows(); this.model = facts; this.epoch++; this.dataRevision = -1; }
+    if (this.model !== facts) { this.releaseRows(); this.model = facts; this.dataRevision = -1; }
     this.sourceRow ??= new SectionRow(this, "source");
     if (this.dataRevision === facts.revision) return;
     this.dataRevision = facts.revision;
@@ -387,14 +373,14 @@ export class CodemodeScope implements Component, CodemodeProjection {
 
     for (const { key, members } of adjacentRuns(this.ordered, row => row.description!.groupingRole)) {
       if (members.length < 2) continue;
-      const id = `${this.key}:group:${members[0]!.ordinal}:${key}`;
-      this.groupMembers.set(id, members);
-      let group = this.groups.get(id);
+      const runKey = `${members[0]!.serial}:${key}`;
+      this.groupMembers.set(runKey, members);
+      let group = this.groups.get(runKey);
       if (!group) {
-        group = this.toolkit.group(id, key, () => (this.groupMembers.get(id) ?? []).map(row => row.summary),
+        group = this.toolkit.group(key, () => (this.groupMembers.get(runKey) ?? []).map(row => row.summary),
           () => this.parentTarget, () => this.headingIndent);
         if (members.some(row => row.expanded && (previous.get(row)?.expanded ?? true))) group.setExpanded(true);
-        this.groups.set(id, group);
+        this.groups.set(runKey, group);
       }
       for (const row of members) {
         const prior = previous.get(row);
@@ -410,7 +396,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
         let texts = 0, images = 0;
         for (const row of this.outputRows.slice(output.parts.length)) row.dispose();
         this.outputRows = output.parts.map(part => {
-          const row = this.outputRows[part.ordinal] ?? new ItemRow(this, `output:${part.ordinal}`);
+          const row = this.outputRows[part.ordinal] ?? new ItemRow(this, this.rowSerial++);
           if (part.kind === "text") texts++;
           if (part.kind === "image") images++;
           const captions = { text: `Text ${texts}`, return: "Return value", console: "Console output",
@@ -424,7 +410,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
         this.outputSection?.dispose(); this.outputSection = undefined;
         for (const row of this.outputRows) row.dispose();
         this.outputRows = [];
-        this.outputRow ??= new ItemRow(this, "output");
+        this.outputRow ??= new ItemRow(this, this.rowSerial++);
         this.outputRow.updateOutput(output.parts?.[0] ?? output);
       }
     } else {
@@ -547,14 +533,15 @@ export class CodemodeScope implements Component, CodemodeProjection {
 
 export class CodemodePresentation {
   private readonly scopes = new Map<NativeToolComponent, CodemodeScope>();
-  private serial = 0;
-  private readonly nonce = randomUUID();
   constructor(readonly runtime: CodemodeRuntime) {}
   attach(binding: CodemodeParent, target: DisclosureTarget, toolkit: ItemToolkit, visible: () => boolean): CodemodeScope {
     const parent = binding.parent;
     let scope = this.scopes.get(parent);
     if (scope) scope.reattach(target, toolkit, visible);
-    else { scope = new CodemodeScope(binding, target, toolkit, visible, `pi-transcript-ui:codemode:${this.nonce}:${this.serial++}`); this.scopes.set(parent, scope); }
+    else {
+      scope = new CodemodeScope(binding, target, toolkit, visible);
+      this.scopes.set(parent, scope);
+    }
     return scope;
   }
   prune(parents: ReadonlySet<NativeToolComponent>): void {

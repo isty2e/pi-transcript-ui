@@ -208,7 +208,7 @@ it("applies file and Bash rules to ordinary cards without guessing from shell co
     dispose();
     settings.style = "none";
     dispose = attachWithSettings();
-    expect(dispose.targets().map(target => target.kind)).toEqual(["tool", "tool", "tool", "tool"]);
+    expect(dispose.targets().map(target => target.kind === "group")).toEqual([false, false, false, false]);
   } finally { dispose(); }
 });
 

@@ -1304,7 +1304,7 @@ describe("independent native codemode items", () => {
     const sibling = h.tool("codemode", "q", { code: "OTHER-CODE" });
     sibling.updateResult(result([call("q/1", "bash")])); h.chat.addChild(sibling);
     h.render(); const outer = h.targets()[0]!; outer.setExpanded(true); h.render();
-    const source = h.targets().find(target => target.kind === "tool" && target.parent === outer)!;
+    const source = h.targets().find(target => target.parent === outer)!;
     const member = h.targets().find(target => target.parent === source)!;
     expect(source.label.match(/^ */)![0]).toHaveLength(2);
     expect(member.label.match(/^ */)![0]).toHaveLength(4);
@@ -1383,7 +1383,7 @@ describe("independent native codemode items", () => {
     h.chat.children[1] = reads[2]!; h.render();
     expect(h.targets()[0]!.kind).toBe("group");
     h.chat.children.reverse(); h.render();
-    const members = h.targets().filter(target => target.kind === "tool");
+    const members = h.targets().filter(target => target.kind !== "group");
     expect(members[0]!.label).toContain("/tmp/c"); expect(members[1]!.label).toContain("/tmp/a");
     const group = h.targets()[0], replacement = [...h.chat.children]; h.chat.children = replacement;
     h.render(); expect(h.chat.children).toBe(replacement); expect(h.targets()[0]).toBe(group);
@@ -1702,12 +1702,22 @@ describe("independent native codemode items", () => {
     h.layout("native"); expect(h.chat.children).toEqual([later]);
   });
 
-  it("falls back to the surviving source target from a selected local group member", () => {
-    const h = fixture({ expanded: true }); h.start();
+  it("enters a Code group by keyboard and falls back to its surviving parent on removal", () => {
+    const h = fixture();
+    h.start();
     h.parent.updateResult(result([call("p/1"), call("p/2")]), false);
-    h.render(); h.targets().find(target => target.kind === "group")!.setExpanded(true); h.render();
-    const navigation = new ToolNavigation(h.targets), member = navigation.view().selected!;
-    expect(member.parent?.kind).toBe("group");
+    h.render();
+    const navigation = new ToolNavigation(h.targets);
+    const group = h.targets().find(target => target.kind === "group")!;
+    expect(navigation.view().selected).toBe(group);
+    expect(group.expanded).toBe(false);
+    navigation.act("right");
+    h.render();
+    expect(group.expanded).toBe(true);
+    expect(navigation.view().selected).toBe(group);
+    navigation.act("right");
+    expect(navigation.view().selected).toBe(h.targets().find(target => target.parent === group));
+
     h.runtime.shutdown(); h.render();
     expect(navigation.view().selected).toBe(h.targets()[0]);
   });
@@ -1900,8 +1910,16 @@ it("routes independent Code disclosure and source controls through Pi native ful
     expect(h.render()).toContain("CHILD-BODY-1");
     expect(h.render()).not.toContain("CHILD-BODY-2");
     click("▸ Script output (2 sections)");
+    click("▸ Output 1/2");
+    expect(h.render().split("\n").map(line => line.trim())).toContain("SCRIPT-A");
     click("▸ Output 2/2");
     expect(h.render().split("\n").map(line => line.trim())).toContain("SCRIPT-B");
+    click("▾ Output 1/2");
+
+    click("▾ Ran code");
+    expect(h.render()).not.toMatch(/SOURCE CONTROL|USER-CODE|CHILD-BODY-|SCRIPT-B/);
+    click("▸ Ran code");
+    expect(h.render()).toContain("CHILD-BODY-1");
     expect(h.render().split("\n").map(line => line.trim())).not.toContain("SCRIPT-A");
 
     click("▾ Read 2 files");
