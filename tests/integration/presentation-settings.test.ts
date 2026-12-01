@@ -6,6 +6,8 @@ import { Container, stripTerminalSequences, visibleWidth, type Component } from 
 import { initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import transcriptUi from "../../src/index.js";
 import { withAccessorChildren } from "../fixtures/native-children.js";
+import { settingsChooser } from "../fixtures/settings-chooser.js";
+import { defaultSettings } from "../../src/settings.js";
 
 it.each(["data", "accessor"])("%s children: live settings, reload and session navigation retain native body/expansion and restore intent", async (storage) => {
   const dir = await mkdtemp(join(tmpdir(), "transcript-presentation-"));
@@ -153,5 +155,83 @@ it.each(["data", "accessor"])("%s children: live settings, reload and session na
   } finally {
     handlers.get("session_shutdown")?.({}, ctx);
     vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it("changes rule precedence only on Save and keeps moved headings tied to their rule", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "transcript-grouping-menu-"));
+  const path = join(dir, "settings.json");
+  vi.stubEnv("PI_TRANSCRIPT_UI_SETTINGS", path);
+  initTheme();
+  const narrow = {matchAny: {tools: ["bash"]}, heading: {completed: "Shell"}};
+  const broad = {matchAny: {tools: ["bash", "powershell"]}, heading: {completed: "Commands"}};
+  const initial = defaultSettings();
+  initial.grouping.rules = Array.from({length: 8}, (_, i) => ({matchAny: {tools: ["other_" + i]}})).concat([narrow, broad]);
+  const stored = JSON.stringify(initial);
+  await writeFile(path, stored);
+
+  const handlers = new Map<string, (...args: any[]) => any>();
+  const commands = new Map<string, {handler: (...args: any[]) => any}>();
+  const api = {
+    on: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn),
+    registerCommand: (name: string, command: {handler: (...args: any[]) => any}) => commands.set(name, command),
+    registerShortcut: vi.fn(), getAllTools: () => [], getActiveTools: () => [], appendEntry: vi.fn(),
+  };
+  const root = new Container(), chat = new Container(); root.addChild(chat);
+  for (const [i, name] of ["bash", "bash", "powershell"].entries()) {
+    const tool = new ToolExecutionComponent(name, String(i), {command: "echo x"}, {}, undefined, {requestRender: vi.fn()} as never, dir);
+    tool.updateResult({content: [], isError: false});
+    chat.addChild(tool);
+  }
+  const ui = {
+    theme: {bold: (s: string) => s, fg: (_key: string, s: string) => s},
+    select: vi.fn(), input: vi.fn(), editor: vi.fn(), notify: vi.fn(),
+    custom: vi.fn(),
+    setWidget: (_key: string, factory: ((root: unknown) => Component) | undefined) => factory?.({children: root.children, requestRender: vi.fn()}),
+  };
+  const ctx = {mode: "tui", hasUI: true, ui, sessionManager: {getBranch: () => []}};
+  const screen = () => stripTerminalSequences(chat.render(100).join("\n"));
+  const reorder = (exit: "Cancel" | "Save") => {
+    const steps = [
+      {title: "Rules", choose: "Rule 10 · bash, powershell — Auto / Commands", resize: 7},
+      {title: "Rules", choose: "Back"},
+    ];
+    ui.custom.mockImplementation(settingsChooser(steps));
+    ui.select.mockResolvedValueOnce("Grouping").mockResolvedValueOnce("Rules (10)")
+      .mockResolvedValueOnce("Move up").mockResolvedValueOnce("Back").mockResolvedValueOnce(exit);
+    return steps;
+  };
+  try {
+    transcriptUi(api as never);
+    await handlers.get("session_start")!({}, ctx);
+    expect(screen()).toContain("Shell 2 calls");
+    const cancel = reorder("Cancel");
+    await commands.get("transcript-ui")!.handler("settings", ctx);
+    expect(cancel).toEqual([]);
+    expect(await readFile(path, "utf8")).toBe(stored);
+    expect(screen()).toContain("Shell 2 calls");
+
+    const save = reorder("Save");
+    await commands.get("transcript-ui")!.handler("settings", ctx);
+    expect(save).toEqual([]);
+    expect(screen()).toContain("Commands 3 calls");
+    expect(screen()).not.toContain("Shell 2 calls");
+    expect(JSON.parse(await readFile(path, "utf8")).grouping.rules.slice(-2)).toEqual([broad, narrow]);
+
+    const reopened = [
+      {title: "Rules", choose: "Rule 09 · bash, powershell — Auto / Commands"},
+      {title: "Rule 09 · Auto / Commands"},
+      {title: "Rules"},
+    ];
+    ui.custom.mockImplementation(settingsChooser(reopened));
+    ui.select.mockResolvedValueOnce("Grouping").mockResolvedValueOnce("Rules (10)")
+      .mockResolvedValueOnce("Edit").mockResolvedValueOnce("Back").mockResolvedValueOnce("Cancel");
+    await commands.get("transcript-ui")!.handler("settings", ctx);
+    expect(reopened).toEqual([]);
+    expect(ui.notify.mock.calls.filter(call => call[1] === "error")).toEqual([]);
+  } finally {
+    handlers.get("session_shutdown")?.({}, ctx);
+    vi.unstubAllEnvs();
+    await rm(dir, {recursive: true, force: true});
   }
 });

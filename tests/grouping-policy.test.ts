@@ -8,8 +8,8 @@ it("uses the first name or operation match and keeps different rules separate", 
   const {grouping} = defaultSettings();
   const exact = {matchAny: {tools: ["write", "bash"], operations: ["patch"]}} as const;
   const broad = {matchAny: {operations: ["file-change"]}} as const;
-  const first = groupingPolicy({...grouping, rules: [exact, broad]});
-  const second = groupingPolicy({...grouping, rules: [broad, exact]});
+  const {select: first} = groupingPolicy({...grouping, rules: [exact, broad]});
+  const {select: second} = groupingPolicy({...grouping, rules: [broad, exact]});
 
   const sequence = [["write", "write"], ["patch_tool", "patch"], ["bash", "run"], ["edit", "edit"]] as const;
   expect([...adjacentRuns(sequence, ([name, operation]) => first(name, operation))].map(run => run.members.length)).toEqual([3, 1]);
@@ -29,16 +29,16 @@ it("separates standalone vetoes from removal from a default list", () => {
     rules: [{matchAny: {tools: ["edit", "write"], operations: ["file-change"]}}],
   };
   const parsed = parseSettings({...defaults, grouping});
-  const role = groupingPolicy(parsed.grouping);
+  const {select: role} = groupingPolicy(parsed.grouping);
   expect(role("edit", "edit")).toBe(GROUP_BARRIER);
   expect(role("write", "write")).not.toBe(GROUP_BARRIER);
-  expect(groupingPolicy({...parsed.grouping, rules: []})("write", "write")).toBe(GROUP_BARRIER);
+  expect(groupingPolicy({...parsed.grouping, rules: []}).select("write", "write")).toBe(GROUP_BARRIER);
 });
 
 it("narrows only the known operations within eligible legacy families", () => {
   const {grouping} = defaultSettings();
-  const related = groupingPolicy(grouping);
-  const same = groupingPolicy({...grouping, style: "same-operation"});
+  const {select: related} = groupingPolicy(grouping);
+  const {select: same} = groupingPolicy({...grouping, style: "same-operation"});
   const calls: readonly (readonly [string, KnownToolOperation | undefined])[] = [
     ["read", "read"], ["read", "read"], ["grep", "content-search"], ["grep", "content-search"],
     ["find", "path-search"], ["ls", "list"], ["write", undefined], ["bash", "run"],
@@ -47,7 +47,7 @@ it("narrows only the known operations within eligible legacy families", () => {
   expect([...adjacentRuns(calls, ([n, op]) => same(n, op))].map(run => run.members.length)).toEqual([2, 2, 1, 1]);
 
   const names = {matchAny: {tools: ["bash"]}};
-  const rulesOnly = groupingPolicy({...grouping, style: "rules-only", rules: [names]});
+  const {select: rulesOnly} = groupingPolicy({...grouping, style: "rules-only", rules: [names]});
   expect(rulesOnly("bash", "run")).not.toBe(GROUP_BARRIER);
   expect(rulesOnly("read", "read")).toBe(GROUP_BARRIER);
 });

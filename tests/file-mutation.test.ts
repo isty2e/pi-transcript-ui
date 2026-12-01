@@ -79,7 +79,7 @@ it("respects explicit family/standalone preferences without converting them to s
   settings.grouping.mutation = [];
   settings.grouping.exploration.push("external");
   settings.grouping.standalone = ["excluded"];
-  const resolve = groupingPolicy(settings.grouping);
+  const {select: resolve} = groupingPolicy(settings.grouping);
   const role = (toolName: string) => resolve(toolName, recognizedToolOperation(toolName, {mutation: cap, read: undefined}));
   for (const toolName of ["write", "edit", "excluded"]) expect(role(toolName)).toBe(GROUP_BARRIER);
   expect(role("external")).toBe("exploration");

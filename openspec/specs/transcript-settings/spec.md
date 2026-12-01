@@ -66,6 +66,43 @@ An omitted style SHALL use related, and omitted rules SHALL mean no explicit rul
 - **WHEN** a user saves style rules-only with an empty rules array
 - **THEN** the style persists and no tools are grouped
 
+### Requirement: Edit grouping style and ordered rules in Pi
+
+The Grouping menu SHALL expose Style and Rules alongside the existing tool lists. Rules SHALL be listed in first-match order and support adding, editing, moving and deleting. The menu SHALL indicate inactive rules or lists without clearing them. A rule editor SHALL show its heading preview, Match any entries and a separate heading action.
+
+#### Scenario: A style disables part of the policy
+
+- **WHEN** the user chooses Rules only or No grouping
+- **THEN** the editor shows what is inactive and keeps the rule and tool-list drafts
+
+#### Scenario: Change rule precedence
+
+- **WHEN** the user moves an overlapping rule above another and saves
+- **THEN** the new order takes effect immediately and is shown when the settings are reopened
+
+### Requirement: Isolate tentative rule edits
+
+Done SHALL validate a tentative rule and replace its entry in the settings draft; Escape SHALL discard the tentative rule. Reordering and deletion SHALL modify only the draft. Only the main Save SHALL persist and apply the draft.
+
+#### Scenario: Abandon an edit or the entire draft
+
+- **WHEN** a rule edit is cancelled, or a user cancels the main settings after accepting rule edits
+- **THEN** the abandoned rule edit does not reach the draft, and the abandoned settings draft does not reach the file or runtime
+
+### Requirement: Store optional rule heading wording
+
+A rule MAY include heading with inProgress and completed overrides. Each supplied override SHALL be a nonblank single line of at most 48 Unicode code points after trimming, without control characters. Omitted phases SHALL be Auto. Saving SHALL omit a heading without overrides.
+
+#### Scenario: Reset a phase
+
+- **WHEN** a user chooses Use default for one phase and saves
+- **THEN** that phase's field is omitted without changing any other phase or selector
+
+#### Scenario: Cancel a text edit
+
+- **WHEN** the text editor is cancelled or receives no nonblank text
+- **THEN** it does not change the current phase wording
+
 ### Requirement: Use the supported display and intent options
 
 Intent SHALL default to enabled, auto and 48 Unicode code points; en and zh-CN are also supported. Generation length SHALL accept integers and clamp to 16–256. The row, command and intent widths SHALL be 1–4,096 terminal columns with defaults of 120, 120 and 48. Duration SHALL default on. Command preview SHALL support compact (default) and raw. Codemode SHALL support items (default), flat and native (Original).

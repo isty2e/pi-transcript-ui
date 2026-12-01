@@ -104,6 +104,20 @@ Explicit and same-operation runs SHALL derive headings from the members, not the
 - **WHEN** a group has ended with a cancelled member or a member whose completion is unknown
 - **THEN** the heading retains the non-completed wording and reports the affected member count separately
 
+### Requirement: Apply user wording independently of grouping
+
+An explicit rule's heading SHALL replace only the phase wording of its actual groups. inProgress applies while a member is running; completed applies after all calls settle with known, non-cancelled outcomes. Other phases retain automatic wording. Overrides SHALL NOT affect membership, counts, status, metrics, or disclosure.
+
+#### Scenario: A custom heading still shows a failure
+
+- **WHEN** a group with completed set to Checked finishes with a failed member
+- **THEN** its header uses Checked and retains the failure status
+
+#### Scenario: Completion is cancelled or unknown
+
+- **WHEN** a rule has a completed override but at least one settled member was cancelled or its completion is unknown
+- **THEN** the automatic non-completed wording and applicable statuses are used
+
 ### Requirement: Keep tools in opaque containers with their renderer
 
 Transcript UI SHALL leave tools inside opaque entries of the attached transcript to the container that owns them. It SHALL NOT discover or regroup those tools or add them to its navigator.

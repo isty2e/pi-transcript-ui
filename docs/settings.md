@@ -4,7 +4,7 @@
 
 Run `/transcript-ui settings` inside Pi and choose a category:
 
-- **Grouping** — Exploration, Mutation and Standalone tool lists.
+- **Grouping** — Style, rules, and tool inclusion and exclusion lists.
 - **Intent** — Purpose text, language and generation length.
 - **Display** — Codemode presentation, tool duration, command preview mode and summary widths.
 
@@ -14,15 +14,23 @@ At the main settings menu, **Save** saves and applies all draft changes immediat
 
 ## Grouping
 
-Enter one exact tool name per line, not the displayed label: for example, `read`, not `Read`. Custom and MCP tools use the names supplied by their extensions or servers. A name cannot appear in more than one list.
+Choose **Style** to control what happens to calls that match no rule. **Rules only** leaves them separate; **No grouping** also turns off the rules. Inactive lists and rules stay editable and are kept when you switch styles.
+
+Choose **Rules** to add a rule or select one to edit, move, or delete it. Rules are tried from top to bottom. In a rule, **Match any** lists exact tool names and recognized operations; each entry can be changed or removed. **Edit heading…** can replace the automatic **In progress** or **Completed** wording. **Use default (Auto)** resets one phase.
+
+**Done** keeps the rule in the current draft. Escape from the rule discards its edits; **Save** on the main screen applies the draft. Rules and the file use the same settings.
+
+### Tool lists
+
+Enter one exact tool name per line, not the displayed label: for example, `read`, not `Read`. Custom and MCP tools use the names supplied by their extensions or servers. A name cannot appear in more than one of the three lists.
 
 | Menu option | JSON key | Default |
 | --- | --- | --- |
 | Exploration tools | `grouping.exploration` | `read`, `grep`, `find`, `ls` |
 | Mutation tools | `grouping.mutation` | `edit`, `write` |
-| Standalone tools — exclude auto-grouping | `grouping.standalone` | Empty |
+| Standalone tools | `grouping.standalone` | Empty |
 
-Compatible custom file-writing and editing tools can group automatically, even if their names are not listed. To keep a tool separate, add it to **Standalone tools — exclude auto-grouping**. If it appears in Exploration or Mutation, remove it from that list first.
+Compatible custom file-writing and editing tools can group automatically, even if their names are not listed. To keep a tool separate, add it to **Standalone tools**. If it appears in Exploration or Mutation, remove it from that list first.
 
 Removing a built-in tool from its default list excludes it from automatic grouping. An explicit rule can still group it. The Standalone list excludes a tool from both rules and automatic grouping.
 
@@ -32,7 +40,7 @@ Mixed tool groups may have generic labels such as “Exploration … calls” or
 
 ### Grouping styles and rules in the settings file
 
-Edit the `grouping` object in the [settings file](#settings-file) to configure styles and rules. Add optional keys alongside the existing lists:
+When editing the [settings file](#settings-file), use the following values in the `grouping` object:
 
 | `grouping.style` | What happens to calls without a matching rule |
 | --- | --- |
@@ -61,7 +69,9 @@ Operation selectors are `read`, `search`, `list`, `file-change`, `write`, `edit`
 
 Group headings describe the actual calls. For example, file changes use **Editing** / **Edited**, while grouped Bash calls use **Running** / **Ran**. These words report phase, not success.
 
-Do not add `style` or `rules` for the default behavior. Older releases that do not support these keys reject the settings file if either is present; remove both keys before reverting to such a release.
+To change a rule's wording, add `"heading": { "inProgress": "Checking", "completed": "Checked" }` next to its `matchAny`. Omit either field to use the automatic wording for that phase. Use one line of up to 48 characters per override. Wording does not change which calls group or their counts and statuses. Cancelled groups and groups with unknown completion retain their automatic non-completed wording.
+
+Do not add `style` or `rules` for the default behavior. Older releases reject fields they do not support. To revert to a version without rule headings, remove each rule's `heading`. For a version without styles and rules, remove `style` and `rules`.
 
 ## Intent
 

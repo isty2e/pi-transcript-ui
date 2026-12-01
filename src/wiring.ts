@@ -4,7 +4,7 @@ import { isRecord } from "./intent.js";
 import { Container, Spacer, stripTerminalSequences, truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import { GROUP_BARRIER, GROUP_BRIDGE, stepAdjacentRun, type GroupingRole } from "./adjacent-runs.js";
 import { recognizedToolOperation, type FileCapabilities } from "./classify.js";
-import { relatedGroupingPolicy, type GroupingKey, type GroupingPolicy, type ToolGroupingRole } from "./grouping-policy.js";
+import { relatedGroupingPolicy, type GroupingKey, type GroupingPolicy, type RuleHeading, type ToolGroupingRole } from "./grouping-policy.js";
 import { changeText, failureText, DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts, type CommandSpan } from "./display.js";
 import { createNativeSummaryReader, interpretToolSummary, toolSummaryLine, type ReadPathBase } from "./tool-summary.js";
 import { intentFromArgs } from "./intent.js";
@@ -198,7 +198,8 @@ class ToolGroup extends DisclosureGroup {
   constructor(id: number, readonly key: GroupingKey,
     private readonly getMember: (tool: NativeToolComponent) => GroupMemberSummary | undefined,
     private readonly getPhase: (tool: NativeToolComponent) => ToolPhase,
-    private readonly getTheme: () => RowTheme, requestRender: () => void, maxWidth: number | undefined) {
+    private readonly getTheme: () => RowTheme, requestRender: () => void, maxWidth: number | undefined,
+    private readonly heading: RuleHeading | undefined) {
     super(`pi-transcript-ui:group:${id}`, () => this.summary(), () => this.isBusy(), requestRender, maxWidth);
   }
   private isBusy(): boolean {
@@ -210,7 +211,7 @@ class ToolGroup extends DisclosureGroup {
   }
   private summary(): string {
     const members = this.members.map(tool => this.getMember(tool)!);
-    const parts = groupSummary({ key: this.key, members, expanded: this.expanded });
+    const parts = groupSummary({ key: this.key, members, expanded: this.expanded, heading: this.heading });
     return styleLine(this.getTheme(), parts);
   }
 }
@@ -602,12 +603,13 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   const scopes = new Map<NativeToolComponent, CodemodeScope>();
   const sources = new Map<Component, NativeToolComponent>();
   const childParameters = new Map<string, unknown>();
-  const selectGroup = options.grouping ?? relatedGroupingPolicy();
+  const {select: selectGroup, headings}: GroupingPolicy = options.grouping ?? relatedGroupingPolicy();
   const sourceChildren = () => container.children.map(child => sources.get(child) ?? child);
   let run: ToolGroup | null = null;
   let groupId = 0;
   const newGroup = (key: GroupingKey) => new ToolGroup(groupId++, key, tool => decorations.get(tool)?.groupMember(),
-    tool => decorations.get(tool)?.phase() ?? phaseFor(tool), options.getTheme, options.requestRender, options.displayLimits?.rowMaxWidth);
+    tool => decorations.get(tool)?.phase() ?? phaseFor(tool), options.getTheme, options.requestRender, options.displayLimits?.rowMaxWidth,
+    headings?.get(key));
   const advanceGroup = (role: GroupingRole<GroupingKey>, start = newGroup): ToolGroup | null => {
     const step = stepAdjacentRun(run?.key, role);
     if (step.kind === "start") run = start(step.key);
@@ -658,8 +660,9 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
       } };
     },
     group(id, key, members, parent, indent) {
+      const heading = headings?.get(key);
       const header: DisclosureGroup = new DisclosureGroup(id, () => " ".repeat(indent()) + styleLine(options.getTheme(), groupSummary({ key,
-        members: members(), expanded: header.expanded })), () => members().some(member => member.phase !== "settled"),
+        members: members(), expanded: header.expanded, heading })), () => members().some(member => member.phase !== "settled"),
       options.requestRender, options.displayLimits?.rowMaxWidth, parent);
       return header;
     },

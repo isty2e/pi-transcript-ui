@@ -19,8 +19,14 @@ export function isOperationSelector(value: unknown): value is OperationSelector 
 
 export type GroupingStyle = "related" | "same-operation" | "rules-only" | "none";
 
+export interface RuleHeading {
+  readonly inProgress?: string;
+  readonly completed?: string;
+}
+
 export interface GroupingRule {
   readonly matchAny: Readonly<{ tools?: readonly string[]; operations?: readonly OperationSelector[] }>;
+  readonly heading?: RuleHeading;
 }
 
 export interface GroupingSettings {
@@ -33,27 +39,34 @@ export interface GroupingSettings {
 
 export type GroupingKey = ToolFamily | `rule:${number}` | `operation:${ToolFamily}:${KnownToolOperation}`;
 export type ToolGroupingRole = GroupingKey | typeof GROUP_BARRIER;
-export type GroupingPolicy = (toolName: string, operation: KnownToolOperation | undefined) => ToolGroupingRole;
+export interface GroupingPolicy {
+  select(toolName: string, operation: KnownToolOperation | undefined): ToolGroupingRole;
+  readonly headings?: ReadonlyMap<GroupingKey, RuleHeading>;
+}
+
+const ruleKey = (index: number): GroupingKey => `rule:${index}`;
 
 export function relatedGroupingPolicy(rules?: ToolGroupingRules) {
-  return (toolName: string, operation: KnownToolOperation | undefined) =>
-    relatedGroupingRole({toolName, hasFileMutationEvidence: operationKind(operation) === "mutate"}, rules);
+  return { select: (toolName: string, operation: KnownToolOperation | undefined) =>
+    relatedGroupingRole({toolName, hasFileMutationEvidence: operationKind(operation) === "mutate"}, rules) };
 }
 
 /** Resolve configured rules before the legacy family policy. */
 export function groupingPolicy(settings: GroupingSettings): GroupingPolicy {
   const style = settings.style ?? "related";
-  if (style === "none") return () => GROUP_BARRIER;
+  if (style === "none") return {select: () => GROUP_BARRIER};
 
   const standalone = new Set(settings.standalone);
   const families: Record<string, ToolGroupingRules[string]> = Object.create(null);
   for (const name of ["read", "grep", "find", "ls", "edit", "write"]) families[name] = "standalone";
   for (const name of settings.exploration) families[name] = "explore";
   for (const name of settings.mutation) families[name] = "change";
-  const related = relatedGroupingPolicy(families);
+  const {select: related} = relatedGroupingPolicy(families);
 
+  const headings = new Map<GroupingKey, RuleHeading>();
   const byName = new Map<string, number>(), byOperation = new Map<KnownToolOperation, number>();
-  settings.rules?.forEach(({matchAny}, index) => {
+  settings.rules?.forEach(({matchAny, heading}, index) => {
+    if (heading) headings.set(ruleKey(index), {...heading});
     for (const name of matchAny.tools ?? []) if (!byName.has(name)) byName.set(name, index);
     for (const selector of matchAny.operations ?? []) {
       for (const operation of selectorOperations[selector]) {
@@ -62,16 +75,16 @@ export function groupingPolicy(settings: GroupingSettings): GroupingPolicy {
     }
   });
 
-  return (toolName, operation) => {
+  return { headings, select(toolName, operation) {
     if (!validGroupingName(toolName) || standalone.has(toolName)) return GROUP_BARRIER;
     const nameRule = byName.get(toolName);
     const operationRule = operation === undefined ? undefined : byOperation.get(operation);
     const rule = nameRule === undefined ? operationRule : Math.min(nameRule, operationRule ?? nameRule);
-    if (rule !== undefined) return `rule:${rule}`;
+    if (rule !== undefined) return ruleKey(rule);
     if (style === "rules-only") return GROUP_BARRIER;
 
     const family = related(toolName, operation);
     if (style !== "same-operation" || family === GROUP_BARRIER) return family;
     return operation === undefined ? GROUP_BARRIER : `operation:${family}:${operation}`;
-  };
+  } };
 }

@@ -3,7 +3,7 @@ import { changeText, failureText, requestedPatchText, type LineParts } from "./d
 import { readCountText } from "./read-body.js";
 import type { ToolPhase } from "./tool-phase.js";
 import type { ToolSummary } from "./tool-summary.js";
-import type { GroupingKey } from "./grouping-policy.js";
+import type { GroupingKey, RuleHeading } from "./grouping-policy.js";
 
 export type GroupMemberSummary = Pick<ToolSummary, "operation" | "knownOperation" | "phase" | "status" | "readPath" | "metrics" | "requestedPatch" | "output">;
 
@@ -11,6 +11,7 @@ interface GroupSummaryInput {
   readonly key: GroupingKey;
   readonly members: readonly GroupMemberSummary[];
   readonly expanded: boolean;
+  readonly heading?: RuleHeading | undefined;
 }
 
 const verbs = {
@@ -39,7 +40,7 @@ function selectSummary(input: GroupSummaryInput) {
 
 /** Aggregate current evidence only; native identity, membership and disclosure live in the adapter. */
 export function groupSummary(input: GroupSummaryInput): LineParts {
-  const { members, expanded } = input;
+  const { members, expanded, heading } = input;
   const { phase, verb } = selectSummary(input);
   const done = phase === "settled";
   const paths = verb === verbs.read ? members.map(member => member.readPath) : [];
@@ -49,7 +50,9 @@ export function groupSummary(input: GroupSummaryInput): LineParts {
   const failed = members.filter(member => member.phase === "settled" && member.status === "error").length;
   const unknown = members.filter(member => member.status === "unknown").length;
   const cancelled = members.filter(member => member.status === "cancelled").length;
-  const action = verb[(unknown || cancelled) && done ? "pending" : phase];
+  const headingPhase = (unknown || cancelled) && done ? "pending" : phase;
+  const override = headingPhase === "running" ? heading?.inProgress : headingPhase === "settled" ? heading?.completed : undefined;
+  const action = override ?? verb[headingPhase];
   const count = `${verb === verbs.call ? " · " : " "}${quantity}`;
   const failure = failed ? { count: failed, offset: count.length + " — ".length } : undefined;
   const prefix = `${count}${failed ? ` — ${failureText(failed)}` : ""}${cancelled ? ` — ${cancelled} cancelled` : ""}${unknown ? ` — ${unknown} completion unknown` : ""}`;

@@ -45,6 +45,18 @@ it("shows phase and status without implying a common measurement for mixed rules
   expect(heading(unavailableRead)).toBe("▸ Read 2 calls (partial 1/2: 30 lines)");
 });
 
+it("overrides only the known phase wording of an explicit group", () => {
+  const read = readMember("a", 4);
+  const heading = {inProgress: "Inspecting", completed: "Checked"};
+  const summary = (other: GroupMemberSummary) => joinLine(groupSummary({
+    key: "rule:0", members: [read, other], expanded: false, heading,
+  }));
+  expect(summary({...read, phase: "running", status: "running"})).toBe("▸ Inspecting 1 file (2 reads, 8 lines)…");
+  expect(summary({...read, status: "error"})).toBe("▸ Checked 1 file — 1 failed (2 reads, 8 lines)");
+  expect(summary({...read, status: "unknown"})).toBe("▸ Read 1 file — 1 completion unknown (2 reads, 8 lines)");
+  expect(summary({...read, status: "cancelled"})).toBe("▸ Read 1 file — 1 cancelled (2 reads, 8 lines)");
+});
+
 it("uses original identity for file count, calls for coverage and preserves known zero", () => {
   const first = readMember("same", 0);
   const failed = member({operation: "read", status: "error", readPath: "same",

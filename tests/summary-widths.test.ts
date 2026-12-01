@@ -79,7 +79,7 @@ it("saves generation and all display limits and discards cancelled width changes
   const dir = await mkdtemp(join(tmpdir(), "summary-settings-"));
   try {
     const store = new SettingsFile(join(dir, "settings.json"));
-    const ui = { select: vi.fn(), input: vi.fn(), editor: vi.fn(), notify: vi.fn() };
+    const ui = { custom: vi.fn(), select: vi.fn(), input: vi.fn(), editor: vi.fn(), notify: vi.fn() };
     ui.select.mockResolvedValueOnce("Display").mockResolvedValueOnce("Command display width: 120").mockResolvedValueOnce("Intent display width: 48").mockResolvedValueOnce("Back")
       .mockResolvedValueOnce("Intent").mockResolvedValueOnce("Intent generation length: 48").mockResolvedValueOnce("Back")
       .mockResolvedValueOnce("Display").mockResolvedValueOnce("Total row width: 120").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");

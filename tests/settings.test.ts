@@ -17,7 +17,7 @@ it("uses defaults without creating a file, then atomically saves and reloads", a
   settings.grouping.exploration = ["mcp_docs", "__proto__", "server/tool,with space"];
   await store.save(settings, original);
   expect((await store.load()).settings).toEqual(settings);
-  const role = groupingPolicy(settings.grouping);
+  const {select: role} = groupingPolicy(settings.grouping);
   expect(role("read", "read")).toBe(GROUP_BARRIER);
   for (const toolName of settings.grouping.exploration) expect(role(toolName, undefined)).toBe("exploration");
 });
@@ -74,16 +74,16 @@ it.each([undefined, null, true, 0, {}, [], "original", "auto"])("rejects an inva
 });
 it("saves explicit custom auto-group exclusions, reloads them and cancels without writes", async () => {
   const store = await file();
-  const ui = { select: vi.fn().mockResolvedValueOnce("Grouping").mockResolvedValueOnce("Standalone tools — exclude auto-grouping (0)").mockResolvedValueOnce("Back").mockResolvedValueOnce("Cancel"), editor: vi.fn().mockResolvedValue("custom_write"), input: vi.fn(), notify: vi.fn() };
+  const ui = { custom: vi.fn(), select: vi.fn().mockResolvedValueOnce("Grouping").mockResolvedValueOnce("Standalone tools (0)").mockResolvedValueOnce("Back").mockResolvedValueOnce("Cancel"), editor: vi.fn().mockResolvedValue("custom_write"), input: vi.fn(), notify: vi.fn() };
   expect(await editSettings(ui, store)).toBeUndefined();
   expect((await store.load()).original).toBeUndefined();
-  ui.select.mockResolvedValueOnce("Grouping").mockResolvedValueOnce("Standalone tools — exclude auto-grouping (0)").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
+  ui.select.mockResolvedValueOnce("Grouping").mockResolvedValueOnce("Standalone tools (0)").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
   const saved = await editSettings(ui, store);
   expect(saved?.grouping.standalone).toEqual(["custom_write"]);
   expect((await store.load()).settings).toEqual(saved);
-  expect(groupingPolicy((await store.load()).settings.grouping)("custom_write", "write")).toBe(GROUP_BARRIER);
+  expect(groupingPolicy((await store.load()).settings.grouping).select("custom_write", "write")).toBe(GROUP_BARRIER);
   const bytes = await readFile(store.path, "utf8");
-  ui.select.mockResolvedValueOnce("Grouping").mockResolvedValueOnce("Standalone tools — exclude auto-grouping (1)").mockResolvedValueOnce("Back").mockResolvedValueOnce("Cancel");
+  ui.select.mockResolvedValueOnce("Grouping").mockResolvedValueOnce("Standalone tools (1)").mockResolvedValueOnce("Back").mockResolvedValueOnce("Cancel");
   ui.editor.mockResolvedValueOnce("");
   await editSettings(ui, store);
   expect(await readFile(store.path, "utf8")).toBe(bytes);
@@ -128,13 +128,35 @@ it("preserves ordered rules while disabled and preserves an empty rules-only sty
   await store.save(settings, undefined);
   const loaded = await store.load();
   expect(loaded.settings.grouping.rules).toEqual(rules);
-  expect(groupingPolicy(loaded.settings.grouping)("bash", "run")).toBe(GROUP_BARRIER);
+  expect(groupingPolicy(loaded.settings.grouping).select("bash", "run")).toBe(GROUP_BARRIER);
 
   const empty = {...loaded.settings, grouping: {...loaded.settings.grouping, style: "rules-only" as const, rules: []}};
   await store.save(empty, loaded.original);
   const reloaded = await store.load();
   expect(reloaded.settings.grouping.style).toBe("rules-only");
-  expect(groupingPolicy(reloaded.settings.grouping)("read", "read")).toBe(GROUP_BARRIER);
+  expect(groupingPolicy(reloaded.settings.grouping).select("read", "read")).toBe(GROUP_BARRIER);
+});
+
+it("saves only supplied heading overrides and normalizes their surrounding space", async () => {
+  const store = await file(), settings = defaultSettings();
+  settings.grouping.rules = [
+    {matchAny: {tools: ["bash"]}, heading: {completed: "  Checked  "}},
+    {matchAny: {operations: ["read"]}, heading: {}},
+  ];
+  await store.save(settings, undefined);
+  expect((await store.load()).settings.grouping.rules).toEqual([
+    {matchAny: {tools: ["bash"]}, heading: {completed: "Checked"}},
+    {matchAny: {operations: ["read"]}},
+  ]);
+});
+
+it.each([
+  {completed: ""}, {completed: 1}, {completed: "done\nnow"}, {completed: "late\u2028result"},
+  {completed: "x".repeat(49)}, {pending: "Soon"}, null, [],
+])("rejects invalid heading overrides: %j", heading => {
+  const defaults = defaultSettings();
+  const rules = [{matchAny: {tools: ["bash"]}, heading}];
+  expect(() => parseSettings({...defaults, grouping: {...defaults.grouping, rules}})).toThrow(/heading/);
 });
 it("rejects overlapping lists, malformed settings and unrecognized keys", () => {
   const defaults = defaultSettings();
@@ -153,7 +175,7 @@ it("does not overwrite corrupt files or a concurrent external edit", async () =>
 });
 it("UI cancellation writes nothing; Save commits and returns the edited draft", async () => {
   const store = await file();
-  const ui = { select: vi.fn().mockResolvedValueOnce("Intent").mockResolvedValueOnce("Intent: on").mockResolvedValueOnce("Back").mockResolvedValueOnce("Cancel"), editor: vi.fn(), input: vi.fn(), notify: vi.fn() };
+  const ui = { custom: vi.fn(), select: vi.fn().mockResolvedValueOnce("Intent").mockResolvedValueOnce("Intent: on").mockResolvedValueOnce("Back").mockResolvedValueOnce("Cancel"), editor: vi.fn(), input: vi.fn(), notify: vi.fn() };
   expect(await editSettings(ui, store)).toBeUndefined();
   expect((await store.load()).original).toBeUndefined();
   ui.select.mockResolvedValueOnce("Grouping").mockResolvedValueOnce("Exploration tools (4)").mockResolvedValueOnce("Back")

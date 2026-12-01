@@ -2,7 +2,7 @@ import { mkdir, open, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { INTENT_MAX_LENGTH, clampIntentLength, isRecord, type IntentPolicy } from "./intent.js";
-import { isOperationSelector, type GroupingRule, type GroupingSettings } from "./grouping-policy.js";
+import { isOperationSelector, type GroupingRule, type GroupingSettings, type RuleHeading } from "./grouping-policy.js";
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits } from "./display.js";
 
 export interface Settings {
@@ -15,17 +15,44 @@ export function defaultSettings(): Settings {
   return { version: 1, grouping: { exploration: ["read", "grep", "find", "ls"], mutation: ["edit", "write"], standalone: [] },
     intent: { enabled: true, language: "auto", maxLength: INTENT_MAX_LENGTH }, display: { ...DEFAULT_DISPLAY_LIMITS } };
 }
+export function validSettingsToolName(name: unknown): name is string {
+  return typeof name === "string" && !!name.trim() && name.length <= 512 && !/[\u0000-\u001f\u007f-\u009f]/.test(name);
+}
+
 function names(value: unknown): string[] {
-  if (!Array.isArray(value) || value.length > 4096 || value.some((name) => typeof name !== "string" || !name.trim() || name.length > 512 || /[\u0000-\u001f\u007f-\u009f]/.test(name))) {
+  if (!Array.isArray(value) || value.length > 4096 || ![...value].every(validSettingsToolName)) {
     throw new Error("Tool lists must contain at most 4096 non-empty exact tool names without control characters");
   }
   return [...new Set(value as string[])];
 }
 
-function parseRule(value: unknown, index: number): GroupingRule {
+export const RULE_HEADING_MAX_LENGTH = 48;
+
+export function parseHeadingText(value: unknown): string {
+  if (typeof value === "string" && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)) {
+    const text = value.trim();
+    if (text && [...text].length <= RULE_HEADING_MAX_LENGTH) return text;
+  }
+  throw new Error(`Use a nonblank single line of at most ${RULE_HEADING_MAX_LENGTH} characters without control characters`);
+}
+
+function parseHeading(value: unknown, key: string): RuleHeading | undefined {
+  if (!isRecord(value) || Object.keys(value).some(field => field !== "inProgress" && field !== "completed")) {
+    throw new Error(`${key} accepts only inProgress and completed`);
+  }
+  try {
+    const inProgress = Object.hasOwn(value, "inProgress") ? parseHeadingText(value.inProgress) : undefined;
+    const completed = Object.hasOwn(value, "completed") ? parseHeadingText(value.completed) : undefined;
+    return inProgress || completed ? {...(inProgress ? {inProgress} : {}), ...(completed ? {completed} : {})} : undefined;
+  } catch (error) {
+    throw new Error(`${key}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+export function parseGroupingRule(value: unknown, index: number): GroupingRule {
   const key = `grouping.rules[${index}]`;
-  if (!isRecord(value) || Object.keys(value).some(field => field !== "matchAny") || !isRecord(value.matchAny)) {
-    throw new Error(`${key} requires a matchAny object and no other keys`);
+  if (!isRecord(value) || Object.keys(value).some(field => field !== "matchAny" && field !== "heading") || !isRecord(value.matchAny)) {
+    throw new Error(`${key} requires matchAny and accepts optional heading`);
   }
   const match = value.matchAny;
   if (Object.keys(match).some(field => field !== "tools" && field !== "operations")) {
@@ -41,10 +68,11 @@ function parseRule(value: unknown, index: number): GroupingRule {
   }
   if (!tools.length && !operations.length) throw new Error(`${key}.matchAny must contain at least one match`);
 
+  const heading = Object.hasOwn(value, "heading") ? parseHeading(value.heading, `${key}.heading`) : undefined;
   return { matchAny: {
     ...(tools.length ? {tools} : {}),
     ...(operations.length ? {operations: [...new Set(operations)]} : {}),
-  } };
+  }, ...(heading ? {heading} : {}) };
 }
 
 function parseGrouping(value: Record<string, unknown>): GroupingSettings {
@@ -60,7 +88,7 @@ function parseGrouping(value: Record<string, unknown>): GroupingSettings {
   }
   const rawRules: unknown = Object.hasOwn(value, "rules") ? value.rules : [];
   if (!Array.isArray(rawRules)) throw new Error("Grouping rules must be an array");
-  const rules = [...rawRules].map(parseRule);
+  const rules = [...rawRules].map(parseGroupingRule);
 
   return { exploration, mutation, standalone,
     ...(style === "related" ? {} : {style}),

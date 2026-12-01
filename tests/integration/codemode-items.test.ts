@@ -576,7 +576,7 @@ describe("current Codemode parent revisions", () => {
 describe("retained Codemode request summaries", () => {
   it("uses the file and Bash rules for adjacent Code calls with the same recognized evidence", () => {
     const grouping = groupingPolicy({...defaultSettings().grouping,
-      rules: [{matchAny: {operations: ["file-change"]}}, {matchAny: {tools: ["bash"]}}]});
+      rules: [{matchAny: {operations: ["file-change"]}}, {matchAny: {tools: ["bash"]}, heading: {completed: "Checked"}}]});
     const h = fixture({grouping});
     h.definitions.set("write", createWriteTool("/tmp"));
     h.definitions.set("apply_patch", { name: "apply_patch",
@@ -597,7 +597,7 @@ describe("retained Codemode request summaries", () => {
     h.parent.updateResult(result(records), false);
     const labels = h.render();
     expect(labels).toContain("Edited 2 calls");
-    expect(labels).toContain("Ran 2 calls");
+    expect(labels).toContain("Checked 2 calls");
     expect(h.targets().filter(target => target.kind === "group")).toHaveLength(2);
   });
 
