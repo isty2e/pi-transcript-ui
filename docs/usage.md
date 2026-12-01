@@ -201,6 +201,8 @@ Only the final native result is displayed, and the original combined content rem
 
 Compatible `exec` calls switch to the same layout after Pi saves their result. **Script output** opens the delivered text and images together, including status and truncation notices. Status and failure notices identified by the saved delivery keep their text when JSON output is formatted. A child can show a **Saved preview** when the delivery links it to a recorded call under that parent. This preview can contain text or images that the script did not print. An image already present in Script output is referenced rather than displayed twice. Saved previews do not use a tool renderer.
 
+If another extension replaces the result before Pi saves it, Independent items show the saved output once the record can be matched to that same call. Original leaves the card as Pi renders it.
+
 Only the generated Call/activity/group/Script output headings receive the codemode indentation. Expanded bodies receive no extra hierarchy inset; horizontal output padding, source indentation and JSON structural indentation remain. Choose **Display → Codemode → Independent items (flat)** to remove that extra heading level; ordinary group/member indentation remains present.
 
 Call expansion preserves the selected renderer's complete call component, which can include a title, argument preview, source controls or result-dependent information. Its internal controls and code defaults are independent of the outer fold; Transcript UI does not force them open or add another code visibility setting. Ordinary tools and nested activity do not acquire a Call wrapper.

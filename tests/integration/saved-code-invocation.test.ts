@@ -3,7 +3,8 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findPackageJSON } from "node:module";
 import { readFile, writeFile } from "node:fs/promises";
-import { getPackageDir, ToolExecutionComponent, type ExtensionFactory, type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
+import { getPackageDir, ToolExecutionComponent, type ExtensionFactory, type MessageEndEventResult,
+  type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
 import { MouseRegion, Text, getCapabilities, setCapabilities, stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
 import { compactionFixture, usage } from "./fixtures/compaction.js";
 
@@ -327,6 +328,138 @@ it.each([false, true])("uses real recorded IDs and refuses undeclared descendant
   expect(h.render()).toContain("SCRIPT PRINT ONLY");
   for (const child of saved[0]!.nestedCalls!.calls) expect(h.render()).toContain("RETAINED " + child.id);
   expect(h.render()).not.toContain("ORIGINAL AGGREGATE");
+});
+
+const replaceBeforeSaveTool: ExtensionFactory = pi => {
+  for (const name of ["fixture_kept", "fixture_changed"]) {
+    pi.registerTool({
+      name, label: name, description: "Return an observed child result",
+      parameters: {type: "object", properties: {invocation: {type: "string"}}, required: ["invocation"]},
+      execute: async (_id, {invocation}) => ({ content: [text(`CAPTURED ${name} IN ${invocation}`)], details: {} }),
+      renderCall: () => new Text("SELECTED CALL " + name, 0, 0),
+      renderResult: result => new Text("SELECTED RESULT " + name + " " +
+        result.content.map(block => block.type === "text" ? block.text : "").join("\n"), 0, 0),
+    });
+  }
+  pi.registerTool({
+    name: "exec", label: "Execute", description: "Return a compatible Code receipt",
+    parameters: {type: "object", properties: {code: {type: "string"}}, required: ["code"]},
+    async execute(id, _args, _signal, _update, ctx) {
+      const args = {invocation: id};
+      const results = await Promise.all([ctx.executeTool("fixture_kept", args), ctx.executeTool("fixture_changed", args)]);
+      return {content: [text(`LIVE SCRIPT OUTPUT ${id}`)], details: {codeMode: true, status: "result", cellId: id, statusPrefix: false,
+        traces: results.map(child => ({id: child.toolCall.id, name: child.toolCall.name, status: "done",
+          nativeCallIds: [child.toolCall.id], result: child.result}))}};
+    },
+    renderCall: args => new Text(`ORIGINAL EXEC CALL ${args.code}`, 0, 0),
+    renderResult: result => new Text("ORIGINAL EXEC RESULT\n" +
+      result.content.map(block => block.type === "text" ? block.text : "").join("\n"), 0, 0),
+  });
+};
+
+it.each(["items", "Original", "changed invocation ID"] as const)("reconciles Pi's first saved exec delivery (%s)", async mode => {
+  const replace: ExtensionFactory = pi => {
+    pi.on("message_end", ({message}): MessageEndEventResult | undefined => {
+      if (message.role !== "toolResult" || message.toolName !== "exec") return;
+      const details = message.details;
+      if (!details || typeof details !== "object" || !("traces" in details) || !Array.isArray(details.traces)) {
+        throw new Error("Expected the fixture's Code receipt");
+      }
+      const delivered: readonly Exclude<(typeof message)["details"], undefined>[] = details.traces;
+      const traces = delivered.map(trace => trace && typeof trace === "object" && "name" in trace && trace.name === "fixture_changed"
+        ? {...trace, result: {content: [text("SAVED CHILD REPLACEMENT")]}} : trace);
+      return {message: {...message, content: [text("SAVED SCRIPT OUTPUT")], details: {...details, traces},
+        ...(mode === "changed invocation ID" ? {toolCallId: "another-invocation"} : {})}};
+    });
+  };
+  const h = await compactionFixture({originalCode: mode === "Original", extraTools: ["exec", "fixture_kept", "fixture_changed"],
+    beforeProduct: [replaceBeforeSaveTool], afterProduct: [replace]});
+  await runCode(h, declaration("call"));
+  const entry = h.manager.getBranch().find(row => row.type === "message" && row.message.role === "toolResult" &&
+    row.message.toolName === "exec");
+  if (entry?.type !== "message") throw new Error("Pi did not record the execution result");
+  const recorded = structuredClone(entry.message);
+  expect(recorded).toMatchObject({
+    toolCallId: mode === "changed invocation ID" ? "another-invocation" : "call",
+    content: [text("SAVED SCRIPT OUTPUT")],
+  });
+
+  const live = h.render();
+  if (mode !== "items") {
+    expect(live).toContain("ORIGINAL EXEC RESULT");
+    expect(live).toContain("LIVE SCRIPT OUTPUT");
+    expect(live).not.toMatch(/SAVED SCRIPT OUTPUT|SELECTED RESULT|Script output/);
+    expect(live.includes("Ran code")).toBe(mode === "Original");
+    return;
+  }
+  expect(live).toContain("SAVED SCRIPT OUTPUT");
+  expect(live).toContain("SELECTED RESULT fixture_kept CAPTURED fixture_kept");
+  expect(live).toContain("SAVED CHILD REPLACEMENT");
+  expect(live).not.toMatch(/LIVE SCRIPT OUTPUT|SELECTED RESULT fixture_changed|CAPTURED fixture_changed/);
+
+  const leaf = h.manager.getLeafId();
+  if (!leaf || !entry.parentId) throw new Error("Pi did not retain the surrounding entries");
+  const branch = async (nextLeaf: string) => {
+    const oldLeafId = h.manager.getLeafId();
+    h.manager.branch(nextLeaf);
+    await h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId, newLeafId: nextLeaf});
+  };
+  await branch(entry.parentId);
+  expect(h.render()).toContain("LIVE SCRIPT OUTPUT");
+  expect(h.render()).not.toMatch(/Ran code|SAVED SCRIPT OUTPUT|SELECTED RESULT/);
+
+  await branch(leaf);
+  expect(h.render()).not.toContain("SELECTED RESULT");
+  h.draw(); h.mode.setToolsExpanded(true);
+  const rebuilt = h.render();
+  expect(rebuilt).toContain("SAVED SCRIPT OUTPUT");
+  expect(rebuilt).toContain("SAVED CHILD REPLACEMENT");
+  expect(rebuilt).not.toMatch(/LIVE SCRIPT OUTPUT|SELECTED RESULT/);
+  expect(h.manager.getEntry(entry.id)).toMatchObject({message: recorded});
+});
+
+it("keeps parallel exec deliveries and verified children separate when only one result changes before save", async () => {
+  const rewritten = "rewrite", untouched = "untouched";
+  const rewrittenCode = "return 'rewrite';", untouchedCode = "return 'untouched';";
+  const savedOutput = `SAVED SCRIPT OUTPUT ${rewritten}`;
+  const ended = new Set<string>();
+  let endedAtFirstMessage: ReadonlySet<string> | undefined;
+  const replaceOne: ExtensionFactory = pi => {
+    pi.on("tool_execution_end", ({toolName, toolCallId, parentToolCallId}) => {
+      if (toolName === "exec" && parentToolCallId === undefined) ended.add(toolCallId);
+    });
+    pi.on("message_start", ({message}) => {
+      if (message.role === "toolResult" && message.toolName === "exec") endedAtFirstMessage ??= new Set(ended);
+    });
+    pi.on("message_end", ({message}): MessageEndEventResult | undefined => {
+      if (message.role === "toolResult" && message.toolName === "exec" && message.toolCallId === rewritten) {
+        return {message: {...message, content: [text(savedOutput)]}};
+      }
+    });
+  };
+  const h = await compactionFixture({extraTools: ["exec", "fixture_kept", "fixture_changed"],
+    beforeProduct: [replaceBeforeSaveTool], afterProduct: [replaceOne]});
+  h.owner.session.agent.toolExecution = "parallel";
+  const request = declaration(rewritten, "exec", {code: rewrittenCode});
+  request.content.push(...declaration(untouched, "exec", {code: untouchedCode}).content);
+  await runCode(h, request);
+  expect(endedAtFirstMessage).toEqual(new Set([rewritten, untouched]));
+
+  h.render();
+  const cards = h.mode.chatContainer.children.map(child => child.render(100).map(stripTerminalSequences).join("\n"));
+  for (const [id, source, expected] of [[rewritten, rewrittenCode, savedOutput], [untouched, untouchedCode, `LIVE SCRIPT OUTPUT ${untouched}`]]) {
+    const matching = cards.filter(card => card.includes(`ORIGINAL EXEC CALL ${source}`));
+    expect(matching).toHaveLength(1);
+    const card = matching[0]!;
+    expect(card).toContain("Script output");
+    expect(card).toContain(expected);
+    for (const name of ["fixture_kept", "fixture_changed"]) {
+      expect(card).toContain(`SELECTED RESULT ${name} CAPTURED ${name} IN ${id}`);
+    }
+    expect(card).not.toContain(`LIVE SCRIPT OUTPUT ${rewritten}`);
+    expect(card).not.toContain(id === rewritten ? ` IN ${untouched}` : ` IN ${rewritten}`);
+    expect(card).not.toContain(id === rewritten ? `LIVE SCRIPT OUTPUT ${untouched}` : savedOutput);
+  }
 });
 
 const patchInput = "*** Begin Patch\n*** Update File: example.txt\n@@\n-old value\n+new value\n*** End Patch";
