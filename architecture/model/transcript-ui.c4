@@ -41,7 +41,7 @@ model {
       description 'Projects checkpoints at the native source-render boundary. Recognizes codex-native-compaction-display entries linked to their checkpoint. Owns disclosure and the route diagnostic, not checkpoint generation or reuse. Source: src/compaction/.'
     }
     intent = component 'Intent transport' {
-      description 'Separates optional model-supplied purpose from tool arguments and restores display metadata from the branch. Source: src/intent-transport.ts and src/intent.ts, with prompt hooks in src/index.ts.'
+      description 'Separates optional model-supplied purpose from tool arguments and restores display metadata from the branch without requiring an attached tool view. Source: src/intent-transport.ts and src/intent.ts, with prompt hooks in src/index.ts.'
     }
     settings = component 'Settings editor and file boundary' {
       description 'Owns the settings draft, validation and persistence. Applies configuration through the integration coordinator. Source: src/settings-ui.ts and src/settings.ts.'

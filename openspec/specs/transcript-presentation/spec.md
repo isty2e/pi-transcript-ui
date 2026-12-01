@@ -174,12 +174,26 @@ Regular Pi SHALL support keyboard disclosure. Pi's native fullscreen SHALL suppo
 
 ### Requirement: Keep unsupported surfaces native
 
-When interactive attachment fails, Pi's original presentation and controls SHALL remain available. New intent requests and specialized code presentation SHALL be suspended until successful attachment or a new session; saved intent records SHALL be retained. Unsupported individual components SHALL stay native with a diagnostic. Cleanup SHALL NOT overwrite foreign replacements. Incomplete cleanup and unexpected errors SHALL be distinguished from unsupported capability.
+After a tool-row attachment failure, tool rows and dependent Code display SHALL use Pi's original presentation and controls until attachment succeeds. Checkpoints SHALL remain available while their independent source and attachment are valid. Diagnostics SHALL distinguish unsupported capability, unexpected errors and incomplete cleanup.
 
 #### Scenario: The interactive transcript cannot be attached
 
 - **WHEN** the host provides an unsupported transcript container
 - **THEN** its original cards and controls remain available, and the extension reports the unsupported surface
+
+#### Scenario: A tool-row failure leaves checkpoint display available
+
+- **WHEN** tool-row attachment fails but the checkpoint projection's own source and attachment are valid
+- **THEN** the tool rows and dependent Code display use Pi's original presentation and the checkpoint remains independently available
+
+### Requirement: Keep per-component fallback and cleanup local
+
+An individual component whose structure cannot be safely adapted SHALL stay native with a diagnostic without preventing compatible rows from attaching. This is separate from Pi's selection of body renderers. Detection of arbitrary live structure overrides and repair of later foreign replacements are unsupported. Cleanup SHALL restore only changes the extension still owns.
+
+#### Scenario: Cleanup encounters a later replacement
+
+- **WHEN** another extension replaces a change owned by this extension
+- **THEN** detaching the presentation leaves the replacement in place
 
 ### Requirement: Expose discovery and navigation commands
 

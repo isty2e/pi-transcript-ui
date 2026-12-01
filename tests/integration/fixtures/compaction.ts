@@ -41,7 +41,8 @@ afterEach(async () => {
 });
 
 export async function compactionFixture(options: { product?: boolean; code?: boolean; renderer?: (entry: { data?: unknown }, theme: Theme) => Container | Text;
-  beforeProduct?: ExtensionFactory[]; afterProduct?: ExtensionFactory[]; originalCode?: boolean; extraTools?: string[] } = {}) {
+  beforeProduct?: ExtensionFactory[]; afterProduct?: ExtensionFactory[]; originalCode?: boolean; extraTools?: string[];
+  rejectToolAttachment?: boolean } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "transcript-compaction-"));
   vi.stubEnv("PI_CODING_AGENT_DIR", directory);
   const settingsPath = join(directory, "transcript-settings.json");
@@ -98,6 +99,11 @@ export async function compactionFixture(options: { product?: boolean; code?: boo
   mode.ui.queryTerminalColors = async () => ({});
   mode.updateAvailableProviderCount = async () => {};
   mode.ui.addChild(mode.documentContainer); mode.isInitialized = true;
+  if (options.rejectToolAttachment) {
+    Object.defineProperty(mode.chatContainer, "addChild", {
+      value: mode.chatContainer.addChild, configurable: false, writable: false,
+    });
+  }
   cleanups.push(async () => {
     try {
       await owner.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });

@@ -75,7 +75,7 @@ A short purpose may appear at the end of a row, after `—`. It is optional: the
 
 The purpose and its preceding `—` use the theme's `thinkingText` color, the same token as thinking blocks. Their appearance follows the selected theme; command and status colors remain separate.
 
-Available purpose text is retained when the session is reloaded. See [intent settings](settings.md#intent) for language and length controls.
+If the tool view cannot attach, compatible calls can still supply and save purpose when intent is enabled. Pi's original cards do not show it; a working tool view can display it later, including after a reload. See [intent settings](settings.md#intent) for language and length controls.
 
 ## Counts and status
 

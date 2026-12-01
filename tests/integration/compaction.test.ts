@@ -22,6 +22,26 @@ it("attaches the product before the first tool-free source render and preserves 
   expect(JSON.stringify(f.manager.getEntries())).toBe(original);
 });
 
+it("keeps the checkpoint independently usable when tool-row attachment fails", async () => {
+  const f = await compactionFixture({rejectToolAttachment: true, extraTools: ["read"]});
+  const cp = f.checkpoint();
+  f.display(cp.id);
+  f.manager.appendMessage({role: "assistant", content: [{type: "toolCall", id: "native-read", name: "read", arguments: {path: "fallback.txt"}}],
+    api: "openai-codex-responses", provider: "openai-codex", model: "fixture", usage: usage(), stopReason: "toolUse", timestamp: 1});
+  f.manager.appendMessage({role: "toolResult", toolCallId: "native-read", toolName: "read", isError: false, timestamp: 2,
+    content: [{type: "text", text: "NATIVE READ RESULT"}]});
+  const original = JSON.stringify(f.manager.getEntries());
+  f.draw();
+  expect(f.lines()).toContain("▸ Compacted from 42,123 tokens");
+  expect(f.render()).not.toMatch(/▸ Read .*fallback\.txt|Original checkpoint summary|PRODUCER EXPLANATION/);
+
+  f.mode.setToolsExpanded(true);
+  expect(f.render()).toContain("Original checkpoint summary");
+  expect(f.render()).toContain("PRODUCER EXPLANATION");
+  expect(f.render()).toContain("NATIVE READ RESULT");
+  expect(JSON.stringify(f.manager.getEntries())).toBe(original);
+});
+
 it("separates a checkpoint from neighboring content in the native transcript", async () => {
   const f = await compactionFixture(); f.checkpoint();
   const original = JSON.stringify(f.manager.getEntries());

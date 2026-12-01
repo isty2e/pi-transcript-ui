@@ -6,11 +6,14 @@ import { pathToFileURL } from "node:url";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createAgentSession, DefaultResourceLoader, getPackageDir, ModelRuntime, SessionManager, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, DefaultResourceLoader, getPackageDir, initTheme, ModelRuntime, SessionManager, SettingsManager,
+  type ExtensionAPI, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import transcriptUi from "../../src/index.js";
 import { INTENT_ENTRY } from "../../src/intent-transport.js";
+import { nativeTool, nativeTranscript } from "./fixtures/native-components.js";
 
-it("real provider → awaited AgentSession message_end → cached validation → preparation/execution → disk → reload", async () => {
+it("preserves native arguments and saved purpose with no attached tool view", async () => {
   const dir = await mkdtemp(join(tmpdir(), "transcript-session-"));
   vi.stubEnv("PI_TRANSCRIPT_UI_SETTINGS", join(dir, "transcript-settings.json"));
   const requests: Record<string, any>[] = [];
@@ -21,13 +24,16 @@ it("real provider → awaited AgentSession message_end → cached validation →
   const validatorPath = new URL("./dist/utils/validation.js", pathToFileURL(aiPackage)).href;
   const { validateToolArguments } = await import(validatorPath);
   validateToolArguments({ name: "strict_fixture", parameters: schema }, { name: "strict_fixture", arguments: { value: "prime cache" } });
+  const purposeWithoutView = "Record purpose without tool rows";
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
     requests.push(JSON.parse(body));
     const index = requests.length;
+    const purpose = index === 1 ? "Verify native execution contracts" : index === 5 ? "" : index === 7 ? null :
+      index === 9 ? purposeWithoutView : undefined;
     const delta = index % 2 === 1 ? { role: "assistant", tool_calls: [{ index: 0, id: `call_${index}`, type: "function", function: {
-      name: "strict_fixture", arguments: JSON.stringify({ value: "native", ...(index === 1 ? { displaySummary: "Verify native execution contracts" } : index === 5 ? { displaySummary: "" } : index === 7 ? { displaySummary: null } : {}) }),
+      name: "strict_fixture", arguments: JSON.stringify({ value: "native", ...(purpose === undefined ? {} : { displaySummary: purpose }) }),
     } }] } : { role: "assistant", content: "Done" };
     res.writeHead(200, { "content-type": "text/event-stream" });
     res.end(`data: ${JSON.stringify({ id: `response_${index}`, object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ id: `response_${index}`, object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: index % 2 === 1 ? "tool_calls" : "stop" }] })}\n\ndata: [DONE]\n\n`);
@@ -85,6 +91,43 @@ it("real provider → awaited AgentSession message_end → cached validation →
     expect(schema.properties).toEqual({ value: { type: "string" } });
     validateToolArguments({ name: "strict_fixture", parameters: schema }, { name: "strict_fixture", arguments: { value: "still cached" } });
     expect(() => validateToolArguments({ name: "strict_fixture", parameters: schema }, { name: "strict_fixture", arguments: { value: "native", displaySummary: "must not reach native validator" } })).toThrow();
+
+    initTheme("dark", false);
+    const {root, chat} = nativeTranscript();
+    const native = nativeTool({name: "strict_fixture", id: "call_9", args: {value: "native"}, definition: undefined});
+    native.updateResult({content: [{type: "text", text: "Native success"}], isError: false});
+    chat.addChild(native);
+    const fallback = chat.render(120);
+    let widgetHost: {children?: typeof root.children; requestRender(): void} = {requestRender() {}};
+    const notify = vi.fn();
+    const uiContext = {
+      theme: {bold: (value: string) => value, fg: (_color: string, value: string) => value},
+      notify,
+      setWidget(_key: string, content: unknown) { if (typeof content === "function") content(widgetHost); },
+    } as unknown as ExtensionUIContext;
+    try {
+      await session.bindExtensions({mode: "tui", uiContext});
+      expect(notify).toHaveBeenCalledWith(expect.stringContaining("original tool display"), "info");
+      await session.prompt("Call strict_fixture with tool presentation unavailable");
+      expect(requests).toHaveLength(10);
+      expect(requests[8]!.tools[0].function.parameters.properties.displaySummary).toMatchObject({type: "string"});
+      expect(prepared).toEqual(Array(5).fill({value: "native"}));
+      expect(executed).toEqual(Array(5).fill({value: "prepared"}));
+      expect(errors).toEqual([]);
+      expect(session.messages.flatMap(message => message.role === "assistant" ? message.content : [])).toContainEqual(
+        expect.objectContaining({type: "toolCall", id: "call_9", arguments: {value: "native"}}));
+      expect(session.sessionManager.getBranch()).toContainEqual(expect.objectContaining({customType: INTENT_ENTRY, data: [
+        {toolCallId: "call_9", text: purposeWithoutView, source: "model"},
+      ]}));
+      expect(chat.render(120)).toEqual(fallback);
+
+      widgetHost = {children: root.children, requestRender() {}};
+      await session.reload();
+      expect(chat.render(120).map(stripTerminalSequences).join("\n")).toContain(purposeWithoutView);
+      expect(errors).toEqual([]);
+    } finally {
+      await session.extensionRunner.emit({type: "session_shutdown", reason: "quit"});
+    }
   } finally {
     session?.dispose();
     server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve()));

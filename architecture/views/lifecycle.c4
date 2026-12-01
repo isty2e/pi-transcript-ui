@@ -64,8 +64,8 @@ views {
   }
 
   dynamic view failed-attachment {
-    title 'Keep native presentation when interactive attachment fails'
-    description 'Failure path after the widget offers the interactive UI. Non-interactive sessions do not attempt attachment; their compatible intent handling is independent of the TUI.'
+    title 'Keep tool attachment failure local'
+    description 'Tool rows and dependent Code use the original Pi display. A checkpoint remains available while its separate source and attachment are valid. Intent follows its settings and request compatibility in both interactive and non-interactive sessions.'
     variant sequence
 
     pi.tui -> transcript.integration 'Offer the mounted UI through the widget'
@@ -74,7 +74,9 @@ views {
     transcript.integration -> transcript.rows 'Release any owned row attachment'
     transcript.integration -> transcript.code.items 'Dispose Code presentation scopes'
     transcript.integration -> transcript.code.sources 'Stop capture and output observation'
-    transcript.integration -> transcript.intent 'Gate new purpose requests while attachment remains failed'
-    transcript.integration -> pi.tui 'Keep the original presentation; report unsupported capability or error separately'
+    transcript.integration -> pi.tui 'Leave tool display to Pi; distinguish unsupported capability, errors and incomplete cleanup'
+
+    pi.agent -> transcript.integration 'Compose a later request'
+    transcript.integration -> transcript.intent 'Prepare compatible purpose fields when enabled'
   }
 }
