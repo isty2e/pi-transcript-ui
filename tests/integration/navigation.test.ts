@@ -1,12 +1,9 @@
 import { expect, it, vi } from "vitest";
-import { join } from "node:path";
-import { initTheme, getPackageDir, ToolExecutionComponent, AssistantMessageComponent, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Container, Text, TuiAltScreen, visibleWidth, stripTerminalSequences, type Terminal } from "@earendil-works/pi-tui";
+import { initTheme, ToolExecutionComponent, AssistantMessageComponent, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { Container, Text, visibleWidth, stripTerminalSequences } from "@earendil-works/pi-tui";
 import { attachTranscriptPresentation, type NativeToolComponent } from "../../src/wiring.js";
 import { ToolNavigation, navigationComponent } from "../../src/navigation.js";
-
-const { createChatViewport } = await import(join(getPackageDir(), "dist/modes/interactive/chat-viewport.js")) as
-  typeof import("../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/chat-viewport.js");
+import { fullscreenInput } from "../fixtures/native-fullscreen.js";
 
 function fixture() {
   initTheme();
@@ -99,26 +96,18 @@ it("restores one blank above the compact block while keeping native assistant sp
   } finally { h.attachment(); }
 });
 
-it("routes native fullscreen SGR press/release through the actual viewport without the compositor", () => {
+it("routes native fullscreen SGR press/release through the actual viewport", () => {
   const h = fixture();
-  let input: (data: string) => void = () => {};
-  const terminal: Terminal = { columns: 100, rows: 50, kittyProtocolActive: false,
-    start: (onInput) => { input = onInput; }, stop: vi.fn(), drainInput: async () => {}, write: vi.fn(), moveBy: vi.fn(),
-    hideCursor: vi.fn(), showCursor: vi.fn(), clearLine: vi.fn(), clearFromCursor: vi.fn(), clearScreen: vi.fn(), setTitle: vi.fn(), setProgress: vi.fn(), setProgramStatus: vi.fn() };
-  const tui = new TuiAltScreen(terminal);
-  const viewport = createChatViewport({ document: h.document, pendingMessages: new Container(), status: new Container(), editor: new Text("EDITOR"), footer: new Text("FOOTER") });
-  tui.addChild(h.document); tui.setLayoutRoot(viewport.root);
-  const click = (line: number) => { tui.renderNow(); input(`\x1b[<0;2;${line + 1}M`); input(`\x1b[<0;2;${line + 1}m`); tui.renderNow(); };
+  const screen = fullscreenInput(h.document);
   try {
-    tui.start(); tui.renderNow();
     const group = h.attachment.targets()[0]!;
-    click(0); expect(group.expanded).toBe(false);
-    click(1); expect(group.expanded).toBe(true);
+    screen.clickLine(0); expect(group.expanded).toBe(false);
+    screen.clickLine(1); expect(group.expanded).toBe(true);
     for (const member of h.members) {
       const row = h.chat.render(100).findIndex((line) => line.includes(`${member.toolCallId}.txt`));
-      click(row); expect(member.expanded).toBe(true);
-      click(row); expect(member.expanded).toBe(false);
+      screen.clickLine(row); expect(member.expanded).toBe(true);
+      screen.clickLine(row); expect(member.expanded).toBe(false);
     }
-    click(1); expect(group.expanded).toBe(false);
-  } finally { tui.stop(); h.attachment(); }
+    screen.clickLine(1); expect(group.expanded).toBe(false);
+  } finally { screen.stop(); h.attachment(); }
 });

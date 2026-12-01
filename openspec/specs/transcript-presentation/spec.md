@@ -158,14 +158,19 @@ Groups and members SHALL have separate expansion states. New groups SHALL start 
 - **WHEN** an appended member starts with its output expanded because of Pi's current default
 - **THEN** the folded group stays folded and the member's output remains expanded when the group is opened
 
-### Requirement: Match controls to the active terminal surface
+### Requirement: Support native Pi disclosure controls
 
-With no active alternative compositor, ordinary Pi SHALL support keyboard disclosure and Pi native fullscreen SHALL support keyboard and mouse disclosure. When the alternative compositor is active, it SHALL own mouse choices and the extension's keyboard navigator SHALL be unavailable. Installing an inactive compositor SHALL NOT disable the navigator. Native fullscreen combined with that compositor is unsupported.
+Regular Pi SHALL support keyboard disclosure. Pi's native fullscreen SHALL support keyboard and mouse disclosure. Dedicated disclosure and navigation integration with pi-alternative-compositor is unsupported; use Pi native fullscreen for mouse disclosure.
 
-#### Scenario: An installed compositor is inactive
+#### Scenario: Open the navigator in regular Pi
 
-- **WHEN** regular Pi has an installed but inactive alternative compositor
-- **THEN** Ctrl+Shift+O and /transcript-ui tools can still open the navigator
+- **WHEN** the presentation is attached in regular Pi and the user presses Ctrl+Shift+O or enters /transcript-ui tools
+- **THEN** the navigator opens and permits independent keyboard disclosure
+
+#### Scenario: Click a header in Pi native fullscreen
+
+- **WHEN** the user clicks a visible group or item header in Pi native fullscreen
+- **THEN** that header changes its own fold, and renderer-owned controls remain in their native bodies
 
 ### Requirement: Keep unsupported surfaces native
 

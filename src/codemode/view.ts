@@ -322,7 +322,6 @@ export class CodemodeScope implements Component, CodemodeProjection {
     } catch { /* A missing host resolves to original rendering. */ }
     return `${this.binding.runtime.requested()}:${this.headingIndent}:${this.parentVisible()}:${this.parentTarget.expanded}:${this.sourceRow?.expanded}:${this.outputSection?.expanded}:${appearance}:${[...this.groups.values()].map(group => group.expanded).join(",")}`;
   }
-  get content(): string { return `codemode:${this.revision}:${this.binding.facts.revision}:${this.items}:${this.layoutState()}`; }
   get items(): boolean {
     if (this.binding.runtime.requested() === "native") { this.wasNative = true; return false; }
     if (this.wasNative) { this.wasNative = false; this.fault = false; }

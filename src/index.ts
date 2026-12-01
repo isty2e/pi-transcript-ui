@@ -17,7 +17,6 @@ import packageMetadata from "../package.json" with { type: "json" };
 export const TRANSCRIPT_UI_VERSION = packageMetadata.version;
 const WIDGET_KEY = "pi-transcript-ui-attachment";
 const INTENT_PROMPT_SECTION = "pi_transcript_ui_intent";
-const COMPOSITOR_ACTIVE = Symbol.for("pi-fixed-editor-compositor.alternateScreenActive");
 const NATIVE_HOST_NOTICE = "Transcript UI cannot attach to this host's transcript; original tool display is unchanged.";
 function notify(ctx: ExtensionContext, message: string, level: "info" | "warning" | "error"): void {
   if (ctx.hasUI) ctx.ui.notify(message, level);
@@ -46,10 +45,6 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   const navigate = async (ctx: ExtensionContext): Promise<void> => {
     if (ctx.mode !== "tui" || closeNavigator) return;
     if (attachmentFailure === "unsupported") { notify(ctx, NATIVE_HOST_NOTICE, "info"); return; }
-    if (Reflect.get(globalThis, COMPOSITOR_ACTIVE) === true) {
-      notify(ctx, "Alternative compositor is active: use the mouse to expand or collapse tool groups and members. Transcript keyboard navigation is unavailable in this mode; existing Pi shortcuts are unchanged.", "info");
-      return;
-    }
     if (!detach) { notify(ctx, "Tool presentation is not attached", "warning"); return; }
     const navigation = new ToolNavigation(() => detach?.targets() ?? []);
     try {

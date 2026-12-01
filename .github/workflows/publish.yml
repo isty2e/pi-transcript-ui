@@ -49,20 +49,8 @@ jobs:
             assert.equal(process.env.RELEASE_TAG, `v${pkg.version}`);
           }
           JS
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ejx537/pi-alternative-compositor
-          ref: 0ce06f33b34c63604766560e56b03373ce0e7a2c
-          path: .ci/alternative-compositor
-          persist-credentials: false
       - run: npm ci
-      - name: Isolate the compositor fixture from test discovery
-        run: |
-          mv .ci/alternative-compositor "$RUNNER_TEMP/alternative-compositor"
-          ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/alternative-compositor/node_modules"
       - run: npm test
-        env:
-          PI_ALT_COMPOSITOR_SOURCE: ${{ runner.temp }}/alternative-compositor
       - name: Pack and inspect publication artifact
         id: package
         run: |

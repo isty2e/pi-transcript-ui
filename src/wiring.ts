@@ -127,7 +127,6 @@ export function styleLine(theme: RowTheme, parts: LineParts, error = false,
   return prefix + purpose + (error && ending ? theme.fg("error", ending) : ending);
 }
 
-/** text is a getter so the delegate's content fingerprint observes partial updates. */
 class SummaryRow implements Component {
   private fitted: { width: number; text: string; line: string }[] = [];
   constructor(private readonly readText: (width?: number) => string, private readonly maxWidth = DEFAULT_DISPLAY_LIMITS.rowMaxWidth) {}

@@ -1,15 +1,15 @@
 views {
   view index {
     title 'Pi Transcript UI in a Pi session'
-    description 'Logical responsibilities inside one Pi process. Optional extensions register or compose through the host. The active compositor flag is a capability read, not a package dependency.'
-    include operator, provider, pi, transcript, toolViews, execProvider, checkpointProducer, compositor, settingsFile
+    description 'Logical responsibilities inside one Pi process. Optional extensions register or compose through the host.'
+    include operator, provider, pi, transcript, toolViews, execProvider, checkpointProducer, settingsFile
   }
 
   view transcript-components of transcript {
     title 'Transcript UI components and ownership'
-    description 'Integration supplies policy, observers and callbacks. Rows and checkpoints share the native transcript but attach through separate seams. Blue edges mark public Pi APIs, amber host-internal seams, and dotted edges events, formats or flags.'
+    description 'Integration supplies policy, observers and callbacks. Rows and checkpoints share the native transcript but attach through separate seams. Blue edges mark public Pi APIs, amber host-internal seams, and dotted edges events or formats.'
     include transcript.*
-    include pi.agent, pi.session, pi.tui, compositor, settingsFile
+    include pi.agent, pi.session, pi.tui, settingsFile
   }
 
   view code-components of transcript.code {
