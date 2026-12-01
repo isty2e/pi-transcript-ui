@@ -7,7 +7,7 @@ views {
 
   view transcript-components of transcript {
     title 'Transcript UI components and ownership'
-    description 'Integration supplies policy, observers and callbacks. Rows and checkpoints share the native transcript but attach through separate seams. Blue edges mark public Pi APIs, amber host-internal seams, and dotted edges events or formats.'
+    description 'Integration supplies policy, observers and callbacks. Tool rows, checkpoints and ordinary notices share the native transcript. Checkpoints and notices bind through the same native source hooks, separately from tool-row decoration. Blue edges mark public Pi APIs, amber host-internal seams, and dotted edges events or formats.'
     include transcript.*
     include pi.agent, pi.session, pi.tui, settingsFile
   }

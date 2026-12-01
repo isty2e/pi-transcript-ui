@@ -32,6 +32,12 @@ If your terminal cannot distinguish the shortcut, use the slash command. For mou
 
 Pi's **Ctrl+O** remains its native bulk tool-output toggle. Bulk expand can open groups to reveal their outputs. Bulk collapse closes the member outputs without folding open group headers.
 
+## Transcript notices
+
+Supported background shell completions and binding reports fold to one line where Pi displayed them. Shell completions show the number of sessions and call out failures and unknown exit statuses.
+
+Click the line in Pi native fullscreen to open the original card and use its controls. **Ctrl+O** also opens or closes these notices with the other output. Notices do not appear in the tool navigator. Pi's original display stays in place if the extension cannot identify the notice or use its renderer.
+
 ## Compaction
 
 Each recorded compaction checkpoint has its own row, separated from preceding activity by a blank line:
@@ -40,7 +46,7 @@ Each recorded compaction checkpoint has its own row, separated from preceding ac
 ▸ Compacted from 42,123 tokens
 ```
 
-Expand it to see the original summary, Pi's billing, and recognized explanations and usage notes explicitly linked to that checkpoint. Linked notices retain their renderer's layout. Unknown or unlinked notices, and notices that cannot be placed inside the checkpoint, stay where Pi displayed them. The recorded pre-compaction context size is distinct from tokens billed; it is not a measured reduction or an after-count.
+Expand it to see the original summary, Pi's billing, and recognized explanations and usage notes explicitly linked to that checkpoint. Linked notices retain their renderer's layout. Checkpoint notices stay where Pi displayed them if they are unrecognized, unlinked, or cannot be placed inside the checkpoint. The recorded pre-compaction context size is distinct from tokens billed; it is not a measured reduction or an after-count.
 
 Pi's native bulk output toggle also controls checkpoint details. In mouse-capable environments, click the header for independent disclosure. Checkpoints are not tool calls, do not join tool groups and are not included in the tool keyboard navigator.
 

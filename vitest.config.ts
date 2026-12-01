@@ -10,6 +10,7 @@ const compatibilityCases = [
   "tests/compaction-source.test.ts",
   "tests/compaction-presentation.test.ts",
   "tests/integration/compaction.test.ts",
+  "tests/integration/notices.test.ts",
   "tests/wiring-lifecycle.test.ts",
   "tests/integration/cleanup-notifications.test.ts",
   "tests/fixtures/pi-host.test.ts",

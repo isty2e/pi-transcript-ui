@@ -5,8 +5,11 @@ model {
     checkpoint = fact 'Recorded checkpoint' {
       description 'Pi compaction entry with ID, ancestry, tokensBefore, original summary and provider details. The active checkpoint is determined by the current branch, not whichever row was most recently painted.'
     }
-    notice = fact 'Recorded notice' {
-      description 'A normalized occurrence identified by the session and the original Pi entry ID. Renderer bodies, screen positions and checkpoint links are separate.'
+    notice = fact 'Notice source' {
+      description 'A normalized observation scoped to the session and the exact Pi source passed to the mount call. Custom entries carry their recorded ID; custom messages are bound by the supplied object, without inferring a recorded ID. Heading, checkpoint link and renderer body are separate.'
+    }
+    noticeRow = projection 'Ordinary notice row' {
+      description 'A source heading and known status as an unboxed line in the original slot. Opening uses the original Pi component and its existing controls.'
     }
     checkpointReference = fact 'Recorded checkpoint notice reference' {
       description 'The codex-native-compaction-display format supplies a compactionEntryId. The placement adapter resolves it against a mounted checkpoint in the same session; provider route is not part of the link.'
@@ -25,6 +28,7 @@ model {
     }
 
     notice -> checkpointReference 'Can supply an explicit checkpoint reference'
+    notice -> noticeRow 'Supplies heading and status for a supported native occurrence'
     checkpointReference -> checkpoint 'Resolves against the checkpoint ID in the same session'
     checkpoint -> checkpointRow 'Supplies native summary and pre-compaction size'
     notice -> checkpointRow 'Places its full Pi renderer body through a resolved link when its original slot can be replaced'

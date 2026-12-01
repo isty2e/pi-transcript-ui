@@ -37,8 +37,8 @@ model {
         description 'For a verified child, builds a display component from the real arguments and result using the renderer Pi selects. Script output and saved previews use a local native text/media surface without a registry lookup. Source: CodemodeParent in pi.ts and native-body.ts.'
       }
     }
-    compaction = component 'Checkpoint presentation' {
-      description 'Projects checkpoints at the native source-render boundary. Reads notice occurrences and explicit links from codex-native-compaction-display entries. Places linked renderer bodies only when it can replace their native slots. Owns disclosure and the route diagnostic, not checkpoint generation or reuse. Source: src/compaction/.'
+    compaction = component 'Native entry presentation' {
+      description 'Owns the instance source-render hooks and exact slot binding for checkpoints and ordinary notices. Checkpoints alone resolve explicit links and route diagnostics. Ordinary notices derive a heading from the source and keep the selected native component for disclosure. Source: src/compaction/ and src/notices/.'
     }
     intent = component 'Intent transport' {
       description 'Separates optional model-supplied purpose from tool arguments and restores display metadata from the branch without requiring an attached tool view. Source: src/intent-transport.ts and src/intent.ts, with prompt hooks in src/index.ts.'
@@ -52,7 +52,7 @@ model {
     integration -[hostSeam]-> pi.tui 'Discovers the interactive instance at source rendering'
     integration -> rows 'Mounts and detaches; passes the compiled grouping policy, display limits and intent callbacks'
     integration -> code.sources 'Owns the observation lifecycle and supplies the current Code layout choice'
-    integration -> compaction 'Attaches checkpoint presentation to the discovered mode'
+    integration -> compaction 'Attaches native entry and message presentation to the discovered mode'
     integration -> settings 'Loads policy and opens the settings command'
     integration -> intent 'Routes prompt, provider, message and session hooks'
 
@@ -79,8 +79,8 @@ model {
     code.bodies -[hostSeam]-> pi.registry 'Asks the interactive host for the selected definition of a verified child'
     code.bodies -[hostSeam]-> pi.tui 'Reuses the parent component class; display-only output uses a local definition'
 
-    compaction -[format]-> pi.session 'Reads checkpoints and recognized linked producer display entries'
-    compaction -[hostSeam]-> pi.tui 'Projects checkpoints at instance source-render seams, separate from row decoration'
+    compaction -[format]-> pi.session 'Reads checkpoints and recognized notice sources'
+    compaction -[hostSeam]-> pi.tui 'Binds checkpoints and notices at instance source-render seams, separate from tool decoration'
     intent -[publicApi]-> pi.agent 'Adapts supported provider requests and extracts extension-owned purpose'
     intent -[publicApi]-> pi.session 'Appends and restores presentation-only purpose entries'
     settings -[publicApi]-> pi.tui 'Presents the interactive editor'

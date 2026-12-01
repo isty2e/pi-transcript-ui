@@ -172,6 +172,29 @@ Regular Pi SHALL support keyboard disclosure. Pi's native fullscreen SHALL suppo
 - **WHEN** the user clicks a visible group or item header in Pi native fullscreen
 - **THEN** that header changes its own fold, and renderer-owned controls remain in their native bodies
 
+### Requirement: Compact supported ordinary transcript notices in place
+
+Pi Transcript UI SHALL fold a supported, visibly mounted ordinary notice to an unboxed line in its original position. The line SHALL retain its source-derived heading and material state. Unknown, ambiguous, already compact, and unsupported notices SHALL stay native. This presentation SHALL NOT expose hidden records or change session data.
+
+#### Scenario: A supported notice is delivered or replayed
+
+- **WHEN** Pi displays a supported notice from a live event or from history
+- **THEN** the folded summary stays where Pi placed the notice and reflects the source heading and relevant state
+
+#### Scenario: Pi cannot supply a supported notice presentation
+
+- **WHEN** the source, summary, or native body cannot be established, or Pi does not mount any row
+- **THEN** the extension does not add a folded replacement
+
+### Requirement: Open an ordinary notice to its native body
+
+Opening a compact ordinary notice SHALL show the body Pi's selected renderer provides in its expanded state, with its controls intact. Pi's bulk output action SHALL continue to expand and collapse such notices. Ordinary notices SHALL still separate adjacent tool runs and SHALL NOT enter tool grouping or the tool navigator.
+
+#### Scenario: The reader opens a folded notice
+
+- **WHEN** the reader activates the folded line
+- **THEN** the Pi-rendered expanded body is available without opening a second collapsed card
+
 ### Requirement: Keep unsupported surfaces native
 
 After a tool-row attachment failure, tool rows and dependent Code display SHALL use Pi's original presentation and controls until attachment succeeds. Checkpoints SHALL remain available while their independent source and attachment are valid. Diagnostics SHALL distinguish unsupported capability, unexpected errors and incomplete cleanup.

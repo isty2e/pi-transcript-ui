@@ -1,4 +1,5 @@
 import { isRecord } from "../intent.js";
+import type { EntryNotice } from "../notices/source.js";
 
 export const COMPACTION_DISPLAY_TYPE = "codex-native-compaction-display";
 const NATIVE_STRATEGIES = new Set(["openai-native-compact-v1", "openai-responses-compaction-v2"]);
@@ -21,22 +22,16 @@ export function checkpointRouteMismatch(checkpoint: { readonly summary: string; 
   return declared.provider !== model.provider || declared.api !== model.api;
 }
 
-export interface Notice {
-  readonly sessionId: string;
-  readonly entryId: string;
-}
-
 export interface CheckpointNotice {
-  readonly notice: Notice;
+  readonly notice: EntryNotice;
   readonly checkpointEntryId: string;
 }
 
-export function readCheckpointNotice(sessionId: string, entry: unknown): CheckpointNotice | undefined {
-  if (!isRecord(entry) || entry.type !== "custom" || entry.customType !== COMPACTION_DISPLAY_TYPE || !nonempty(entry.id))
-    return undefined;
-  const data = entry.data;
+export function readCheckpointNotice(notice: EntryNotice): CheckpointNotice | undefined {
+  if (notice.customType !== COMPACTION_DISPLAY_TYPE) return undefined;
+  const data = notice.source.data;
   if (!isRecord(data) || !nonempty(data.compactionEntryId) || typeof data.content !== "string" ||
       (data.kind !== undefined && data.kind !== "usage")) return undefined;
 
-  return { notice: { sessionId, entryId: entry.id }, checkpointEntryId: data.compactionEntryId };
+  return { notice, checkpointEntryId: data.compactionEntryId };
 }

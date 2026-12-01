@@ -1,0 +1,103 @@
+import { Box, Container, MouseRegion, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { isRecord } from "../intent.js";
+import type { NoticeHeading } from "./source.js";
+
+interface NativeNoticeBody extends Component {
+  readonly customComponent?: unknown;
+  readonly _expanded: boolean;
+  readonly outputPad?: number;
+  hasContent?(): boolean;
+  setExpanded(expanded: boolean): void;
+  setOutputPad?(padding: number): void;
+}
+
+function boxedNotice(value: unknown): boolean {
+  // The supported producer exposes a padded card behind its click region, unlike Pi's fallback Box.
+  const box: unknown = value instanceof MouseRegion ? Object.getOwnPropertyDescriptor(value, "child")?.value : undefined;
+  if (!(box instanceof Box)) return false;
+  const padding: unknown = Object.getOwnPropertyDescriptor(box, "paddingY")?.value;
+  const children: unknown = Object.getOwnPropertyDescriptor(box, "children")?.value;
+  return typeof padding === "number" && padding > 0 && Array.isArray(children) && children.length > 0;
+}
+
+function isNativeNotice(native: Component): native is NativeNoticeBody {
+  return isRecord(native) && typeof native._expanded === "boolean" && typeof native.setExpanded === "function" &&
+    (native.hasContent === undefined || typeof native.hasContent === "function") &&
+    (native.outputPad === undefined || typeof native.outputPad === "number") &&
+    (native.setOutputPad === undefined || typeof native.setOutputPad === "function") && boxedNotice(native.customComponent);
+}
+
+function titleLine(heading: NoticeHeading, open: boolean, width: number): string {
+  const title = `${open ? "▾" : "▸"} ${heading.title}`;
+  if (!heading.status) return truncateToWidth(title, width);
+  const suffix = " — " + heading.status;
+  const titleWidth = width - visibleWidth(suffix);
+  return titleWidth >= 4
+    ? truncateToWidth(title, titleWidth) + suffix
+    : truncateToWidth(`${open ? "▾" : "▸"} ${heading.status} · ${heading.title}`, width);
+}
+
+interface NoticeHost {
+  isMounted(view: OrdinaryNoticeView): boolean;
+  outputPad(): number | undefined;
+  requestRender(): void;
+}
+
+export class OrdinaryNoticeView extends Container {
+  private compact = true;
+  private readonly header: MouseRegion;
+
+  static forNative(native: Component, heading: NoticeHeading, host: NoticeHost): OrdinaryNoticeView | undefined {
+    return isNativeNotice(native) ? new OrdinaryNoticeView(native, heading, host) : undefined;
+  }
+
+  private constructor(private readonly native: NativeNoticeBody, heading: NoticeHeading, private readonly host: NoticeHost) {
+    super();
+    this.header = new MouseRegion({
+      render: width => [titleLine(heading, this.native._expanded, width)], invalidate() {},
+    }, event => {
+      if (event.type !== "click" || event.button !== "left" || !this.compact || !host.isMounted(this)) return undefined;
+
+      this.native.setExpanded(!this.native._expanded);
+      // A missing entry body would erase the notice on a local open. Let Pi keep its folded card instead.
+      if (this.native._expanded && this.native.hasContent?.() === false) {
+        this.compact = false;
+        this.native.setExpanded(false);
+      }
+      this.rebuild();
+      host.requestRender();
+      return { handled: true };
+    });
+    this.rebuild();
+  }
+
+  setExpanded(value: boolean): void {
+    this.native.setExpanded(value);
+    this.rebuild();
+  }
+
+  setOutputPad(padding: number): void {
+    this.native.setOutputPad?.(padding);
+    this.rebuild();
+  }
+
+  override invalidate(): void {
+    this.native.invalidate();
+    this.rebuild();
+  }
+
+  override render(width: number): string[] {
+    const padding = this.host.outputPad();
+    // Some Pi hosts only forward the setting to specific native classes during a stream.
+    if (typeof padding === "number" && typeof this.native.outputPad === "number" && padding !== this.native.outputPad &&
+        this.native.setOutputPad && this.host.isMounted(this)) this.setOutputPad(padding);
+    return super.render(width);
+  }
+
+  private rebuild(): void {
+    if (this.compact && !boxedNotice(this.native.customComponent)) this.compact = false;
+    this.clear();
+    if (this.compact) this.addChild(this.header);
+    if (!this.compact || this.native._expanded) this.addChild(this.native);
+  }
+}
