@@ -69,7 +69,7 @@ Operation selectors are `read`, `search`, `list`, `file-change`, `write`, `edit`
 
 Group headings describe the actual calls. For example, file changes use **Editing** / **Edited**, while grouped Bash calls use **Running** / **Ran**. These words report phase, not success.
 
-To change a rule's wording, add `"heading": { "inProgress": "Checking", "completed": "Checked" }` next to its `matchAny`. Omit either field to use the automatic wording for that phase. Use one line of up to 48 characters per override. Wording does not change which calls group or their counts and statuses. Cancelled groups and groups with unknown completion retain their automatic non-completed wording.
+To change a rule's wording, add `"heading": { "inProgress": "Checking", "completed": "Checked" }` next to its `matchAny`. Omit either field to use automatic wording for that phase. Use one line of up to 48 characters per override. Wording changes neither membership nor the reported count and status. On narrow rows the heading shortens first, without changing the saved text. Cancelled groups and groups with unknown completion keep the automatic non-completed wording.
 
 Do not add `style` or `rules` for the default behavior. Older releases reject fields they do not support. To revert to a version without rule headings, remove each rule's `heading`. For a version without styles and rules, remove `style` and `rules`.
 

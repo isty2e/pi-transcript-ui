@@ -621,6 +621,22 @@ describe("retained Codemode request summaries", () => {
     expect(h.targets().filter(target => target.kind === "group")).toHaveLength(1);
   });
 
+  it("keeps the failure label visible beside a clipped heading in indented Code groups", () => {
+    const completed = "결과 확인 ".repeat(6).trim();
+    const grouping = groupingPolicy({...defaultSettings().grouping, rules: [
+      {matchAny: {tools: ["bash", "read"]}, heading: {completed}},
+    ]});
+    const h = fixture({grouping, layout: "items"});
+    h.parent.updateResult(result([call("p/1", "read"), call("p/2", "bash", "error")]), false);
+
+    const render = (width: number) => h.chat.render(width).map(stripTerminalSequences)
+      .find(line => /^ +[▸▾] 결과 확인/.test(line))!;
+    const narrow = render(60);
+    expect(narrow).toMatch(/… · 2 calls — 1 failed$/);
+    expect(visibleWidth(narrow)).toBeLessThanOrEqual(60);
+    expect(render(120)).toContain(`${completed} · 2 calls — 1 failed`);
+  });
+
   it("revises Read rows and their group when a measured call gives way to a retained request", () => {
     const renderResult = vi.fn(() => new Text("SELECTED READ BODY", 0, 0));
     const h = fixture({expanded: true, layout: "flat", child: {renderResult}, cwd: "/tmp/executed"});

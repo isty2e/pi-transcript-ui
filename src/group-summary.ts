@@ -1,5 +1,6 @@
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { operationKind } from "./classify.js";
-import { changeText, failureText, requestedPatchText, type LineParts } from "./display.js";
+import { changeText, failureText, requestedPatchText, type CountedChange, type LineParts } from "./display.js";
 import { readCountText } from "./read-body.js";
 import type { ToolPhase } from "./tool-phase.js";
 import type { ToolSummary } from "./tool-summary.js";
@@ -12,6 +13,7 @@ interface GroupSummaryInput {
   readonly members: readonly GroupMemberSummary[];
   readonly expanded: boolean;
   readonly heading?: RuleHeading | undefined;
+  readonly width?: number | undefined;
 }
 
 const verbs = {
@@ -40,7 +42,7 @@ function selectSummary(input: GroupSummaryInput) {
 
 /** Aggregate current evidence only; native identity, membership and disclosure live in the adapter. */
 export function groupSummary(input: GroupSummaryInput): LineParts {
-  const { members, expanded, heading } = input;
+  const { members, expanded, heading, width } = input;
   const { phase, verb } = selectSummary(input);
   const done = phase === "settled";
   const paths = verb === verbs.read ? members.map(member => member.readPath) : [];
@@ -52,14 +54,38 @@ export function groupSummary(input: GroupSummaryInput): LineParts {
   const cancelled = members.filter(member => member.status === "cancelled").length;
   const headingPhase = (unknown || cancelled) && done ? "pending" : phase;
   const override = headingPhase === "running" ? heading?.inProgress : headingPhase === "settled" ? heading?.completed : undefined;
-  const action = override ?? verb[headingPhase];
-  const count = `${verb === verbs.call ? " · " : " "}${quantity}`;
-  const failure = failed ? { count: failed, offset: count.length + " — ".length } : undefined;
-  const prefix = `${count}${failed ? ` — ${failureText(failed)}` : ""}${cancelled ? ` — ${cancelled} cancelled` : ""}${unknown ? ` — ${unknown} completion unknown` : ""}`;
-  const header = { marker: expanded ? "▾" : "▸", action, ...(failure ? { failure } : {}) };
+  const automatic = verb[headingPhase];
+  const marker = expanded ? "▾" : "▸";
+  const separator = verb === verbs.call ? " · " : " ";
+  const status = `${failed ? ` — ${failureText(failed)}` : ""}${cancelled ? ` — ${cancelled} cancelled` : ""}${unknown ? ` — ${unknown} completion unknown` : ""}`;
   const suffix = done ? "" : "…";
 
-  if (verb === verbs.call) return { ...header, rest: prefix + suffix };
+  const row = (metric = "", change?: CountedChange): LineParts => {
+    let action = override ?? automatic;
+    let count = separator + quantity;
+    let detail = metric ? ` ${metric}` : "";
+    if (override !== undefined && width !== undefined) {
+      const room = width - visibleWidth(`${marker} ${count}${status}${suffix}`);
+      if (room <= 0) {
+        action = quantity;
+        count = "";
+        detail = "";
+      } else {
+        const labelWidth = Math.min(room, visibleWidth(automatic), visibleWidth(override));
+        const detailWidth = visibleWidth(detail);
+        if (detailWidth > room - labelWidth) detail = "";
+        action = truncateToWidth(override, room - (detail ? detailWidth : 0), "…");
+      }
+    }
+
+    const prefix = count + status;
+    return { marker, action, rest: prefix + detail + suffix,
+      ...(failed ? { failure: { count: failed, offset: count.length + " — ".length } } : {}),
+      ...(detail && change ? { change: { ...change, offset: prefix.length } } : {}),
+    };
+  };
+
+  if (verb === verbs.call) return row();
 
   const requests = members.map(member => member.requestedPatch);
   if (requests.length && requests.every(request => request !== undefined)) {
@@ -67,7 +93,7 @@ export function groupSummary(input: GroupSummaryInput): LineParts {
     const delta = requests.every(request => request.delta !== undefined) ? requests.reduce((total, request) => ({
       added: total.added + request.delta!.added, removed: total.removed + request.delta!.removed,
     }), { added: 0, removed: 0 }) : undefined;
-    return { ...header, rest: `${prefix} ${requestedPatchText(delta, targets)}${suffix}` };
+    return row(requestedPatchText(delta, targets));
   }
 
   const readGroup = members.some(member => member.operation === "read");
@@ -87,7 +113,7 @@ export function groupSummary(input: GroupSummaryInput): LineParts {
       readCounted++;
     }
   }
-  const change = counted ? { added, removed, counted, total: members.length, offset: prefix.length } : undefined;
+  const change = counted ? { added, removed, counted, total: members.length } : undefined;
 
   let metric = "";
   if (change) {
@@ -101,9 +127,5 @@ export function groupSummary(input: GroupSummaryInput): LineParts {
     }
   }
 
-  return {
-    ...header,
-    rest: `${prefix}${metric ? ` ${metric}` : ""}${suffix}`,
-    ...(change ? { change } : {}),
-  };
+  return row(metric, change);
 }

@@ -113,6 +113,11 @@ An explicit rule's heading SHALL replace only the phase wording of its actual gr
 - **WHEN** a group with completed set to Checked finishes with a failed member
 - **THEN** its header uses Checked and retains the failure status
 
+#### Scenario: A long custom heading reaches the row limit
+
+- **WHEN** a custom heading would push the group count or status past the available columns
+- **THEN** the display shortens the heading to keep the count and status visible when they fit, without changing the saved wording
+
 #### Scenario: Completion is cancelled or unknown
 
 - **WHEN** a rule has a completed override but at least one settled member was cancelled or its completion is unknown

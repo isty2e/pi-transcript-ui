@@ -1,8 +1,10 @@
 import { expect, it, vi } from "vitest";
 import { Container, Text, visibleWidth, stripTerminalSequences } from "@earendil-works/pi-tui";
 import { initTheme, ToolExecutionComponent, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { relatedGroupingPolicy } from "../../src/grouping-policy.js";
+import { groupingPolicy, relatedGroupingPolicy } from "../../src/grouping-policy.js";
+import { defaultSettings } from "../../src/settings.js";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
+import { nativeTool, nativeTranscript } from "./fixtures/native-components.js";
 
 it.each([false, true])("fits actual tool rows on resize without altering native bodies (grouped=%s)", (grouped) => {
   initTheme();
@@ -30,4 +32,27 @@ it.each([false, true])("fits actual tool rows on resize without altering native 
     for (const tool of tools) tool.setExpanded(false);
     expect(chat.render(40).every((line) => visibleWidth(line) <= 40)).toBe(true);
   } finally { dispose(); }
+});
+
+it("fits a custom group heading before the call count and failure status", () => {
+  initTheme();
+  const {root, chat} = nativeTranscript();
+  const completed = "실행 결과 확인 ".repeat(5).trim();
+  for (const isError of [false, true]) {
+    const tool = nativeTool({name: "bash", id: String(isError), args: {command: "echo result"}, definition: undefined});
+    tool.updateResult({content: [], isError});
+    chat.addChild(tool);
+  }
+  const grouping = groupingPolicy({...defaultSettings().grouping,
+    rules: [{matchAny: {tools: ["bash"]}, heading: {completed}}]});
+  const detach = attachTranscriptPresentation(root, {
+    getTheme: () => ({bold: s => s, fg: (_kind, s) => s}), requestRender: vi.fn(), grouping,
+  });
+  const render = (width: number) => chat.render(width).map(stripTerminalSequences).find(line => line.startsWith("▸ "))!;
+  try {
+    const narrow = render(60);
+    expect(narrow).toMatch(/^▸ 실행 결과.*… 2 calls — 1 failed$/);
+    expect(visibleWidth(narrow)).toBeLessThanOrEqual(60);
+    expect(render(120)).toBe(`▸ ${completed} 2 calls — 1 failed`);
+  } finally { detach(); }
 });

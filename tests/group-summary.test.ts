@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import type { GroupingKey } from "../src/grouping-policy.js";
 import { joinLine } from "../src/display.js";
 import { groupSummary, type GroupMemberSummary } from "../src/group-summary.js";
@@ -55,6 +56,23 @@ it("overrides only the known phase wording of an explicit group", () => {
   expect(summary({...read, status: "error"})).toBe("▸ Checked 1 file — 1 failed (2 reads, 8 lines)");
   expect(summary({...read, status: "unknown"})).toBe("▸ Read 1 file — 1 completion unknown (2 reads, 8 lines)");
   expect(summary({...read, status: "cancelled"})).toBe("▸ Read 1 file — 1 cancelled (2 reads, 8 lines)");
+});
+
+it("preserves the count and status even when there is no room for a custom heading or metric", () => {
+  const read = readMember("a", 4);
+  const failed = member({operation: "read", knownOperation: "read", status: "error", readPath: "a"});
+  const input = {key: "rule:0", members: [read, failed], expanded: false,
+    heading: {completed: "결과 확인 ".repeat(6).trim()}} as const;
+  const essential = "▸ 1 file — 1 failed";
+
+  const tight = groupSummary({...input, width: visibleWidth(essential)});
+  expect(joinLine(tight)).toBe(essential);
+  expect(tight.rest.slice(tight.failure?.offset)).toBe("1 failed");
+
+  const normal = joinLine(groupSummary({...input, heading: undefined}));
+  const withMetric = joinLine(groupSummary({...input, width: visibleWidth(normal)}));
+  expect(withMetric).toContain("1 file — 1 failed (partial 1/2: 2 reads, 4 lines)");
+  expect(visibleWidth(withMetric)).toBeLessThanOrEqual(visibleWidth(normal));
 });
 
 it("uses original identity for file count, calls for coverage and preserves known zero", () => {

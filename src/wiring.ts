@@ -165,7 +165,7 @@ class DisclosureGroup extends SummaryRow implements GroupRow {
   get label(): string { return this.text; }
   readonly toolName = "__group__";
   protected open = false;
-  constructor(readonly toolCallId: string, read: () => string, private readonly busy: () => boolean,
+  constructor(readonly toolCallId: string, read: (width?: number) => string, private readonly busy: () => boolean,
     private readonly redraw: () => void, maxWidth?: number, private readonly getParent?: () => DisclosureTarget) { super(read, maxWidth); }
   get parent(): DisclosureTarget | undefined { return this.getParent?.(); }
   get expanded(): boolean { return this.open || this.busy(); }
@@ -200,7 +200,7 @@ class ToolGroup extends DisclosureGroup {
     private readonly getPhase: (tool: NativeToolComponent) => ToolPhase,
     private readonly getTheme: () => RowTheme, requestRender: () => void, maxWidth: number | undefined,
     private readonly heading: RuleHeading | undefined) {
-    super(`pi-transcript-ui:group:${id}`, () => this.summary(), () => this.isBusy(), requestRender, maxWidth);
+    super(`pi-transcript-ui:group:${id}`, width => this.summary(width), () => this.isBusy(), requestRender, maxWidth);
   }
   private isBusy(): boolean {
     const revision = this.revision;
@@ -209,9 +209,9 @@ class ToolGroup extends DisclosureGroup {
     this.busySnapshot = { revision, value };
     return value;
   }
-  private summary(): string {
+  private summary(width?: number): string {
     const members = this.members.map(tool => this.getMember(tool)!);
-    const parts = groupSummary({ key: this.key, members, expanded: this.expanded, heading: this.heading });
+    const parts = groupSummary({ key: this.key, members, expanded: this.expanded, heading: this.heading, width });
     return styleLine(this.getTheme(), parts);
   }
 }
@@ -661,8 +661,12 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     },
     group(id, key, members, parent, indent) {
       const heading = headings?.get(key);
-      const header: DisclosureGroup = new DisclosureGroup(id, () => " ".repeat(indent()) + styleLine(options.getTheme(), groupSummary({ key,
-        members: members(), expanded: header.expanded, heading })), () => members().some(member => member.phase !== "settled"),
+      const header: DisclosureGroup = new DisclosureGroup(id, width => {
+        const padding = " ".repeat(indent());
+        const parts = groupSummary({key, members: members(), expanded: header.expanded, heading,
+          width: width === undefined ? undefined : Math.max(0, width - padding.length)});
+        return padding + styleLine(options.getTheme(), parts);
+      }, () => members().some(member => member.phase !== "settled"),
       options.requestRender, options.displayLimits?.rowMaxWidth, parent);
       return header;
     },
