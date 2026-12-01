@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { InteractiveMode, SessionManager, VERSION } from "@earendil-works/pi-coding-agent";
-import { Container, Text } from "@earendil-works/pi-tui";
+import { Box, Container, Text } from "@earendil-works/pi-tui";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
@@ -107,17 +107,105 @@ it("updates a live route warning without transcript reconstruction and follows t
   expect(f.manager.getEntry(latest.id)?.type).toBe("compaction");
 });
 
-it("keeps unknown producer roles and metadata visible instead of treating them as consumed details", async () => {
-  const f = await compactionFixture(), cp = f.checkpoint("Summary with unknown engine", { strategy: "unknown" });
-  f.display(cp.id, "UNSUPPORTED EXPLANATION");
+it("places both notices without route metadata and preserves the renderer-owned layout", async () => {
+  const f = await compactionFixture({renderer(entry) {
+    const body = new Box(3, 1);
+    body.addChild(new Text((entry.data as {content: string}).content, 0, 0));
+    return body;
+  }});
+  const cp = f.checkpoint("Summary with unknown engine", { strategy: "unknown" });
+  f.display(cp.id, "LINKED EXPLANATION");
+  f.display(cp.id, "LINKED USAGE", "usage");
   f.display(cp.id, "UNKNOWN ROLE", "future-role");
   f.display("missing-checkpoint", "UNLINKED DETAIL");
+  const entries = JSON.stringify(f.manager.getEntries());
   f.draw();
-  const text = f.render();
-  expect(text).toContain("▸ Compacted from 42,123 tokens");
-  expect(text).toContain("UNSUPPORTED EXPLANATION");
-  expect(text).toContain("UNKNOWN ROLE");
-  expect(text).toContain("UNLINKED DETAIL");
+  expect(f.lines()).toContain("▸ Compacted from 42,123 tokens");
+  expect(f.render()).not.toMatch(/LINKED EXPLANATION|LINKED USAGE/);
+  expect(f.render().match(/UNKNOWN ROLE|UNLINKED DETAIL/g)).toEqual(["UNKNOWN ROLE", "UNLINKED DETAIL"]);
+
+  f.mode.setToolsExpanded(true);
+  const lines = f.lines(), expanded = lines.join("\n");
+  expect(lines).toContain("   LINKED EXPLANATION");
+  expect(lines).toContain("   LINKED USAGE");
+  expect(expanded.match(/LINKED EXPLANATION|LINKED USAGE|UNKNOWN ROLE|UNLINKED DETAIL/g))
+    .toEqual(["LINKED EXPLANATION", "LINKED USAGE", "UNKNOWN ROLE", "UNLINKED DETAIL"]);
+  expect(expanded).toContain("1.8k tokens billed");
+  expect(expanded).not.toContain("Current model cannot reuse checkpoint");
+  expect(JSON.stringify(f.manager.getEntries())).toBe(entries);
+});
+
+it("binds live notice events before a stream without changing the checkpoint fold", async () => {
+  const f = await compactionFixture(), cp = f.checkpoint();
+  f.draw();
+  const stream = new Text("STREAMING RESPONSE", 0, 0);
+  f.mode.streamingComponent = stream;
+  f.mode.chatContainer.addChild(stream);
+  const entry = f.manager.getEntry(f.display(cp.id, "LIVE DETAIL"));
+  if (entry?.type !== "custom") throw new Error("Missing fixture notice");
+  try {
+    await f.mode.handleEvent({type: "entry_appended", entry});
+    const collapsed = f.render();
+    expect(collapsed).toContain("STREAMING RESPONSE");
+    expect(collapsed).not.toContain("LIVE DETAIL");
+    f.mode.setToolsExpanded(true);
+    const next = f.manager.getEntry(f.display(cp.id, "OPEN DETAIL", "usage"));
+    if (next?.type !== "custom") throw new Error("Missing second fixture notice");
+    await f.mode.handleEvent({type: "entry_appended", entry: next});
+    expect(f.render().match(/LIVE DETAIL|OPEN DETAIL|STREAMING RESPONSE/g)).toEqual(["LIVE DETAIL", "OPEN DETAIL", "STREAMING RESPONSE"]);
+  } finally { f.mode.streamingComponent = undefined; }
+  f.draw();
+  expect(f.render().match(/LIVE DETAIL|OPEN DETAIL/g)).toEqual(["LIVE DETAIL", "OPEN DETAIL"]);
+});
+
+it.each(["missing", "throws"] as const)("keeps the native notice when the expanded body is %s", async failure => {
+  const f = await compactionFixture({ renderer: (_entry, _theme, expanded) => {
+    if (!expanded) return new Text("NATIVE DETAIL", 0, 0);
+    if (failure === "throws") throw new Error("Fixture declined expanded body");
+    return undefined;
+  } });
+  const cp = f.checkpoint();
+  f.display(cp.id);
+  f.draw();
+  const before = f.render();
+  expect(before.match(/NATIVE DETAIL/g)).toEqual(["NATIVE DETAIL"]);
+  const result = f.mode.chatContainer.handleMouse({ type: "click", button: "left", x: 0, y: 1,
+    width: 100, height: f.lines().length, screenX: 0, screenY: 1, shift: false, alt: false, ctrl: false });
+  expect(result?.handled).toBe(true);
+  expect(f.render().match(/Original checkpoint summary|NATIVE DETAIL/g)).toEqual(["Original checkpoint summary", "NATIVE DETAIL"]);
+});
+
+it("places a notice mounted before the compaction-end summary and restores it on detach", async () => {
+  const f = await compactionFixture(), cp = f.checkpoint();
+  if (cp.type !== "compaction" || !cp.usage) throw new Error("Missing fixture checkpoint or billing");
+  f.display(cp.id, "EARLY DETAIL");
+  const {summary, firstKeptEntryId, tokensBefore, usage: billed} = cp;
+
+  await f.mode.handleEvent({type: "compaction_end", reason: "threshold", aborted: false, willRetry: false,
+    result: {summary, firstKeptEntryId, tokensBefore, usage: billed}});
+  expect(f.render()).not.toContain("EARLY DETAIL");
+  f.mode.setToolsExpanded(true);
+  expect(f.render().match(/Original checkpoint summary|1\.8k tokens billed|EARLY DETAIL/g))
+    .toEqual(["Original checkpoint summary", "1.8k tokens billed", "EARLY DETAIL"]);
+
+  await f.owner.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+  expect(f.render().match(/EARLY DETAIL|Original checkpoint summary/g)).toEqual(["EARLY DETAIL", "Original checkpoint summary"]);
+});
+
+it("does not copy a linked body into the checkpoint if the native slot cannot be replaced", async () => {
+  const f = await compactionFixture(), cp = f.checkpoint();
+  const entry = f.manager.getEntry(f.display(cp.id, "FIXED SLOT DETAIL"));
+  if (entry?.type !== "custom") throw new Error("Missing fixture notice");
+  f.mode.renderSessionEntries([entry]);
+  const children = f.mode.chatContainer.children;
+  const descriptor = Object.getOwnPropertyDescriptor(children, "0")!;
+  Object.defineProperty(children, "0", { ...descriptor, writable: false });
+  try {
+    f.mode.renderSessionEntries([cp]);
+    f.mode.setToolsExpanded(true);
+    expect(f.render().match(/FIXED SLOT DETAIL|Original checkpoint summary/g))
+      .toEqual(["FIXED SLOT DETAIL", "Original checkpoint summary"]);
+  } finally { Object.defineProperty(children, "0", descriptor); }
 });
 
 it.runIf(piCapabilities(VERSION).codemode)("allows Codemode and compaction to share discovery while keeping the checkpoint out of tool groups", async () => {

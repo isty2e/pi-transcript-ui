@@ -21,14 +21,22 @@ export function checkpointRouteMismatch(checkpoint: { readonly summary: string; 
   return declared.provider !== model.provider || declared.api !== model.api;
 }
 
-export interface CompactionDisplay {
-  readonly compactionEntryId: string;
-  readonly content: string;
-  readonly kind?: "usage";
+export interface Notice {
+  readonly sessionId: string;
+  readonly entryId: string;
 }
 
-export function compactionDisplay(value: unknown): CompactionDisplay | undefined {
-  if (!isRecord(value) || typeof value.compactionEntryId !== "string" || typeof value.content !== "string" ||
-      (value.kind !== undefined && value.kind !== "usage")) return undefined;
-  return { compactionEntryId: value.compactionEntryId, content: value.content, ...(value.kind ? { kind: value.kind } : {}) };
+export interface CheckpointNotice {
+  readonly notice: Notice;
+  readonly checkpointEntryId: string;
+}
+
+export function readCheckpointNotice(sessionId: string, entry: unknown): CheckpointNotice | undefined {
+  if (!isRecord(entry) || entry.type !== "custom" || entry.customType !== COMPACTION_DISPLAY_TYPE || !nonempty(entry.id))
+    return undefined;
+  const data = entry.data;
+  if (!isRecord(data) || !nonempty(data.compactionEntryId) || typeof data.content !== "string" ||
+      (data.kind !== undefined && data.kind !== "usage")) return undefined;
+
+  return { notice: { sessionId, entryId: entry.id }, checkpointEntryId: data.compactionEntryId };
 }

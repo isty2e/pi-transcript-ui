@@ -17,12 +17,27 @@ A supported checkpoint SHALL have a compact header separated from preceding acti
 
 ### Requirement: Disclose checkpoints outside tool grouping
 
-Checkpoints SHALL NOT be counted as tool calls, grouped with tools or included in the tool keyboard navigator. Pi's native bulk output toggle SHALL apply to supported checkpoint details. Where mouse disclosure is supported, the checkpoint SHALL have an independent header target.
+Checkpoints SHALL NOT be counted as tool calls or grouped with tools. The current tool keyboard navigator visits tool activity and does not visit checkpoints. Pi's native bulk output toggle SHALL apply to supported checkpoint details. Where mouse disclosure is supported, the checkpoint SHALL have an independent header target.
 
 #### Scenario: Inspect several checkpoints
 
 - **WHEN** Pi's native control expands all output
 - **THEN** checkpoint details expand without creating tool-navigation members
+
+### Requirement: Place linked checkpoint notices with their checkpoint
+
+The extension SHALL recognize `codex-native-compaction-display` custom entries with text content and an explicit `compactionEntryId`. An entry with no kind is an explanation; the kind `usage` denotes a usage notice, distinct from Pi billing. Both kinds SHALL link only to the matching checkpoint in the same session. Provider and API metadata SHALL NOT affect this link or placement.
+
+#### Scenario: Linked notices lack provider route information
+
+- **WHEN** an explanation and a usage notice explicitly link to a supported checkpoint without recognized route metadata
+- **THEN** expansion shows each through the full component returned by Pi's selected renderer
+- **AND** the notices do not also appear at their original positions
+
+#### Scenario: A notice cannot be placed in its checkpoint
+
+- **WHEN** a notice cannot be linked, its renderer cannot supply the embedded body, or its original display position cannot be replaced
+- **THEN** its native presentation remains in place instead of adding another copy under the checkpoint
 
 ### Requirement: Warn only for an incompatible known active route
 
