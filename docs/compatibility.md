@@ -62,6 +62,8 @@ Unsupported components can retain native presentation. The tested host list does
 
 When another renderer combines tool calls into its own transcript component, that component keeps its rendering and controls. Transcript UI does not add the enclosed calls to its groups or navigator.
 
+If an extension replaces Pi's assistant response renderer, calls on either side of an empty response may group differently depending on which extension loads first.
+
 ## Intent prompt composition
 
 Intent still depends on provider and tool support, and the model can leave it out. Another extension's complete prompt override can also leave out purpose guidance. See the [intent specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/tool-intent/spec.md) for schema eligibility, structured prompt composition and legacy behavior, and [tested hosts](#tested-hosts) for the releases exercised.

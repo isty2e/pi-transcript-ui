@@ -81,6 +81,7 @@ interface NativeAssistantComponent extends Component {
 
 type BoundaryRole = typeof GROUP_BARRIER | typeof GROUP_BRIDGE;
 const assistantPrototype = Pi.AssistantMessageComponent?.prototype;
+// These references detect later prototype changes, not wrappers installed before this module loads.
 const assistantRender = assistantPrototype?.render;
 const containerRender = Container.prototype.render;
 
@@ -95,7 +96,6 @@ function isAssistant(component: Component): component is NativeAssistantComponen
 function assistantGroupingRole(component: Component): BoundaryRole {
   if (!isAssistant(component) || component.isStreaming || !component.hasToolCalls) return GROUP_BARRIER;
   const content = component.contentContainer;
-  // The empty layout is meaningful only through the observed native render path.
   return component.render === assistantRender && Container.prototype.render === containerRender &&
     Reflect.getPrototypeOf(content) === Container.prototype && content.render === containerRender &&
     component.children.length === 1 && component.children[0] === content && content.children.length === 0

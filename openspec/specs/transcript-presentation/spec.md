@@ -35,7 +35,7 @@ Grouping SHALL use adjacency and the selected exploration or mutation family wit
 
 #### Scenario: Tool-only response boundaries
 
-- **WHEN** eligible calls span completed tool-only assistant responses that contribute no visible content
+- **WHEN** eligible calls span completed tool-only assistant responses that contribute no visible content in Pi's standard assistant renderer
 - **THEN** those responses do not split the run, but prose, thinking, notices, streaming assistant responses and family changes do
 
 #### Scenario: An unrecognized item sits between eligible calls
