@@ -51,7 +51,9 @@ Built-in, custom and MCP tools can receive compact summaries. A matching name do
 
 Pi Transcript UI and renderer extensions such as Tool Views can be used separately. Expanding a verified tool call keeps the body and controls of the renderer Pi selects. If a Code renderer includes results in its Call component, Independent items keeps that component and derives Script output separately, so some content can appear in both. Choose **Display → Codemode → Original** to see the whole renderer as one card. A saved preview and Script output do not use tool-specific renderers.
 
-Unsupported components can retain native presentation. The tested host list does not guarantee compatibility with arbitrary renderer or compaction overrides, image environments or very large session histories.
+A component whose structure cannot be safely adapted stays native; other compatible rows still work. This is separate from Pi selecting a renderer for a tool body. Transcript UI does not monitor arbitrary overrides of the live transcript structure or repair later replacements.
+
+The tested host list does not guarantee compatibility with arbitrary renderer or compaction overrides, image environments or very large session histories.
 
 When another renderer combines tool calls into its own transcript component, that component keeps its rendering and controls. Transcript UI does not add the enclosed calls to its groups or navigator.
 
@@ -91,4 +93,4 @@ If the file changed while the dialog was open, reopen the dialog and make the ed
 
 ### Cleanup is incomplete
 
-`transcript-ui cleanup incomplete` means presentation state could not be fully restored, not that a tool failed. The extension disables that projection and continues other cleanup and Pi's original operations. This differs from a clean native fallback; a failed redraw alone is not incomplete cleanup. If presentation remains unexpected, restart Pi; a frozen or externally replaced property cannot always be repaired in place.
+`transcript-ui cleanup incomplete` means presentation state could not be fully restored, not that a tool failed. The extension disables that projection and continues other cleanup and Pi's original operations. It restores only its own changes and leaves later replacements in place. A failed redraw alone is not incomplete cleanup. If presentation remains unexpected, restart Pi.

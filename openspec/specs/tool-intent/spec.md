@@ -22,12 +22,22 @@ When enabled, intent SHALL offer displaySummary on supported JSON object declara
 
 ### Requirement: Keep extension-owned purpose separate from tool data
 
-An accepted extension-owned purpose SHALL be removed from tool arguments and model-facing history. Saved display metadata SHALL be associated by call ID using the active session branch. A persistence failure SHALL be reported without undoing the display. Intent on a compatible noninteractive host SHALL NOT require a TUI attachment.
+An accepted extension-owned purpose SHALL be removed from tool arguments and model-facing history. Saved display metadata SHALL be associated by call ID using the active session branch. A persistence failure SHALL be reported without undoing the display.
 
 #### Scenario: User revisits a branch
 
 - **WHEN** a matched call and its saved purpose are restored from that branch with intent enabled
 - **THEN** the row can use the purpose without adding it to a later tool request
+
+### Requirement: Keep purpose transport independent of tool presentation
+
+When intent is enabled, compatible requests SHALL offer and collect optional purpose using the same transport rules regardless of whether tool presentation is attached, has failed to attach or is not used by the host. Tool rows displayed by Pi's native fallback SHALL NOT gain extension purpose decoration.
+
+#### Scenario: Intent is enabled while tool presentation is unavailable
+
+- **WHEN** a compatible request runs after tool-row attachment fails and supplies an extension-owned purpose
+- **THEN** the purpose is kept out of execution and model-facing history and can be saved for the call
+- **AND** a later working attachment can show the saved purpose without altering the original tool data
 
 ### Requirement: Cooperate with host prompt composition
 
@@ -40,7 +50,7 @@ On structured hosts, intent SHALL add, update or remove only its own prompt sect
 
 ### Requirement: Show purpose only when available and enabled
 
-Purpose SHALL be optional. Present purpose SHALL appear at the end of the summary after an em dash in the theme's thinkingText color without changing status or command colors. An absent or unusable purpose SHALL NOT be replaced with a generic one. The generation length counts Unicode code points; display limits count terminal columns and SHALL NOT affect tool data.
+Purpose SHALL be optional. When shown, purpose SHALL be visually separate from the preceding description, outcome and available metrics without replacing command, status or error styling. It MAY be shortened or omitted to fit; when omitted it SHALL leave no separator. An absent or unusable purpose SHALL NOT be replaced with a generic one. The generation length counts Unicode code points; display limits count terminal columns and SHALL NOT affect tool data.
 
 #### Scenario: The model omits purpose
 

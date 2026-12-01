@@ -39,12 +39,11 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   let closeNavigator: (() => void) | undefined;
   let reconfigure: (() => void) | undefined;
   let live = false;
-  let attachmentFailure: "unsupported" | "error" | undefined;
-  const intentEnabled = () => settings.intent.enabled && !attachmentFailure;
+  let toolAttachmentFailure: "unsupported" | "error" | undefined;
   const warned = new Set<string>();
   const navigate = async (ctx: ExtensionContext): Promise<void> => {
     if (ctx.mode !== "tui" || closeNavigator) return;
-    if (attachmentFailure === "unsupported") { notify(ctx, NATIVE_HOST_NOTICE, "info"); return; }
+    if (toolAttachmentFailure === "unsupported") { notify(ctx, NATIVE_HOST_NOTICE, "info"); return; }
     if (!detach) { notify(ctx, "Tool presentation is not attached", "warning"); return; }
     const navigation = new ToolNavigation(() => detach?.targets() ?? []);
     try {
@@ -78,10 +77,9 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     closeNavigator?.();
     detach?.(); detach = undefined; reconfigure = undefined;
     codemodePresentation.dispose(); codemode.stop();
-    attachmentFailure = undefined;
+    toolAttachmentFailure = undefined;
     reportPersistenceError = (error) => {
-      const message = `Transcript intent remains visible but was not saved: ${String(error)}`;
-      notify(ctx, message, "error");
+      notify(ctx, `Transcript intent was not saved: ${String(error)}`, "error");
     };
     try { settings = (await file.load()).settings; }
     catch (error) { notify(ctx, `Settings not loaded: ${String(error)}`, "error"); }
@@ -97,13 +95,13 @@ export default function transcriptUi(pi: ExtensionAPI): void {
         closeNavigator?.();
         detach?.(); detach = undefined;
         if (!live) return;
-        if (attachmentFailure) { codemode.start(ctx); codemode.captureMode(nativeObservation?.mode); codemode.setRoot(tui); }
+        if (toolAttachmentFailure) { codemode.start(ctx); codemode.captureMode(nativeObservation?.mode); codemode.setRoot(tui); }
         try {
           detach = attachTranscriptPresentation(tui, {
             getTheme: () => ctx.ui.theme, requestRender: () => tui.requestRender(), grouping: groupingPolicy(settings.grouping), displayLimits: settings.display,
             codemode: codemodePresentation,
             resolveParameters: name => pi.getAllTools().find(tool => tool.name === name)?.parameters,
-            resolveIntent: (id, args) => intentEnabled() ? intents.resolve(id, args, settings.intent.maxLength) : undefined,
+            resolveIntent: (id, args) => settings.intent.enabled ? intents.resolve(id, args, settings.intent.maxLength) : undefined,
             onUnsupported: (name, error) => ctx.ui.notify(`transcript-ui kept ${name} native: ${String(error)}`, "warning"),
             onCleanupIncomplete: (source, failure) => {
               const context = source.kind === "tool" ? source.toolName : "attachment";
@@ -112,14 +110,14 @@ export default function transcriptUi(pi: ExtensionAPI): void {
               ctx.ui.notify(`transcript-ui cleanup incomplete (${context}, ${issueCount} issue${issueCount === 1 ? "" : "s"}): ${first.slot}: ${String(first.error)}`, "error");
             },
           });
-          attachmentFailure = undefined;
+          toolAttachmentFailure = undefined;
           tui.requestRender();
         } catch (error) {
-          attachmentFailure = error instanceof UnsupportedTranscriptContainerError ? "unsupported" : "error";
+          toolAttachmentFailure = error instanceof UnsupportedTranscriptContainerError ? "unsupported" : "error";
           detach?.(); detach = undefined;
           codemodePresentation.dispose(); codemode.shutdown();
-          if (attachmentFailure === "error") {
-            ctx.ui.notify(`transcript-ui attachment failed: ${String(error)}`, "error");
+          if (toolAttachmentFailure === "error") {
+            ctx.ui.notify(`transcript-ui tool presentation attachment failed: ${String(error)}`, "error");
             return;
           }
           if (!warned.has(NATIVE_HOST_NOTICE)) {
@@ -147,20 +145,18 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   pi.on("before_agent_start", (event) => {
     const options = event.systemPromptOptions;
     if (options && "sections" in options && isRecord(options.sections)) {
-      if (intentEnabled()) options.sections[INTENT_PROMPT_SECTION] = intentGuideline(settings.intent.language);
+      if (settings.intent.enabled) options.sections[INTENT_PROMPT_SECTION] = intentGuideline(settings.intent.language);
       else delete options.sections[INTENT_PROMPT_SECTION];
       return;
     }
 
-    if (intentEnabled()) return {
+    if (settings.intent.enabled) return {
       systemPrompt: `${event.systemPrompt}\n\n${intentGuideline(settings.intent.language)}`,
     };
   });
   pi.on("before_provider_request", (event, ctx) => {
     const active = new Set(pi.getActiveTools());
-    return intents.preparePayload(event.payload, pi.getAllTools().filter((tool) => active.has(tool.name)), {
-      ...settings.intent, enabled: intentEnabled(),
-    }, (message) => {
+    return intents.preparePayload(event.payload, pi.getAllTools().filter((tool) => active.has(tool.name)), settings.intent, (message) => {
       if (warned.has(message)) return;
       warned.add(message);
       notify(ctx, message, "warning");

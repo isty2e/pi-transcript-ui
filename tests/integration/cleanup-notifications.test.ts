@@ -50,7 +50,7 @@ async function harness(options: { unsupported?: boolean; rootFailure?: Error; re
     } };
 }
 
-it("keeps unsupported hosts native and inactive without disabling later non-interactive intent recording", async () => {
+it("keeps unsupported hosts native without disabling purpose guidance or request preparation", async () => {
   const lookup = Object.getOwnPropertyDescriptor(InteractiveMode.prototype, "getRegisteredToolDefinition");
   const h = await harness({ unsupported: true });
   try {
@@ -80,27 +80,16 @@ it("keeps unsupported hosts native and inactive without disabling later non-inte
       sections: { pi_transcript_ui_intent: "previous guidance", unrelated: "keep" },
     } };
     h.emit("before_agent_start", prompt);
-    expect(prompt.systemPromptOptions.sections).toEqual({ unrelated: "keep" });
-    expect(h.emit("before_agent_start", { systemPrompt: "original" })).toBeUndefined();
+    expect(prompt.systemPromptOptions.sections.unrelated).toBe("keep");
+    expect(prompt.systemPromptOptions.sections.pi_transcript_ui_intent).toEqual(expect.stringContaining("displaySummary"));
+    expect(h.emit("before_agent_start", { systemPrompt: "original" })).toEqual({
+      systemPrompt: expect.stringMatching(/^original\n\n[\s\S]*displaySummary/),
+    });
     const payload = { tools: [{ type: "function", function: { name: "read", parameters: h.api.getAllTools()[0]!.parameters } }] };
-    expect(h.emit("before_provider_request", { payload })).toEqual(payload);
-
-    h.emit("session_shutdown");
-    h.ctx.mode = "json";
-    await h.emit("session_start");
     const prepared = h.emit("before_provider_request", { payload }) as typeof payload;
     expect(prepared.tools[0]!.function.parameters.properties).toHaveProperty("displaySummary");
-    const message = { role: "assistant", content: [{ type: "toolCall", id: "saved", name: "read",
-      arguments: { path: "file.ts", displaySummary: "Inspect file" } }] };
-    expect(h.emit("message_end", { message })).toEqual({ message: { role: "assistant", content: [
-      { type: "toolCall", id: "saved", name: "read", arguments: { path: "file.ts" } },
-    ] } });
-    expect(h.api.appendEntry).toHaveBeenCalledWith("pi-transcript-ui.intent.v1", [
-      { toolCallId: "saved", text: "Inspect file", source: "model" },
-    ]);
 
     h.emit("session_shutdown");
-    h.ctx.mode = "tui";
     h.ui.setWidget.mockImplementation((_key, factory) => factory?.({ children: [h.chat], requestRender() {} }));
     await h.emit("session_start");
     expect(native.render(80)).not.toEqual(before);
@@ -132,7 +121,8 @@ it.each(["container", "initial render"])("retires a genuine %s failure and recov
     h.chat.addChild(native);
     expect(native.render(80)).toEqual(before);
     const payload = { tools: [{ type: "function", function: { name: "read", parameters: h.api.getAllTools()[0]!.parameters } }] };
-    expect(h.emit("before_provider_request", { payload })).toEqual(payload);
+    const prepared = h.emit("before_provider_request", { payload }) as typeof payload;
+    expect(prepared.tools[0]!.function.parameters.properties).toHaveProperty("displaySummary");
     await h.commands.get("transcript-ui")!.handler("tools", h.ctx);
     expect(h.ui.notify.mock.calls.at(-1)?.[1]).toBe("warning");
     expect(h.ui.custom).not.toHaveBeenCalled();
