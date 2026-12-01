@@ -21,7 +21,7 @@ model {
       description 'Owns call declarations, result messages, nested records, checkpoints and extension entries.'
     }
     tui = component 'Native interactive UI' {
-      description 'Mounts transcript components and owns native rendering, the editor, the footer and bulk output controls.'
+      description 'Mounts transcript components and owns native rendering, the editor, the footer, bulk output controls and fullscreen mouse dispatch.'
     }
 
     agent -> registry 'Uses registered tool definitions'
@@ -41,9 +41,6 @@ model {
   checkpointProducer = extension 'Checkpoint detail producer (optional)' {
     description 'Can publish a recognized display entry linked to a Pi checkpoint. Transcript UI reads the entry through Pi, not from the producer.'
   }
-  compositor = extension 'Alternative compositor (optional)' {
-    description 'Owns alternative screen composition and its active mouse disclosure state.'
-  }
 
   operator -> pi 'Works in the interactive client'
   toolViews -[publicApi]-> pi.registry 'Supplies renderers through Pi'
@@ -51,5 +48,4 @@ model {
   execProvider -[publicApi]-> pi.agent 'Executes nested tools through the host'
   execProvider -[format]-> pi.session 'Returns a delivery that Pi can record with nested call facts'
   checkpointProducer -[format]-> pi.session 'Supplies linked producer display entries'
-  compositor -> pi.tui 'Composes the native component tree and handles mouse input'
 }

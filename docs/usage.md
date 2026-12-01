@@ -28,9 +28,9 @@ Run `/transcript-ui tools` or press **Ctrl+Shift+O**:
 | Enter / Space | Toggle the selected item |
 | Escape | Return to the editor |
 
-If your terminal cannot distinguish the shortcut, use the slash command. This navigator is unavailable while the alternative compositor is active; use the mouse there. See the [environment table](compatibility.md#input-support).
+If your terminal cannot distinguish the shortcut, use the slash command. For mouse disclosure, use [Pi's native fullscreen mode](compatibility.md#input-support).
 
-Pi's **Ctrl+O** remains its native bulk tool-output toggle. Bulk expand can open groups to reveal their outputs. Bulk collapse closes the member outputs without folding open group headers. With the alternative compositor, an item previously toggled by mouse may retain its own state rather than follow that toggle.
+Pi's **Ctrl+O** remains its native bulk tool-output toggle. Bulk expand can open groups to reveal their outputs. Bulk collapse closes the member outputs without folding open group headers.
 
 ## Compaction
 

@@ -54,7 +54,7 @@ it.each(definitions.flatMap(definition => [false, true].map(grouped => ({ defini
           expect(Reflect.get(tool, "args")).toBe(args);
           expect(Reflect.get(tool, "result")).toBe(results[index]);
         }
-        for (const target of detach.targets().filter(target => target.kind === "tool")) {
+        for (const target of detach.targets().filter(target => target.kind !== "group")) {
           expect(target.label).toContain("index.ts");
         }
       } finally { detach(); }
@@ -79,7 +79,7 @@ it("keeps original Read path identity when distinct paths have identical abbrevi
     const group = detach.targets().find(target => target.kind === "group")!;
     expect(group.label).toContain("Read 2 files (3 reads, 6 lines)");
     group.setExpanded(true);
-    const labels = detach.targets().filter(target => target.kind === "tool").map(target => target.label);
+    const labels = detach.targets().filter(target => target.kind !== "group").map(target => target.label);
     expect(labels).toHaveLength(3);
     expect(new Set(labels).size).toBe(1);
     expect(labels[0]).toContain("packages/…/src/near/index.ts");

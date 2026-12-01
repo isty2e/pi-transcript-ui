@@ -14,6 +14,7 @@ import { defaultSettings } from "../../src/settings.js";
 import type { DisplayLimits } from "../../src/display.js";
 import type { ToolGroupingRules } from "../../src/classify.js";
 import { ToolNavigation } from "../../src/navigation.js";
+import { fullscreenInput } from "../fixtures/native-fullscreen.js";
 import { theme } from "../fixtures/pi-theme.js";
 initTheme("dark", false);
 const cleanups: (() => void)[] = [];
@@ -1303,7 +1304,7 @@ describe("independent native codemode items", () => {
     const sibling = h.tool("codemode", "q", { code: "OTHER-CODE" });
     sibling.updateResult(result([call("q/1", "bash")])); h.chat.addChild(sibling);
     h.render(); const outer = h.targets()[0]!; outer.setExpanded(true); h.render();
-    const source = h.targets().find(target => target.kind === "tool" && target.parent === outer)!;
+    const source = h.targets().find(target => target.parent === outer)!;
     const member = h.targets().find(target => target.parent === source)!;
     expect(source.label.match(/^ */)![0]).toHaveLength(2);
     expect(member.label.match(/^ */)![0]).toHaveLength(4);
@@ -1382,7 +1383,7 @@ describe("independent native codemode items", () => {
     h.chat.children[1] = reads[2]!; h.render();
     expect(h.targets()[0]!.kind).toBe("group");
     h.chat.children.reverse(); h.render();
-    const members = h.targets().filter(target => target.kind === "tool");
+    const members = h.targets().filter(target => target.kind !== "group");
     expect(members[0]!.label).toContain("/tmp/c"); expect(members[1]!.label).toContain("/tmp/a");
     const group = h.targets()[0], replacement = [...h.chat.children]; h.chat.children = replacement;
     h.render(); expect(h.chat.children).toBe(replacement); expect(h.targets()[0]).toBe(group);
@@ -1701,12 +1702,22 @@ describe("independent native codemode items", () => {
     h.layout("native"); expect(h.chat.children).toEqual([later]);
   });
 
-  it("falls back to the surviving source target from a selected local group member", () => {
-    const h = fixture({ expanded: true }); h.start();
+  it("enters a Code group by keyboard and falls back to its surviving parent on removal", () => {
+    const h = fixture();
+    h.start();
     h.parent.updateResult(result([call("p/1"), call("p/2")]), false);
-    h.render(); h.targets().find(target => target.kind === "group")!.setExpanded(true); h.render();
-    const navigation = new ToolNavigation(h.targets), member = navigation.view().selected!;
-    expect(member.parent?.kind).toBe("group");
+    h.render();
+    const navigation = new ToolNavigation(h.targets);
+    const group = h.targets().find(target => target.kind === "group")!;
+    expect(navigation.view().selected).toBe(group);
+    expect(group.expanded).toBe(false);
+    navigation.act("right");
+    h.render();
+    expect(group.expanded).toBe(true);
+    expect(navigation.view().selected).toBe(group);
+    navigation.act("right");
+    expect(navigation.view().selected).toBe(h.targets().find(target => target.parent === group));
+
     h.runtime.shutdown(); h.render();
     expect(navigation.view().selected).toBe(h.targets()[0]);
   });
@@ -1802,7 +1813,6 @@ describe("independent native codemode items", () => {
   });
 });
 
-const compositorSource = process.env["PI_ALT_COMPOSITOR_SOURCE"];
 const toolViewsSource = process.env["PI_TOOL_VIEWS_SOURCE"];
 it.skipIf(!toolViewsSource).each([true, false])("reconciles actual Tool Views child callbacks at final-source replacement (Tool Views first: %s)", async installFirst => {
   const {default: install} = await import(pathToFileURL(join(toolViewsSource!, "src/index.ts")).href) as {default(pi: ExtensionAPI): void};
@@ -1871,79 +1881,54 @@ it.skipIf(!toolViewsSource)("keeps actual Tool Views call renderers while output
   expect(native).toEqual(before);
 });
 
-it.skipIf(!compositorSource)("preserves independent codemode controls and appearance changes through the reference compositor cache", async () => {
-  const load = (path: string) => import(pathToFileURL(join(compositorSource!, "src", path)).href);
-  const [{ ChildRenderCache }, { ComponentRangeMapper }, { CollapseController }] = await Promise.all([
-    load("terminal/render-cache.ts"), load("terminal/range-mapper.ts"), load("collapse/collapse-controller.ts"),
-  ]);
-  const h = fixture({ expanded: true }); h.start(); h.nestedStart("p/1"); h.nestedEnd("p/1");
-  h.parent.updateResult(result([call("p/1")], "SCRIPT-OUTPUT"), false);
-  const cache = new ChildRenderCache(), mapper = new ComponentRangeMapper(), collapse = new CollapseController();
-  const render = () => cache.render(h.root.children, 100, collapse, mapper);
-  expect(render().lines.join("\n")).toContain("CHILD-RESULT");
-  const ranges = mapper.buildRanges(h.root.children, 100, 0, 500, 0) as {component: object; startLine: number; lineCount: number}[];
-  const toolRows = ranges.filter(range => Reflect.get(range.component, "toolName") === "__codemode_activity__");
-  expect(toolRows).toHaveLength(1);
-  expect(collapse.toggleTool(toolRows[0]!.component, toolRows[0]!.startLine)).toBe(true);
-  expect(render().lines.join("\n")).not.toContain("CHILD-RESULT");
-  expect(render().lines.join("\n")).toContain("SCRIPT-OUTPUT");
-  const sourceRange = ranges.find(range => Reflect.get(range.component, "toolName") === "__codemode_source__")!;
-  expect(collapse.toggleTool(sourceRange.component, sourceRange.startLine)).toBe(true);
-  expect(render().lines.join("\n")).not.toContain("SOURCE CONTROL");
-  expect(h.targets()[0]!.expanded).toBe(true);
-  h.parent.setExpanded(false);
-  expect(render().lines.join("\n")).not.toContain("SCRIPT-OUTPUT");
-  h.parent.setExpanded(true);
-  const reopened = render().lines.join("\n");
-  expect(reopened).toContain("SCRIPT-OUTPUT");
-  expect(reopened).not.toContain("CHILD-RESULT"); expect(reopened).not.toContain("SOURCE CONTROL");
-  h.padding(3);
-  expect(render().changed).toBe(true);
-});
+it("routes independent Code disclosure and source controls through Pi native fullscreen", () => {
+  const h = fixture();
+  h.start();
+  for (const n of [1, 2]) {
+    const id = `p/${n}`;
+    h.nestedStart(id, "read", {path: `/tmp/member-${n}.ts`});
+    h.nestedEnd(id, "read", `CHILD-BODY-${n}`);
+  }
+  h.parent.updateResult(result([call("p/1"), call("p/2")], "==> text 1/2 <==\nSCRIPT-A\n==> text 2/2 <==\nSCRIPT-B"), false);
 
-it.skipIf(!compositorSource)("refreshes formatted output height and independent hit ranges through the compositor cache", async () => {
-  const load = (path: string) => import(pathToFileURL(join(compositorSource!, "src", path)).href);
-  const [{ChildRenderCache}, {ComponentRangeMapper}, {CollapseController}] = await Promise.all([
-    load("terminal/render-cache.ts"), load("terminal/range-mapper.ts"), load("collapse/collapse-controller.ts"),
-  ]);
-  const h = fixture({expanded: true});
-  h.parent.updateResult(result([], '{"files":["a.ts","b.ts"],"count":2}'), false);
-  const cache = new ChildRenderCache(), mapper = new ComponentRangeMapper(), collapse = new CollapseController();
-  const render = (width = 100) => cache.render(h.root.children, width, collapse, mapper);
-  const open = render();
-  expect(open.lines.map((line: string) => stripTerminalSequences(line).trimEnd()).join("\n"))
-    .toContain('{\n  "files": ["a.ts", "b.ts"],\n  "count": 2\n}');
-  const ranges = mapper.buildRanges(h.root.children, 100, 0, 500, 0) as {component: object; startLine: number; lineCount: number}[];
-  const output = ranges.find(range => Reflect.get(range.component, "toolName") === "__codemode_output__")!;
-  expect(output.lineCount).toBeGreaterThan(4);
-  expect(collapse.toggleTool(output.component, output.startLine)).toBe(true);
-  const folded = render();
-  expect(folded.changed).toBe(true); expect(folded.lines.length).toBeLessThan(open.lines.length);
-  expect(folded.lines.join("\n")).not.toContain('"count": 2');
-  expect(collapse.toggleTool(output.component, output.startLine)).toBe(true);
-  expect(render().lines).toEqual(open.lines);
-  expect(render(20).changed).toBe(true);
-  expect(render(20).lines.every((line: string) => visibleWidth(line) <= 20)).toBe(true);
-});
-
-it.skipIf(!compositorSource)("refreshes compositor image output when native preferences change without a label change", async () => {
-  const before = getCapabilities(); setCapabilities({ ...before, images: "kitty" });
+  const screen = fullscreenInput(h.root);
+  const click = (fragment: string) => {
+    const line = h.render().split("\n").findIndex(value => value.includes(fragment));
+    expect(line, fragment).toBeGreaterThanOrEqual(0);
+    screen.clickLine(line);
+  };
   try {
-    const load = (path: string) => import(pathToFileURL(join(compositorSource!, "src", path)).href);
-    const [{ ChildRenderCache }, { CollapseController }, { ComponentRangeMapper }] = await Promise.all([
-      load("terminal/render-cache.ts"), load("collapse/collapse-controller.ts"), load("terminal/range-mapper.ts"),
-    ]);
-    const h = fixture({ expanded: true }); h.start();
-    const image = { type: "image" as const, mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jB9kAAAAASUVORK5CYII=" };
-    h.parent.updateResult({ content: [header, image], details: { calls: [] }, isError: false });
-    const cache = new ChildRenderCache(), collapse = new CollapseController(), mapper = new ComponentRangeMapper();
-    const render = () => cache.render(h.root.children, 100, collapse, mapper);
-    expect(render().lines.filter(isImageLine)).toHaveLength(1);
-    const labels = h.targets().map(target => target.label);
-    h.showImages(false); const hidden = render();
-    expect(hidden.changed).toBe(true); expect(hidden.lines.filter(isImageLine)).toHaveLength(0);
-    expect(h.targets().map(target => target.label)).toEqual(labels);
-    h.showImages(true);
-    expect(render().lines.filter(isImageLine)).toHaveLength(1);
-  } finally { setCapabilities(before); }
+    expect(h.render()).not.toContain("SOURCE CONTROL");
+    click("▸ Call");
+    expect(h.render()).toContain("SOURCE CONTROL");
+    expect(h.render()).not.toContain("USER-CODE");
+    click("SOURCE CONTROL");
+    expect(h.render()).toContain("USER-CODE");
+
+    click("▸ Read 2 files");
+    click("member-1.ts");
+    expect(h.render()).toContain("CHILD-BODY-1");
+    expect(h.render()).not.toContain("CHILD-BODY-2");
+    click("▸ Script output (2 sections)");
+    click("▸ Output 1/2");
+    expect(h.render().split("\n").map(line => line.trim())).toContain("SCRIPT-A");
+    click("▸ Output 2/2");
+    expect(h.render().split("\n").map(line => line.trim())).toContain("SCRIPT-B");
+    click("▾ Output 1/2");
+
+    click("▾ Ran code");
+    expect(h.render()).not.toMatch(/SOURCE CONTROL|USER-CODE|CHILD-BODY-|SCRIPT-B/);
+    click("▸ Ran code");
+    expect(h.render()).toContain("CHILD-BODY-1");
+    expect(h.render().split("\n").map(line => line.trim())).not.toContain("SCRIPT-A");
+
+    click("▾ Read 2 files");
+    expect(h.render()).not.toContain("CHILD-BODY-1");
+    expect(h.render()).toContain("USER-CODE");
+    expect(h.render().split("\n").map(line => line.trim())).toContain("SCRIPT-B");
+    click("▸ Read 2 files");
+    expect(h.render()).toContain("CHILD-BODY-1");
+  } finally {
+    screen.stop();
+  }
 });

@@ -50,7 +50,6 @@ model {
     integration -[publicApi]-> pi.agent 'Registers session and request hooks'
     integration -[publicApi]-> pi.tui 'Registers commands, shortcut and attachment widget'
     integration -[hostSeam]-> pi.tui 'Discovers the interactive instance at source rendering'
-    integration -[format]-> compositor 'Reads the active-mode flag for navigation; does not invoke the compositor'
     integration -> rows 'Mounts and detaches; passes the compiled grouping policy, display limits and intent callbacks'
     integration -> code.sources 'Owns the observation lifecycle and supplies the current Code layout choice'
     integration -> compaction 'Attaches checkpoint presentation to the discovered mode'

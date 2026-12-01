@@ -119,7 +119,7 @@ it("keeps group time absent while applying the option to individual members", ()
       const group = dispose.targets().find(target => target.kind === "group")!;
       expect(group.label).not.toMatch(/\(\d+(?:\.\d+)?s\)/);
       group.setExpanded(true);
-      const members = dispose.targets().filter(target => target.kind === "tool");
+      const members = dispose.targets().filter(target => target.kind !== "group");
       expect(members).toHaveLength(2);
       expect(members[0]!.label.includes("(1.2s)")).toBe(toolDuration);
       expect(members[1]!.label.includes("(2.5s)")).toBe(toolDuration);

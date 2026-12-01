@@ -1,12 +1,10 @@
 import { expect, it, vi } from "vitest";
-import { join } from "node:path";
-import { initTheme, getPackageDir, ToolExecutionComponent, AssistantMessageComponent, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Container, Text, TuiAltScreen, visibleWidth, stripTerminalSequences, type Terminal } from "@earendil-works/pi-tui";
+import { initTheme, ToolExecutionComponent, AssistantMessageComponent, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { Container, Text, visibleWidth, stripTerminalSequences } from "@earendil-works/pi-tui";
 import { attachTranscriptPresentation, type NativeToolComponent } from "../../src/wiring.js";
 import { ToolNavigation, navigationComponent } from "../../src/navigation.js";
-
-const { createChatViewport } = await import(join(getPackageDir(), "dist/modes/interactive/chat-viewport.js")) as
-  typeof import("../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/chat-viewport.js");
+import { fullscreenInput } from "../fixtures/native-fullscreen.js";
+import { nativeTool, nativeTranscript } from "./fixtures/native-components.js";
 
 function fixture() {
   initTheme();
@@ -25,7 +23,7 @@ function fixture() {
   return { chat, document, root, attachment, members, navigation: new ToolNavigation(() => attachment.targets()) };
 }
 
-it("navigates the group and every member independently without a compositor", () => {
+it("navigates the group and each member independently by keyboard", () => {
   const h = fixture();
   try {
     const group = h.navigation.view().selected!;
@@ -99,26 +97,62 @@ it("restores one blank above the compact block while keeping native assistant sp
   } finally { h.attachment(); }
 });
 
-it("routes native fullscreen SGR press/release through the actual viewport without the compositor", () => {
+it("routes native fullscreen SGR press/release through the actual viewport", () => {
   const h = fixture();
-  let input: (data: string) => void = () => {};
-  const terminal: Terminal = { columns: 100, rows: 50, kittyProtocolActive: false,
-    start: (onInput) => { input = onInput; }, stop: vi.fn(), drainInput: async () => {}, write: vi.fn(), moveBy: vi.fn(),
-    hideCursor: vi.fn(), showCursor: vi.fn(), clearLine: vi.fn(), clearFromCursor: vi.fn(), clearScreen: vi.fn(), setTitle: vi.fn(), setProgress: vi.fn(), setProgramStatus: vi.fn() };
-  const tui = new TuiAltScreen(terminal);
-  const viewport = createChatViewport({ document: h.document, pendingMessages: new Container(), status: new Container(), editor: new Text("EDITOR"), footer: new Text("FOOTER") });
-  tui.addChild(h.document); tui.setLayoutRoot(viewport.root);
-  const click = (line: number) => { tui.renderNow(); input(`\x1b[<0;2;${line + 1}M`); input(`\x1b[<0;2;${line + 1}m`); tui.renderNow(); };
+  const screen = fullscreenInput(h.document);
   try {
-    tui.start(); tui.renderNow();
     const group = h.attachment.targets()[0]!;
-    click(0); expect(group.expanded).toBe(false);
-    click(1); expect(group.expanded).toBe(true);
+    screen.clickLine(0); expect(group.expanded).toBe(false);
+    screen.clickLine(1); expect(group.expanded).toBe(true);
     for (const member of h.members) {
       const row = h.chat.render(100).findIndex((line) => line.includes(`${member.toolCallId}.txt`));
-      click(row); expect(member.expanded).toBe(true);
-      click(row); expect(member.expanded).toBe(false);
+      screen.clickLine(row); expect(member.expanded).toBe(true);
+      screen.clickLine(row); expect(member.expanded).toBe(false);
     }
-    click(1); expect(group.expanded).toBe(false);
-  } finally { tui.stop(); h.attachment(); }
+    screen.clickLine(1); expect(group.expanded).toBe(false);
+  } finally { screen.stop(); h.attachment(); }
+});
+
+it("routes native fullscreen clicks to patch bodies after late arguments regroup the calls", () => {
+  initTheme();
+  const { root, chat } = nativeTranscript();
+  const definition: ToolDefinition = {
+    name: "apply_patch", label: "Patch", description: "Fixture",
+    parameters: { type: "object", properties: { input: { type: "string" } }, required: ["input"] },
+    execute: vi.fn(async () => ({ content: [], details: undefined })),
+    renderResult: result => new Text(result.content.filter(block => block.type === "text").map(block => block.text).join("\n"), 0, 0),
+  };
+  const args = (id: string) => ({ input: `*** Begin Patch\n*** Add File: ${id}.txt\n+one\n*** End Patch` });
+  const ids = ["a", "b", "c"] as const;
+  const members = ids.map(id => {
+    const member = nativeTool({ name: definition.name, id, args: id === "b" ? {} : args(id), definition });
+    member.updateResult({ content: [{ type: "text", text: `NATIVE-PATCH-${id}` }], isError: false });
+    chat.addChild(member);
+    return member;
+  });
+  const dispose = attachTranscriptPresentation(root, { getTheme: () => ({ bold: value => value, fg: (_kind, value) => value }), requestRender: vi.fn() });
+  const screen = fullscreenInput(root);
+  const lines = () => chat.render(100).map(line => stripTerminalSequences(line).trim());
+  const click = (fragment: string) => {
+    const row = lines().findIndex(line => line.includes(fragment));
+    expect(row, fragment).toBeGreaterThanOrEqual(0);
+    screen.clickLine(row);
+  };
+  try {
+    expect(dispose.targets().some(target => target.kind === "group")).toBe(false);
+    members[1]!.updateArgs(args("b"));
+    click("▸ Edited 3 calls");
+    for (const id of ids) {
+      click(`${id}.txt`);
+      expect(lines().filter(line => line.startsWith("NATIVE-PATCH-"))).toEqual([`NATIVE-PATCH-${id}`]);
+      click(`${id}.txt`);
+      expect(lines().some(line => line.startsWith("NATIVE-PATCH-"))).toBe(false);
+    }
+
+    chat.removeChild(members[1]!);
+    expect(lines().some(line => line.includes("b.txt"))).toBe(false);
+    click("▾ Edited 2 calls");
+    expect(lines().filter(Boolean)).toEqual([expect.stringMatching(/^▸ Edited 2 calls/)]);
+    expect(definition.execute).not.toHaveBeenCalled();
+  } finally { screen.stop(); dispose(); }
 });

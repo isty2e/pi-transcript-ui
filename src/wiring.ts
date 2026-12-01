@@ -127,7 +127,6 @@ export function styleLine(theme: RowTheme, parts: LineParts, error = false,
   return prefix + purpose + (error && ending ? theme.fg("error", ending) : ending);
 }
 
-/** text is a getter so the delegate's content fingerprint observes partial updates. */
 class SummaryRow implements Component {
   private fitted: { width: number; text: string; line: string }[] = [];
   constructor(private readonly readText: (width?: number) => string, private readonly maxWidth = DEFAULT_DISPLAY_LIMITS.rowMaxWidth) {}
@@ -163,14 +162,13 @@ function createSummaryRow(read: Parameters<ItemToolkit["row"]>[0], getTheme: () 
 class DisclosureGroup extends SummaryRow implements GroupRow {
   readonly kind = "group" as const;
   get label(): string { return this.text; }
-  readonly toolName = "__group__";
   protected open = false;
-  constructor(readonly toolCallId: string, read: (width?: number) => string,
+  constructor(read: (width?: number) => string,
     private readonly redraw: () => void, maxWidth?: number, private readonly getParent?: () => DisclosureTarget) { super(read, maxWidth); }
   get parent(): DisclosureTarget | undefined { return this.getParent?.(); }
   get expanded(): boolean { return this.open; }
   setExpanded(value: boolean): void { this.open = value; this.redraw(); }
-  inheritExpansion(other: DisclosureTarget): void { if (other instanceof DisclosureGroup) this.open ||= other.open; }
+  inheritExpansion(other: GroupRow): void { if (other instanceof DisclosureGroup) this.open ||= other.open; }
   handleMouse(event: Parameters<NonNullable<Component["handleMouse"]>>[0]) {
     if (event.button !== "left") return undefined;
     if (event.type === "press") return { handled: true };
@@ -194,11 +192,11 @@ class ToolGroup extends DisclosureGroup {
     if (index >= 0) this.members.splice(index, 1);
     this.invalidate();
   }
-  constructor(id: number, readonly key: GroupingKey,
+  constructor(readonly key: GroupingKey,
     private readonly getMember: (tool: NativeToolComponent) => GroupMemberSummary | undefined,
     private readonly getTheme: () => RowTheme, requestRender: () => void, maxWidth: number | undefined,
     private readonly heading: RuleHeading | undefined) {
-    super(`pi-transcript-ui:group:${id}`, width => this.summary(width), requestRender, maxWidth);
+    super(width => this.summary(width), requestRender, maxWidth);
   }
   private summary(width?: number): string {
     const members = this.members.map(tool => this.getMember(tool)!);
@@ -445,7 +443,7 @@ function decorateTool(tool: NativeToolComponent, initialGroup: ToolGroup | null,
     return [...header, row, ...(!projection?.items && tool.expanded ? [body] : [])];
   };
   const target: DisclosureTarget = {
-    kind: "tool",
+    kind: "item",
     get label() { return row.text; },
     get expanded() { return tool.expanded; },
     get parent() { return group && group.members.length > 1 ? group : undefined; },
@@ -592,8 +590,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   const {select: selectGroup, headings}: GroupingPolicy = options.grouping ?? relatedGroupingPolicy();
   const sourceChildren = () => container.children.map(child => sources.get(child) ?? child);
   let run: ToolGroup | null = null;
-  let groupId = 0;
-  const newGroup = (key: GroupingKey) => new ToolGroup(groupId++, key, tool => decorations.get(tool)?.groupMember(),
+  const newGroup = (key: GroupingKey) => new ToolGroup(key, tool => decorations.get(tool)?.groupMember(),
     options.getTheme, options.requestRender, options.displayLimits?.rowMaxWidth, headings?.get(key));
   const advanceGroup = (role: GroupingRole<GroupingKey>, start = newGroup): ToolGroup | null => {
     const step = stepAdjacentRun(run?.key, role);
@@ -644,9 +641,9 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
         return toolSummaryLine(summary, { intent, layout });
       } };
     },
-    group(id, key, members, parent, indent) {
+    group(key, members, parent, indent) {
       const heading = headings?.get(key);
-      const header: DisclosureGroup = new DisclosureGroup(id, width => {
+      const header: DisclosureGroup = new DisclosureGroup(width => {
         const padding = " ".repeat(indent());
         const parts = groupSummary({key, members: members(), expanded: header.expanded, heading,
           width: width === undefined ? undefined : Math.max(0, width - padding.length)});

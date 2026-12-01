@@ -8,17 +8,17 @@ pi-transcript-ui presents tool summaries and compaction checkpoints in interacti
 
 | Pi host | Current test coverage |
 | --- | --- |
-| 1.3.0 | Primary suite: summaries, intent transport and persistence, native components, grouping, navigation, compaction and compositor fixtures |
-| 1.1.0 | Shared UI/session/compositor and compaction fixtures, structured prompts and native codemode execution |
-| 0.85.1 | Shared UI/session/compositor and compaction fixtures and legacy string prompts; no native codemode |
+| 1.3.0 | Primary suite: summaries, intent transport and persistence, native components, grouping, navigation, native fullscreen input and compaction |
+| 1.1.0 | Shared UI, session and compaction tests, structured prompts and native codemode execution |
+| 0.85.1 | Shared UI, session and compaction tests and legacy string prompts; no native codemode |
 
 Opt-in native-component checks also cover Pi 1.4.0 / Pi-Bolt 1.0.0 (`darwin-arm64-jit`): partial/final result updates, independent group/member expansion, parent rendering, detach/reattach, and original image bytes in default and self-rendered shells. Codemode checks exercise native mode construction, extension binding, renderer-owned source controls, completed child bodies, Script output, indented/flat/Original switching and retired callbacks. They combine controlled events with one pure codemode VM execution through the session's registered tool, checking separate text, return-value and console items. They use a memory terminal, without nested tool/model calls or full application startup. Pi-Bolt is not a CI host. These checks run only when `PI_TRANSCRIPT_UI_TEST_BOLT` points to a Pi-Bolt executable; they do not establish complete terminal or extension-stack compatibility.
 
-The SDK-based suites use matching versions of their Pi runtime dependencies, including core, AI and TUI, plus codemode and MCP where present. Vitest isolates test execution and binds this extension to the selected SDK/TUI. Compatibility hosts share a focused set of native UI, grouping/navigation, compositor and session/prompt checks. Unit, parser, detailed formatting and publication-workflow tests run only on the primary host.
+The SDK-based suites use matching versions of their Pi runtime dependencies, including core, AI and TUI, plus codemode and MCP where present. Vitest isolates test execution and binds this extension to the selected SDK/TUI. Compatibility hosts share a focused set of grouping, navigation, native fullscreen input and session/prompt checks. Unit, parser, detailed formatting and publication-workflow tests run only on the primary host.
 
-Test admission follows release capabilities: structured prompt sections from 0.86.0, native codemode from 0.99.0, recorded tool duration from 1.1.0 and trigger-object prompt hooks from 1.2.0. Only the representative hosts listed above are exercised. These component, session and compositor-fixture tests do not establish complete interactive terminal sessions or compatibility with every release in those ranges.
+Test admission follows release capabilities: structured prompt sections from 0.86.0, native codemode from 0.99.0, recorded tool duration from 1.1.0 and trigger-object prompt hooks from 1.2.0. Only the representative hosts listed above are exercised. These tests do not establish complete interactive terminal sessions or compatibility with every release in those ranges.
 
-[Codemode coverage](usage.md#codemode) includes real sandbox execution, partial updates, saved results and native expanded-body rendering. Independent items additionally use the primary host's native components and renderer dispatch, with terminal-only body association, original-parent fallback and compositor-cache/control fixtures. Those item-specific checks are not a blanket older-host or full terminal claim. The extension does not add codemode to older hosts.
+[Codemode coverage](usage.md#codemode) includes real sandbox execution, partial updates, saved results and native expanded-body rendering. Independent items additionally use the primary host's native components and renderer dispatch, with terminal-only body association, original-parent fallback and native fullscreen disclosure. The extension does not add codemode to older hosts.
 
 [Shell-session summaries](usage.md#shell-sessions) use provider-shaped requests and receipts with real native tool components. These tests do not execute the external providers or run the presentation extension through Pi's extension loader.
 
@@ -32,23 +32,16 @@ See the [native fallback specification](https://github.com/isty2e/pi-transcript-
 
 ## Input support
 
-Support depends on what is **active**, not merely installed.
-
-| Active environment | Individual tool and group disclosure |
+| Pi mode | Individual tool and group disclosure |
 | --- | --- |
-| Regular Pi without an external compositor | Keyboard |
-| Pi native fullscreen without an external compositor | Mouse and keyboard |
-| [pi-alternative-compositor](https://github.com/ejx537/pi-alternative-compositor) | Mouse; this extension's keyboard navigator is unavailable |
+| Regular | Keyboard |
+| Native fullscreen | Mouse and keyboard |
 
-The alternative compositor is optional. For Pi's native fullscreen, start Pi with:
+Disclosure integration with `pi-alternative-compositor` is no longer supported. If you use it, disable it before starting Pi in native fullscreen:
 
 ```sh
 pi --tui-mode fullscreen
 ```
-
-Disable the alternative compositor first if you use it. Combining it with native fullscreen is unsupported.
-
-Existing Pi shortcuts remain available. In particular, the alternative compositor can remember per-item mouse choices that take precedence over Pi's Ctrl+O bulk toggle. This extension does not override those choices.
 
 Mouse behavior can also depend on the terminal. These modes do not establish support for every terminal, input device or extension combination.
 
@@ -78,15 +71,7 @@ If you installed a local checkout, make sure the directory still exists at the i
 
 ### Clicking a row does nothing
 
-Regular Pi without a compositor supports keyboard disclosure only. Use `/transcript-ui tools`, or choose one of the mouse-capable environments above. Do not enable the alternative compositor and native fullscreen together.
-
-### Keyboard navigation says to use the mouse
-
-The alternative compositor is active. Use its mouse controls for individual tools and groups. This restriction does not disable the editor or settings dialogs.
-
-### Ctrl+O does not change a previously clicked item
-
-The alternative compositor may be retaining that item's mouse override. Toggle the item with the mouse; mixing its per-item overrides with keyboard bulk state is not supported by this extension.
+In regular Pi, use `/transcript-ui tools`. For mouse disclosure, use [native fullscreen](#input-support).
 
 ### Commands or counts are cut off
 

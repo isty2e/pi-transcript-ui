@@ -59,7 +59,7 @@ Run `/transcript-ui` for help and the installed version.
 - **Navigate tools and groups:** run `/transcript-ui tools` or press **Ctrl+Shift+O** where supported.
 - **Change settings:** run `/transcript-ui settings` to configure grouping, purpose text and display options. At the main settings menu, **Save** applies changes; **Cancel** discards them.
 
-A compositor is not required. Mouse and keyboard support depend on the active display environment; see [input support](docs/compatibility.md#input-support).
+Pi's native fullscreen mode adds mouse disclosure; see [input support](docs/compatibility.md#input-support).
 
 Summaries and command previews are display aids, not executable replacement commands or proof that every displayed command ran. Tool execution, expanded tool output and session data remain Pi's own.
 

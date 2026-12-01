@@ -161,7 +161,7 @@ describe("native children and cleanup boundaries", () => {
     const requestRender = vi.fn(() => { throw new Error("render request failed"); });
     const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender });
     expect(() => members[1]!.setExpanded(true)).not.toThrow();
-    expect(dispose.targets().map(target => target.kind)).toEqual(["tool", "tool"]);
+    expect(dispose.targets().map(target => target.kind === "group")).toEqual([false, false]);
     expect(members[1]!.render(80).join("\n")).toContain("FINAL b");
     expect(requestRender).toHaveBeenCalledOnce();
     dispose();
