@@ -86,7 +86,7 @@ it("falls back for input beyond the scanner budget", () => {
 it("allocates stages at the final row target width and retains original arguments", () => {
   const command = `cd /Users/example/Desktop/very/long/project && npm test -- ${"x".repeat(200)} | grep error && git diff --check`;
   const display = displayFor("bash", { command })!;
-  const row = joinLine(settledLine({ toolName: "bash", display, content: [{ type: "text", text: "done" }], isError: false, intent: "Check tests", layout: { width: 240 }, metrics: NO_SUMMARY_METRICS }));
+  const row = joinLine(settledLine({ toolName: "bash", display, outputLines: 1, isError: false, intent: "Check tests", layout: { width: 240 }, metrics: NO_SUMMARY_METRICS }));
   expect(visibleWidth(row)).toBeLessThanOrEqual(120);
   for (const head of ["npm test", "grep", "git diff"]) expect(row).toContain(head);
   expect(display.target).toEqual({ kind: "command", command });

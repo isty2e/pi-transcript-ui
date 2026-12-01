@@ -1,0 +1,120 @@
+model {
+  codeDomain = domainModel 'Code invocation domain' {
+    description 'Presentation concepts and evidence, not services or additional execution records.'
+
+    source = fact 'Parent source and binding' {
+      description '''
+        CodemodeParent binds a mounted tool component and its parent call ID to one CodemodeFacts instance.
+        Native Codemode consumes snapshots from its component. Compatible exec starts with a code request matched to one parent result on the active Pi branch.
+        To link a result changed before its first save, CodemodeRuntime ties the mounted terminal result to Pi’s tool-result message before replacement. The binding follows the same raw saved entry while that association holds.
+        This link selects the delivery. It neither changes the native card nor authorizes a captured child body.
+        The source publishes the parent summary independently of the layout. Independent items require a compatible host and a usable separate Call component.
+        Producer-specific records cross this boundary; the view does not parse the script or choose an execution provider.
+      '''
+    }
+    delivery = fact 'Saved delivery admission' {
+      description '''
+        The saved input adapter checks status and informational block positions, supported content types and trace and image linkage. Message wording and renderer capabilities do not decide admission.
+        An admitted delivery keeps every supplied block in order and records which leading blocks are informational. Unsupported or ambiguous deliveries retain the original presentation.
+      '''
+    }
+    invocation = fact 'Invocation facts' {
+      description '''
+        CodemodeFacts holds the current ordered activity, optional parent outcome and Script output, and admitted evidence for one parent call.
+        Capture can close before the final saved source is admitted. A sealed source can be revised or withdrawn without restarting capture. An invalid or retired owner no longer supplies renderer evidence.
+        An absent activity list is not an observed empty list. Incompleteness of a saved recording is separate from the outcome of the parent.
+      '''
+    }
+    activity = fact 'Activity record' {
+      description '''
+        ActivityRecord is a position in the supplied order, with name, recorded running / ok / error / cancelled status, and optional call ID, request preview, error, duration and cost.
+        Ordinal is a display position. A concrete call ID is optional association evidence; a placeholder does not attest an invocation. A supported record can describe a model operation as well as a tool.
+        Completion unknown is a summary interpretation of missing terminal evidence, not an additional recorded status.
+      '''
+    }
+    outcome = fact 'Parent outcome' {
+      description 'ParentOutcome records the parent error flag and available final duration. A saved exec delivery can also describe whether the cell continued or terminated at delivery. It is not a live cell tracker or a roll-up of child statuses.'
+    }
+    parentSummary = projection 'Code parent summary' {
+      description 'CodemodeParent supplies recognized activity and outcome to the shared tool summary for the parent row and group. Original and independent bodies use the same summary. Layout or child-body availability does not admit or withdraw source evidence.'
+    }
+    capture = fact 'Provisional execution capture' {
+      description '''
+        Execution is keyed by top-level call ID in CodemodeRuntime; it tracks eligibility, closure and admission separately from the mounted parent and its current CodemodeFacts.
+        Saved exec capture also retains the initiating code request, bounded child observations, the bound owner and the provisional terminal delivery. Duplicate execution evidence, over-budget capture or ambiguous mounting can invalidate it.
+        Execution end closes capture. Settling consumes or releases saved capture; branch/compaction changes and parent retirement cannot lend it to another source.
+      '''
+    }
+    captured = fact 'Retained request and terminal payloads' {
+      description '''
+        Separately from the execution capture index, CodemodeRuntime owns payloads behind opaque EvidenceHandles. Start associates original arguments with a child under this parent. End associates the matching result, error flag and final timing.
+        The bound facts track unique IDs and names; duplicate starts, missing terminal evidence and discarded payloads cannot supply a renderer. Exec retention is bounded and a saved trace must corroborate the retained request and result.
+      '''
+    }
+    terminal = fact 'Matched terminal child' {
+      description '''
+        MatchedTerminal carries the parent-facts owner, actual child ID/name and the request/terminal handles. It records a current association, not permission to execute.
+        The body adapter rechecks ownership against current facts before resolving a native renderer. If the parent is replaced, or the child removed or renamed, a previously constructed body cannot establish current evidence.
+      '''
+    }
+    request = fact 'Historical request evidence' {
+      description '''
+        Historical request facts come from the same recorded parent and child, or complete values in a native argument preview when retained arguments are absent. A historical tool declaration belongs to that call occurrence.
+        These facts can support a summary or requested diff, but do not attest the child result.
+      '''
+    }
+    savedPreview = fact 'Saved activity preview' {
+      description '''
+        A SavedActivityPreview is display content linked to a recorded child. It can refer to an image already in Script output.
+        The preview preserves the delivered view, not the original renderer arguments and result pair.
+      '''
+    }
+    requestedPatch = projection 'Requested patch body' {
+      description 'The row interprets a complete validated patch request as a labeled requested diff when the original renderer body is unavailable. It consumes request facts rather than a body callback. This is neither a renderer result nor a measure of applied changes.'
+    }
+    output = fact 'Script output and parts' {
+      description '''
+        ScriptOutput owns the supplied final blocks and any full-output reference. Optional OutputParts select ranges or blocks in that content.
+        Part provenance is observed (verified against final content) or formatted (known printed boundaries). A combined output has neither. Parts identify presentation sections, not nested calls, and do not confer tool renderer authority.
+      '''
+    }
+    bodyAdapter = projection 'Pi body adapter' {
+      description '''
+        CodemodeParent.createBody constructs bodies under the current binding. CodemodeScope chooses when to prepare them. A verified child keeps the call and result bodies Pi selects; saved preview and Script output use native text and media without a tool-specific renderer.
+        For inline child layout, the adapter reads the public renderShell option through Pi\'s private toolDefinition and checks private selfRenderHeight after rendering. Those checks distinguish Pi\'s leading separator from renderer and image spacing and align the exposed children and pointer coordinates.
+        Recheck rendered lines and pointer ranges, including image-only bodies, when a supported host changes this seam.
+      '''
+    }
+    items = projection 'Code items and disclosure' {
+      description '''
+        CodemodeScope publishes Call, ordered activity and Script output beneath the existing parent. Call keeps the selected call component, whose content can overlap with independently supplied Script output. Original keeps the whole parent renderer.
+        Section and row disclosure, Pi\'s normal expansion flag and renderer-local controls have distinct owners. A parent fold preserves member choices; Pi\'s bulk action forwards normal expansion without operating local renderer controls.
+        Row keys are local to the scope. When final records are reordered, surviving admitted children can keep the existing row and renderer state through the matching receipt; display order still follows the supplied records.
+      '''
+    }
+
+    source -> invocation 'Binds the current native source'
+    source -> delivery 'Supplies a uniquely matched saved result'
+    delivery -> invocation 'Admits saved facts independently of the layout'
+    source -> capture 'Correlates the mounted parent with its eligible execution'
+    capture -> captured 'Collects current request and terminal observations'
+    invocation -> activity 'Owns the current ordered list, when known'
+    invocation -> outcome 'Keeps the parent result separate'
+    invocation -> parentSummary 'Supplies admitted records and parent outcome'
+    invocation -> output 'Owns the final Script output, when available'
+    captured -> terminal 'Provides the matched start and end handles'
+    invocation -> terminal 'Attests that the handles are current for this owner'
+    activity -> terminal 'Can match by child ID and name within the bound owner'
+    activity -> request 'Can carry selected request evidence'
+    activity -> savedPreview 'Can have separate display-only content'
+    activity -> items 'Sets order and recorded activity'
+    source -> bodyAdapter 'Checks body evidence against the current binding'
+    terminal -> bodyAdapter 'Admits the child to Pi renderer resolution'
+    request -> items 'Supplies requested summary facts without attesting a result'
+    request -> requestedPatch 'Supplies complete validated patch input'
+    requestedPatch -> items 'Can be placed before retained display content'
+    savedPreview -> bodyAdapter 'Supplies the delivered preview without a tool renderer'
+    output -> bodyAdapter 'Supplies separate text and media'
+    bodyAdapter -> items 'Realizes bodies during scope preparation'
+  }
+}

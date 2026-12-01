@@ -11,6 +11,7 @@ import { CodemodeRuntime } from "../../src/codemode/pi.js";
 import { CodemodePresentation } from "../../src/codemode/view.js";
 import { defaultSettings } from "../../src/settings.js";
 import type { DisplayLimits } from "../../src/display.js";
+import type { ToolGroupingRules } from "../../src/classify.js";
 import { ToolNavigation } from "../../src/navigation.js";
 import { theme } from "../fixtures/pi-theme.js";
 initTheme("dark", false);
@@ -23,10 +24,12 @@ const result = (calls: unknown[], text?: string) => ({ content: [header, ...(tex
 
 function fixture(options: { expanded?: boolean; containerExpanded?: boolean; colored?: boolean; oldId?: string; child?: ToolRenderers; accessorChildren?: boolean; codemodeRegistered?: boolean;
   layout?: DisplayLimits["codemode"]; groupCodemode?: boolean; nativeCode?: boolean; output?: ToolRenderers; noOutputResolver?: boolean;
+  rules?: ToolGroupingRules; fixedChatRender?: boolean;
   renderer?: ToolRendererResolver; history?: SessionManager; resolveIntent?: (id: string, args: unknown) => string | undefined;
   install?: (api: ExtensionAPI) => void; installFirst?: boolean; cwd?: string } = {}) {
   const handlers = new Map<string, ((event: Record<string, unknown>) => void)[]>();
   const root = new Container(), chat = new Container(); root.addChild(chat);
+  if (options.fixedChatRender) Object.defineProperty(chat, "render", {value: chat.render, writable: false});
   const accessorChildren = (container: Container) => {
     if (!options.accessorChildren) return;
     let children = container.children;
@@ -109,7 +112,7 @@ function fixture(options: { expanded?: boolean; containerExpanded?: boolean; col
   const attach = () => attachTranscriptPresentation(root, {
     getTheme: () => options.colored ? theme : ({ bold: (s: string) => s, fg: (_kind, s: string) => s }), requestRender: requests,
     displayLimits: { ...defaultSettings().display, codemode: layout }, codemode: presentation,
-    ...(options.groupCodemode ? { rules: { codemode: "read" as const } } : {}),
+    ...(options.rules ? { rules: options.rules } : options.groupCodemode ? { rules: { codemode: "read" as const } } : {}),
     ...(options.resolveIntent ? {resolveIntent: options.resolveIntent} : {}),
     resolveParameters: name => definitions.get(name)?.parameters,
   });
@@ -198,6 +201,109 @@ it("reattaches a saved live code view and withdraws it while the same Pi invocat
   expect(h.render()).toMatch(/^▸ Script output$/m);
   target.setExpanded(true);
   expect(h.render()).toMatch(/^▸ Script output$/m);
+});
+
+it.each(["items", "native", "no Call", "no render hook", "protected delivery"] as const)
+("shares the same saved-source admission between the row and its group: %s", variant => {
+  const history = SessionManager.inMemory("/tmp");
+  const h = fixture({ history, layout: variant === "native" ? "native" : "items", fixedChatRender: variant === "no render hook",
+    rules: { exec: "explore", diagnostic: "explore" } });
+  h.chat.removeChild(h.parent);
+  const id = "saved-exec", code = "return 1";
+  const {renderCall, ...definition} = h.definitions.get("codemode")!;
+  h.definitions.set("exec", {...definition, name: "exec", ...(variant === "no Call" || !renderCall ? {} : {renderCall})});
+  const saved = {
+    role: "toolResult" as const, toolName: "exec", toolCallId: id, timestamp: 3, isError: false,
+    content: [{type: "text" as const, text: "SCRIPT FIRST\nSCRIPT SECOND"}],
+    details: {codeMode: true, status: "result", cellId: "cell", statusPrefix: false,
+      ...(variant === "protected delivery" ? {opaqueDeliveryId: "private"} : {}),
+      traces: [{id: "trace", name: "read", status: "done", nativeCallIds: [id + "/1"]}]},
+    nestedCalls: {complete: true, calls: [{id: id + "/1", name: "read", status: "ok" as const, arguments: {path: "a.txt"}}]},
+  };
+  const beforeResult = history.appendMessage({...assistantCall(id), content: [{type: "toolCall", id, name: "exec", arguments: {code}}]});
+  const parent = h.tool("exec", id, {code});
+  parent.updateResult({content: saved.content, details: saved.details, isError: false, durationMs: 1400});
+  parent.setExpanded(true);
+  h.chat.addChild(parent);
+  const diagnostic = h.tool("diagnostic", "diagnostic", {});
+  diagnostic.updateResult({content: [{type: "text", text: "one\ntwo"}], isError: false});
+  h.chat.addChild(diagnostic);
+
+  const group = h.targets().find(target => target.kind === "group")!;
+  expect(group.label).toContain("Explored 2 calls (4 lines)");
+  expect(h.render()).not.toContain("Ran code");
+  history.appendMessage(saved);
+  h.emit("turn_end", {});
+
+  const settled = h.render();
+  if (variant === "protected delivery") {
+    expect(group.label).toBe("▾ Explored 2 calls (4 lines)");
+    expect(settled).not.toContain("Ran code");
+    expect(settled).toContain("ORIGINAL-AGGREGATE");
+    return;
+  }
+  expect(group.label).toBe("▾ Explored 2 calls");
+  expect(settled).toContain("Ran code read (1 call) (1.4s)");
+  expect(settled).not.toContain("(original)");
+  if (variant === "items") {
+    expect(settled).toContain("Script output");
+    expect(settled).not.toContain("ORIGINAL-AGGREGATE");
+  } else {
+    expect(settled).toContain("ORIGINAL-AGGREGATE");
+    expect(settled).not.toContain("Script output");
+  }
+
+  history.branch(beforeResult);
+  h.emit("session_tree", {});
+  const withdrawn = h.render();
+  expect(group.label).toBe("▾ Explored 2 calls (4 lines)");
+  expect(withdrawn).not.toContain("Ran code");
+  expect(withdrawn).not.toContain("Script output");
+  expect(withdrawn).toContain("ORIGINAL-AGGREGATE");
+});
+
+it("keeps an unpatchable Code card native and outside the Read groups on either side", () => {
+  const h = fixture({rules: {codemode: "explore", read: "read"}});
+  h.chat.removeChild(h.parent);
+  const addRead = (id: string) => {
+    const tool = h.tool("read", id, {path: "/tmp/" + id});
+    tool.updateResult({content: [{type: "text", text: "line"}], isError: false});
+    h.chat.addChild(tool);
+  };
+  addRead("a"); addRead("b");
+  const unsupported = h.tool("codemode", "code", {code: "return 1"});
+  unsupported.updateResult(result([call("code/1")]));
+  unsupported.setExpanded(true);
+  const render = unsupported.render;
+  Object.defineProperty(unsupported, "render", {value: render, writable: false});
+  h.chat.addChild(unsupported);
+  addRead("c"); addRead("d");
+
+  const groups = h.targets().filter(target => target.kind === "group");
+  expect(groups.map(group => group.label)).toEqual(["▸ Read 2 files (2 lines)", "▸ Read 2 files (2 lines)"]);
+  expect(unsupported.render).toBe(render);
+  expect(h.render()).toContain("ORIGINAL-AGGREGATE");
+  expect(h.render()).not.toContain("Ran code");
+});
+
+it("refreshes the live Original summary when a child ends before the next parent update", () => {
+  const h = fixture({rules: {codemode: "explore", diagnostic: "explore"}});
+  h.start();
+  h.nestedStart("p/1");
+  const diagnostic = h.tool("diagnostic", "diag", {});
+  diagnostic.updateResult({content: [{type: "text", text: "one\ntwo"}], isError: false});
+  h.chat.addChild(diagnostic);
+  h.parent.updateResult(result([call("p/1", "read", "running")]), true);
+  expect(h.render()).toContain("Running code read (1 call so far; 1 running)");
+  h.layout("native");
+  const group = h.targets().find(target => target.kind === "group")!;
+  expect(h.render()).toContain("Running code read (1 call so far; 1 running)");
+  expect(group.label).toBe("▾ Exploring 2 calls…");
+
+  h.emit("tool_execution_end", {toolCallId: "p/1", parentToolCallId: "p", toolName: "read", isError: true,
+    result: {content: [{type: "text", text: "child failed"}]}});
+  expect(h.render()).toContain("Running code read (1 call so far; 1 error)");
+  expect(group.label).toBe("▾ Exploring 2 calls…");
 });
 
 describe("inline native body framing", () => {
@@ -440,6 +546,30 @@ describe("current Codemode parent revisions", () => {
 });
 
 describe("retained Codemode request summaries", () => {
+  it("revises Read rows and their group when a measured call gives way to a retained request", () => {
+    const renderResult = vi.fn(() => new Text("SELECTED READ BODY", 0, 0));
+    const h = fixture({expanded: true, layout: "flat", child: {renderResult}, cwd: "/tmp/executed"});
+    h.start();
+    h.nestedStart("p/1", "read", {path: "same"});
+    h.nestedEnd("p/1", "read", "");
+    const measured = {...call("p/1"), args: '{"path":"same"}'};
+    const other = {...call("p/2"), args: '{"path":"/tmp/executed/same"}'};
+    h.parent.updateResult(result([measured, other]), false);
+    expect(h.render()).toContain("Read 1 file (partial 1/2: 2 reads, 0 lines)");
+    expect(h.render()).toContain("Read same (0 lines");
+    expect(h.render()).toContain("SELECTED READ BODY");
+
+    const retained = {...call("p/3"), args: '{"path":"same","limit":2}'};
+    h.parent.updateResult(savedParent([retained, {...other, args: '{"path":"/tmp/same"}'}], {
+      complete: true, calls: [{id: "p/3", name: "read", arguments: {path: "same", limit: 2}, status: "ok"}],
+    }), false);
+    const revised = h.render();
+    expect(revised).toContain("Read 2 calls");
+    expect(revised).toContain("Read same (requested lines 1–2)");
+    expect(revised).not.toContain("0 lines");
+    expect(revised).not.toContain("SELECTED READ BODY");
+  });
+
   it.each(["retained", "preview"])("honors the existing intent policy without a live child body: %s", source => {
     const h = fixture({layout: "flat", resolveIntent: () => undefined});
     const args = {path: "/intent.ts", displaySummary: "HIDDEN_REQUEST_PURPOSE"};
@@ -498,6 +628,26 @@ describe("retained Codemode request summaries", () => {
       complete: false, calls: [{id: "p/1", name: "read", argumentsBytes: 90_000, status: "ok"}],
     }), false); h.render();
     expect(h.targets().some(target => target.label.includes("Read /preview.ts (requested lines 7–8)"))).toBe(true);
+  });
+
+  it("requires a complete patch request before displaying requested counts in a row or group", () => {
+    const name = "fixture_patch";
+    const h = fixture({expanded: true, layout: "flat", rules: {[name]: "mutation"}});
+    h.definitions.set(name, {...h.definitions.get("codemode")!, name,
+      parameters: {type: "object", properties: {input: {type: "string"}}, required: ["input"]}});
+    const full = JSON.stringify({input: "*** Begin Patch\n*** Add File: new.txt\n+line\n*** End Patch"});
+    const delivery = (args: string) => result(["p/1", "p/2"].map(id => ({...call(id, name), args})));
+    h.parent.updateResult(delivery(full.slice(0, -1) + ",..."), false);
+    expect(h.render()).toContain("Mutation 2 calls");
+    expect(h.render()).not.toContain("requested");
+
+    h.parent.updateResult(delivery(full), false);
+    expect(h.render()).toContain("Edited 2 calls (requested 2 targets: +2 -0)");
+    const group = h.targets().find(target => target.kind === "group")!;
+    group.setExpanded(true);
+    const screen = h.render();
+    expect(screen).toContain("Patch new.txt (requested +1 -0)");
+    expect(screen).not.toContain("Edited 2 calls (+2");
   });
 
   it("keeps native activity cancellation and final unknown completion independent of retained status vocabulary", () => {
@@ -877,7 +1027,9 @@ describe("independent native codemode items", () => {
     h.runtime.setRoot(new Container());
     expect(() => h.padding(3)).not.toThrow();
     for (const preference of preferences) expect(preference).not.toHaveBeenCalled();
-    expect(h.render()).toContain(" (original)");
+    expect(h.render()).toContain("Ran code");
+    expect(h.render()).not.toContain(" (original)");
+    expect(h.render()).toContain("ORIGINAL-AGGREGATE");
   });
 
   it("folds the whole container and opens only independent section headings", () => {
@@ -1242,15 +1394,17 @@ describe("independent native codemode items", () => {
     expect(visible).not.toContain("STALE-PAYLOAD"); expect(visible).not.toContain("LATE-END-WITHOUT-START");
   });
 
-  it.each(["items", "flat"] as const)("marks unavailable %s presentation as original, without treating it as an execution failure", layout => {
+  it.each(["items", "flat"] as const)("preserves the Code summary in %s when only the original body is available", layout => {
     const h = fixture({ expanded: true, codemodeRegistered: false, layout });
     h.parent.updateResult(result([call("p/1")], "HISTORY-OUTPUT"), false);
-    expect(h.render()).toContain(" (original)"); expect(h.render()).toContain("HISTORY-OUTPUT");
+    expect(h.render()).toContain("Ran code read (1 call)"); expect(h.render()).toContain("HISTORY-OUTPUT");
+    expect(h.render()).not.toContain(" (original)");
     expect(h.render()).not.toContain("— error"); expect(h.targets()).toHaveLength(1);
     expect(h.chat.children).toContain(h.parent);
 
     h.layout("native");
-    expect(h.render()).not.toContain(" (original)"); expect(h.render()).toContain("HISTORY-OUTPUT");
+    expect(h.render()).toContain("Ran code read (1 call)"); expect(h.render()).toContain("HISTORY-OUTPUT");
+    expect(h.render()).not.toContain(" (original)");
   });
 
   it("shows completed history as items without adopting another live execution's evidence", () => {

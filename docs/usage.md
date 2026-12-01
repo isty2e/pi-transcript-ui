@@ -2,13 +2,15 @@
 
 [Back to README](../README.md)
 
+The specification links below point to the development branch. For release-specific rules, select your release's tag on GitHub if it includes OpenSpec.
+
 ## Commands
 
 Run `/transcript-ui` or `/transcript-ui help` to see available commands and the installed version. Type `/transcript-ui ` with a trailing space to see subcommand completions. Use Tab to complete a name, such as `/transcript-ui se` → `/transcript-ui settings`.
 
 ## Expand tools and groups
 
-Collapsed headers start with `▸`; expanded headers start with `▾`. An expanded tool row keeps its summary above the original output. Expanding does not replace or reconstruct the tool's output.
+Collapsed headers start with `▸`; expanded headers start with `▾`. A title or command can appear in both the compact summary and the expanded renderer. The summary shows available status and purpose and lets you fold the row again. A shared header would need to keep those details and that control without removing any of the renderer's content or controls.
 
 Adjacent exploration calls, such as reads and searches, can form a group. Writes and edits can also group together. Open a group to reach its members, then expand the member you want to inspect. Group and member expansion are independent.
 
@@ -48,7 +50,7 @@ The active provider-native checkpoint can show a conditional warning when it has
 ▸ Compacted from 42,123 tokens · ⚠ Current model cannot reuse checkpoint
 ```
 
-Changing models on the same declared provider/API does not by itself produce this warning. Historical checkpoints, portable summaries and missing route facts are quiet. This is a display-only route diagnostic, not validation of checkpoint data, authentication or replay readiness. Compaction execution, errors and provider-switch behavior are unchanged.
+Changing models on the same declared provider/API does not by itself produce this warning. It is a display diagnostic, not a replay or authentication check. See the [compaction specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/compaction-presentation/spec.md) for the reuse warning and fallback rules.
 
 ## Paths
 
@@ -93,7 +95,7 @@ Read 1 file (3 reads, 420 lines)
 Read 3 files — 1 failed (partial 2/3: 420 lines)
 ```
 
-- File counts distinguish requested paths. Different paths to the same physical file can count separately; the extension does not check filesystem aliases.
+- File counts distinguish requested paths without checking filesystem aliases. When a relative path has no known working directory for that call, the group shows a call count instead. Measurable returned text still contributes to the line total.
 - Line totals add the returned text-body lines from each measured call. Repeated or overlapping reads count those lines again.
 - `3 reads` distinguishes repeated calls from distinct files.
 - `partial 2/3` means two of three calls contributed measurable counts. The denominator counts calls, not files.
@@ -137,16 +139,14 @@ Patched src/config.ts — error (requested +2 -1)
 
 **`requested` describes input, not confirmed filesystem changes.** Counts remain requests while running, after success or after failure; the native result determines the call's error marker. Context lines do not count as additions or removals. Deletions do not include the old contents, so a request containing a deletion omits the entire `+/-` total rather than reporting zero removed lines.
 
-A target is one requested file-operation entry. Repeated entries for the same path count separately; a move is one entry retaining both paths. Groups count native calls, not target entries. Patch-only groups can sum requested counts. Mixed edit/write/patch groups never add requested counts to applied-result totals; expand the members to see individual requests.
+A target is one requested file-operation entry. Repeated entries for the same path count separately; a move is one entry retaining both paths. Groups count calls, not target entries. Patch-only groups can sum requested counts. Mixed edit/write/patch groups never add requested counts to applied-result totals; expand the members to see individual requests.
 
-Recognition covers bounded direct object schemas and either:
+Transcript UI currently recognizes two request formats:
 
-- Exactly one required string field named `input`, `patch` or `patchText`, containing `*** Begin Patch` / `*** End Patch`, Add/Update/Delete File sections, and optional `*** Move to:` immediately after an Update header. Updates need nonempty `@@` hunks with explicit space, `+` or `-` prefixes; an optional `*** End of File` marker must end the update body.
-- Required string `type` and `path` fields plus a declared string `diff` field. `create_file` takes addition-prefixed text, `update_file` takes headerless `@@` hunks, and `delete_file` omits `diff`.
+- **Envelope:** A direct object schema has a single patch payload field, `input`, `patch` or `patchText`, declared as a required string. The payload contains `*** Add File:`, `*** Update File:` or `*** Delete File:` sections between `*** Begin Patch` and `*** End Patch`. A move follows its Update header. Update hunks start with `@@` and have nonempty bodies with a space, `+` or `-` at the start of each line. `*** End of File`, if present, ends the Update section.
+- **Single operation:** A direct object schema requires strings `type` and `path` and declares a string `diff`. `create_file` uses `+` lines; `update_file` uses the same hunk syntax as the envelope; `delete_file` has no `diff`.
 
-LF and CRLF are accepted. Recognition is limited to 65,536 UTF-16 units per payload, 4,096 lines, 256 target entries and 4,096 units per path. Ambiguous fields, incomplete envelopes, unsupported syntax or schemas, control-bearing paths, ambiguous whitespace around envelope paths and oversized inputs use the existing fallback. A later argument update can establish or revoke recognition and regroup adjacent calls. Explicit grouping preferences still take precedence.
-
-This is not a patch-applicability validator or proof that the tool mutates files. Custom tools using the same shape for another purpose can override grouping in settings. Alternate Create/Edit envelope dialects, lenient unprefixed bodies, schema references/compositions, freeform transports, provider-specific applied receipts and phase metadata are outside this support. No files are read to reconstruct missing counts.
+Requests can use LF or CRLF and are limited to 65,536 UTF-16 code units, 4,096 lines, 256 target entries and 4,096 code units per path. Incomplete requests, control characters in a path, and ambiguous whitespace around envelope paths or move destinations keep the ordinary summary and native body.
 
 ### Shell sessions
 
@@ -159,96 +159,43 @@ Checked output
 Sent input
 ```
 
-Recognition requires the exact tool name and a bounded direct object schema: required string `cmd` for `exec_command`, or required numeric `session_id` and declared string `chars` for `write_stdin`. Every declared required field must be present with a defined value before recognition; missing fields are not filled from schema defaults.
+A declared shell selects the preview syntax; it does not tell Transcript UI which executable the provider ran. Compact recognizes a single executable whose basename is `bash`, `bash.exe`, `zsh` or `zsh.exe`. For example, `/opt/homebrew/bin/zsh` selects zsh syntax, but `zsh -fc` is not a single executable name. With no supported declaration, the preview uses the first line.
 
-An `exec_command` call can use a Bash or zsh preview when the tool declares a string `shell` field and the call explicitly supplies an executable whose final filename is `bash`, `bash.exe`, `zsh` or `zsh.exe`. Installation directories do not matter: `/usr/local/bin/bash`, `/opt/homebrew/bin/zsh` and `C:\Program Files\Git\bin\bash.exe` qualify. **Command preview** still selects Compact or Raw; see the [preview rules](#command-previews) for supported syntax and colors. This recognizes the supported single-executable request contract, not the contents of a binary. Shell command lines such as `zsh -fc` are not decoded.
-
-Other commands keep an unparsed first-line preview without shell colors. An omitted shell is not inferred from platform defaults, settings or the environment; fish, sh and PowerShell are not treated as Bash or zsh. Non-whitespace source on later lines adds `[…]` when space permits: `Ran cd repo […] (exit 0)`. Trailing blank or whitespace-only lines do not add the marker. A blank first line uses generic/native presentation instead of an empty command label. The exit code describes the whole call, not just the displayed line.
-
-For the supported plain-string input contract, omitting optional `chars` or providing an empty string selects `Checking output` / `Checked output`; any nonempty string, including whitespace or control input, selects `Sending input` / `Sent input`. The summary does not echo the input or show a session ID. Nonempty binary input, unknown input fields, ambiguous defaults, unsupported schemas and malformed summary inputs keep the existing generic/native presentation. This is not a decoder for provider-specific input formats.
-
-An exit code appears only after the call settles and supported result metadata supplies it. Recognized receipt shapes use `output` and `wall_time_seconds` with `exit_code`, `chunkId` and `wallTimeSeconds` with `exitCode`, or matching `tool`, `status: "exited"`, `output` and `durationMs` with `exitCode`. Missing, malformed or conflicting codes are omitted, not treated as success. Exit codes do not determine the native `— error` marker, and the summary does not infer whether a process is still running. Recognized shell summaries omit output-line totals; a group containing one also omits the group-wide output-line total. Groups still count native calls.
-
-Expanded shell calls keep the same layout as other tools: a leading blank line, the summary row with any purpose text, then the complete original native rendering. The summary remains available for disclosure while waiting for a result and after completion, even if the provider hides its own title or body. Removing duplicate native titles is outside this support; a different policy is deferred until a shared disclosure and purpose-text contract is agreed for all tools.
-
-This changes presentation only; full argument validation remains with the provider. It does not join calls by session ID, reconstruct the command behind `write_stdin`, split scripts into tools or recursively rewrite another extension's nested text components. File-operation recognition takes precedence over these shell summaries.
+An empty input string or omitted optional input checks for output; a nonempty string sends input without echoing it in the summary. Exit codes come from structured results for that call: `output` / `wall_time_seconds` / `exit_code`, `chunkId` / `wallTimeSeconds` / `exitCode`, or a matching `tool` with status `exited` and `output` / `durationMs` / `exitCode`. An exit code does not report the current state of a shell session. Expand the row to see the provider's original result.
 
 ### Codemode
 
-Pi's native `codemode` and compatible JavaScript `exec` calls use **Independent items (indented)** by default:
+Pi's native `codemode` and compatible saved JavaScript `exec` calls open into separate sections by default:
 
 ```text
-▾ Ran code read ×2, bash (3 nested calls) (1.2s)
+▾ Ran code read ×2, bash (3 calls) (1.2s)
   ▸ Call
   ▸ Read 2 calls
   ▸ Ran npm test (0.4s)
   ▸ Script output
 ```
 
-The execution row folds the whole codemode container. Opening it reveals Call, activities and Script output with their own disclosure and navigation targets; folding and reopening the parent preserves their expansion state. Native expand-all controls still apply to the whole container. Adjacent eligible activity can group within that one codemode call, using the normal grouping settings. Groups can count known requested file paths without a result; missing or ambiguous targets keep call counts, and absent results never contribute zero output lines. The execution row retains the parent's summary and purpose; Call is a separate display section, not a new execution record. Groups of top-level calls still count actual codemode parents, not their activity items.
+Open **Call** to see the renderer's complete call component, which can include source controls and result content. Open an activity to inspect its tool result. Verified child calls use the renderer Pi selects, including both parts of the child card. A **Saved preview**, a **requested** diff, or `completion unknown` means the original result or completion could not be established from the available record. For example, a saved patch request can show what it asked to change even when its applied diff is unavailable.
 
-Native Codemode's Script output has three presentations:
+**Script output** shows what the invocation supplied, separately from its child renderers. Native Codemode can show verified output items, sections from complete printed numbering, or combined output. Only the recognized native header at the start of the result can be omitted as framing. Compatible saved `exec` calls display their delivered text and images together, including status and informational blocks. To inspect output that Pi spilled to a file, use the path in its notice.
 
-- When live output can be traced and matches the final result, it opens into text, return-value, console and image items, plus any remaining native notices or errors. Each item has its own control; one item remains a single Script output row.
-- Without that evidence, a complete ordered sequence of standalone `==> text 1/N <==` through `==> text N/N <==` lines produces numbered output sections. This uses printed formatting, not inferred `text()` calls or tool ownership. The redundant numbered headers are omitted from section bodies; payload text, images, console/error suffixes and any preceding content are preserved. The original result remains unchanged. Literal text deliberately using the same complete format can therefore be divided into display sections too.
-- Incomplete, repeated or inconsistent numbering, or a native full-output spill reference, keeps the combined output. Truncation notices and full-output paths are preserved; no hidden or redacted raw output is restored.
+If another extension changes a compatible `exec` result before Pi saves it, **Independent items** shows the saved output once the record is matched to that call. **Original** leaves the native card as Pi displays it.
 
-Script output bodies use Pi's default text and media display without a tool-card background or added top/bottom padding, not an external tool renderer. The horizontal output padding setting still applies; blank lines in the output and native image spacing remain intact. Complete JSON containers receive two-space structural indentation on display copies. Arrays containing only numbers, strings, booleans or null stay on one logical line and wrap naturally at the terminal width; arrays containing objects or arrays use block layout. Number spellings, duplicate keys, key order, strings and escapes are preserved. Plain text, standalone scalar JSON values, incomplete JSON and mixed logs stay unchanged. Result envelopes and strings containing JSON are not decoded.
+Script output uses Pi's text and media rendering without a tool-card background or extra vertical padding. Inline child bodies omit only the identified Pi leading separator, preserving renderer spacing and horizontal output padding.
 
-Formatting falls back to the complete original text if the supplied or proposed display text exceeds 50 KiB or 2,000 logical lines across the result, or formatting fails. These are formatting limits, not tool-output truncation limits.
+Complete JSON objects and arrays in Script output can be formatted with two-space indentation and inline arrays of scalars. Status and other identified informational blocks keep their text. Formatting is limited to 50 KiB and 2,000 logical lines across the result, both before and after formatting. If either version exceeds a limit or formatting fails, the text stays as supplied; these limits do not truncate output.
 
-Only the final native result is displayed, and the original combined content remains unchanged. Script output is not assigned to nested tools, deduplicated against their results or reconstructed by parsing JavaScript. External renderers' generic styles, preview/full-view controls, tool rules and synthetic inspection entries do not apply to these output items; their full supplied content remains accessible through Transcript UI disclosure and Pi's media handling. Actual tool calls retain their selected renderers and inspection behavior.
+Use **Display → Codemode → Independent items (flat)** to remove the extra heading indentation, or **Original** to open the whole selected renderer instead. If the independent body is unavailable, the row opens that renderer automatically. A recognized invocation keeps the same compact Code summary in either case. A yielded row describes how that invocation returned. `wait` and unsupported compound calls keep their ordinary display.
 
-Compatible `exec` calls switch to the same layout after Pi saves their result. **Script output** opens the delivered text and images together, including status and truncation notices. A child can show a **Saved preview** when the delivery links it to a recorded call under that parent. This preview can contain text or images that the script did not print. An image already present in Script output is referenced rather than displayed twice. Saved previews do not use a tool renderer.
-
-Only the generated Call/activity/group/Script output headings receive the codemode indentation. Expanded bodies receive no extra hierarchy inset; horizontal output padding, source indentation and JSON structural indentation remain. Choose **Display → Codemode → Independent items (flat)** to remove that extra heading level; ordinary group/member indentation remains present.
-
-Call expansion preserves the selected renderer's complete call component, which can include a title, argument preview, source controls or result-dependent information. Its internal controls and code defaults are independent of the outer fold; Transcript UI does not force them open or add another code visibility setting. Ordinary tools and nested activity do not acquire a Call wrapper.
-
-Both code tools use Pi's selected child renderer when the current UI session observed a start and final result that match the parent, tool name and actual call ID. For `exec`, the delivered child trace must also confirm the observed result. If the result was trimmed, redacted, moved to Script output, or could not be retained, the row shows its recorded preview or status. When saved arguments and the tool declaration establish a complete patch request, that fallback shows the requested diff above any saved result text. It shows what the tool was asked to change, not what was applied.
-
-Independent Codemode activity and Script output bodies omit the native card's extra leading separator below their headings. Renderer-owned blank lines and padding remain intact. Ordinary tool bodies and Original mode keep their native card layout.
-
-For native Codemode, final-result replacements update the activities, outcome and Script output. Removed or renamed children lose their detailed bodies; later reappearance does not restore discarded results. Surviving calls keep their renderer state even when reordered. Final-message hook changes are reconciled after Pi records the message, without reopening execution capture.
-
-Summaries do not require a detailed child body. They use matched live input first, then arguments retained for that same saved parent and child ID/name. If retained arguments were omitted, a native JSON argument preview can supply complete values before its truncation point; unfinished strings are never completed into paths. Conflicting or invalid retained arguments are not repaired from an older preview. Unrecognized request contracts keep an opaque preview.
-
-Without a result, a read can show `Read file.ts (requested lines 10–20)` and a compatible write can show `Write file.ts (requested 3 lines)`. These describe submitted input, not returned lines or applied changes, and are not added to measured group totals. Supplied read results retain their measured count, `(lines unknown)` or error indication. Historical custom request interpretation uses the declaration at the parent occurrence when available, not today's registry; it does not prove which executor or post-hook arguments were used.
-
-A finished parent does not make an unconfirmed child successful or leave it running indefinitely. Such a row uses its original tool name with `— completion unknown`; groups and the parent summary report the uncertainty separately. Recorded cancellation remains distinct. Shell-session summaries require their supported request contract: missing fields in a truncated `write_stdin` preview are not treated as empty input or a polling request. Exit facts still require a supplied result.
-
-Items follow Pi's recorded order, not inferred script or completion order. Output contains the script's supplied final content after its activity; it is not interleaved with guessed printing times. Equal child-return and script-output text is retained in both places. The native protocol header is omitted only when it is the exact separate first header block. Other text, errors, truncation notices and images are retained. Full-output files are not read automatically.
-
-Choose **Display → Codemode → Original** to keep the aggregate parent and its whole selected renderer, bypassing Script output formatting. Detected projection failures also return only that affected parent to original rendering, without resetting its code choice or disabling unrelated tools. Its existing outer disclosure flag is retained, so the original row may need to be expanded again. Opaque codemode overrides that combine or duplicate parent call/result content are not automatically certified for independent items; Original preserves their complete presentation.
-
-When either independent-item layout is selected, the ` (original)` marker identifies a projection that could not be displayed. For example, a saved Codemode call can fall back if the codemode tool is no longer registered. Unrecognized deliveries can keep their ordinary tool rows without a marker. The marker describes presentation availability, not execution failure. Explicitly choosing Original does not add it.
-
-The execution summary describes recorded activity; Original mode retains its aggregate summary:
-
-```text
-Code…
-Running code read ×2 (2 nested calls so far; 1 running)…
-Ran code read ×2, bash (3 nested calls) (1.2s)
-Ran code read, bash (2 nested calls; 1 error) (1.2s)
-Ran code read, bash — error (2 nested calls; 1 error) (1.2s)
-Ran code (0 nested calls) (0.4s)
-```
-
-`×2` counts records with the same name. Up to three names are previewed; `…` can hide additional names, but the total still counts every recorded call. Names are not an execution-order diagram. Nested calls can include model operations such as `models.classify`, not just tools. They do not establish which files changed or how many edits were applied.
-
-While running, `so far` describes the current snapshot, not a planned total. Nested `error` and `cancelled` counts remain separate from the parent's `— error`: a script may catch a child error and finish successfully. Time follows the common [tool duration](#tool-duration) setting and describes the parent, not a sum of child durations.
-
-Missing or unusable call records omit the nested aggregate; they do not become zero. A recorded empty list shows `0 nested calls`. Codemode summaries do not show output-line totals; a group containing codemode also omits the group-wide output-line total. Codemode is standalone by default; explicit grouping settings still apply, and groups count native parents rather than their nested calls.
-
-Independent items require a supported code invocation and a usable Call renderer, not a particular tool name alone. They do not add codemode to older hosts or decompose arbitrary batch tools. Protected or ambiguously linked deliveries retain the original renderer. This includes `exec` records where a child called another tool and the saved records cannot all be linked to direct script activity. A yielded row describes how that invocation returned, not whether the cell is still running now. `wait` stays in its original view and does not move activities between rows. Transcript UI does not parse the script to predict calls or change execution, permissions, or session records. See the [codemode setting](settings.md#codemode).
+`×2` counts calls with the same name, `so far` refers to the latest activity during execution, and a child error does not necessarily mean the parent failed. `0 calls` means the recording is empty; a missing total means the activity count was unavailable. A top-level group counts the Code invocation once. See the [Codemode setting](settings.md#codemode) and the [code invocation specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/code-invocation-presentation/spec.md).
 
 ### Failures and unavailable counts
 
 `— error` marks an individual failure; `— N failed` marks failures in a group. Failure status and partial measurement are separate: a successful call may still have no usable count.
 
-A known zero is shown as zero. An unavailable count is omitted or marked unknown. On narrow screens, some labels or totals may be clipped; expand the tool to inspect the original result.
+A measured zero can display as `0 lines`. An image can display as `(image)`, even with a text caption; missing output does not count as zero. A generic group shows a line total only when every member has a usable text count. Read groups can show partial totals as described above. On narrow screens, some labels or totals may be clipped; expand the tool to inspect the original result.
 
-Bash summaries do not show output-line totals.
+Bash, PowerShell, recognized shell-session calls and recognized Code invocations do not add output-line totals to their rows or groups.
 
 ## Tool duration
 
@@ -257,7 +204,7 @@ Completed individual tool summaries show recorded execution time by default, aft
 ```text
 Read src/config.ts (12 lines) (0.1s)
 Ran npm test (exit 0) (2m 5s) — Verify changes
-Ran code read ×2 (2 nested calls) (1.2s)
+Ran code read ×2 (2 calls) (1.2s)
 ```
 
 Time comes from Pi's recorded final `durationMs`, available for top-level calls from Pi 1.1.0. Codemode activities use their observed terminal duration, or their supplied recorded duration when only metadata is available. Missing or unusable values, partial results and older saved calls without timing omit it; they do not imply zero. A recorded zero displays as `0.0s`. There is no separate live clock or fallback to provider receipt text. Shell-session time describes that `exec_command` or `write_stdin` invocation, not the lifetime of the process it may leave running. Groups do not sum member times, which can overlap.
@@ -307,12 +254,6 @@ With enough space, the preview is:
 Ran cd foo && python […] | grep -i "bar" ↵ git status
 ```
 
-Compact recognizes `<<` and `<<-` after a command name, with nonempty delimiter names made of letters `A–Z`/`a–z`, digits, `_`, `.`, `+` or `-`, either bare or entirely single- or double-quoted. Multiple heredocs are consumed in declaration order. Closing delimiters must occupy a whole logical line; `<<-` permits leading tabs, not spaces. For unquoted delimiters, backslash-newline continuations are joined before checking the closing delimiter. Body text and closing delimiters never count as outer commands. The preview does not evaluate body expansions.
+When the preview cannot confirm the boundary of a heredoc or control construct, it can keep an earlier command followed by one opaque remainder, such as `Ran npm test ↵ repeat […]`. Compact Bash uses syntax colors where possible; zsh stays plain. For the recognized syntax and fallback rules, see the [command preview specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/command-previews/spec.md).
 
-Compact does not fully parse shell scripts. Here-strings (`<<<`), heredocs inside command substitutions, redirections before the command name, output-redirection forms such as `>|` and `>>|`, other delimiter spellings, quoted newlines and other unsupported syntax remain out of scope. These cases, or an unconfirmed heredoc boundary, retain earlier recognized commands followed by one opaque remainder such as `python […]`; scanning does not resume beyond that remainder. This conservative boundary avoids presenting body text as commands. Unsupported initial single-line syntax and commands too large to compact use a first-line preview; multiline fallback also marks omitted content with `[…]`.
-
-Zsh supports common chains, quotes, continuations and the bounded heredocs above, not the full language or runtime alias/option expansion. When shortening, zsh-specific control forms such as `repeat` and `foreach`, and modifiers such as `noglob` and `nocorrect`, keep one opaque remainder rather than displaying their bodies as separate commands. For example, a recognized `npm test` followed by a multiline `repeat` loop can appear as `Ran npm test ↵ repeat […]`. Zsh is not passed through the Bash syntax-color path.
-
-Raw and PowerShell previews show the first line without interpreting its syntax. If later lines contain non-whitespace source, `[…]` indicates omission when space permits; trailing blank or whitespace-only lines do not add it. CRLF separators do not appear as extra spaces. The marker itself may be clipped at very narrow widths. PowerShell always uses this form.
-
-Choose **Raw** in [command preview settings](settings.md#command-preview) to bypass compact transformations. Both modes obey the row and field width limits; neither changes execution or expanded output.
+Choose **Raw** in [command preview settings](settings.md#command-preview) to show the first line without compact transformations. PowerShell uses first-line previews in either mode.

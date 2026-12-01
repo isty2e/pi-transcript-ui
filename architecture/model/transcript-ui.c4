@@ -1,0 +1,87 @@
+model {
+  settingsFile = store 'Transcript UI settings file' {
+    description 'Local versioned configuration; separate from Pi session records.'
+  }
+
+  transcript = extension 'Pi Transcript UI' {
+    description 'In-process Pi extension. Adds transcript presentation and optional intent without taking ownership of tools or session history.'
+
+    integration = component 'Extension integration' {
+      description 'Registers Pi hooks, commands and shortcut; discovers the native interactive instance and owns session attachment, reconfiguration and teardown. Source: src/index.ts and src/native-mode.ts.'
+    }
+    rows = component 'Transcript rows and disclosure' {
+      description 'Adapts mounted native components for compact rows, adjacency groups and navigation. Owns presentation state, not the native result body or terminal. Source: src/wiring.ts and src/navigation.ts.'
+    }
+    summaries = component 'Summary interpretation' {
+      description 'Interprets request, phase and result evidence; classifies operations, aggregates metrics and fits display text. Shared by direct tools and nested activity. Entry points: src/tool-summary.ts, src/classify.ts, src/group-summary.ts and src/display.ts. Capability and formatting helpers interpret patch requests, shell sessions, paths and command syntax.'
+    }
+    code = component 'Code invocation presentation' {
+      description 'One presentation boundary for native codemode and compatible JavaScript exec. Source: src/codemode/.'
+
+      sources = component 'Code observation and binding' {
+        description 'Binds evidence to the mounted parent, owns bounded capture and reconciles Pi results against saved branch facts. Reads supported exec delivery and native codemode records. Source: pi.ts and saved-invocation.ts.'
+      }
+      outputObserver = component 'Optional Codemode output observation' {
+        description 'Wraps the native Codemode execute method and the process-wide Worker.prototype.on. Calls through to existing execution and subscriptions; capture is limited to the claimed AsyncLocalStorage scope. Releases owned wrappers on disposal. Source: output-observer.ts.'
+      }
+      facts = component 'Normalized activity and output facts' {
+        description 'CodemodeFacts is scoped to one invocation. It keeps ordered activity, parent outcome, Script output and separately admitted evidence handles. Raw renderer inputs stay with the binding. Source: model.ts and output.ts.'
+      }
+      items = component 'Shared Code items' {
+        description 'Composes Call, activity and Script output rows and owns their disclosure. Reuses the existing parent renderer for Call or Original. On a settled notification, prepares matched child renderers even when rows are still folded; other admitted bodies can be lazy. Source: view.ts.'
+      }
+      bodies = component 'Child and output body adapter' {
+        description 'For a verified child, builds a display component from the real arguments and result using the renderer Pi selects. Script output and saved previews use a local native text/media surface without a registry lookup. Source: CodemodeParent in pi.ts and native-body.ts.'
+      }
+    }
+    compaction = component 'Checkpoint presentation' {
+      description 'Projects checkpoints at the native source-render boundary. Recognizes codex-native-compaction-display entries linked to their checkpoint. Owns disclosure and the route diagnostic, not checkpoint generation or reuse. Source: src/compaction/.'
+    }
+    intent = component 'Intent transport' {
+      description 'Separates optional model-supplied purpose from tool arguments and restores display metadata from the branch. Source: src/intent-transport.ts and src/intent.ts, with prompt hooks in src/index.ts.'
+    }
+    settings = component 'Settings editor and file boundary' {
+      description 'Owns the settings draft, validation and persistence. Applies configuration through the integration coordinator. Source: src/settings-ui.ts and src/settings.ts.'
+    }
+
+    integration -[publicApi]-> pi.agent 'Registers session and request hooks'
+    integration -[publicApi]-> pi.tui 'Registers commands, shortcut and attachment widget'
+    integration -[hostSeam]-> pi.tui 'Discovers the interactive instance at source rendering'
+    integration -[format]-> compositor 'Reads the active-mode flag for navigation; does not invoke the compositor'
+    integration -> rows 'Mounts and detaches; passes grouping rules, display limits and intent callbacks'
+    integration -> code.sources 'Owns the observation lifecycle and supplies the current Code layout choice'
+    integration -> compaction 'Attaches checkpoint presentation to the discovered mode'
+    integration -> settings 'Loads policy and opens the settings command'
+    integration -> intent 'Routes prompt, provider, message and session hooks'
+
+    rows -[hostSeam]-> pi.tui 'Decorates mounted chat and tool components'
+    rows -[publicApi]-> pi.tui 'Uses native text, theme and Bash syntax highlighting'
+    rows -> summaries 'Interprets direct and nested tool evidence through the same summary path'
+    rows -> code.items 'Attaches Code scopes and supplies the row and grouping toolkit'
+    rows -> code.sources 'Reports mounted parents and reads matched input for summaries'
+    code.items -> code.sources 'Binds the mounted parent and reads its presentation evidence'
+    code.items -> code.facts 'Reads recorded activity, output and admitted evidence'
+    code.items -> summaries 'Uses common display and grouping interpretation'
+    code.items -> code.bodies 'Opens a child body, saved preview or Script output'
+    code.items -> rows 'Calls the injected row toolkit for summaries and requested patch bodies'
+    code.sources -[observation]-> pi.agent 'Subscribes to nested tool events and post-recording boundaries'
+    code.sources -[format]-> pi.session 'Reads native records, branch-local declarations and compatible exec deliveries'
+    code.sources -[hostSeam]-> pi.tui 'Correlates evidence with a mounted parent'
+    code.sources -> code.outputObserver 'Starts optional output observation and takes its witness'
+    code.outputObserver -[hostSeam]-> pi.codeTool 'Wraps the existing native Codemode execute method'
+    code.outputObserver -[hostSeam]-> workerSubscriptions 'Intercepts worker subscription registration; observes only the claimed scope'
+    code.sources -> code.facts 'Normalizes and reconciles activity and output for the parent'
+    code.bodies -> code.sources 'Obtains retained evidence matching the current invocation'
+    code.bodies -[hostSeam]-> pi.registry 'Asks the interactive host for the selected definition of a verified child'
+    code.bodies -[hostSeam]-> pi.tui 'Reuses the parent component class; display-only output uses a local definition'
+
+    compaction -[format]-> pi.session 'Reads checkpoints and recognized linked producer display entries'
+    compaction -[hostSeam]-> pi.tui 'Projects checkpoints at instance source-render seams, separate from row decoration'
+    intent -[publicApi]-> pi.agent 'Adapts supported provider requests and extracts extension-owned purpose'
+    intent -[publicApi]-> pi.session 'Appends and restores presentation-only purpose entries'
+    settings -[publicApi]-> pi.tui 'Presents the interactive editor'
+    settings -> settingsFile 'Loads settings and replaces the file on Save'
+  }
+
+  operator -> transcript 'Reads summaries, discloses entries and edits settings in Pi'
+}

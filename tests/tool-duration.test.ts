@@ -11,11 +11,10 @@ import { styleLine } from "../src/wiring.js";
 const { formatToolDuration } = await import(join(getPackageDir(), "dist/core/tools/render-utils.js")) as {
   formatToolDuration(ms: number): string;
 };
-const content = [{ type: "text", text: "returned output" }];
 
 it.each([0, 42, 999, 1000, 1234, 59_950, 59_999, 60_000, 60_123, 125_300, 3_599_999, 3_600_000, 7_384_999])(
   "matches the native parent duration format on a normal tool at %d ms", durationMs => {
-    const parts = settledLine({ toolName: "read", display: displayFor("read", { path: "f.txt" }), content,
+    const parts = settledLine({ toolName: "read", display: displayFor("read", { path: "f.txt" }), outputLines: 1,
       isError: false, metrics: NO_SUMMARY_METRICS, durationMs: toolDurationMs({ durationMs }, false) });
     expect(joinLine(parts)).toBe(`▸ Read f.txt (1 line) (${formatToolDuration(durationMs)})`);
   },
@@ -44,7 +43,7 @@ it.each([true, false])("uses one duration policy across row families when toolDu
     result: { details: { calls: [{ name: "read", status: "ok" }] } }, phase: "settled" })!;
   const parts = [
     ...["read", "write", "edit", "bash", "powershell", "custom"].map(toolName => settledLine({ toolName,
-      display: displayFor(toolName, { path: "f.txt", command: "npm test" }), content, isError: false,
+      display: displayFor(toolName, { path: "f.txt", command: "npm test" }), outputLines: 1, isError: false,
       metrics: NO_SUMMARY_METRICS, ...context })),
     shellSessionLine({ action: "Run", command: "npm test", exitCode: 0 }, false, "settled", context),
     shellSessionLine({ action: "Check output" }, true, "settled", context),
@@ -62,7 +61,7 @@ it.each([true, false])("uses one duration policy across row families when toolDu
   }
   expect(joinLine(parts[6]!)).toContain("(exit 0)");
   expect(joinLine(parts[7]!)).toContain("— error");
-  expect(joinLine(parts[9]!)).toContain("(1 nested call)");
+  expect(joinLine(parts[9]!)).toContain("(1 call)");
 });
 
 it("does not show a final time on partial shell or codemode rows even if a caller supplies one", () => {
@@ -75,7 +74,7 @@ it("does not show a final time on partial shell or codemode rows even if a calle
 it("keeps mutation, purpose and error styling aligned after the common time metric", () => {
   for (const isError of [false, true]) {
     const parts = settledLine({ toolName: "edit", display: { action: "Edit", target: { kind: "path", path: "f.txt" } },
-      content, isError, durationMs: 1234, intent: "Inspect changes", metrics: { ...NO_SUMMARY_METRICS,
+      outputLines: 1, isError, durationMs: 1234, intent: "Inspect changes", metrics: { ...NO_SUMMARY_METRICS,
         patch: { kind: "known", value: { added: 3, removed: 1 } } } });
     const styled = styleLine({ bold: text => text, fg: (_kind, text) => `\u001b[31m${text}\u001b[0m` }, parts, isError);
     expect(stripTerminalSequences(styled)).toBe(joinLine(parts));
@@ -88,12 +87,12 @@ it("keeps mutation, purpose and error styling aligned after the common time metr
 it("fits time before allocating target and purpose widths and drops a token that cannot fit", () => {
   for (const width of [24, 40, 80, 120]) {
     const parts = settledLine({ toolName: "bash", display: displayFor("bash", { command: "echo " + "긴경로/🙂/".repeat(100) }),
-      content, isError: false, durationMs: 1234, intent: "변경 확인 ".repeat(10),
+      outputLines: 1, isError: false, durationMs: 1234, intent: "변경 확인 ".repeat(10),
       metrics: NO_SUMMARY_METRICS, layout: { width } });
     expect(visibleWidth(joinLine(parts))).toBeLessThanOrEqual(width);
     expect(joinLine(parts)).toContain("(1.2s)");
   }
-  const parts = settledLine({ toolName: "bash", display: displayFor("bash", { command: "pwd" }), content,
+  const parts = settledLine({ toolName: "bash", display: displayFor("bash", { command: "pwd" }), outputLines: 1,
     isError: false, metrics: NO_SUMMARY_METRICS, durationMs: 1234, layout: { width: 10 } });
   expect(joinLine(parts)).not.toContain("(1.2s)");
 });

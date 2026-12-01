@@ -70,7 +70,7 @@ it.each(cases)("uses native lifecycle facts for $name / $settled without changin
     component.updateResult(scenario.name === "find" ? { ...receipt(), content: [] } : receipt());
     expect(header()).toMatch(new RegExp(`^▸ ${scenario.settled}(?: |$)`));
     if (scenario.name === "exec_command") expect(header()).not.toContain("(exit ");
-    if (scenario.name === "find") expect(header()).toContain("(0 matches)");
+    if (scenario.name === "find") expect(header()).not.toContain("matches");
 
     const error = receipt(true);
     component.updateResult(error);

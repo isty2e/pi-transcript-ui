@@ -8,7 +8,7 @@ import type { EditDelta } from "./edit-delta.js";
 import { fileMutationTarget, type FileMutation } from "./file-mutation.js";
 import { commandPreview, type CommandPreviewMode } from "./command-preview.js";
 import { pathPreview } from "./path-preview.js";
-import type { PatchRequest } from "./patch-request.js";
+import { summarizePatchRequest, type PatchRequest, type RequestedPatchSummary } from "./patch-request.js";
 import type { CodemodeSummary } from "./codemode/summary.js";
 import type { ShellSessionSummary } from "./shell-session-summary.js";
 import type { ToolPhase } from "./tool-phase.js";
@@ -67,7 +67,7 @@ export type DisplayTarget =
   | Readonly<{ kind: "query"; query: string }>
   | Readonly<{ kind: "command"; command: string; shell?: "powershell" | "zsh" }>
   | Readonly<{ kind: "opaque-command"; command: string }>
-  | Readonly<{ kind: "patch-request"; request: PatchRequest }>
+  | Readonly<{ kind: "patch-request"; request: RequestedPatchSummary }>
   | Readonly<{ kind: "nested-calls"; calls: CodemodeSummary["calls"] }>;
 
 export interface ToolDisplay {
@@ -148,7 +148,7 @@ export function displayFor(toolName: unknown, args: unknown, capability?: FileMu
       return path === undefined ? null : { action: capability.action, target: { kind: "path", path: compactHome(path) } };
     }
     if (reader) return readDisplay(args);
-    if (patch) return { action: "Patch", target: { kind: "patch-request", request: patch } };
+    if (patch) return { action: "Patch", target: { kind: "patch-request", request: summarizePatchRequest(patch) } };
     switch (toolName) {
       case "read":
         return readDisplay(args);
@@ -178,11 +178,10 @@ export function targetText(target: DisplayTarget, limits: Readonly<Partial<Displ
     case "path":
       return pathPreview(target.path, Math.min(MAX_TARGET_WIDTH, width));
     case "patch-request": {
-      const { targets } = target.request;
-      if (targets.length !== 1) return clip(`${targets.length} targets`, width);
-      const entry = targets[0]!;
+      const { targetCount, single: entry } = target.request;
+      if (!entry) return clip(`${targetCount} targets`, width);
       const available = Math.min(MAX_TARGET_WIDTH, width);
-      if (entry.kind !== "update" || entry.moveTo === undefined) return pathPreview(compactHome(entry.path), available);
+      if (entry.moveTo === undefined) return pathPreview(compactHome(entry.path), available);
       const half = Math.max(0, Math.floor((available - 3) / 2));
       return clip(`${pathPreview(compactHome(entry.path), half)} → ${pathPreview(compactHome(entry.moveTo), half)}`, available);
     }
@@ -219,12 +218,6 @@ function textBlocks(content: unknown): string[] {
 
 export function pluralLines(count: number): string {
   return count === 1 ? "1 line" : `${count} lines`;
-}
-
-/** Generic result totals use the first text block, independently of file-body metrics. */
-export function countResultLines(content: unknown): number {
-  const first = textBlocks(content)[0];
-  return first === undefined ? 0 : first.split("\n").length;
 }
 
 function unitFor(toolName: unknown): string {
@@ -344,7 +337,7 @@ export function codemodeLine({ summary, isError, ...context }: {
   const facts: string[] = [];
   if (summary.calls) {
     const { total, running, errors, cancelled } = summary.calls;
-    facts.push(`${total} nested ${total === 1 ? "call" : "calls"}${summary.phase !== "settled" ? " so far" : ""}`);
+    facts.push(`${total} ${total === 1 ? "call" : "calls"}${summary.phase !== "settled" ? " so far" : ""}`);
     if (running) facts.push(`${running} running`);
     if (summary.calls.completionUnknown) facts.push(`${summary.calls.completionUnknown} completion unknown`);
     if (errors) facts.push(`${errors} ${errors === 1 ? "error" : "errors"}`);
@@ -361,20 +354,21 @@ export function codemodeLine({ summary, isError, ...context }: {
 export interface SettledLineInput extends ToolSummaryContext {
   readonly toolName: string;
   readonly display: ToolDisplay | null;
-  readonly content: unknown;
+  readonly outputLines: number | undefined;
+  readonly image?: boolean | undefined;
   readonly isError: boolean;
   readonly metrics: SummaryMetrics;
 }
 
 export function settledLine({
-  toolName, display, content, isError, metrics, ...context
+  toolName, display, outputLines: lines, isError, image, metrics, ...context
 }: SettledLineInput): LineParts {
   if (display?.target.kind === "patch-request") {
     const outcome = `${isError ? " — error" : ""} ${requestedPatchText(display.target.request.delta)}`;
     return summaryParts(toolName, display, outcome, "settled", context);
   }
   if (metrics.read.kind !== "not-applicable") {
-    const outcome = isError ? "— error" : metrics.read.kind === "known"
+    const outcome = image ? `${isError ? "— error " : ""}(image)` : isError ? "— error" : metrics.read.kind === "known"
       ? `(${pluralLines(metrics.read.value.lines)})` : "(lines unknown)";
     return summaryParts(toolName, display, ` ${outcome}`, "settled", context);
   }
@@ -384,21 +378,20 @@ export function settledLine({
     return summaryParts(toolName, display, outcome, "settled", context);
   }
   const delta = metrics.patch.kind === "known" ? metrics.patch.value : undefined;
-  if (!delta && toolName === "bash" && display?.action !== "Write" && display?.action !== "Edit") {
+  if (!delta && (toolName === "bash" || toolName === "powershell") && display?.action !== "Write" && display?.action !== "Edit") {
     return summaryParts(toolName, display, isError ? " — error" : "", "settled", context);
   }
   if (!delta && (display?.action === "Write" || display?.action === "Edit" || toolName === "write" || toolName === "edit")) {
     return summaryParts(toolName, display, isError ? " — error" : "", "settled", context);
   }
-  if (!Array.isArray(content)) return summaryParts(toolName, display, isError ? " — error" : "", "settled", context);
-  const lines = countResultLines(content);
+  if (delta && !isError) return summaryParts(toolName, display, ` ${changeText(delta)}`, "settled", context, delta);
+  if (image || lines === undefined) return summaryParts(toolName, display, `${isError ? " — error" : ""}${image ? " (image)" : ""}`, "settled", context);
   const unit = unitFor(toolName);
-  const outcome = delta && !isError ? changeText(delta) : isError
-    ? `— error (${pluralLines(lines)})`
+  const outcome = isError ? `— error (${pluralLines(lines)})`
     : unit === "lines"
       ? `(${pluralLines(lines)})`
       : `(${lines} ${unit})`;
-  return summaryParts(toolName, display, ` ${outcome}`, "settled", context, isError ? undefined : delta);
+  return summaryParts(toolName, display, ` ${outcome}`, "settled", context);
 }
 
 export type CountedChange = EditDelta & (

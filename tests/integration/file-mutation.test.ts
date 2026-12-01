@@ -158,7 +158,7 @@ it("reads the original schema only on attachment while arguments and results sta
   dispose();
 });
 
-it("keeps read-shaped/definitionless edit tools generic even with patch metadata and explicit mutation grouping", () => {
+it("labels read-shaped and definitionless tools from their evidence under explicit mutation grouping", () => {
   initTheme();
   for (const definition of [undefined, { ...createReadToolDefinition("/tmp"), name: "edit" }]) {
     const { chat, root } = tree();
@@ -169,7 +169,7 @@ it("keeps read-shaped/definitionless edit tools generic even with patch metadata
     expect(dispose.targets().filter((t) => t.kind === "group")).toHaveLength(0);
     dispose();
     dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: { edit: "mutation" } });
-    expect(text(chat)).toContain(definition ? "Mutation 2 calls (2 lines)" : "Mutation 2 calls");
+    expect(text(chat)).toContain(definition ? "Read 2 calls (2 lines)" : "Mutation 2 calls (2 lines)");
     expect(text(chat)).not.toContain("files");
     expect(text(chat)).not.toContain("(+");
     dispose.targets()[0]!.setExpanded(true);
@@ -194,7 +194,7 @@ it.each(["read", "grep"])("does not mislabel file-changing schemas under saved %
     second.updateResult(result()); chat.addChild(second);
     dispose();
     dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: groupingRules(defaultSettings()) });
-    expect(text(chat)).toContain("Explored 2 calls (+2 -2)");
+    expect(text(chat)).toContain("Edited 2 calls (+2 -2)");
   } finally { dispose(); }
 });
 
@@ -219,6 +219,6 @@ it("honors saved custom family and exclusion choices across detach/reload with h
   dispose();
   settings.grouping.standalone = []; settings.grouping.exploration.push("external");
   dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), rules: groupingRules(settings) });
-  expect(text(chat)).toContain("Explored 2 calls (+2 -2)");
+  expect(text(chat)).toContain("Edited 2 calls (+2 -2)");
   dispose();
 });

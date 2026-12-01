@@ -13,6 +13,21 @@ export interface PatchRequest {
   readonly delta: EditDelta | undefined;
 }
 
+export interface RequestedPatchSummary {
+  readonly targetCount: number;
+  readonly single: Readonly<{ path: string; moveTo: string | undefined }> | undefined;
+  readonly delta: EditDelta | undefined;
+}
+
+export function summarizePatchRequest(request: PatchRequest): RequestedPatchSummary {
+  const entry = request.targets.length === 1 ? request.targets[0] : undefined;
+  return {
+    targetCount: request.targets.length,
+    single: entry && { path: entry.path, moveTo: entry.kind === "update" ? entry.moveTo : undefined },
+    delta: request.delta,
+  };
+}
+
 type PatchInput = { kind: "envelope"; key: "input" | "patch" | "patchText" } | { kind: "operation" };
 const payloadKeys = ["input", "patch", "patchText"] as const;
 const SOURCE_LIMIT = 65536;

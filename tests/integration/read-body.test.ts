@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { createReadToolDefinition, createWriteToolDefinition, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
-import { fileReadFor, readBodyCount } from "../../src/read-body.js";
+import * as readBody from "../../src/read-body.js";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
 import { defaultSettings, groupingRules } from "../../src/settings.js";
 
+const { fileReadFor, readBodyCount } = readBody;
 const footer = "[9 more lines in file. Use offset=5 to continue.]";
 const cases: [string, string, { offset?: number; limit?: number }, number | undefined, string?][] = [
   ["empty", "", {}, 0, "body"],
@@ -177,12 +178,14 @@ it("keeps pending/image/unknown members uncounted, knows empty zero, and snapsho
   const def = { ...original, get parameters() { reads++; return parameters as typeof original.parameters; } };
   const a = native(def, "a", { path: "a" }), b = native(def, "b", { path: "b" });
   chat.addChild(a); chat.addChild(b);
+  a.markExecutionStarted();
   a.updateResult({ content: [{ type: "text", text: "" }], isError: false });
   reads = 0;
   const attach = () => attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
   let dispose = attach();
   expect(reads).toBe(2);
-  expect(render(chat)).toContain("Read 2 files (partial 1/2: 0 lines)…");
+  expect(render(chat)).toContain("Read 2 calls (partial 1/2: 0 lines)…");
+  b.markExecutionStarted();
   b.updateResult({ content: [{ type: "text", text: "Read image file [image/png]" }], isError: false });
   expect(render(chat)).toContain("Read 2 files (partial 1/2: 0 lines)");
   dispose.targets()[0]!.setExpanded(true);
@@ -221,4 +224,34 @@ it("does not present output-line counts for excluded schema-unknown reads or lab
   expect(render(chat)).toContain("Explored 2 calls (partial 1/2: 2 lines)");
   expect(render(chat)).not.toContain("patterns");
   dispose();
+});
+
+it("does not recount a returned Read body for different widths, group disclosure or native invalidation", () => {
+  initTheme();
+  const root = new Container(), chat = new Container();
+  root.addChild(chat);
+  const reader = createReadToolDefinition("/tmp");
+  const members = ["first", "second"].map(id => native(reader, id, { path: "same" }));
+  const result = { content: [{ type: "text", text: "a\nb" }], isError: false };
+  for (const [index, member] of members.entries()) {
+    member.markExecutionStarted();
+    member.updateResult(index === 0 ? result : structuredClone(result));
+    chat.addChild(member);
+  }
+
+  const measure = vi.spyOn(readBody, "measureReadBody");
+  const detach = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
+  try {
+    expect(render(chat)).toContain("Read 1 file (2 reads, 4 lines)");
+    detach.targets()[0]!.setExpanded(true);
+    members[0]!.invalidate();
+    expect(render(chat, 80)).toContain("Read same (2 lines)");
+    expect(render(chat, 100)).toContain("Read 1 file (2 reads, 4 lines)");
+    expect(measure).toHaveBeenCalledTimes(2);
+
+    result.content[0]!.text = "";
+    expect(render(chat, 100)).toContain("Read 1 file (2 reads, 2 lines)");
+    expect(render(chat, 100)).toContain("Read same (0 lines)");
+    expect(measure).toHaveBeenCalledTimes(3);
+  } finally { detach(); measure.mockRestore(); }
 });

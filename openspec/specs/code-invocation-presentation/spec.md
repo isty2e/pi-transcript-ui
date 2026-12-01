@@ -1,0 +1,173 @@
+# Code invocation presentation
+
+## Purpose
+
+Present activity and output from supported code invocations consistently while preserving the distinction between actual calls, retained previews and script output.
+
+## Requirements
+
+### Requirement: Give supported code invocations one layout
+
+Independent items SHALL present supported native codemode and JavaScript exec as a parent summary, Call, recorded activity and Script output. Each section SHALL have its own disclosure when available, and closing the parent SHALL preserve its children's choices. Call SHALL preserve the selected renderer's full call component and controls, including its code visibility policy.
+
+#### Scenario: Change the heading layout
+
+- **WHEN** the user switches from indented items to flat items
+- **THEN** only the added hierarchy inset on generated headings disappears; group and output-member indentation, renderer padding and source indentation remain
+
+#### Scenario: Use Pi's bulk output control
+
+- **WHEN** Pi expands or collapses all output
+- **THEN** the parent, independent sections and hosted bodies receive normal expansion, and newly available items use Pi's current default; the action does not activate renderer-local controls
+
+#### Scenario: The selected Call component includes result content
+
+- **WHEN** the selected renderer includes result content in its Call component
+- **THEN** Independent items keeps that component intact and derives Script output separately; Original can show the whole selected renderer as one card
+
+### Requirement: Admit only supported invocations
+
+Independent items SHALL require a supported invocation, unambiguous activity linkage and a usable separate Call renderer. Code summaries for exec SHALL require a uniquely matched saved delivery and supported receipt structure, independent of wording. Original SHALL keep the whole selected renderer without output formatting. Opaque, protected, pending and ambiguously linked deliveries SHALL retain original presentation. Wait SHALL stay separate.
+
+#### Scenario: A recognized invocation cannot be projected
+
+- **WHEN** a recognized saved invocation lacks a usable Call renderer or its projection fails
+- **THEN** the body uses the whole selected renderer, preserving its outer fold and recognized Code summary; a body fallback does not imply execution failure
+
+#### Scenario: Choose Original instead of independent items
+
+- **WHEN** the user changes the Codemode layout
+- **THEN** Original changes the expanded body, keeps the same Code summary without a fallback marker, and preserves the selected renderer's state while its parent component survives
+
+#### Scenario: A grouping or recognition rule does not select a layout
+
+- **WHEN** an eligible code invocation is excluded from grouping, or a delivery is not recognized as a code invocation
+- **THEN** grouping exclusion does not select Original, and an unrecognized delivery can stay an ordinary row without a fallback marker
+
+#### Scenario: A saved exec includes descendants not linked to script activity
+
+- **WHEN** the saved delivery cannot unambiguously link its recorded descendants to its script activity
+- **THEN** the extension keeps the original aggregate instead of assigning the descendants to independent activity rows
+
+#### Scenario: A script yields
+
+- **WHEN** a compatible exec delivery records a yielded cell
+- **THEN** its row describes that delivery; it does not indicate whether the cell is still running, and later waits do not update its activity
+
+#### Scenario: Saved exec uses different status text
+
+- **WHEN** a supported delivery has valid structured status and corresponding blocks but different wording
+- **THEN** it is interpreted without matching the wording; unsupported combinations or missing required blocks still keep original presentation
+
+### Requirement: Follow the matched recorded exec result
+
+Independent items for an unambiguously identified exec invocation SHALL follow the supported result saved on the active branch. Observed changes to that same record SHALL replace its projected facts; missing or ambiguous records SHALL withdraw the projection. Original SHALL leave Pi's native card unchanged.
+
+#### Scenario: A compatible result changes before its first save
+
+- **WHEN** a result changes before saving and the recorded result can be linked to the mounted invocation
+- **THEN** the mounted row and a rebuilt transcript use the same saved facts and Script output; only independently verified child results can use native child renderers
+
+#### Scenario: The active record is revised or withdrawn
+
+- **WHEN** an observed reconciliation finds a change to the same active-branch record, or its association is no longer unique
+- **THEN** the row and group use the current supported record or withdraw its facts; no child body is restored from withdrawn execution evidence
+
+### Requirement: Count only recorded activity
+
+Activity SHALL follow its parent's recorded order. Counts SHALL distinguish empty, missing and incomplete activity, reflect current observations, and survive name clipping. Child and parent status SHALL remain separate. Recognized Code facts SHALL drive the parent summary and group in every layout, including fallback. Code summaries and groups containing them SHALL omit output-line totals.
+
+#### Scenario: A script handles a child error
+
+- **WHEN** the parent succeeds despite a child error
+- **THEN** the child error stays visible without marking the parent failed; unconfirmed children of a finished parent also do not become successful or stay running
+
+#### Scenario: Count parents and children separately
+
+- **WHEN** recorded children qualify for grouping within a code invocation
+- **THEN** they may group there, while a top-level group counts the parent invocation once; neither predicts activity from source or decomposes arbitrary batch tools
+
+#### Scenario: A saved source becomes available or is withdrawn
+
+- **WHEN** a result is admitted or withdrawn with no further update of the tool component
+- **THEN** the compact row and any containing group use the same current source
+
+### Requirement: Retain verified child renderers
+
+A child with usable start and final evidence from the current UI session SHALL use Pi's selected renderer when the parent binding, tool name and call ID match. Exec's delivered trace SHALL also confirm the result. Missing, trimmed, redirected, redacted or mismatched results SHALL NOT be manufactured for a renderer. Expanded children SHALL keep the renderer's call and result bodies in their native positions, with its own controls and input handling.
+
+#### Scenario: Open nested apply_patch with Tool Views installed
+
+- **WHEN** a verified child is opened and Pi's selected renderer, such as Tool Views for apply_patch, supplies a diff in the call body
+- **THEN** the diff stays in that child's call body alongside its native result, separate from the parent Code Call section
+
+#### Scenario: The original body evidence could not be retained
+
+- **WHEN** the parent could not be bound, a retention limit was reached, or the original child evidence is otherwise unavailable
+- **THEN** the child can show saved evidence or status without a renderer body
+
+#### Scenario: Saved output is not equivalent to the observed child result
+
+- **WHEN** the saved exec delivery redacts a result or shifts a child's image to Script output
+- **THEN** the child does not display the wider same-session result through a tool renderer; it uses the supplied preview or status
+
+#### Scenario: Native codemode replaces the recorded result
+
+- **WHEN** a final replacement removes, renames or reorders children
+- **THEN** activity and output reflect the replacement, surviving children keep renderer state through reorder, and removed or renamed child bodies cannot reappear from discarded results
+
+### Requirement: Label and bound saved evidence
+
+Without a verified body, the row SHALL use recorded status, retained previews or supported requested details rather than invent an actual result. Summaries SHALL prefer matched live input, then valid retained facts from the same parent and child, then complete values from a native argument preview only if retained input is absent. Call and result measurements SHALL remain distinct.
+
+#### Scenario: A recorded child request is incomplete
+
+- **WHEN** a child result or argument is missing, truncated, invalid or conflicting
+- **THEN** no unfinished value is completed and no invalid retained request is repaired from a preview; no measured count or exit fact is inferred from missing results
+
+#### Scenario: A retained request can be interpreted
+
+- **WHEN** saved inputs establish a supported Read, Write or patch request but have no usable result body
+- **THEN** the row can show requested quantities or a clearly labeled requested diff; historical custom interpretation uses the declaration at the occurrence, not today's registry
+
+#### Scenario: A saved exec child has a linked preview only
+
+- **WHEN** delivery links retained content to a recorded child without a verified renderer body
+- **THEN** it can open as Saved preview, not a renderer result; an image already shown in Script output is referenced instead of duplicated
+
+### Requirement: Preserve final Script output independently of tool bodies
+
+Script output SHALL follow activity and display the final supplied content, including errors and truncation notices. It SHALL NOT infer print order or attribution, deduplicate against children, restore hidden content or read spill files. Exec SHALL retain delivered text, media and informational blocks together. Native Codemode MAY omit a separate leading block only when identified as producer framing under its supported format.
+
+#### Scenario: Native codemode has verified output items
+
+- **WHEN** identified native framing allows observed text, return, console or image items to be matched to the final result
+- **THEN** Script output can show them in order with remaining notices
+
+#### Scenario: Output attribution is unavailable
+
+- **WHEN** standalone native text headers form one complete numbered sequence
+- **THEN** Script output may split on those printed boundaries without inferring calls; incomplete, inconsistent or repeated numbering or spill references retain the combined output
+
+#### Scenario: Another text block looks like a header
+
+- **WHEN** the first block is not recognized as producer framing, or a later block repeats the framing text
+- **THEN** that content remains in Script output
+
+### Requirement: Preserve renderer-owned spacing and controls
+
+Script output SHALL use Pi text and media presentation without tool-specific inspection controls. Decorative framing SHALL NOT remove supplied whitespace, horizontal output padding, native media spacing, or renderer-owned layout. Ordinary and Original cards SHALL retain native layout.
+
+#### Scenario: Tool Views renders a tool body
+
+- **WHEN** Script output appears alongside a verified child using a selected renderer such as Tool Views
+- **THEN** Script output uses ordinary text and media presentation without the selected child's tool-specific controls
+
+### Requirement: Format JSON only on a display copy
+
+Script output MAY reflow whitespace in complete JSON objects or arrays on a display copy. Number spellings, duplicate keys, key order, strings and escapes SHALL remain intact. Identified informational blocks, scalars, mixed logs and incomplete JSON SHALL NOT be reformatted. If supplied or proposed text exceeds the limits for the whole result, or formatting fails, original text SHALL remain in place without new truncation or a layout change.
+
+#### Scenario: JSON contains a repeated key
+
+- **WHEN** a complete short JSON object with duplicate keys is formatted
+- **THEN** both entries stay in order without changing the original result

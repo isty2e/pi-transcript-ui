@@ -8,14 +8,13 @@ import { displayFor, joinLine, runningLine, settledLine, targetText } from "../s
 import { defaultSettings, parseSettings, SettingsFile } from "../src/settings.js";
 import { editSettings } from "../src/settings-ui.js";
 
-const output = [{ type: "text", text: "a\nb\nc" }];
 it("gives the command space before intent in running, completed and error rows", () => {
   const command = "npm run integration -- " + "x".repeat(200);
   const display = displayFor("bash", { command })!;
   for (const width of [40, 64, 100, 180]) {
     const layout = { width, limits: { commandMaxWidth: 120, intentMaxWidth: 24 } };
     for (const error of [false, true]) {
-      const line = joinLine(settledLine({ toolName: "bash", display, content: output, isError: error, intent: "Purpose ".repeat(20), layout, metrics: NO_SUMMARY_METRICS }));
+      const line = joinLine(settledLine({ toolName: "bash", display, outputLines: 3, isError: error, intent: "Purpose ".repeat(20), layout, metrics: NO_SUMMARY_METRICS }));
       expect(visibleWidth(line)).toBeLessThanOrEqual(width);
       expect(line).toContain("npm run");
       expect(line).not.toContain("(3 lines)");
@@ -28,14 +27,14 @@ it("gives the command space before intent in running, completed and error rows",
   }
   expect(display.target).toEqual({ kind: "command", command });
   const short = displayFor("bash", { command: "npm test && git diff --check" });
-  expect(joinLine(settledLine({ toolName: "bash", display: short, content: output, isError: false, intent: "한글 확인", layout: { width: 10 }, metrics: NO_SUMMARY_METRICS }))).not.toContain(" — ");
+  expect(joinLine(settledLine({ toolName: "bash", display: short, outputLines: 3, isError: false, intent: "한글 확인", layout: { width: 10 }, metrics: NO_SUMMARY_METRICS }))).not.toContain(" — ");
 });
 
 it("honors independently configured command and intent ceilings", () => {
   const display = displayFor("bash", { command: "npm run " + "x".repeat(200) })!;
   const layout = { width: 160, limits: { commandMaxWidth: 36, intentMaxWidth: 8 } };
   expect(visibleWidth(targetText(display.target, layout.limits))).toBe(36);
-  const line = joinLine(settledLine({ toolName: "bash", display, content: output, isError: false, intent: "통합 테스트와 타입 검사 실행", layout, metrics: NO_SUMMARY_METRICS }));
+  const line = joinLine(settledLine({ toolName: "bash", display, outputLines: 3, isError: false, intent: "통합 테스트와 타입 검사 실행", layout, metrics: NO_SUMMARY_METRICS }));
   expect(visibleWidth(line.split(" — ")[1]!)).toBeLessThanOrEqual(8);
   expect(visibleWidth(targetText(display.target))).toBe(120);
 });

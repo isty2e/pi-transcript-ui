@@ -221,8 +221,17 @@ export default function codemodeFixture(pi: ExtensionAPI) {
 
       await emit({ type: "tool_execution_start", toolName: "codemode", toolCallId: "unsupported", args: { code: "return 'SOURCE-CODE'" } });
       await finishParent("unsupported");
+      render();
+      const parentSummary = detach.targets()[0]!.label;
+      assert.ok(parentSummary.includes("Ran code fixture_child (1 call)"));
       runtime!.setRoot(new Container());
-      assert.ok(render().includes(" (original)"));
+      render();
+      assert.equal(detach.targets().length, 1);
+      assert.equal(detach.targets()[0]!.label, parentSummary);
+      detach.targets()[0]!.setExpanded(true);
+      const fallback = render();
+      assert.ok(fallback.includes("SCRIPT OUTPUT") || fallback.includes("ORIGINAL BODY"));
+      assert.ok(!fallback.includes(" (original)"));
       assert.equal(detach.targets().length, 1);
       const late = invalidateChild;
       detach(); presentation.dispose(); runtime!.shutdown();

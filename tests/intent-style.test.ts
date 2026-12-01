@@ -13,7 +13,7 @@ const theme = {
 
 it.each(["running", "success", "error"] as const)("colors only the intent and its dash for %s", (state) => {
   const parts = state === "running" ? runningLine("bash", display, purpose)
-    : settledLine({ toolName: "bash", display, content: [], isError: state === "error", intent: purpose, metrics: NO_SUMMARY_METRICS });
+    : settledLine({ toolName: "bash", display, outputLines: 0, isError: state === "error", intent: purpose, metrics: NO_SUMMARY_METRICS });
   const shown = styleLine(theme, parts, state === "error");
   expect(shown).toContain(theme.fg("thinkingText", ` — ${purpose}`));
   expect(shown).toContain(`echo '${purpose}'`);

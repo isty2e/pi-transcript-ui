@@ -1,0 +1,80 @@
+views {
+  dynamic view verified-code-child {
+    title 'Verify and expand a child from saved exec'
+    description 'Example of a same-session saved exec with a bound parent and a settled notification. Native Codemode also uses matched evidence without the exec delivery cross-check. Insufficient evidence or Original mode can decline projection.'
+    variant sequence
+
+    pi.agent -> transcript.code.sources 'Child start and end: record provisional arguments and result under the parent'
+    pi.agent -> transcript.code.sources 'Parent ends: close capture; retain provisional delivery evidence'
+    pi.agent -> transcript.code.sources 'message_end on the parent result: mark the bound source dirty'
+    pi.agent -> pi.session 'Append the finalized tool result and nested records'
+    pi.agent -> transcript.code.sources 'turn_end or agent_end: settle against the saved source'
+    transcript.code.sources -> pi.session 'Read the active branch; confirm the mounted parent and delivered child trace'
+    transcript.code.sources -> transcript.code.facts 'Publish normalized records; keep only corroborated child handles'
+    transcript.code.sources -> transcript.code.items 'Notify the settled Code scope'
+    transcript.code.items -> transcript.code.bodies 'Prepare the matched child while its row can still be folded'
+    transcript.code.bodies -> transcript.code.sources 'Recover the retained original arguments and terminal result'
+    transcript.code.bodies -> pi.registry 'Ask Pi for the selected renderer definition'
+    transcript.code.bodies -> pi.tui 'Host both call and result components with that definition'
+    operator -> transcript.code.items 'Expand the child to reveal its prepared body'
+
+    pi.agent -> transcript.code.sources 'On tree or compaction change, release provisional capture and reconcile the current branch'
+    transcript.code.sources -> transcript.code.facts 'Withdraw evidence whose source is no longer current'
+    transcript.code.sources -> transcript.code.items 'Invalidate retired bodies instead of restoring discarded results'
+  }
+
+  dynamic view retained-code-display {
+    title 'Open saved display content without a retained child result'
+    description 'Example from a reopened session. A saved preview and Script output have display authority only. A requested patch can be formatted separately from recognized request evidence.'
+    variant sequence
+
+    pi.tui -> transcript.rows 'Mount a tool card in the native chat container'
+    transcript.rows -> transcript.code.items 'Attach the Code scope to the mounted card'
+    transcript.code.items -> transcript.code.sources 'Bind the mounted parent'
+    transcript.code.sources -> pi.session 'Resolve the saved parent and the records it carries'
+    transcript.code.sources -> transcript.code.facts 'Publish recorded activity and supplied output without live child handles'
+    operator -> transcript.code.items 'Expand a saved preview or Script output'
+    transcript.code.items -> transcript.code.bodies 'Request the current display-only content'
+    transcript.code.bodies -> pi.tui 'Use the native text/media surface with a local display definition'
+  }
+
+  dynamic view attachment-lifecycle {
+    title 'Attach, reconfigure and detach transcript presentation'
+    description 'Interactive success path. Native-mode discovery for code and checkpoints is separate from widget attachment. On replacement or shutdown the scope retires without owning Pi history.'
+    variant sequence
+
+    pi.agent -> transcript.integration 'session_start: scope lifecycle to the current session'
+    transcript.integration -> transcript.settings 'Load settings policy'
+    transcript.integration -> transcript.intent 'Restore branch-local purpose records'
+    transcript.integration -> transcript.code.sources 'Start interactive observation before attaching the widget'
+    transcript.integration -> pi.tui 'Register the attachment widget'
+    pi.tui -> transcript.integration 'Provide the mounted UI through the widget factory'
+    transcript.integration -> transcript.rows 'Attach ordinary row decoration and its optional code presentation'
+    operator -> transcript.integration 'Run the settings command'
+    transcript.integration -> transcript.settings 'Open the draft'
+    transcript.settings -> settingsFile 'Check the source and save valid policy'
+    transcript.integration <- transcript.settings 'Return the saved policy'
+    transcript.integration -> transcript.rows 'Reconfigure the attachment with the saved policy'
+    pi.agent -> transcript.integration 'session_shutdown: retire this attachment'
+    transcript.integration -> transcript.code.sources 'Stop observation and release capture'
+    transcript.integration -> transcript.compaction 'Dispose checkpoint projection and stop native discovery'
+    transcript.integration -> transcript.rows 'Close navigation, then detach row and disclosure state'
+    transcript.integration -> transcript.code.items 'Dispose Code presentation scopes'
+    transcript.integration -> pi.tui 'Remove the attachment widget'
+  }
+
+  dynamic view failed-attachment {
+    title 'Keep native presentation when interactive attachment fails'
+    description 'Failure path after the widget offers the interactive UI. Non-interactive sessions do not attempt attachment; their compatible intent handling is independent of the TUI.'
+    variant sequence
+
+    pi.tui -> transcript.integration 'Offer the mounted UI through the widget'
+    transcript.integration -> transcript.rows 'Attempt to attach transcript rows'
+    transcript.integration <- transcript.rows 'Report unsupported surface or unexpected attachment error'
+    transcript.integration -> transcript.rows 'Release any owned row attachment'
+    transcript.integration -> transcript.code.items 'Dispose Code presentation scopes'
+    transcript.integration -> transcript.code.sources 'Stop capture and output observation'
+    transcript.integration -> transcript.intent 'Gate new purpose requests while attachment remains failed'
+    transcript.integration -> pi.tui 'Keep the original presentation; report unsupported capability or error separately'
+  }
+}

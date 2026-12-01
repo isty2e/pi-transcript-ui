@@ -34,7 +34,7 @@ it("applies mode at both preliminary and final row allocation while retaining so
   const display = displayFor('bash', { command })!;
   expect(targetText(display.target, { commandMaxWidth: 60, commandPreview: 'raw' })).toBe(truncateToWidth(command, 60, '…'));
   for (const width of [12, 48, 80, 180]) {
-    const raw = joinLine(settledLine({ toolName: 'bash', display, content: [], isError: false, intent: 'purpose', layout: { width, limits: { commandPreview: 'raw' } }, metrics: NO_SUMMARY_METRICS }));
+    const raw = joinLine(settledLine({ toolName: 'bash', display, outputLines: 0, isError: false, intent: 'purpose', layout: { width, limits: { commandPreview: 'raw' } }, metrics: NO_SUMMARY_METRICS }));
     expect(visibleWidth(raw)).toBeLessThanOrEqual(Math.min(width, 120));
     expect(stripTerminalSequences(raw)).not.toContain('git status');
   }

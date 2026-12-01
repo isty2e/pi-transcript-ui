@@ -11,9 +11,10 @@ function assistant(content: unknown[] = [call], streaming = false, stopReason = 
   component.updateContent(message(content, stopReason), streaming);
   return component;
 }
-function tool(path: string, name = "read", cwd = "/tmp") {
+function tool(path: string, name = "read", cwd = "/tmp", observed = true) {
   const def = name === "read" ? createReadToolDefinition(cwd) : name === "edit" ? createEditToolDefinition(cwd) : createWriteToolDefinition(cwd);
   const component = new ToolExecutionComponent(name, path, { path, content: "one\ntwo\nthree", edits: [{ oldText: "old", newText: "new" }] }, {}, def, { requestRender: vi.fn() } as never, cwd);
+  if (observed) component.markExecutionStarted();
   component.updateResult({ content: [{ type: "text", text: name === "read" ? "body" : "Successfully wrote file" }], isError: false });
   return component;
 }
@@ -54,9 +55,9 @@ it.each(["read", "write", "edit"])("groups restored %s calls across separate emp
   const { chat, attach } = fixture();
   const first = assistant(), second = assistant();
   const original = second.updateContent;
-  chat.addChild(first); chat.addChild(tool("a", name)); chat.addChild(second); chat.addChild(tool("b", name));
+  chat.addChild(first); chat.addChild(tool("a", name, "/tmp", false)); chat.addChild(second); chat.addChild(tool("b", name, "/tmp", false));
   let detach = attach();
-  const expected = name === "read" ? "Read 2 files (2 lines)" : "Edited 2 calls";
+  const expected = name === "read" ? "Read 2 calls (2 lines)" : "Edited 2 calls";
   expect(render(chat)).toContain(expected);
   detach.targets()[0]!.setExpanded(true);
   if (name !== "read") {
@@ -67,7 +68,7 @@ it.each(["read", "write", "edit"])("groups restored %s calls across separate emp
   detach = attach(); expect(render(chat)).toContain(expected);
   chat.clear(); expect(second.updateContent).toBe(original);
   chat.addChild(tool("c", name)); chat.addChild(assistant()); chat.addChild(tool("d", name));
-  expect(render(chat)).toContain(expected);
+  expect(render(chat)).toContain(name === "read" ? "Read 2 files (2 lines)" : expected);
   detach();
 });
 
@@ -145,4 +146,42 @@ it("keeps different working directories distinct and does not claim file identit
   b.updateArgs({ path: "file:///tmp/a/same" });
   expect(render(chat)).toContain("Read 2 calls (2 lines)");
   detach();
+});
+
+it("counts observed text but not a restored relative path against the viewer's directory", () => {
+  const { chat, attach } = fixture();
+  const a = tool("same", "read", "/tmp/viewer", false), b = tool("/tmp/viewer/same", "read", "/tmp/viewer");
+  const recorded = { role: "toolResult" as const, toolName: "read", toolCallId: "same", timestamp: 0,
+    content: [{ type: "text", text: "" }], isError: false };
+  a.updateResult(recorded);
+  chat.addChild(a); chat.addChild(b);
+  const detach = attach();
+  try {
+    detach.targets()[0]!.setExpanded(true);
+    expect(render(chat)).toContain("Read 2 calls (1 line)");
+    expect(render(chat)).toContain("Read same (0 lines)");
+
+    recorded.content[0]!.text = "first\nsecond";
+    expect(render(chat, 100)).toContain("Read 2 calls (3 lines)");
+    expect(render(chat, 100)).toContain("Read same (2 lines)");
+
+    a.updateArgs({ path: "/tmp/viewer/same" });
+    expect(render(chat)).toContain("Read 1 file (2 reads, 3 lines)");
+  } finally { detach(); }
+});
+
+it.each(["aborted", "unfinished"])("does not assume the viewer's directory for %s restored Read", state => {
+  const { chat, attach } = fixture();
+  const cwd = "/tmp/viewer";
+  const restored = new ToolExecutionComponent("read", "saved", { path: "same" }, {}, createReadToolDefinition(cwd),
+    { requestRender: vi.fn() } as never, cwd);
+  if (state === "aborted") restored.updateResult({content: [{type: "text", text: "Operation aborted"}], isError: true});
+  chat.addChild(restored);
+  chat.addChild(tool("/tmp/viewer/same"));
+  const detach = attach();
+  try {
+    const rendered = render(chat);
+    expect(rendered).toContain("Read 2 calls");
+    expect(rendered).toContain("partial 1/2: 1 line");
+  } finally { detach(); }
 });

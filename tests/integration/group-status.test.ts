@@ -11,6 +11,7 @@ function fixture(kind: "read" | "write" | "edit", paths: string[]) {
   const def = kind === "read" ? createReadToolDefinition("/tmp") : kind === "write" ? createWriteToolDefinition("/tmp") : createEditToolDefinition("/tmp");
   const tools = paths.map((path, i) => {
     const tool = new ToolExecutionComponent(kind, String(i), { path, content: "text", edits: [{ oldText: "old", newText: "new" }] }, {}, def, { requestRender: vi.fn() } as never, "/tmp");
+    tool.markExecutionStarted();
     tool.updateResult(result()); chat.addChild(tool); return tool;
   });
   const fg = vi.fn((_kind: string, text: string) => text);

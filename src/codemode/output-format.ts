@@ -92,11 +92,12 @@ export function formattedOutput(output: ScriptOutput): ReadonlyMap<Selection, re
     const plan: {selection: Selection; blocks: readonly OutputBlock[]; containers: Set<number>}[] = [];
     for (const selection of output.parts?.length ? output.parts : [output]) {
       const blocks = "segments" in selection ? outputPartContent(output, selection) : output.content;
+      const leadingInformation = selection === output ? output.leadingInformationBlocks ?? 0 : 0;
       const containers = new Set<number>();
       for (const [index, block] of blocks.entries()) {
         if (block.type !== "text" || typeof block.text !== "string") continue;
         projected.lines++;
-        if (container(block.text)) {
+        if (index >= leadingInformation && container(block.text)) {
           if (!reflow(block.text, (token, indent) => measure(token, indent, projected))) return undefined;
           containers.add(index);
         } else if (!measure(block.text, 0, projected)) return undefined;
