@@ -94,7 +94,7 @@ Activity SHALL follow its parent's recorded order. Counts SHALL distinguish empt
 
 ### Requirement: Retain verified child renderers
 
-A child with usable start and final evidence from the current UI session SHALL use Pi's selected renderer when the parent binding, tool name and call ID match. Exec's delivered trace SHALL also confirm the result. Missing, trimmed, redirected, redacted or mismatched results SHALL NOT be manufactured for a renderer. Expanded children SHALL keep the renderer's call and result bodies in their native positions, with its own controls and input handling.
+A child with usable start and final evidence from the current UI session SHALL use Pi's selected renderer when the parent binding, tool name and call ID match and its body is usable. Exec's delivered trace SHALL also confirm the result. Missing, trimmed, redirected, redacted or mismatched results SHALL NOT be manufactured for a renderer. Expanded children SHALL keep the renderer's call and result bodies in their native positions, with its own controls and input handling.
 
 #### Scenario: Open nested apply_patch with Tool Views installed
 
@@ -115,6 +115,13 @@ A child with usable start and final evidence from the current UI session SHALL u
 
 - **WHEN** a final replacement removes, renames or reorders children
 - **THEN** activity and output reflect the replacement, surviving children keep renderer state through reorder, and removed or renamed child bodies cannot reappear from discarded results
+
+#### Scenario: A child body fails to display
+
+- **WHEN** an isolated child's renderer cannot construct or display its body
+- **THEN** its row tries Pi's generic display of the same current original request and result when available, or shows supported retained details or status if it cannot display a body
+- **AND** other activity, existing disclosure choices and Script output remain available without changing the call's execution status
+- **AND** the failed body does not retry on every frame or regain control through an old callback; shared invocation failures still use Original
 
 ### Requirement: Label and bound saved evidence
 

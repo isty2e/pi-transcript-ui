@@ -528,6 +528,27 @@ it.each(["exact", "redacted", "oversized-sibling"] as const)("only mounts an exe
   expect(h.render()).not.toContain("PRODUCER RESULT DETAIL");
 });
 
+it("keeps a linked saved preview when native and generic displays of the verified child fail", async () => {
+  const nativeRender = ToolExecutionComponent.prototype.render;
+  const attempts = vi.fn(() => { throw new Error("unavailable child display"); });
+  const spy = vi.spyOn(ToolExecutionComponent.prototype, "render").mockImplementation(function (this: ToolExecutionComponent, width) {
+    return Reflect.get(this, "toolName") === "apply_patch" ? attempts() : nativeRender.call(this, width);
+  });
+  try {
+    const h = await patchFixture([patchCall("exact")], []);
+    await runCode(h, declaration("call"), true);
+    openItems(h, "▸ Ran code", "▸ Patch", "▸ Script output");
+    const visible = h.render();
+    expect(visible).toContain("Saved preview");
+    expect(visible).toContain("PATCH RECEIPT");
+    expect(visible).toContain("INDEPENDENT SCRIPT OUTPUT");
+    expect(visible).not.toMatch(/PRODUCER RESULT DETAIL|MIXED EXEC BODY/);
+    expect(attempts).toHaveBeenCalledTimes(2);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 const toolViews = process.env["PI_TOOL_VIEWS_SOURCE"];
 it.skipIf(!toolViews).each([
   ["exec", true], ["exec", false], ["codemode", true], ["codemode", false],

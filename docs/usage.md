@@ -175,7 +175,9 @@ Pi's native `codemode` and compatible saved JavaScript `exec` calls open into se
   ▸ Script output
 ```
 
-Open **Call** to see the renderer's complete call component, which can include source controls and result content. Open an activity to inspect its tool result. Verified child calls use the renderer Pi selects, including both parts of the child card. A **Saved preview**, a **requested** diff, or `completion unknown` means the original result or completion could not be established from the available record. For example, a saved patch request can show what it asked to change even when its applied diff is unavailable.
+Open **Call** to see the renderer's complete call component, which can include source controls and result content. Open an activity to inspect its tool result. Verified child calls use the renderer Pi selects, including both parts of the child card. If that renderer fails, the row can show Pi's generic display of the same request and result, or the available preview or status. Other activities and **Script output** stay in place.
+
+A **Saved preview** shows retained content rather than the original renderer result. A **requested** diff shows what a patch asked to change, and `completion unknown` means the record does not confirm how the call ended.
 
 **Script output** shows what the invocation supplied, separately from its child renderers. Native Codemode can show verified output items, sections from complete printed numbering, or combined output. Only the recognized native header at the start of the result can be omitted as framing. Compatible saved `exec` calls display their delivered text and images together, including status and informational blocks. To inspect output that Pi spilled to a file, use the path in its notice.
 
@@ -185,7 +187,7 @@ Script output uses Pi's text and media rendering without a tool-card background 
 
 Complete JSON objects and arrays in Script output can be formatted with two-space indentation and inline arrays of scalars. Status and other identified informational blocks keep their text. Formatting is limited to 50 KiB and 2,000 logical lines across the result, both before and after formatting. If either version exceeds a limit or formatting fails, the text stays as supplied; these limits do not truncate output.
 
-Use **Display → Codemode → Independent items (flat)** to remove the extra heading indentation, or **Original** to open the whole selected renderer instead. If the independent body is unavailable, the row opens that renderer automatically. A recognized invocation keeps the same compact Code summary in either case. A yielded row describes how that invocation returned. `wait` and unsupported compound calls keep their ordinary display.
+Use **Display → Codemode → Independent items (flat)** to remove the extra heading indentation, or **Original** to open the whole selected renderer instead. If the invocation cannot be shown as independent items, it opens the whole renderer automatically. A recognized invocation keeps the same compact Code summary in either case. A yielded row describes how that invocation returned. `wait` and unsupported compound calls keep their ordinary display.
 
 `×2` counts calls with the same name, `so far` refers to the latest activity during execution, and a child error does not necessarily mean the parent failed. `0 calls` means the recording is empty; a missing total means the activity count was unavailable. A top-level group counts the Code invocation once. See the [Codemode setting](settings.md#codemode) and the [code invocation specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/code-invocation-presentation/spec.md).
 

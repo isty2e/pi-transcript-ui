@@ -1,6 +1,17 @@
 import type { Component } from "@earendil-works/pi-tui";
 
 type NativeBody = Component & { readonly children: Component[] };
+export interface Appearance { showImages: boolean; imageWidthCells: number; outputPad: number }
+export interface MountedBody extends NativeBody {
+  setExpanded(value: boolean): void;
+  appearance(value: Appearance): void;
+}
+export interface CompletedBody extends MountedBody {
+  readonly degraded?: boolean;
+  suspend(value: boolean): void;
+  dispose(): void;
+}
+
 interface BodyFrame {
   readonly width: number;
   readonly rawChildren: readonly Component[];

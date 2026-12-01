@@ -8,7 +8,8 @@ import type { NativeToolComponent, RowTheme } from "../wiring.js";
 import type { PatchRequest } from "../patch-request.js";
 import type { ActivityRecord, MatchedTerminal, SavedActivityPreview, ScriptOutput } from "./model.js";
 import { outputPartPreview, type OutputPart } from "./output.js";
-import type { CodemodeParent, CodemodeRuntime, CompletedBody, ActivitySummarySource } from "./pi.js";
+import type { CompletedBody } from "./native-body.js";
+import type { CodemodeParent, CodemodeRuntime, ActivitySummarySource } from "./pi.js";
 
 export interface ItemDescription {
   readonly groupingRole: ToolGroupingRole;
@@ -189,10 +190,18 @@ class ItemRow implements Component, DisclosureTarget {
     return this.recordedPatchBody;
   }
   private ensureBody(evidence: MatchedTerminal | SavedActivityPreview | ScriptOutput | OutputPart): CompletedBody {
-    return this.body ??= this.scope.binding.createBody(evidence, this.expanded, value => this.setExpanded(value), () => this.scope.changed());
+    return this.body ??= this.scope.binding.createBody(evidence, this.expanded, {
+      setExpanded: value => this.setExpanded(value), invalidate: () => this.scope.changed(),
+      preview: this.saved, status: () => this.metadata,
+    });
   }
   prepareCompleted(): void {
     if (this.matched) this.ensureBody(this.matched);
+  }
+  retryFailedBody(): void {
+    if (!this.body?.degraded) return;
+    this.body.dispose();
+    this.body = undefined; this.published = undefined; this.recordedPatchBody = undefined;
   }
   get children(): Component[] {
     return !this.live ? [] : this.published?.children ?? [this.header];
@@ -310,7 +319,10 @@ export class CodemodeScope implements Component, CodemodeProjection {
   }
   get items(): boolean {
     if (this.binding.runtime.requested() === "native") { this.wasNative = true; return false; }
-    if (this.wasNative) { this.wasNative = false; this.fault = false; }
+    if (this.wasNative) {
+      this.wasNative = false; this.fault = false;
+      for (const row of this.rows.values()) row.retryFailedBody();
+    }
     if (!this.attached || this.fault) return false;
     let supported = false;
     try { supported = this.binding.supported(); } catch { /* Refuse only this parent. */ }
