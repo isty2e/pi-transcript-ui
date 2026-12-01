@@ -88,7 +88,7 @@ it("groups native calls rather than targets, with request-only aggregates and un
   chat.addChild(a); chat.addChild(b);
   const dispose = attach(root);
   try {
-    expect(text(chat).split("\n")[1]).toBe("▾ Edit 2 calls (requested 3 targets: +3 -1)…");
+    expect(text(chat)).toBe("\n▸ Edit 2 calls (requested 3 targets: +3 -1)…");
     a.updateResult(receipt()); b.updateResult(receipt());
     expect(text(chat)).toBe("\n▸ Edited 2 calls (requested 3 targets: +3 -1)");
     b.updateResult(receipt(true));

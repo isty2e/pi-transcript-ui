@@ -142,11 +142,11 @@ it("keeps group phase separate from mixed/all failures and recomputes it after m
   const release = attachTranscriptPresentation(root, { getTheme: () => ({ bold: text => theme.bold(text), fg }), requestRender: vi.fn() });
   const header = () => stripTerminalSequences(chat.render(120)[1]!);
   try {
-    expect(header()).toBe("▾ Exploration 2 calls…");
+    expect(header()).toBe("▸ Exploration 2 calls…");
     a.markExecutionStarted();
-    expect(header()).toBe("▾ Exploring 2 calls…");
+    expect(header()).toBe("▸ Exploring 2 calls…");
     a.updateResult(receipt(true)); b.markExecutionStarted();
-    expect(header()).toBe("▾ Exploring 2 calls — 1 failed…");
+    expect(header()).toBe("▸ Exploring 2 calls — 1 failed…");
     b.updateResult(receipt(true));
     fg.mockClear();
     expect(header()).toBe("▸ Explored 2 calls — 2 failed");
@@ -154,9 +154,9 @@ it("keeps group phase separate from mixed/all failures and recomputes it after m
 
     const c = nativeTool({ name: grep.name, id: "c", args: { pattern: "other" }, definition: grep });
     chat.addChild(c);
-    expect(header()).toBe("▾ Exploration 3 calls — 2 failed…");
+    expect(header()).toBe("▸ Exploration 3 calls — 2 failed…");
     c.markExecutionStarted();
-    expect(header()).toBe("▾ Exploring 3 calls — 2 failed…");
+    expect(header()).toBe("▸ Exploring 3 calls — 2 failed…");
     chat.removeChild(c);
     expect(header()).toBe("▸ Explored 2 calls — 2 failed");
   } finally { release(); }

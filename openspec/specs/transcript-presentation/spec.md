@@ -134,12 +134,29 @@ Transcript UI SHALL leave tools inside opaque entries of the attached transcript
 
 ### Requirement: Keep disclosures independent
 
-Groups and members SHALL have separate expansion states. Closing a group SHALL hide members without losing their choices. The keyboard navigator SHALL move through available groups and members, let users toggle them independently, and restore editor focus on exit. The extension SHALL preserve Pi's native bulk toggle.
+Groups and members SHALL have separate expansion states. New groups SHALL start folded unless they inherit an existing expansion. Execution phase SHALL update the summary without opening or closing the group. Closing a group SHALL hide members without losing their choices. The keyboard navigator SHALL traverse visible groups and members, toggle them independently, and restore editor focus on exit. The extension SHALL preserve Pi's native bulk output toggle.
+
+#### Scenario: A running activity group is folded
+
+- **WHEN** an ordinary group or Code activity group contains pending or running calls
+- **THEN** its folded header shows available progress and failures, and opening or closing the group remains available
+- **AND** member completion updates the summary without changing the group's expansion
 
 #### Scenario: Reopen a closed group
 
 - **WHEN** a group is closed and reopened
 - **THEN** a previously expanded member is still expanded
+
+#### Scenario: Use Pi's bulk output toggle
+
+- **WHEN** Pi expands member outputs in bulk
+- **THEN** their groups can open to reveal the outputs
+- **AND** bulk collapse closes those outputs without independently folding the group headers
+
+#### Scenario: A new member joins an existing folded group
+
+- **WHEN** an appended member starts with its output expanded because of Pi's current default
+- **THEN** the folded group stays folded and the member's output remains expanded when the group is opened
 
 ### Requirement: Match controls to the active terminal surface
 
