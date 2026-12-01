@@ -12,7 +12,7 @@ Run `/transcript-ui` or `/transcript-ui help` to see available commands and the 
 
 Collapsed headers start with `▸`; expanded headers start with `▾`. A title or command can appear in both the compact summary and the expanded renderer. The summary shows available status and purpose and lets you fold the row again. A shared header would need to keep those details and that control without removing any of the renderer's content or controls.
 
-Adjacent exploration calls, such as reads and searches, can form a group. Writes and edits can also group together. Open a group to reach its members, then expand the member you want to inspect. Group and member expansion are independent.
+Adjacent exploration calls, such as reads and searches, can form a group. Writes and edits can also group together. Groups start folded by default, including inside Code. Running calls and failures update the summary without changing the fold. Open a group to inspect its members; closing it hides them without changing which member outputs are expanded.
 
 Groups can continue across completed assistant responses that contain only tool calls. Text, thinking, notices and streaming responses interrupt grouping. You can change which tools group in [settings](settings.md#grouping).
 
@@ -30,7 +30,7 @@ Run `/transcript-ui tools` or press **Ctrl+Shift+O**:
 
 If your terminal cannot distinguish the shortcut, use the slash command. This navigator is unavailable while the alternative compositor is active; use the mouse there. See the [environment table](compatibility.md#input-support).
 
-Pi's **Ctrl+O** remains its native bulk tool-output toggle. With the alternative compositor, an item previously toggled by mouse may retain its own state rather than follow that toggle.
+Pi's **Ctrl+O** remains its native bulk tool-output toggle. Bulk expand can open groups to reveal their outputs. Bulk collapse closes the member outputs without folding open group headers. With the alternative compositor, an item previously toggled by mouse may retain its own state rather than follow that toggle.
 
 ## Compaction
 

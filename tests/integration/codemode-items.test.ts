@@ -413,6 +413,39 @@ describe("current Codemode parent revisions", () => {
     expect(h.render()).toContain("Detailed result unavailable"); expect(h.render()).not.toContain("LATE-BODY");
   });
 
+  it("keeps the Code activity fold and member bodies independent of progress and completion", () => {
+    const h = fixture();
+    const first = call("p/1"), second = call("p/2", "read", "running");
+    const detail = "FIRST-CODE-READ-DETAIL";
+    h.start();
+    h.nestedStart(first.id, "read", {path: "/first"});
+    h.nestedEnd(first.id, "read", detail);
+    h.nestedStart(second.id, "read", {path: "/second"});
+    h.parent.updateResult(result([first, second]), true);
+    h.render();
+    const group = h.targets().find(target => target.kind === "group")!;
+    const members = () => h.targets().filter(target => target.parent === group);
+    expect(group.expanded).toBe(false);
+    expect(group.label.trimStart()).toMatch(/^▸ Reading .*…$/);
+    expect(members()).toEqual([]);
+
+    group.setExpanded(true); h.render();
+    const member = members()[0]!;
+    member.setExpanded(true);
+    expect(h.render()).toContain(detail);
+    group.setExpanded(false);
+    expect(h.render()).not.toContain(detail);
+    expect(members()).toEqual([]);
+
+    group.setExpanded(true); h.render();
+    h.nestedEnd(second.id, "read", "SECOND-CODE-READ-DETAIL");
+    h.parent.updateResult(result([first, {...second, status: "ok"}]), false);
+    expect(h.render()).toContain(detail);
+    expect(group.label.trimStart()).toMatch(/^▾ Read /);
+    expect(group.expanded).toBe(true);
+    expect(members()).toContain(member);
+  });
+
   it("creates a lazy child body only from the surviving current receipt", () => {
     const h = fixture(); h.start();
     for (const [id, path] of [["p/1", "/first"], ["p/2", "/second"]]) {
@@ -1174,6 +1207,53 @@ describe("independent native codemode items", () => {
     const scope = h.chat.children[0] as Component & {setExpanded(value: boolean): void};
     scope.setExpanded(false); h.render(); expect(h.targets()).toHaveLength(1);
     scope.setExpanded(true); h.render(); expect(h.targets().every(target => target.expanded)).toBe(true);
+  });
+
+  it("uses Pi bulk expansion to reveal groups without folding their headers on bulk collapse", () => {
+    const h = fixture();
+    for (const i of [1, 2]) {
+      const direct = h.tool("read", `direct-${i}`, {path: `/direct-${i}`});
+      direct.updateResult({content: [{type: "text", text: `DIRECT-BULK-${i}`}], isError: false});
+      h.chat.addChild(direct);
+    }
+    h.start();
+    for (const i of [1, 2]) {
+      h.nestedStart(`p/${i}`, "read", {path: `/nested-${i}`});
+      h.nestedEnd(`p/${i}`, "read", `NESTED-BULK-${i}`);
+    }
+    h.parent.updateResult(result([call("p/1"), call("p/2")]), false);
+    h.render();
+    const groups = h.targets().filter(target => target.kind === "group");
+    expect(groups.map(group => group.expanded)).toEqual([false, false]);
+
+    const mode = Object.assign(h.mode, {chatContainer: h.chat, loadedResourcesContainer: new Container(), showStatus: vi.fn()});
+    const bulk = Reflect.get(InteractiveMode.prototype, "setToolsExpanded") as (this: typeof mode, value: boolean) => void;
+    const members = () => h.targets().filter(target => target.parent && groups.includes(target.parent));
+    bulk.call(mode, true);
+    const expanded = h.render();
+    expect(expanded).toContain("DIRECT-BULK-1");
+    expect(expanded).toContain("NESTED-BULK-1");
+    expect(members().map(member => member.expanded)).toEqual([true, true, true, true]);
+
+    const ordinary = groups.find(group => !group.parent)!;
+    ordinary.setExpanded(false);
+    const following = h.tool("read", "direct-3", {path: "/direct-3"});
+    following.setExpanded(mode.toolOutputExpanded); // Pi applies this default before mounting a new tool.
+    following.updateResult({content: [{type: "text", text: "DIRECT-BULK-3"}], isError: false});
+    h.chat.addChild(following);
+    expect(h.render()).not.toContain("DIRECT-BULK-3");
+    expect(ordinary.expanded).toBe(false);
+    ordinary.setExpanded(true);
+    expect(h.render()).toContain("DIRECT-BULK-3");
+
+    bulk.call(mode, false);
+    // Pi also folds the containing Code card. Reopen just that card to inspect its inner group.
+    h.parent.setExpanded(true);
+    const collapsed = h.render();
+    expect(collapsed).not.toContain("DIRECT-BULK-1");
+    expect(collapsed).not.toContain("NESTED-BULK-1");
+    expect(groups.map(group => group.expanded)).toEqual([true, true]);
+    expect(members().map(member => member.expanded)).toEqual([false, false, false, false, false]);
   });
 
   it("keeps the settled execution caption after a late partial replacement", () => {

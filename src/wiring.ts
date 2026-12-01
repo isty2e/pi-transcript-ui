@@ -165,10 +165,10 @@ class DisclosureGroup extends SummaryRow implements GroupRow {
   get label(): string { return this.text; }
   readonly toolName = "__group__";
   protected open = false;
-  constructor(readonly toolCallId: string, read: (width?: number) => string, private readonly busy: () => boolean,
+  constructor(readonly toolCallId: string, read: (width?: number) => string,
     private readonly redraw: () => void, maxWidth?: number, private readonly getParent?: () => DisclosureTarget) { super(read, maxWidth); }
   get parent(): DisclosureTarget | undefined { return this.getParent?.(); }
-  get expanded(): boolean { return this.open || this.busy(); }
+  get expanded(): boolean { return this.open; }
   setExpanded(value: boolean): void { this.open = value; this.redraw(); }
   inheritExpansion(other: DisclosureTarget): void { if (other instanceof DisclosureGroup) this.open ||= other.open; }
   handleMouse(event: Parameters<NonNullable<Component["handleMouse"]>>[0]) {
@@ -181,13 +181,12 @@ class DisclosureGroup extends SummaryRow implements GroupRow {
 
 class ToolGroup extends DisclosureGroup {
   readonly members: NativeToolComponent[] = [];
-  private revision = 0;
-  private busySnapshot: { revision: number; value: boolean } | undefined;
-  override invalidate(): void { this.revision++; this.busySnapshot = undefined; super.invalidate(); }
-  addMember(tool: NativeToolComponent, inheritMemberExpansion = true): void {
+  addMember(tool: NativeToolComponent): void {
     this.members.push(tool);
-    if (inheritMemberExpansion) this.open ||= tool.expanded;
     this.invalidate();
+  }
+  inheritMemberExpansion(): void {
+    if (this.members.length > 1) this.open = true;
   }
   resetMembers(): void { this.members.length = 0; this.invalidate(); }
   removeMember(tool: NativeToolComponent): void {
@@ -197,17 +196,9 @@ class ToolGroup extends DisclosureGroup {
   }
   constructor(id: number, readonly key: GroupingKey,
     private readonly getMember: (tool: NativeToolComponent) => GroupMemberSummary | undefined,
-    private readonly getPhase: (tool: NativeToolComponent) => ToolPhase,
     private readonly getTheme: () => RowTheme, requestRender: () => void, maxWidth: number | undefined,
     private readonly heading: RuleHeading | undefined) {
-    super(`pi-transcript-ui:group:${id}`, width => this.summary(width), () => this.isBusy(), requestRender, maxWidth);
-  }
-  private isBusy(): boolean {
-    const revision = this.revision;
-    if (this.busySnapshot?.revision === revision) return this.busySnapshot.value;
-    const value = this.members.some(member => this.getPhase(member) !== "settled");
-    this.busySnapshot = { revision, value };
-    return value;
+    super(`pi-transcript-ui:group:${id}`, width => this.summary(width), requestRender, maxWidth);
   }
   private summary(width?: number): string {
     const members = this.members.map(tool => this.getMember(tool)!);
@@ -337,7 +328,6 @@ type ToolDecoration = {
   setCode(code: CodemodeParent): void;
   setProjection(projection: CodemodeProjection): void;
   groupMember(): GroupMemberSummary;
-  phase(): ToolPhase;
   release(): CleanupOutcome;
 };
 type DecorationAttempt = { kind: "decorated"; binding: ToolDecoration } |
@@ -515,8 +505,8 @@ function decorateTool(tool: NativeToolComponent, initialGroup: ToolGroup | null,
   const setExpanded = (expanded: boolean) => {
     native(() => originalExpanded.call(tool, expanded));
     if (active) projection?.changed();
-    if (active && expanded) {
-      try { group?.setExpanded(true); }
+    if (active && expanded && group && group.members.length > 1) {
+      try { group.setExpanded(true); }
       catch (error) { onFailure(error, release()); }
     }
   };
@@ -558,10 +548,6 @@ function decorateTool(tool: NativeToolComponent, initialGroup: ToolGroup | null,
     },
     setProjection(next) { projection = next; dirtySummary(); },
     groupMember: currentSummary,
-    phase() {
-      const phase = phaseFor(tool);
-      return readCode(phase)?.activity.phase ?? phase;
-    },
     release } };
 }
 
@@ -608,8 +594,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   let run: ToolGroup | null = null;
   let groupId = 0;
   const newGroup = (key: GroupingKey) => new ToolGroup(groupId++, key, tool => decorations.get(tool)?.groupMember(),
-    tool => decorations.get(tool)?.phase() ?? phaseFor(tool), options.getTheme, options.requestRender, options.displayLimits?.rowMaxWidth,
-    headings?.get(key));
+    options.getTheme, options.requestRender, options.displayLimits?.rowMaxWidth, headings?.get(key));
   const advanceGroup = (role: GroupingRole<GroupingKey>, start = newGroup): ToolGroup | null => {
     const step = stepAdjacentRun(run?.key, role);
     if (step.kind === "start") run = start(step.key);
@@ -666,8 +651,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
         const parts = groupSummary({key, members: members(), expanded: header.expanded, heading,
           width: width === undefined ? undefined : Math.max(0, width - padding.length)});
         return padding + styleLine(options.getTheme(), parts);
-      }, () => members().some(member => member.phase !== "settled"),
-      options.requestRender, options.displayLimits?.rowMaxWidth, parent);
+      }, options.requestRender, options.displayLimits?.rowMaxWidth, parent);
       return header;
     },
   };
@@ -692,7 +676,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     try { return release(); }
     catch (error) { return cleanupOutcome([{ slot: "component release", error }]); }
   };
-  const observe = (child: Component): void => {
+  const observe = (child: Component, initiallyMounted: boolean): void => {
     if (!active || releases.has(child) || declined.has(child)) return;
     if (!isTool(child)) {
       if (isAssistant(child)) {
@@ -802,7 +786,13 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     try {
       decorations.set(child, binding);
       groupingRoles.set(child, groupingRole);
-      group?.addMember(child);
+      if (group) {
+        group.addMember(child);
+        const size = group.members.length;
+        if (size === 2 ? group.members.some(member => member.expanded) : initiallyMounted && size > 2 && child.expanded) {
+          group.inheritMemberExpansion();
+        }
+      }
       attachCodeScope();
       releases.set(child, () => {
         parsePatch = undefined;
@@ -810,8 +800,8 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
       });
     } catch (error) { failed(error, binding.release()); }
   };
-  const observeSafely = (child: Component) => {
-    try { observe(child); }
+  const observeSafely = (child: Component, initiallyMounted = false) => {
+    try { observe(child, initiallyMounted); }
     catch (error) {
       declined.add(child);
       parameters.delete(child as NativeToolComponent);
@@ -828,6 +818,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     const oldGroups = new Set(previous.values());
     for (const group of oldGroups) group?.resetMembers();
     const used = new Set<ToolGroup>();
+    const visibleMemberGroups = new Set<ToolGroup>();
     run = null;
     for (const child of sourceChildren()) {
       const binding = isTool(child) ? decorations.get(child) : undefined;
@@ -843,8 +834,12 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
       });
       if (group && old) group.inheritExpansion(old);
       binding.setGroup(group);
-      group?.addMember(child, visibleExpanded.has(child));
+      if (group) {
+        group.addMember(child);
+        if (visibleExpanded.has(child)) visibleMemberGroups.add(group);
+      }
     }
+    for (const group of visibleMemberGroups) group.inheritMemberExpansion();
   };
   const reconcile = () => { reconcileGroups(); options.requestRender(); };
   // Native entries can splice the actual array without calling our add/remove hooks.
@@ -945,7 +940,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     return combineCleanup(outcomes);
   };
   try {
-    for (const child of sourceChildren()) observeSafely(child);
+    for (const child of sourceChildren()) observeSafely(child, true);
     for (const [key, replacement] of [["addChild", add], ["removeChild", remove], ["clear", clear], ...(canProject ? [["render", render] as const] : [])] as const) {
       const expected = { ...(originalDescriptors.get(key) ?? { configurable: true, enumerable: true, writable: true }), value: replacement };
       installedChat.set(key, expected);

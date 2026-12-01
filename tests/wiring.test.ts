@@ -218,7 +218,7 @@ describe.each(["data", "accessor"] as const)("%s children: actual transcript att
   it("tracks partial results and updated totals without dropping native updates", () => {
     const h = grouped();
     h.b.updateResult(output, true);
-    expect(h.chat.render(100)).toHaveLength(4);
+    expect(h.chat.render(100)).toEqual(["", "▸ Exploring 2 calls…"]);
     h.b.updateResult({ ...output, content: [{ type: "text", text: "1\n2\n3" }] });
     expect(h.chat.render(100)).toEqual(["", "▸ Explored 2 calls (5 lines)"]);
     h.dispose();
