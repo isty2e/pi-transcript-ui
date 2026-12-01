@@ -11,13 +11,13 @@ import type { SummaryRequest } from "../tool-summary.js";
 import { CodemodeOutputObserver } from "./output-observer.js";
 import { formattedOutput } from "./output-format.js";
 import { outputPartContent, type OutputBlock, type OutputPart, type OutputWitness } from "./output.js";
-import { inlineNativeToolBody } from "./native-body.js";
+import { recoverActivityBody, type ActivityBodyMount, type BodyAttempt } from "./activity-body.js";
+import { inlineNativeToolBody, type Appearance, type CompletedBody, type MountedBody } from "./native-body.js";
 import { codeRequest, hasSavedCodeResult, readSavedCodeInvocation, type SavedInvocationRead } from "./saved-invocation.js";
 import { summarizeActivity, type CodeInvocationSummary } from "./summary.js";
 import type { ToolPhase } from "../tool-phase.js";
 import { RETAINED_CHILD_BYTES, retainJson, type RetentionBudget } from "./retained-json.js";
 
-export interface Appearance { showImages: boolean; imageWidthCells: number; outputPad: number }
 // The saved source can correlate at most the Pi recorder's bounded child list.
 const MAX_PENDING_SAVED_CHILDREN = 256;
 interface Host extends NativeToolComponent {
@@ -62,12 +62,36 @@ export interface CompletedInput {
   readonly cwd: string | undefined;
   readonly result: { content?: unknown; details?: unknown; isError: boolean; durationMs: number | undefined };
 }
-export interface CompletedBody extends Component {
-  readonly children: Component[];
+type TextBodyEvidence = ScriptOutput | OutputPart | SavedActivityPreview;
+type NativeBodySource =
+  | { readonly kind: "tool"; readonly input: CompletedInput; readonly definition: ToolRenderers | undefined }
+  | { readonly kind: "text"; readonly input: TextBodyEvidence };
+interface BodyControls {
   setExpanded(value: boolean): void;
-  appearance(value: Appearance): void;
-  suspend(value: boolean): void;
-  dispose(): void;
+  invalidate(): void;
+}
+interface BodyMountOptions extends BodyControls {
+  readonly expanded: boolean;
+  readonly appearance: Appearance;
+  active(): boolean;
+  fail?(): void;
+}
+
+function watchRenderer<Args extends unknown[], Result>(render: (...args: Args) => Result, attempt: BodyAttempt) {
+  return (...args: Args): Result => {
+    if (!attempt.active()) throw new Error("Child renderer no longer active");
+    try { return render(...args); }
+    catch (error) { attempt.fail(); throw error; }
+  };
+}
+
+function observedRenderers(definition: ToolRenderers, attempt: BodyAttempt): ToolRenderers {
+  const {renderShell, renderCall, renderResult} = definition;
+  return {
+    ...(renderShell === undefined ? {} : {renderShell}),
+    ...(renderCall ? {renderCall: watchRenderer(renderCall, attempt)} : {}),
+    ...(renderResult ? {renderResult: watchRenderer(renderResult, attempt)} : {}),
+  };
 }
 export type ActivitySummarySource = Readonly<{kind: "preview"; request: SummaryRequest | undefined}> |
   Readonly<{kind: "history"; request: SummaryRequest | undefined; parameters: unknown}>;
@@ -690,26 +714,63 @@ export class CodemodeParent {
     return Boolean(this.runtime.mode() && (!this.native || this.codeSchema) && codeRequest(this.parent.args) !== undefined && this.source());
   }
 
-  createBody(input: MatchedTerminal | ScriptOutput | OutputPart | SavedActivityPreview, expanded: boolean, setExpanded: (value: boolean) => void,
-    invalidate: () => void): CompletedBody {
+  createBody(input: MatchedTerminal | TextBodyEvidence, expanded: boolean, controls: BodyControls & {
+    readonly preview: SavedActivityPreview | undefined;
+    status(): Component | undefined;
+  }): CompletedBody {
     const mode = this.runtime.mode();
     if (!mode) throw new Error("Codemode host unavailable");
     const facts = this.facts;
-    const preview = "kind" in input && input.kind === "saved-preview" ? input : undefined;
-    const owned = () => this.facts === facts && ("request" in input ? facts.owns(input)
-      : "kind" in input && input.kind === "saved-preview" ? facts.ownsPreview(input) : facts.ownsOutput(input));
+    const owns = (evidence: MatchedTerminal | TextBodyEvidence) => this.facts === facts && ("request" in evidence ? facts.owns(evidence)
+      : "kind" in evidence && evidence.kind === "saved-preview" ? facts.ownsPreview(evidence) : facts.ownsOutput(evidence));
+    const owned = () => owns(input);
     if (!owned())
       throw new Error("Completed display evidence unavailable");
-    const tool = "request" in input ? this.runtime.input(input) : undefined;
-    if ("request" in input && !tool) throw new Error("Completed invocation unavailable");
+    const appearance = this.runtime.appearance();
+    if ("request" in input || ("kind" in input && input.kind === "saved-preview")) {
+      const matched = "request" in input ? input : undefined;
+      const preview = "request" in input ? controls.preview : input;
+      const mounts: ActivityBodyMount[] = [];
+      let selectionFailed = false;
+      if (matched && this.runtime.input(matched)) {
+        const mountTool = (attempt: BodyAttempt, definition: ToolRenderers | undefined) => {
+          const original = this.runtime.input(matched);
+          if (original) return this.mountBody({kind: "tool", input: original, definition}, {...attempt, setExpanded: controls.setExpanded});
+          return undefined;
+        };
+        let selected: ToolRenderers | undefined;
+        try { selected = mode.getRegisteredToolDefinition(matched.name); }
+        catch { selectionFailed = true; }
+        if (selected) {
+          const definition = selected;
+          mounts.push(attempt => mountTool(attempt, observedRenderers(definition, attempt)));
+        }
+        mounts.push(attempt => mountTool(attempt, undefined));
+      }
+      if (preview) mounts.push(attempt => owns(preview) ? this.mountBody({kind: "text", input: preview},
+        {...attempt, active: () => attempt.active() && owns(preview), setExpanded: controls.setExpanded}) : undefined);
+      return recoverActivityBody({mounts, owned, expanded, appearance, selectionFailed, status: controls.status, invalidate: controls.invalidate});
+    }
+
+    let active = true, suspended = false;
+    const body = this.mountBody({kind: "text", input}, {
+      active: () => active && !suspended && owned(), expanded, appearance, setExpanded: controls.setExpanded, invalidate: controls.invalidate,
+    });
+    return Object.assign(body, {
+      suspend(value: boolean) { suspended = value; },
+      dispose() { active = false; suspended = true; },
+    });
+  }
+
+  private mountBody(source: NativeBodySource, options: BodyMountOptions): MountedBody {
+    const tool = source.kind === "tool" ? source.input : undefined;
     const outputName = "pi-transcript-ui:codemode-output";
-    const definition = tool ? mode.getRegisteredToolDefinition(tool.name) : { renderCall: () => new Text("", 0, 0) };
+    const definition = source.kind === "tool" ? source.definition : { renderCall: () => new Text("", 0, 0) };
     const Constructor = this.parent.constructor as unknown as BodyConstructor;
-    let alive = true, suspended = false;
-    const usable = () => alive && !suspended && owned();
-    const host = new Constructor(tool?.name ?? outputName, tool?.id ?? this.parent.toolCallId, tool?.args ?? {},
-      this.runtime.appearance(), definition, { requestRender: () => { if (usable()) invalidate(); } }, this.parent.cwd);
-    if (!tool) {
+    const notify = () => { if (options.active()) options.invalidate(); };
+    const host = new Constructor(tool?.name ?? outputName, tool?.id ?? this.parent.toolCallId, tool ? tool.args : {},
+      options.appearance, definition, { requestRender: notify }, this.parent.cwd);
+    if (source.kind === "text") {
       const nativeFrame = host.children[1] as Box | undefined;
       if (!nativeFrame || !Array.isArray(nativeFrame.children) || typeof nativeFrame.setPaddingX !== "function")
         throw new Error("Native output frame unavailable");
@@ -726,35 +787,46 @@ export class CodemodeParent {
       };
     }
     const nativeInvalidate = host.invalidate.bind(host), nativeExpanded = host.setExpanded.bind(host);
-    host.invalidate = () => { if (usable()) { nativeInvalidate(); invalidate(); } };
-    const output = "request" in input ? undefined : this.facts.output;
-    let content: readonly OutputBlock[] | undefined;
-    if (preview) content = preview.content;
-    else if (output && !("request" in input) && (!("kind" in input) || input.kind !== "saved-preview")) {
-      if (this.displayOutput?.source !== output) this.displayOutput = { source: output, content: formattedOutput(output) };
-      content = this.displayOutput.content?.get(input) ??
-        ("segments" in input ? outputPartContent(output, input) : output.content);
-    }
-    const isError = preview ? facts.records?.[preview.ordinal]?.status === "error" : facts.outcome?.isError === true;
-    host.updateResult(tool?.result ?? { content, details: output?.fullOutputPath === undefined ? {} : { fullOutputPath: output.fullOutputPath },
-      isError }, false);
-    nativeExpanded(expanded);
-    host.setExpanded = value => { if (usable()) setExpanded(value); };
+    host.invalidate = () => {
+      if (!options.active()) return;
+      try { nativeInvalidate(); }
+      catch (error) {
+        if (!options.fail) throw error;
+        options.fail(); return;
+      }
+      notify();
+    };
+    const result = source.kind === "tool" ? source.input.result : this.textBodyResult(source.input);
+    if (options.active()) host.updateResult(result, false);
+    if (options.active()) nativeExpanded(options.expanded);
+    host.setExpanded = value => { if (options.active()) options.setExpanded(value); };
     const body = inlineNativeToolBody(host, {
       get children() { return host.children; }, render: width => host.render(width),
       handleMouse: event => host.handleMouse?.(event), invalidate: () => host.invalidate(),
     });
     return {
-      get children() { return usable() ? body.children : []; }, render: width => usable() ? body.render(width) : [],
-      handleMouse: event => usable() ? body.handleMouse?.(event) : { handled: true },
-      invalidate: () => body.invalidate(), setExpanded: value => { if (usable()) nativeExpanded(value); },
-      appearance(value) { if (!usable()) return;
-        if (Reflect.get(host, "showImages") !== value.showImages) host.setShowImages(value.showImages);
-        if (Reflect.get(host, "imageWidthCells") !== value.imageWidthCells) host.setImageWidthCells(value.imageWidthCells);
-        if (Reflect.get(host, "outputPad") !== value.outputPad) host.setOutputPad(value.outputPad);
+      get children() { return options.active() ? body.children : []; }, render: width => options.active() ? body.render(width) : [],
+      handleMouse: event => options.active() ? body.handleMouse?.(event) : { handled: true },
+      invalidate: () => body.invalidate(), setExpanded: value => { if (options.active()) nativeExpanded(value); },
+      appearance(value) {
+        if (options.active() && Reflect.get(host, "showImages") !== value.showImages) host.setShowImages(value.showImages);
+        if (options.active() && Reflect.get(host, "imageWidthCells") !== value.imageWidthCells) host.setImageWidthCells(value.imageWidthCells);
+        if (options.active() && Reflect.get(host, "outputPad") !== value.outputPad) host.setOutputPad(value.outputPad);
       },
-      suspend: value => { suspended = value; },
-      dispose: () => { alive = false; suspended = true; },
     };
+  }
+
+  private textBodyResult(input: TextBodyEvidence): CardResult {
+    const output = this.facts.output;
+    const details = output?.fullOutputPath === undefined ? {} : {fullOutputPath: output.fullOutputPath};
+    if ("kind" in input && input.kind === "saved-preview")
+      return {content: input.content, details, isError: this.facts.records?.[input.ordinal]?.status === "error"};
+
+    let content: readonly OutputBlock[] | undefined;
+    if (output) {
+      if (this.displayOutput?.source !== output) this.displayOutput = {source: output, content: formattedOutput(output)};
+      content = this.displayOutput.content?.get(input) ?? ("segments" in input ? outputPartContent(output, input) : output.content);
+    }
+    return {content, details, isError: this.facts.outcome?.isError === true};
   }
 }

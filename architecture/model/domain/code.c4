@@ -81,6 +81,7 @@ model {
     bodyAdapter = projection 'Pi body adapter' {
       description '''
         CodemodeParent.createBody constructs bodies under the current binding. CodemodeScope chooses when to prepare them. A verified child keeps the call and result bodies Pi selects; saved preview and Script output use native text and media without a tool-specific renderer.
+        A child body failure revokes only that body. The adapter tries Pi\'s generic display with the current matched input, then a linked preview or status. A retired body cannot update the row.
         For inline child layout, the adapter reads the public renderShell option through Pi\'s private toolDefinition and checks private selfRenderHeight after rendering. Those checks distinguish Pi\'s leading separator from renderer and image spacing and align the exposed children and pointer coordinates.
         Recheck rendered lines and pointer ranges, including image-only bodies, when a supported host changes this seam.
       '''
@@ -88,6 +89,7 @@ model {
     items = projection 'Code items and disclosure' {
       description '''
         CodemodeScope publishes Call, ordered activity and Script output beneath the existing parent. Call keeps the selected call component, whose content can overlap with independently supplied Script output. Original keeps the whole parent renderer.
+        The scope can publish a replacement child body without losing healthy siblings or their folds. Shared projection or parent failures still select Original.
         Section and row disclosure, Pi\'s normal expansion flag and renderer-local controls have distinct owners. A parent fold preserves member choices; Pi\'s bulk action forwards normal expansion without operating local renderer controls.
         Navigation uses the presented row objects and their parents. Call, Script output, output parts and group headers have disclosure roles, not tool identities.
         Group keys are local to the scope. When final records are reordered, surviving admitted children can keep the existing row and renderer state through the matching receipt; display order still follows the supplied records.

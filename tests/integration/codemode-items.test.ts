@@ -1655,14 +1655,114 @@ describe("independent native codemode items", () => {
     expect(h.render()).not.toContain("ORIGINAL-AGGREGATE");
   });
 
-  it("falls back atomically to the actual original parent on a late body render failure", () => {
-    const h = fixture({ expanded: true, child: { renderShell: "self", renderCall: () => ({ render() { throw new Error("late render"); }, invalidate() {} }) } });
+  it("keeps the current result, a healthy sibling and Script output when one child body throws", () => {
+    let stale: (() => void) | undefined;
+    const renderBroken = vi.fn(() => { throw new Error("late render"); });
+    const h = fixture({ expanded: true, child: { renderShell: "self", renderCall: (_args, _theme, ctx) => {
+      if (ctx.toolCallId !== "p/1") return new Text("HEALTHY-CALL-RENDERER", 0, 0);
+      stale = ctx.invalidate;
+      return { render: renderBroken, invalidate() {} };
+    } } });
+    h.start();
+    h.nestedStart("p/1", "read", {path: "/tmp/current-original.txt"});
+    h.nestedEnd("p/1", "read", "CURRENT-ORIGINAL-RESULT");
+    h.nestedStart("p/2", "read", {path: "/tmp/healthy.txt"});
+    h.nestedEnd("p/2", "read", "HEALTHY-RESULT");
+    h.parent.updateResult(result([call("p/1"), call("p/2")], "SCRIPT-OUTPUT"), false);
+
+    const visible = h.render();
+    expect(visible).not.toContain("ORIGINAL-AGGREGATE");
+    expect(visible).toContain('"path": "/tmp/current-original.txt"');
+    expect(visible).toContain("CURRENT-ORIGINAL-RESULT");
+    expect(visible).toContain("HEALTHY-CALL-RENDERER");
+    expect(visible).toContain("HEALTHY-RESULT");
+    expect(visible.split("SCRIPT-OUTPUT")).toHaveLength(2);
+    expect(visible).not.toMatch(/failed|Error:/);
+    const member = h.targets().find(target => target.label.includes("current-original.txt"))!;
+    expect(member.expanded).toBe(true);
+
+    h.requests.mockClear();
+    expect(stale).toBeTypeOf("function");
+    expect(() => stale!()).not.toThrow();
+    expect(h.requests).not.toHaveBeenCalled();
+    expect(h.render()).toBe(visible);
+    expect(renderBroken).toHaveBeenCalledOnce();
+    member.setExpanded(false);
+    expect(h.render()).not.toContain("CURRENT-ORIGINAL-RESULT");
+    expect(h.render()).toContain("HEALTHY-RESULT");
+    expect(Reflect.get(h.parent, "rendererState").show).toBe(false);
+  });
+
+  it("does not keep using a selected renderer whose construction Pi catches", () => {
+    const build = vi.fn(() => { throw new Error("result component construction"); });
+    const h = fixture({ expanded: true, child: {
+      renderCall: () => new Text("SELECTED-CALL-BODY", 0, 0),
+      renderResult: build,
+    } });
+    h.start(); h.nestedStart("p/1"); h.nestedEnd("p/1", "read", "VERIFIED-RESULT");
+    h.parent.updateResult(result([call("p/1")], "SCRIPT-OUTPUT"), false);
+    expect(h.render()).toContain("VERIFIED-RESULT");
+    expect(h.render()).toContain("SCRIPT-OUTPUT");
+    expect(h.render()).not.toMatch(/SELECTED-CALL-BODY|ORIGINAL-AGGREGATE/);
+    const attempts = build.mock.calls.length;
+    expect(attempts).toBeGreaterThan(0);
+    h.padding(2);
+    expect(h.render()).toContain("VERIFIED-RESULT");
+    expect(build).toHaveBeenCalledTimes(attempts);
+  });
+
+  it("isolates a mounted child that fails when its renderer requests a refresh", () => {
+    let invalidate: (() => void) | undefined, broken = false;
+    const h = fixture({ expanded: true, child: { renderShell: "self", renderCall: (_args, _theme, ctx) => {
+      invalidate = ctx.invalidate;
+      return {
+        render: () => ["MOUNTED-CALL"],
+        invalidate() { if (broken) throw new Error("renderer invalidation failed"); },
+      };
+    } } });
+    h.start(); h.nestedStart("p/1"); h.nestedEnd("p/1");
+    h.parent.updateResult(result([call("p/1")], "SCRIPT-OUTPUT"), false);
+    expect(h.render()).toContain("MOUNTED-CALL");
+    expect(invalidate).toBeTypeOf("function");
+    const refresh = invalidate!;
+    broken = true;
+    expect(() => refresh()).not.toThrow();
+    const visible = h.render();
+    expect(visible).toContain("CHILD-RESULT");
+    expect(visible).toContain("SCRIPT-OUTPUT");
+    expect(visible).not.toMatch(/MOUNTED-CALL|ORIGINAL-AGGREGATE/);
+  });
+
+  it("keeps recorded activity and status when even the generic body fails", () => {
+    const original = ToolExecutionComponent.prototype.render;
+    const broken = vi.fn(() => { throw new Error("host cannot render this child"); });
+    vi.spyOn(ToolExecutionComponent.prototype, "render").mockImplementation(function (this: ToolExecutionComponent, width) {
+      return Reflect.get(this, "toolCallId") === "p/1" ? broken() : original.call(this, width);
+    });
+    const h = fixture({ expanded: true, child: { renderCall: () => new Text("SELECTED-CALL-BODY", 0, 0) } });
+    h.start(); h.nestedStart("p/1"); h.nestedEnd("p/1", "read", "UNRENDERABLE-RESULT");
+    h.parent.updateResult(result([call("p/1")], "SCRIPT-OUTPUT"), false);
+    expect(h.render()).toContain("Status: ok");
+    expect(h.render()).toContain("Detailed result unavailable");
+    expect(h.render()).toContain("SCRIPT-OUTPUT");
+    expect(h.render()).not.toMatch(/UNRENDERABLE-RESULT|ORIGINAL-AGGREGATE|failed/);
+    expect(broken).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps Original fallback for a shared Script output rendering failure", () => {
+    const original = ToolExecutionComponent.prototype.render;
+    vi.spyOn(ToolExecutionComponent.prototype, "render").mockImplementation(function (this: ToolExecutionComponent, width) {
+      if (Reflect.get(this, "toolName") === "pi-transcript-ui:codemode-output") throw new Error("output renderer failed");
+      return original.call(this, width);
+    });
+    const h = fixture({ expanded: true });
     h.start(); h.nestedStart("p/1"); h.nestedEnd("p/1");
     h.parent.updateResult(result([call("p/1")], "SCRIPT-OUTPUT"), false);
     const visible = h.render();
-    expect(visible).toContain("ORIGINAL-AGGREGATE"); expect(visible.split("SCRIPT-OUTPUT")).toHaveLength(2);
-    expect(h.chat.children).toContain(h.parent); expect(h.targets()).toHaveLength(1);
-    expect(Reflect.get(h.parent, "rendererState").show).toBe(false);
+    expect(visible).toContain("ORIGINAL-AGGREGATE");
+    expect(visible.split("SCRIPT-OUTPUT")).toHaveLength(2);
+    expect(h.chat.children).toContain(h.parent);
+    expect(h.targets()).toHaveLength(1);
   });
 
   it("does not retry a faulty body every frame and permits explicit original/items retry", () => {
@@ -1671,10 +1771,11 @@ describe("independent native codemode items", () => {
     const h = fixture({ expanded: true, child: { renderCall: () => ({ render, invalidate() {} }) } });
     h.start(); h.nestedStart("p/1"); h.nestedEnd("p/1");
     h.parent.updateResult(result([call("p/1")]), false);
-    expect(h.render()).toContain("ORIGINAL-AGGREGATE");
+    expect(h.render()).toContain("CHILD-RESULT");
+    expect(h.render()).not.toContain("ORIGINAL-AGGREGATE");
     const attempts = render.mock.calls.length;
     fail = false;
-    expect(h.render()).toContain("ORIGINAL-AGGREGATE"); expect(render).toHaveBeenCalledTimes(attempts);
+    expect(h.render()).toContain("CHILD-RESULT"); expect(render).toHaveBeenCalledTimes(attempts);
     h.layout("native"); h.render(); h.layout("items");
     expect(h.render()).toContain("RECOVERED-BODY");
   });
