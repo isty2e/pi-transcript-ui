@@ -6,7 +6,7 @@ Run `/transcript-ui settings` inside Pi and choose a category:
 
 - **Grouping** — Style, rules, and tool inclusion and exclusion lists.
 - **Intent** — Purpose text, language and generation length.
-- **Display** — Message appearance, Codemode presentation, tool duration, command previews and summary widths.
+- **Display** — Transcript appearance, Codemode presentation, tool duration, command previews and summary widths.
 
 Changes stay in one draft as you move between categories. Choose **Back** or press Escape inside a category to return to the main settings menu. Cancelling an individual field editor or chooser returns to its category without changing that option.
 
@@ -127,15 +127,19 @@ This option does not alter group headers or the original expanded rendering. Nat
 
 PowerShell uses the raw first-line form in either mode. Neither mode changes execution or expanded output.
 
-## Message appearance
+## Transcript appearance
 
 | Menu option | JSON key | Default | Values |
 | --- | --- | --- | --- |
-| Message appearance | `display.messageAppearance` | Pi (key omitted) | Pi (`"pi"`) / Codex-like (`"codex"`) / Claude-like (`"claude"`) |
+| Transcript appearance | `display.messageAppearance` | Pi (key omitted) | Pi (`"pi"`) / Codex-like (`"codex"`) / Claude-like (`"claude"`) |
 
-**Codex-like** marks user messages with `›` and replies with `•`. **Claude-like** uses `❯` and `⏺`. Both align wrapped lines under the start of the message and remove the background fill from the native user card. Tool display, the input box, and the Pi theme are unchanged.
+**Codex-like** marks user messages with `›` and replies with `•`. A folded tool group shows its heading and up to three member requests, with a count of any remaining calls when it fits.
 
-Select **Pi** to restore the original layout or before returning to a version that does not recognize this setting. A message the extension cannot adapt safely stays native. In Pi fullscreen, a selection that includes a marker copies it along with the text.
+**Claude-like** uses `❯` and `⏺` and shows subdued, one-line group headings. A completed exploration can show a breakdown such as `Searched for 1 pattern, read 2 files` when the requests support those counts and the summary fits.
+
+Both alternate styles align wrapped message text and use the terminal background for user messages. They leave grouping rules, individual tool rows and bodies, the input box, and the Pi theme unchanged. Switching the appearance leaves open groups and tool bodies open. In Pi fullscreen, copying a selection includes any role marker it covers.
+
+Select **Pi** to restore the default transcript layout or before switching to a version that does not recognize this setting. Messages the extension cannot adapt safely keep their native appearance.
 
 ## Codemode
 

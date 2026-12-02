@@ -119,7 +119,7 @@ export function parseSettings(value: unknown): Settings {
     if (Object.hasOwn(value.display, "messageAppearance")) {
       const appearance = value.display.messageAppearance;
       const choice = MESSAGE_APPEARANCES.find(value => value === appearance);
-      if (!choice) throw new Error("Message appearance must be pi, codex or claude");
+      if (!choice) throw new Error("Transcript appearance must be pi, codex or claude");
       if (choice !== "pi") display.messageAppearance = choice;
     }
     if (Object.hasOwn(value.display, "codemode")) {

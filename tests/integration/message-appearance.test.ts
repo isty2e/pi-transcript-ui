@@ -14,7 +14,7 @@ const call = (id: string, path: string) => ({ type: "toolCall" as const, id, nam
 const visible = (lines: readonly string[]) => lines.map(stripTerminalSequences).map(line => line.trimEnd()).filter(line => line.trim());
 const theme = { bold: (value: string) => value, fg: (_kind: string, value: string) => value };
 
-it("styles restored messages and switches only their appearance, leaving tools and disclosure intact", async () => {
+it("styles restored messages without changing individual tool rows or disclosure", async () => {
   const f = await compactionFixture({ product: false, extraTools: ["read"] });
   const prompt = "A wide prompt with a long continuation and 한국어 to exercise the line layout.";
   f.manager.appendMessage({ role: "user", timestamp: 0, content: [text(prompt)] });
@@ -38,6 +38,7 @@ it("styles restored messages and switches only their appearance, leaving tools a
     const toolRows = () => chat.children.filter(child => !(child instanceof UserMessageComponent) &&
       !(child instanceof AssistantMessageComponent)).flatMap(child => child.render(width));
     const before = toolRows();
+    const individualRows = (lines: readonly string[]) => lines.filter(line => !stripTerminalSequences(line).startsWith("▾ Read"));
     const background = getTheme().getBgAnsi("userMessageBg");
     expect(background.length).toBeGreaterThan(0);
     expect(userBefore.some(line => line.includes(background))).toBe(true);
@@ -55,12 +56,15 @@ it("styles restored messages and switches only their appearance, leaving tools a
     appearance.setMessageAppearance("claude");
     expect(visible(user.render(width))[0]).toMatch(/^❯ A wide prompt/);
     expect(visible(chat.render(width))).toContain("⏺ The first response.");
-    expect(toolRows()).toEqual(before);
+    const claude = toolRows();
+    expect(visible(claude)).toEqual(visible(before));
+    expect(individualRows(claude)).toEqual(individualRows(before));
     expect(appearance.targets()[0]).toBe(group);
     expect(group.expanded).toBe(true);
 
     appearance.setMessageAppearance("pi");
     expect(user.render(width)).toEqual(userBefore);
+    expect(toolRows()).toEqual(before);
     expect(appearance.targets()[0]).toBe(group);
     expect(group.expanded).toBe(true);
     expect(JSON.stringify(f.manager.getEntries())).toBe(original);

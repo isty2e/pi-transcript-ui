@@ -3,6 +3,7 @@ import { adjacentRuns } from "../adjacent-runs.js";
 import type { DisclosureTarget } from "../navigation.js";
 import type { GroupingKey, ToolGroupingRole } from "../grouping-policy.js";
 import type { GroupMemberSummary } from "../group-summary.js";
+import type { MessageAppearance } from "../message-appearance.js";
 import type { LineParts } from "../display.js";
 import type { NativeToolComponent, RowTheme } from "../wiring.js";
 import type { PatchRequest } from "../patch-request.js";
@@ -24,6 +25,7 @@ export interface GroupRow extends Component, DisclosureTarget {
 export interface ItemToolkit {
   row(read: (width: number | undefined, format: (parts: LineParts, error?: boolean) => string) => string): Component & { readonly text: string; dispose(): void };
   getTheme(): RowTheme;
+  readonly groupAppearance: MessageAppearance;
   describe(record: ActivityRecord, matched: MatchedTerminal | undefined, source: ActivitySummarySource | undefined,
     parentFinal: boolean): ItemDescription;
   group(key: GroupingKey, members: () => readonly GroupMemberSummary[], parent: () => DisclosureTarget,
@@ -315,7 +317,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
       const value = this.binding.runtime.appearance();
       appearance = `${value.showImages}:${value.imageWidthCells}:${value.outputPad}`;
     } catch { /* A missing host resolves to original rendering. */ }
-    return `${this.binding.runtime.requested()}:${this.headingIndent}:${this.parentVisible()}:${this.parentTarget.expanded}:${this.sourceRow?.expanded}:${this.outputSection?.expanded}:${appearance}:${[...this.groups.values()].map(group => group.expanded).join(",")}`;
+    return `${this.binding.runtime.requested()}:${this.headingIndent}:${this.parentVisible()}:${this.parentTarget.expanded}:${this.sourceRow?.expanded}:${this.outputSection?.expanded}:${appearance}:${this.toolkit.groupAppearance}:${[...this.groups.values()].map(group => group.expanded).join(",")}`;
   }
   get items(): boolean {
     if (this.binding.runtime.requested() === "native") { this.wasNative = true; return false; }

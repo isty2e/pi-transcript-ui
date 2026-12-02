@@ -4,7 +4,7 @@ import { isRecord } from "./intent.js";
 import { Container, Spacer, stripTerminalSequences, truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import { GROUP_BARRIER, GROUP_BRIDGE, stepAdjacentRun, type GroupingRole } from "./adjacent-runs.js";
 import { recognizedToolOperation, type FileCapabilities } from "./classify.js";
-import { relatedGroupingPolicy, type GroupingKey, type GroupingPolicy, type RuleHeading, type ToolGroupingRole } from "./grouping-policy.js";
+import { relatedGroupingPolicy, type GroupingKey, type GroupingPolicy, type ToolGroupingRole } from "./grouping-policy.js";
 import { changeText, failureText, DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts, type CommandSpan } from "./display.js";
 import { createNativeSummaryReader, interpretToolSummary, toolSummaryLine, type ReadPathBase } from "./tool-summary.js";
 import { intentFromArgs } from "./intent.js";
@@ -12,7 +12,7 @@ import type { DisclosureTarget } from "./navigation.js";
 import { fileReadFor } from "./read-body.js";
 import { fileMutationFor } from "./file-mutation.js";
 import { createPatchRequestParser, type PatchRequest } from "./patch-request.js";
-import { groupSummary, type GroupMemberSummary } from "./group-summary.js";
+import { groupView, type GroupMemberSummary } from "./group-summary.js";
 import type { CodemodePresentation, CodemodeScope, GroupRow, ItemToolkit, CodemodeProjection } from "./codemode/view.js";
 import { createCommandColorizer } from "./shell-colors.js";
 import { codemodeSummary, type CodeInvocationSummary } from "./codemode/summary.js";
@@ -138,22 +138,23 @@ export function styleLine(theme: RowTheme, parts: LineParts, error = false,
   return prefix + purpose + (error && ending ? theme.fg("error", ending) : ending);
 }
 
-class SummaryRow implements Component {
-  private fitted: { width: number; text: string; line: string }[] = [];
-  constructor(private readonly readText: (width?: number) => string, private readonly maxWidth = DEFAULT_DISPLAY_LIMITS.rowMaxWidth) {}
-  private fit(width: number): string {
-    const text = this.readText(width).replace(/[\r\n\t]/g, " ");
-    const cached = this.fitted.find(entry => entry.width === width && entry.text === text);
-    if (cached) return cached.line;
-    const line = truncateToWidth(text, width);
-    this.fitted.unshift({ width, text, line });
+class SummaryLines implements Component {
+  private fitted: { width: number; text: readonly string[]; lines: string[] }[] = [];
+  constructor(private readonly read: (width: number) => readonly string[], private readonly maxWidth = DEFAULT_DISPLAY_LIMITS.rowMaxWidth) {}
+  private fit(width: number): string[] {
+    const text = this.read(width);
+    const cached = this.fitted.find(entry => entry.width === width && entry.text.length === text.length &&
+      entry.text.every((line, i) => line === text[i]));
+    if (cached) return cached.lines;
+    const lines = text.map(line => truncateToWidth(line.replace(/[\r\n\t]/g, " "), width));
+    this.fitted.unshift({ width, text, lines });
     this.fitted.length = Math.min(this.fitted.length, 2);
-    return line;
+    return lines;
   }
-  get text(): string { return this.fit(this.maxWidth); }
+  get text(): string { return this.fit(this.maxWidth)[0] ?? ""; }
   render(width: number): string[] {
     const available = Math.max(0, Math.min(width, this.maxWidth));
-    return [this.fit(available)];
+    return this.fit(available).slice();
   }
   invalidate(): void { this.fitted = []; }
 }
@@ -166,15 +167,15 @@ function createSummaryRow(read: Parameters<ItemToolkit["row"]>[0], getTheme: () 
     return styleLine(getTheme(), parts, error, (command, text, theme) =>
       active ? (colorizer ??= createCommandColorizer()).format(command, text, theme) : text);
   };
-  const row = new SummaryRow(width => read(width, format), maxWidth);
+  const row = new SummaryLines(width => [read(width, format)], maxWidth);
   return Object.assign(row, { dispose(): void { active = false; row.invalidate(); colorizer?.clear(); colorizer = undefined; } });
 }
 
-class DisclosureGroup extends SummaryRow implements GroupRow {
+class DisclosureGroup extends SummaryLines implements GroupRow {
   readonly kind = "group" as const;
   get label(): string { return this.text; }
   protected open = false;
-  constructor(read: (width?: number) => string,
+  constructor(read: (width: number) => readonly string[],
     private readonly redraw: () => void, maxWidth?: number, private readonly getParent?: () => DisclosureTarget) { super(read, maxWidth); }
   get parent(): DisclosureTarget | undefined { return this.getParent?.(); }
   get expanded(): boolean { return this.open; }
@@ -204,15 +205,9 @@ class ToolGroup extends DisclosureGroup {
     this.invalidate();
   }
   constructor(readonly key: GroupingKey,
-    private readonly getMember: (tool: NativeToolComponent) => GroupMemberSummary | undefined,
-    private readonly getTheme: () => RowTheme, requestRender: () => void, maxWidth: number | undefined,
-    private readonly heading: RuleHeading | undefined) {
-    super(width => this.summary(width), requestRender, maxWidth);
-  }
-  private summary(width?: number): string {
-    const members = this.members.map(tool => this.getMember(tool)!);
-    const parts = groupSummary({ key: this.key, members, expanded: this.expanded, heading: this.heading, width });
-    return styleLine(this.getTheme(), parts);
+    read: (members: readonly NativeToolComponent[], expanded: boolean, width: number) => readonly string[],
+    requestRender: () => void, maxWidth: number | undefined) {
+    super(width => read(this.members, this.expanded, width), requestRender, maxWidth);
   }
 }
 
@@ -705,9 +700,24 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const childParameters = new Map<string, unknown>();
   const {select: selectGroup, headings}: GroupingPolicy = options.grouping ?? relatedGroupingPolicy();
   const sourceChildren = () => container.children.map(child => sources.get(child) ?? child);
+  const renderGroup = (key: GroupingKey, members: readonly GroupMemberSummary[], expanded: boolean, width: number, indent = 0) => {
+    const view = groupView({ key, members, expanded, heading: headings?.get(key), width: Math.max(0, width - indent),
+      appearance: messageAppearance, limits: options.displayLimits });
+    const theme = options.getTheme();
+    const padding = " ".repeat(indent);
+    const title = styleLine(theme, view.title);
+    if (messageAppearance === "claude") {
+      const foreground = theme.getFgAnsi?.("thinkingText") ?? "";
+      // Resume the subdued foreground after a highlighted failure or change count.
+      return [padding + theme.fg("thinkingText", title.replace(/\x1b\[(?:22;)?39m/g, reset => reset + foreground))];
+    }
+    return [padding + title, ...view.preview.map(line => padding + line)];
+  };
+
   let run: ToolGroup | null = null;
-  const newGroup = (key: GroupingKey) => new ToolGroup(key, tool => decorations.get(tool)?.groupMember(),
-    options.getTheme, options.requestRender, options.displayLimits?.rowMaxWidth, headings?.get(key));
+  const newGroup = (key: GroupingKey) => new ToolGroup(key,
+    (members, expanded, width) => renderGroup(key, members.map(tool => decorations.get(tool)!.groupMember()), expanded, width),
+    options.requestRender, options.displayLimits?.rowMaxWidth);
   const advanceGroup = (role: GroupingRole<GroupingKey>, start = newGroup): ToolGroup | null => {
     const step = stepAdjacentRun(run?.key, role);
     if (step.kind === "start") run = start(step.key);
@@ -732,6 +742,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const toolkit: ItemToolkit = {
     row: read => createSummaryRow(read, options.getTheme, options.displayLimits?.rowMaxWidth),
     getTheme: () => options.getTheme(),
+    get groupAppearance() { return messageAppearance; },
     requestRender: options.requestRender,
     describe(record, matched, source, parentFinal) {
       const input = matched ? options.codemode?.runtime.input(matched) : undefined;
@@ -759,13 +770,8 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       } };
     },
     group(key, members, parent, indent) {
-      const heading = headings?.get(key);
-      const header: DisclosureGroup = new DisclosureGroup(width => {
-        const padding = " ".repeat(indent());
-        const parts = groupSummary({key, members: members(), expanded: header.expanded, heading,
-          width: width === undefined ? undefined : Math.max(0, width - padding.length)});
-        return padding + styleLine(options.getTheme(), parts);
-      }, options.requestRender, options.displayLimits?.rowMaxWidth, parent);
+      const header: DisclosureGroup = new DisclosureGroup(width => renderGroup(key, members(), header.expanded, width, indent()),
+        options.requestRender, options.displayLimits?.rowMaxWidth, parent);
       return header;
     },
   };

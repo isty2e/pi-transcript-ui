@@ -150,6 +150,7 @@ function fixture(options: { expanded?: boolean; containerExpanded?: boolean; col
         { requestRender: requests } as never, "/tmp");
     },
     targets: () => detach.targets(),
+    appearance: (value: Parameters<typeof detach.setMessageAppearance>[0]) => detach.setMessageAppearance(value),
     layout(value: DisplayLimits["codemode"], reattach = true) { layout = value; if (reattach) { detach(); detach = attach(); } },
     showImages(value: boolean) { showImages = value; },
     padding(value: number) { pad = value; for (const child of chat.children) if ("setOutputPad" in child) (child as { setOutputPad(value: number): void }).setOutputPad(value); },
@@ -863,6 +864,53 @@ describe("retained Codemode request summaries", () => {
 });
 
 describe("independent native codemode items", () => {
+  it("refreshes warm Code group heights on a preset switch without replacing targets", () => {
+    const h = fixture();
+    h.start();
+    for (const path of ["one", "two"]) {
+      h.nestedStart(`p/${path}`, "read", { path: `/${path}.ts` });
+      h.nestedEnd(`p/${path}`, "read", "NESTED READ BODY");
+    }
+    h.parent.updateResult(result([call("p/one"), call("p/two")], "SCRIPT BODY AFTER GROUP"), false);
+
+    const draw = () => h.render().split("\n");
+    const click = (rows: readonly string[], find: (line: string) => boolean) => {
+      const y = rows.findIndex(find);
+      expect(y).toBeGreaterThanOrEqual(0);
+      expect(h.chat.handleMouse({ type: "click", button: "left", x: 5, y, width: 100, height: rows.length,
+        screenX: 5, screenY: y, shift: false, alt: false, ctrl: false })?.handled).toBe(true);
+    };
+    draw(); draw();
+    const foldedTargets = h.targets();
+    const group = foldedTargets.find(target => target.kind === "group")!;
+    const output = foldedTargets.find(target => target.label.includes("Script output"))!;
+    expect(group.expanded).toBe(false);
+
+    h.appearance("codex");
+    const folded = draw();
+    expect(folded).toContain("    └ Read /one.ts");
+    expect(folded).toContain("      Read /two.ts");
+    expect(h.targets()).toEqual(foldedTargets);
+    expect(group.label).not.toMatch(/[\r\n]/);
+    click(folded, line => /^\s*▸ Script output/.test(line));
+    expect(output.expanded).toBe(true);
+    expect(draw().join("\n")).toContain("SCRIPT BODY AFTER GROUP");
+    click(draw(), line => line === "      Read /two.ts");
+    expect(group.expanded).toBe(true);
+    const openedGroup = draw();
+    const members = h.targets().filter(target => target.parent === group);
+    expect(members).toHaveLength(2);
+    click(openedGroup, line => /^\s*▸ Read \/two\.ts/.test(line));
+
+    h.appearance("claude");
+    const opened = draw();
+    expect(opened.join("\n")).toContain("NESTED READ BODY");
+    expect(opened).not.toContain("      Read /two.ts");
+    expect(h.targets().filter(target => target.parent === group)).toEqual(members);
+    expect(group.expanded).toBe(true);
+    expect(output.expanded).toBe(true);
+  });
+
   it("reuses the captured native host without leaving another lookup hook installed", () => {
     const h = fixture();
     const lookup = Object.getOwnPropertyDescriptor(InteractiveMode.prototype, "getRegisteredToolDefinition");

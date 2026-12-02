@@ -225,7 +225,7 @@ An individual component whose structure cannot be safely adapted SHALL stay nati
 
 ### Requirement: Style native user and assistant transcript messages
 
-Optional appearances SHALL mark compatible native user and assistant messages, align wrapped text, and use the terminal background instead of the native user card fill. Pi’s current appearance SHALL be the default. Appearances SHALL preserve message content, controls, and tool presentation without changing Pi’s theme or padding settings. On compatible Pi-Bolt hosts, the appearance SHALL leave completed replies eligible for native memory compaction.
+Optional appearances SHALL mark compatible native user and assistant messages, align wrapped text, and use the terminal background instead of the native user card fill. Pi’s current appearance SHALL be the default. Appearances SHALL preserve message content and controls without changing Pi’s theme or padding settings. On compatible Pi-Bolt hosts, the appearance SHALL leave completed replies eligible for native memory compaction.
 
 #### Scenario: A transcript is restored or a reply streams
 
@@ -240,12 +240,27 @@ Optional appearances SHALL mark compatible native user and assistant messages, a
 #### Scenario: The user changes only the transcript appearance
 
 - **WHEN** the appearance changes or returns to Pi
-- **THEN** the mounted message presentation updates without resetting the tool group's fold or changing the surrounding UI
+- **THEN** the mounted message and group presentation updates without resetting any fold or changing the surrounding UI
 
 #### Scenario: Pi-Bolt compacts a styled reply
 
 - **WHEN** Pi-Bolt compacts and replaces a completed reply in an alternate appearance
 - **THEN** the replacement keeps its appearance and group boundaries, and Pi-Bolt still restores the reply when the user clicks its content
+
+### Requirement: Apply transcript appearances to tool groups
+
+The Pi appearance SHALL leave the existing group presentation unchanged. Alternate appearances SHALL style existing groups in the transcript and among Code siblings without changing group membership, individual tool rows, renderer-owned bodies, or disclosure targets. The presentation SHALL retain evidenced counts, metrics, user headings and status when they fit, without inferring missing targets or outcomes.
+
+#### Scenario: View a folded group in Codex-like appearance
+
+- **WHEN** an existing tool group is folded in Codex-like appearance
+- **THEN** its heading is followed by a bounded preview of member requests that fits the available width, with an omitted count when more members remain and the count fits
+- **AND** the preview is part of the group’s one disclosure target, and individual tool rows are shown only on expansion
+
+#### Scenario: View an exploration group in Claude-like appearance
+
+- **WHEN** a completed automatic exploration group has evidenced read and search requests with known good outcomes
+- **THEN** a subdued one-line heading can distinguish the operations and their counts when they fit; otherwise the existing evidenced aggregate is used
 
 ### Requirement: Expose discovery and navigation commands
 

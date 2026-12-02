@@ -114,12 +114,12 @@ Intent SHALL default to enabled, auto and 48 Unicode code points; en and zh-CN a
 
 ### Requirement: Choose the transcript appearance
 
-Display settings SHALL offer Pi, Codex-like and Claude-like transcript appearances. Files that omit the choice SHALL use Pi appearance. The selection SHALL be subject to the existing draft and Save contract.
+Display settings SHALL offer Pi, Codex-like and Claude-like transcript appearances for messages and tool groups through one setting. Files that omit the choice SHALL use Pi appearance. The selection SHALL be subject to the existing draft and Save contract.
 
 #### Scenario: The user saves an alternate appearance
 
 - **WHEN** the user selects and saves an alternate appearance
-- **THEN** it is applied to the current transcript and is used when the settings are loaded again
+- **THEN** it is applied to the current messages and tool groups and is used when the settings are loaded again
 
 ### Requirement: Apply changes only on successful Save
 
