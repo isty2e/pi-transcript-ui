@@ -865,6 +865,32 @@ describe("retained Codemode request summaries", () => {
 });
 
 describe("independent native codemode items", () => {
+  it("repaints a warm failed Code member without replacing its target or body", () => {
+    const h = fixture({colored: true});
+    h.start();
+    h.nestedStart("p/bad", "read", {path: "/failed.ts"});
+    h.emit("tool_execution_end", {toolCallId: "p/bad", parentToolCallId: "p", toolName: "read",
+      result: {content: [{type: "text", text: "NATIVE CHILD FAILURE"}], isError: true}, isError: true, durationMs: 3});
+    h.parent.updateResult(result([call("p/bad", "read", "error")], "SCRIPT OUTPUT STILL VISIBLE"), false);
+    h.appearance({toolRowStyle: "claude"});
+    h.chat.render(100);
+
+    const member = h.targets().find(target => target.label.includes("/failed.ts"))!;
+    expect(member).toBeDefined();
+    member.setExpanded(true);
+    const heading = () => h.chat.render(100).find(line => stripTerminalSequences(line).includes("Read(/failed.ts)"))!;
+    expect(heading()).toContain(theme.fg("error", "⏺"));
+    expect(heading()).toContain(theme.fg("error", "— error"));
+
+    h.appearance({toolRowStyle: "claude", toolFailureEmphasis: "whole-summary"});
+    expect(heading().trimStart().startsWith(
+      theme.getFgAnsi("error") + `⏺ ${theme.bold("Read")}(/failed.ts) — error`,
+    )).toBe(true);
+    expect(h.targets()).toContain(member);
+    expect(member.expanded).toBe(true);
+    expect(h.render()).toContain("NATIVE CHILD FAILURE");
+  });
+
   it("refreshes warm Code group heights on a preset switch without replacing targets", () => {
     const h = fixture();
     h.start();

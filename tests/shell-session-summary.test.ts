@@ -76,7 +76,7 @@ it.each(["zsh", "/bin/zsh", "/usr/local/bin/zsh", "/opt/homebrew/bin/zsh", "/nix
     expect(joinLine(parts)).toMatch(/&&.*\|\|.*\|/);
     const color = () => { throw Error("Bash colorizer must not parse zsh"); };
     const theme = { bold: (text: string) => text, fg: (_color: string, text: string) => text };
-    expect(styleLine(theme, parts, false, color)).toBe(joinLine(parts));
+    expect(styleLine(theme, parts, color)).toBe(joinLine(parts));
     expect(shellSessionLine(summary, false, "running", { layout: { ...layout, limits: { commandPreview: "raw" } } }))
       .toEqual(rawExecLine(chain, 72));
   },

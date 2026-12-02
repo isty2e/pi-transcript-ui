@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { defaultSettings, parseSettings } from "../../src/settings.js";
 import { resolveAppearance } from "../../src/transcript-appearance.js";
 import { compactionFixture, usage } from "./fixtures/compaction.js";
@@ -105,10 +106,60 @@ it("applies the same saved appearance to messages and groups without refolding o
   expect(parseSettings(JSON.parse(await readFile(file, "utf8"))).display).toEqual(defaultSettings().display);
 });
 
+it("saves independent failure emphasis on open tools and keeps explicit defaults across row-style changes", async () => {
+  const f = await compactionFixture({extraTools: ["bash"]});
+  const command = "git status --short";
+  f.manager.appendMessage({role: "assistant", timestamp: 1, api: "openai-codex-responses", provider: "openai-codex",
+    model: "fixture", usage: usage(), stopReason: "toolUse",
+    content: [{type: "toolCall", id: "worktree", name: "bash", arguments: {command}}]});
+  f.manager.appendMessage({role: "toolResult", toolCallId: "worktree", toolName: "bash", timestamp: 2,
+    isError: true, content: [{type: "text", text: "NATIVE ERROR BODY"}]});
+  f.draw();
+
+  const runner = f.owner.session.extensionRunner, ctx = runner.createCommandContext();
+  const select = vi.spyOn(ctx.ui, "select");
+  const save = async (name: string, value: string) => {
+    for (const choice of ["Display", name, value, "Back", "Save"]) select.mockResolvedValueOnce(choice);
+    await runner.getCommand("transcript-ui")!.handler("settings", ctx);
+  };
+  const tool = f.mode.chatContainer.children.find(child => child instanceof ToolExecutionComponent);
+  if (!(tool instanceof ToolExecutionComponent)) throw new Error("Missing Bash tool");
+  tool.setExpanded(true);
+  const heading = () => tool.render(100).find(line => stripTerminalSequences(line).includes(command))!;
+  const error = (text: string) => ctx.ui.theme.fg("error", text);
+  const expanded = tool.render(100);
+  expect(expanded.map(stripTerminalSequences).join("\n")).toContain("NATIVE ERROR BODY");
+  const original = heading();
+  expect(original).toContain(error(`▾ ${ctx.ui.theme.bold("Ran")} ${command} — error`));
+
+  await save("Tool failure emphasis: Follow row style (Whole failed summary)", "Whole failed summary");
+  await save("Tool row style: Follow preset", "Claude-like");
+  expect(heading()).toContain(error(`⏺ ${ctx.ui.theme.bold("Bash")}(${command}) — error`));
+  const file = join(f.directory, "transcript-settings.json");
+  const settings = () => readFile(file, "utf8").then(data => parseSettings(JSON.parse(data)).display);
+  expect(await settings()).toMatchObject({toolRowStyle: "claude", toolFailureEmphasis: "whole-summary"});
+
+  await save("Tool failure emphasis: Whole failed summary", "Follow row style");
+  expect(heading()).toContain(error("⏺"));
+  expect(heading()).toContain(error("— error"));
+  expect((await settings()).toolFailureEmphasis).toBeUndefined();
+  await save("Tool row style: Claude-like", "Follow preset");
+  expect(heading()).toBe(original);
+
+  await save("Tool failure emphasis: Follow row style (Whole failed summary)", "Failure marker and text");
+  expect(heading()).toContain(error("▾"));
+  expect(heading()).toContain(error("— error"));
+  expect(heading()).not.toEqual(original);
+  expect(stripTerminalSequences(heading())).toBe(`▾ Ran ${command} — error`);
+  expect(tool.render(100).slice(2)).toEqual(expanded.slice(2));
+  expect(f.mode.chatContainer.children).toContain(tool);
+});
+
 it("retains old preset values and rejects unknown appearances instead of silently substituting one", () => {
   const settings = defaultSettings();
   expect(resolveAppearance(parseSettings({...settings, display: {messageAppearance: "pi"}}).display))
     .toEqual(resolveAppearance(settings.display));
   expect(() => parseSettings({ ...settings, display: { ...settings.display, messageAppearance: "custom" } })).toThrow(/appearance/i);
   expect(() => parseSettings({ ...settings, display: { ...settings.display, toolRowStyle: "custom" } })).toThrow(/tool row style/i);
+  expect(() => parseSettings({...settings, display: {...settings.display, toolFailureEmphasis: "red"}})).toThrow(/tool failure emphasis/i);
 });

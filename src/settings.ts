@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { INTENT_MAX_LENGTH, clampIntentLength, isRecord, type IntentPolicy } from "./intent.js";
 import { isOperationSelector, type GroupingRule, type GroupingSettings, type RuleHeading } from "./grouping-policy.js";
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits } from "./display.js";
-import { APPEARANCE_PRESETS, type AppearanceSettings } from "./transcript-appearance.js";
+import { APPEARANCE_PRESETS, TOOL_FAILURE_EMPHASES, type AppearanceSettings } from "./transcript-appearance.js";
 
 type TranscriptDisplaySettings = DisplayLimits & AppearanceSettings;
 
@@ -110,7 +110,8 @@ export function parseSettings(value: unknown): Settings {
   }
   const display: TranscriptDisplaySettings = { ...DEFAULT_DISPLAY_LIMITS };
   if (Object.hasOwn(value, "display")) {
-    const displayKeys = ["rowMaxWidth", "commandMaxWidth", "intentMaxWidth", "commandPreview", "toolDuration", "codemode", "messageAppearance", "toolRowStyle"];
+    const displayKeys = ["rowMaxWidth", "commandMaxWidth", "intentMaxWidth", "commandPreview", "toolDuration", "codemode",
+      "messageAppearance", "toolRowStyle", "toolFailureEmphasis"];
     if (!isRecord(value.display) || Object.keys(value.display).some(key => !displayKeys.includes(key)))
       throw new Error("Invalid display settings or unknown display key");
 
@@ -125,6 +126,12 @@ export function parseSettings(value: unknown): Settings {
       const style = APPEARANCE_PRESETS.find(option => option === toolRowStyle);
       if (!style) throw new Error("Tool row style must be pi, codex or claude");
       display.toolRowStyle = style;
+    }
+    if (Object.hasOwn(value.display, "toolFailureEmphasis")) {
+      const emphasis = value.display.toolFailureEmphasis;
+      const choice = TOOL_FAILURE_EMPHASES.find(option => option === emphasis);
+      if (!choice) throw new Error("Tool failure emphasis must be marker-and-text or whole-summary");
+      display.toolFailureEmphasis = choice;
     }
     if (Object.hasOwn(value.display, "codemode")) {
       if (value.display.codemode !== "items" && value.display.codemode !== "flat" && value.display.codemode !== "native") throw new Error("Codemode must be items, flat or native");

@@ -4,6 +4,9 @@ import { createEditToolDefinition, createWriteToolDefinition } from "@earendil-w
 import { fileMutationFor } from "../src/file-mutation.js";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { displayFor, joinLine, recordedActivityLine, requestOnlyLine, resultBody, runningLine, settledLine } from "../src/display.js";
+import { resolveAppearance } from "../src/transcript-appearance.js";
+
+const claudeRow = {...resolveAppearance({toolRowStyle: "claude"}).toolRows, expanded: false};
 
 describe("displayFor", () => {
   it("derives action plus target for every built-in shape", () => {
@@ -89,7 +92,7 @@ describe("row lines", () => {
     const input = { toolName: "bash", display: displayFor("bash", {command: "git status --short"}),
       outputLines: undefined, isError: true, durationMs: 1200, intent: "Check for local changes", metrics: NO_SUMMARY_METRICS };
     const summary = (style: "pi" | "codex" | "claude", expanded = false) =>
-      joinLine(settledLine({...input, layout: {toolRow: {style, expanded}}}));
+      joinLine(settledLine({...input, layout: {toolRow: {...resolveAppearance({toolRowStyle: style}).toolRows, expanded}}}));
 
     expect(summary("pi")).toBe("▸ Ran git status --short — error (1.2s) — Check for local changes");
     expect(summary("codex")).toBe("• Ran git status --short — error (1.2s) — Check for local changes");
@@ -98,7 +101,7 @@ describe("row lines", () => {
   });
 
   it("fits Claude-like call delimiters before assigning command and intent spans", () => {
-    const layout = {width: 33, toolRow: {style: "claude", expanded: false}} as const;
+    const layout = {width: 33, toolRow: claudeRow};
     const display = displayFor("bash", {command: "git status --short --untracked-files=no"});
     const parts = settledLine({toolName: "bash", display, outputLines: undefined, isError: false, durationMs: 1200,
       intent: "Inspect 작업 tree for changes", metrics: NO_SUMMARY_METRICS, layout});
@@ -115,7 +118,7 @@ describe("row lines", () => {
   });
 
   it("distinguishes pending, running and unknown calls without interpreting opaque previews", () => {
-    const layout = {toolRow: {style: "claude", expanded: false}} as const;
+    const layout = {toolRow: claudeRow};
     const display = displayFor("read", {path: "f.txt"});
     expect(joinLine(runningLine("read", display, undefined, layout, "pending"))).toBe("⏺ Read(f.txt) — pending…");
     expect(joinLine(runningLine("read", display, undefined, layout))).toBe("⏺ Read(f.txt)…");
@@ -126,7 +129,7 @@ describe("row lines", () => {
 
   it("keeps renderer control sequences and line breaks out of Claude-like call captions", () => {
     const display = displayFor("grep", {pattern: "\x1b[31m찾기\x1b[0m\nkeyword\u2028later"});
-    const layout = {toolRow: {style: "claude", expanded: false}} as const;
+    const layout = {toolRow: claudeRow};
     expect(joinLine(runningLine("grep", display, undefined, layout))).toBe('⏺ Grep("찾기 keyword later")…');
   });
 
@@ -134,7 +137,7 @@ describe("row lines", () => {
     {toolName: "grep", label: "Grep", field: "pattern", target: "after\v\fmath"},
     {toolName: "read", label: "Read", field: "path", target: "/demo\v\fxy"},
   ])("fits a normalized $toolName target without cutting the outcome from a narrow row", ({toolName, label, field, target}) => {
-    const layout = {width: 33, toolRow: {style: "claude", expanded: false}} as const;
+    const layout = {width: 33, toolRow: claudeRow};
     const render = (value: string) => joinLine(settledLine({toolName, display: displayFor(toolName, {[field]: value}),
       outputLines: 2, isError: true, metrics: NO_SUMMARY_METRICS, layout}));
     const row = render(target);
@@ -146,13 +149,26 @@ describe("row lines", () => {
   });
 
   it("keeps Claude-like command previews within their own width before adding call chrome", () => {
-    const layout = {limits: {commandMaxWidth: 16}, toolRow: {style: "claude", expanded: false}} as const;
+    const layout = {limits: {commandMaxWidth: 16}, toolRow: claudeRow};
     const display = displayFor("bash", {command: "printf hello\v\fworld"});
     const row = joinLine(runningLine("bash", display, undefined, layout));
     const preview = /^⏺ Bash\((printf .+)\)…$/.exec(row)?.[1];
 
     expect(preview).toBeDefined();
     expect(visibleWidth(preview!)).toBeLessThanOrEqual(layout.limits.commandMaxWidth);
+  });
+
+  it("reserves a textual failure indication even with a long recorded name and opaque preview", () => {
+    const read = (width: number, name: string) => joinLine(recordedActivityLine(
+      name, "unclassified-preview".repeat(20), "error", {width, toolRow: claudeRow},
+    ));
+    for (const name of ["ext", "long-custom-tool-name-".repeat(6)]) {
+      const row = read(24, name);
+      expect(visibleWidth(row)).toBeLessThanOrEqual(24);
+      expect(row).toMatch(/ — error$/);
+    }
+    expect(read(5, "ext")).toBe("error");
+    expect(read(1, "ext")).toBe("!");
   });
 
   it("joins text blocks like the reference core", () => {

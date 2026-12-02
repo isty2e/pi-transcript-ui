@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { displayFor, joinLine, runningLine, settledLine } from "../src/display.js";
 import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
+import { resolveAppearance } from "../src/transcript-appearance.js";
 import { styleLine } from "../src/wiring.js";
 
 const purpose = "같은 — 목적";
@@ -14,12 +15,27 @@ const theme = {
 it.each(["running", "success", "error"] as const)("colors only the intent and its dash for %s", (state) => {
   const parts = state === "running" ? runningLine("bash", display, purpose)
     : settledLine({ toolName: "bash", display, outputLines: 0, isError: state === "error", intent: purpose, metrics: NO_SUMMARY_METRICS });
-  const shown = styleLine(theme, parts, state === "error");
+  const shown = styleLine(theme, parts);
   expect(shown).toContain(theme.fg("thinkingText", ` — ${purpose}`));
   expect(shown).toContain(`echo '${purpose}'`);
   expect(stripTerminalSequences(shown)).toBe(joinLine(parts));
   if (state === "running") expect(shown).toMatch(/\x1b\[39m…$/);
   if (state === "error") expect(shown).toContain(theme.fg("error", `▸ Ran echo '${purpose}' — error`));
+});
+
+it("colors only the real failure label and marker without overriding the command or purpose", () => {
+  const command = "echo '— error'";
+  const parts = settledLine({toolName: "bash", display: displayFor("bash", {command}),
+    outputLines: undefined, isError: true, intent: purpose, metrics: NO_SUMMARY_METRICS,
+    layout: {toolRow: {...resolveAppearance({toolRowStyle: "claude"}).toolRows, expanded: false}}});
+  const formatCommand = vi.fn((_span, text: string) => `\x1b[94m${text}\x1b[39m`);
+  const fg = vi.fn(theme.fg);
+  const shown = styleLine({...theme, fg}, parts, formatCommand);
+
+  expect(fg.mock.calls.filter(([kind]) => kind === "error").map(([, text]) => text).sort()).toEqual(["— error", "⏺"]);
+  expect(formatCommand).toHaveBeenCalledWith(parts.command, command, expect.anything());
+  expect(shown).toContain(theme.fg("thinkingText", ` — ${purpose}`));
+  expect(stripTerminalSequences(shown)).toBe(`⏺ Bash(${command}) — error — ${purpose}`);
 });
 
 it.each([undefined, "", "   "])("does not request intent coloring when purpose is absent: %s", (intent) => {

@@ -7,7 +7,7 @@ import { ToolNavigation, navigationComponent } from "./navigation.js";
 import { intentGuideline, isRecord } from "./intent.js";
 import { INTENT_ENTRY, IntentTransport } from "./intent-transport.js";
 import { groupingPolicy } from "./grouping-policy.js";
-import { defaultSettings, SettingsFile } from "./settings.js";
+import { defaultSettings, SettingsFile, type Settings } from "./settings.js";
 import { editSettings } from "./settings-ui.js";
 import { resolveAppearance } from "./transcript-appearance.js";
 import { CodemodeRuntime } from "./codemode/pi.js";
@@ -175,10 +175,9 @@ export default function transcriptUi(pi: ExtensionAPI): void {
       const updated = await editSettings(ctx.ui, file);
       if (!updated) return;
 
-      const sameExceptAppearance = isDeepStrictEqual(
-        { ...settings, display: { ...settings.display, messageAppearance: undefined, toolRowStyle: undefined } },
-        { ...updated, display: { ...updated.display, messageAppearance: undefined, toolRowStyle: undefined } },
-      );
+      const withoutAppearance = ({display: {messageAppearance, toolRowStyle, toolFailureEmphasis, ...display}, ...other}: Settings) =>
+        ({...other, display});
+      const sameExceptAppearance = isDeepStrictEqual(withoutAppearance(settings), withoutAppearance(updated));
       settings = updated;
       if (detach && sameExceptAppearance) detach.setAppearance(resolveAppearance(updated.display));
       else reconfigure?.();
