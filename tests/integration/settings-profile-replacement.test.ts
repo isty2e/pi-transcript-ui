@@ -15,11 +15,28 @@ function deferred() {
   return {promise, resolve};
 }
 
-it.each(["cancelled", "saved", "failed"] as const)("reports a %s profile write after Pi replaces the session", async result => {
-  const shutdown = deferred(), release = deferred();
+it.each([
+  {result: "cancelled", requests: 1},
+  {result: "saved", requests: 1},
+  {result: "failed", requests: 1},
+  {result: "saved", requests: 2},
+] as const)("reports a $result profile write across $requests session replacement request(s)", async ({result, requests}) => {
+  const release = deferred();
   const ordering: string[] = [];
+  const delivered: string[] = [];
+  let shutdowns = 0;
   const f = await compactionFixture({
-    beforeProduct: [pi => { pi.on("session_shutdown", event => { if (event.reason === "new") shutdown.resolve(); }); }],
+    beforeProduct: [pi => {
+      pi.on("session_shutdown", event => { if (event.reason === "new") shutdowns++; });
+      pi.on("session_start", (event, ctx) => {
+        if (event.reason !== "new") return;
+        const ui = ctx.ui, notify = ui.notify.bind(ui);
+        vi.spyOn(ui, "notify").mockImplementation((message, level) => {
+          delivered.push(message);
+          notify(message, level);
+        });
+      });
+    }],
     afterProduct: [pi => { pi.on("session_shutdown", event => { if (event.reason === "new") ordering.push("retired"); }); }],
   });
   const file = new SettingsFile(join(f.directory, "transcript-settings.json"));
@@ -50,25 +67,29 @@ it.each(["cancelled", "saved", "failed"] as const)("reports a %s profile write a
   const outgoingNotifications = vi.spyOn(ctx.ui, "notify");
   const command = runner.getCommand("transcript-ui")!;
   const editing = command.handler("settings", ctx);
-  let replacing: Promise<unknown> | undefined;
+  const replacing: ReturnType<typeof f.owner.newSession>[] = [];
   try {
     await vi.waitFor(() => expect(writePaused).toBe(true));
-    let replacementFinished = false;
-    replacing = f.owner.newSession().then(outcome => { replacementFinished = true; return outcome; });
+    let firstFinished = false;
+    replacing.push(f.owner.newSession().then(outcome => { firstFinished = true; return outcome; }));
     if (result === "cancelled") {
-      await vi.waitFor(() => expect(replacementFinished).toBe(true));
+      await vi.waitFor(() => expect(firstFinished).toBe(true));
       expect(ordering).toEqual(["retired"]);
     } else {
-      await shutdown.promise;
+      for (let i = 1; i <= requests; i++) {
+        await vi.waitFor(() => expect(shutdowns).toBe(i));
+        if (i < requests) replacing.push(f.owner.newSession());
+      }
       release.resolve();
-      await replacing;
-      expect(ordering).toEqual(["swap settled", "retired"]);
+      const results = await Promise.all(replacing);
+      expect(results.map(result => result.cancelled)).toEqual(Array<boolean>(requests).fill(false));
+      expect(ordering).toEqual(["swap settled", ...Array<string>(requests).fill("retired")]);
     }
 
-    const notices = f.lines();
     const notice = result === "cancelled" ? /Settings not saved: the session changed/
       : result === "saved" ? /Transcript UI settings saved\./ : /Settings unchanged: Error: Fixture rename failed/;
-    expect(notices.filter(line => notice.test(line))).toHaveLength(1);
+    expect(delivered.filter(message => notice.test(message))).toHaveLength(1);
+    if (requests === 1) expect(f.lines().filter(line => notice.test(line))).toHaveLength(1);
     expect(f.owner.session).not.toBe(old);
     await command.handler("settings", ctx);
     expect(outgoingNotifications).not.toHaveBeenCalled();
@@ -81,11 +102,11 @@ it.each(["cancelled", "saved", "failed"] as const)("reports a %s profile write a
 
     if (result === "cancelled") {
       await f.owner.newSession();
-      expect(f.lines().some(line => notice.test(line))).toBe(false);
+      expect(delivered.filter(message => notice.test(message))).toHaveLength(1);
     }
   } finally {
     release.resolve();
-    await Promise.all([editing, replacing]);
+    await Promise.all([editing, ...replacing]);
     vi.mocked(open).mockImplementation(disk.open);
     vi.mocked(rename).mockImplementation(disk.rename);
   }

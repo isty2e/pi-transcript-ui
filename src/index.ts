@@ -52,6 +52,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   let editorSession: symbol | undefined;
   let settingsWrite: PendingSettingsWrite | undefined;
   let settingsWindow: TUI | undefined;
+  let retiringSession: Promise<void> | undefined;
   const codemode = new CodemodeRuntime(pi, () => runningProfile.settings.display.codemode);
   const codemodePresentation = new CodemodePresentation(codemode);
   const compaction = new CompactionRuntime();
@@ -97,6 +98,10 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   };
   pi.registerShortcut("ctrl+shift+o", { description: "Navigate tool groups and members", handler: navigate });
   pi.on("session_start", async (_event, ctx) => {
+    if (retiringSession) {
+      await retiringSession;
+      retiringSession = undefined;
+    }
     settingsSession = Symbol();
     runPurpose = undefined;
     nativeContext = ctx;
@@ -167,31 +172,40 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   });
   pi.on("session_tree", (_event, ctx) => { intents.restore(ctx.sessionManager.getBranch()); });
   pi.on("session_shutdown", async (event, ctx) => {
+    if (retiringSession) return retiringSession;
+
     settingsSession = undefined;
     runPurpose = undefined;
     live = false;
     const write = settingsWrite, window = settingsWindow;
     settingsWrite = undefined;
     settingsWindow = undefined;
-    const failures: unknown[] = [];
-    for (const cleanup of [
-      () => codemode.shutdown(), stopNative, () => closeNavigator?.(),
-      () => { detach?.(); detach = undefined; reconfigure = undefined; },
-      () => codemodePresentation.dispose(),
-      () => { if (ctx.mode === "tui") ctx.ui.setWidget(WIDGET_KEY, undefined); },
-    ]) try { cleanup(); } catch (error) { failures.push(error); }
-    if (failures.length) notify(ctx, `Transcript cleanup incomplete: ${String(failures[0])}`, "error");
-    if (!write) return;
+    const publish = (notice: SettingsNotice) => {
+      if (window && event.reason !== "quit") settingsNotices.set(window, notice);
+      else notify(ctx, notice.message, notice.level);
+    };
+    const submitted = write?.admission.replacing ? write.result : undefined;
+    // Overlapping replacements must join the same retirement before any of them can load settings.
+    const retirement = retiringSession = submitted ? submitted.then(
+      () => publish({message: "Transcript UI settings saved.", level: "info"}),
+      error => publish({message: `Settings unchanged: ${String(error)}`, level: "error"}),
+    ) : Promise.resolve();
 
-    let notice: SettingsNotice = {message: "Settings not saved: the session changed before the file was replaced.", level: "warning"};
-    if (write.admission.replacing) {
-      try {
-        await write.result;
-        notice = {message: "Transcript UI settings saved.", level: "info"};
-      } catch (error) { notice = {message: `Settings unchanged: ${String(error)}`, level: "error"}; }
+    try {
+      const failures: unknown[] = [];
+      for (const cleanup of [
+        () => codemode.shutdown(), stopNative, () => closeNavigator?.(),
+        () => { detach?.(); detach = undefined; reconfigure = undefined; },
+        () => codemodePresentation.dispose(),
+        () => { if (ctx.mode === "tui") ctx.ui.setWidget(WIDGET_KEY, undefined); },
+      ]) try { cleanup(); } catch (error) { failures.push(error); }
+      if (failures.length) notify(ctx, `Transcript cleanup incomplete: ${String(failures[0])}`, "error");
+      if (write && !submitted) {
+        publish({message: "Settings not saved: the session changed before the file was replaced.", level: "warning"});
+      }
+    } finally {
+      await retirement;
     }
-    if (window && event.reason !== "quit") settingsNotices.set(window, notice);
-    else notify(ctx, notice.message, notice.level);
   });
   pi.on("before_agent_start", (event) => {
     const purpose = runPurpose = {...runningProfile.settings.intent};

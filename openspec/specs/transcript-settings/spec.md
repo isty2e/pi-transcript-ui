@@ -183,7 +183,12 @@ Actions that save settings or change profile selection SHALL validate and persis
 
 - **WHEN** a session is replaced after a settings action starts saving but before its final file swap has begun
 - **THEN** the write is cancelled and a notice reports that outcome to the same window or dialog client
-- **AND** a swap that has already begun settles before the next session loads settings, and the notice reports its actual result
+
+#### Scenario: Replace the session after the final file swap begins
+
+- **WHEN** one or more replacement requests retire the same session during a settings file swap
+- **THEN** the swap settles before any replacement session loads settings
+- **AND** a single notice reports its actual result to the same window or dialog client
 
 ### Requirement: Save independent complete profiles
 

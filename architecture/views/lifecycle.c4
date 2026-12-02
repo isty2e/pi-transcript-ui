@@ -40,7 +40,7 @@ views {
 
   dynamic view attachment-lifecycle {
     title 'Attach, reconfigure and detach transcript presentation'
-    description 'Interactive success path. Native-mode discovery for code, checkpoints and notices is separate from widget attachment. On replacement, integration cancels writes that have not reached the final file swap, or waits for that swap. The same TUI receives the outcome without retaining the retired context or writing to Pi history.'
+    description 'Interactive success path. Native-mode discovery for code, checkpoints and notices is separate from widget attachment. Integration retires each session once. Overlapping replacements share a cleanup and wait for the result of an already submitted settings swap. The same TUI receives a single outcome without retaining the retired context or writing to Pi history.'
     variant sequence
 
     pi.agent -> transcript.integration 'session_start: scope lifecycle to the current session'
