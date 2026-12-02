@@ -112,6 +112,15 @@ Intent SHALL default to enabled, auto and 48 Unicode code points; en and zh-CN a
 - **WHEN** the generation length exceeds 256
 - **THEN** guidance uses 256, whereas an out-of-range summary width is rejected
 
+### Requirement: Choose the transcript appearance
+
+Display settings SHALL offer Pi, Codex-like and Claude-like transcript appearances. Files that omit the choice SHALL use Pi appearance. The selection SHALL be subject to the existing draft and Save contract.
+
+#### Scenario: The user saves an alternate appearance
+
+- **WHEN** the user selects and saves an alternate appearance
+- **THEN** it is applied to the current transcript and is used when the settings are loaded again
+
 ### Requirement: Apply changes only on successful Save
 
 Save SHALL validate and persist the draft before applying it immediately without reload. Failed saves before replacement SHALL keep running settings unchanged and report the failure. Save SHALL refuse a detected file change since the dialog opened without claiming a lock against simultaneous writers. Closing the main menu without Save SHALL discard the draft.

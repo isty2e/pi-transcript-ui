@@ -1,6 +1,7 @@
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { attachTranscriptPresentation, UnsupportedTranscriptContainerError, type PresentationAttachment } from "./wiring.js";
 import { ToolNavigation, navigationComponent } from "./navigation.js";
 import { intentGuideline, isRecord } from "./intent.js";
@@ -99,6 +100,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
         try {
           detach = attachTranscriptPresentation(tui, {
             getTheme: () => ctx.ui.theme, requestRender: () => tui.requestRender(), grouping: groupingPolicy(settings.grouping), displayLimits: settings.display,
+            messageAppearance: settings.display.messageAppearance ?? "pi",
             codemode: codemodePresentation,
             resolveParameters: name => pi.getAllTools().find(tool => tool.name === name)?.parameters,
             resolveIntent: (id, args) => settings.intent.enabled ? intents.resolve(id, args, settings.intent.maxLength) : undefined,
@@ -171,7 +173,14 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     try {
       const updated = await editSettings(ctx.ui, file);
       if (!updated) return;
-      settings = updated; reconfigure?.();
+
+      const sameExceptAppearance = isDeepStrictEqual(
+        { ...settings, display: { ...settings.display, messageAppearance: "pi" } },
+        { ...updated, display: { ...updated.display, messageAppearance: "pi" } },
+      );
+      settings = updated;
+      if (detach && sameExceptAppearance) detach.setMessageAppearance(updated.display.messageAppearance ?? "pi");
+      else reconfigure?.();
       ctx.ui.notify(`Transcript UI settings saved: ${file.path}`, "info");
     } catch (error) { ctx.ui.notify(`Settings unchanged: ${String(error)}`, "error"); }
   };
@@ -196,7 +205,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     await command.handler(ctx);
   };
   pi.registerCommand("transcript-ui", {
-    description: "Tool presentation settings and navigation.",
+    description: "Transcript settings and tool navigation.",
     getArgumentCompletions: (prefix) => {
       const matches = subcommands.filter(command => command.name.startsWith(prefix.trimStart()));
       return matches.length ? matches.map(command => ({ value: command.name, label: command.name, description: command.description })) : null;
