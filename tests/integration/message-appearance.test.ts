@@ -11,7 +11,7 @@ const assistant = (content: AssistantMessage["content"], stopReason: AssistantMe
     model: "fixture", usage: usage() });
 const text = (text: string) => ({ type: "text" as const, text });
 const call = (id: string, path: string) => ({ type: "toolCall" as const, id, name: "read", arguments: { path } });
-const visible = (lines: string[]) => lines.map(stripTerminalSequences).map(line => line.trimEnd()).filter(line => line.trim());
+const visible = (lines: readonly string[]) => lines.map(stripTerminalSequences).map(line => line.trimEnd()).filter(line => line.trim());
 const theme = { bold: (value: string) => value, fg: (_kind: string, value: string) => value };
 
 it("styles restored messages and switches only their appearance, leaving tools and disclosure intact", async () => {
@@ -73,7 +73,8 @@ it("fits native streaming messages and routes the thinking control after padding
   const chat = f.mode.chatContainer;
   try {
     const thought = { type: "thinking" as const, thinking: "Native details" };
-    await f.mode.handleEvent({ type: "message_start", message: assistant([thought, text("Live draft")]) });
+    const paragraph = text("01234567890123456789012345");
+    await f.mode.handleEvent({ type: "message_start", message: assistant([paragraph, thought, text("Live draft")]) });
     const live = f.mode.streamingComponent;
     expect(live).toBeInstanceOf(AssistantMessageComponent);
     if (!(live instanceof AssistantMessageComponent)) throw new Error("No native assistant on the stream");
@@ -81,16 +82,17 @@ it("fits native streaming messages and routes the thinking control after padding
     live.setOutputPad(1);
 
     const delta = " with a long line and 한국어 in the same native component.";
-    const updated = assistant([thought, text("Live draft" + delta)]);
+    const updated = assistant([paragraph, thought, text("Live draft" + delta)]);
     await f.mode.handleEvent({ type: "message_update", message: updated,
-      assistantMessageEvent: { type: "text_delta", contentIndex: 1, delta, partial: updated } });
+      assistantMessageEvent: { type: "text_delta", contentIndex: 2, delta, partial: updated } });
     expect(f.mode.streamingComponent).toBe(live);
     expect(chat.children).toContain(live);
 
     const width = 29;
+    const unindented = AssistantMessageComponent.prototype.render.call(live, width);
     const lines = chat.render(width);
     const y = lines.findIndex(line => stripTerminalSequences(line).includes("Thinking"));
-    expect(y).toBeGreaterThanOrEqual(0);
+    expect(y).toBeGreaterThan(unindented.findIndex(line => stripTerminalSequences(line).includes("Thinking")));
     expect(lines.every(line => visibleWidth(line) <= width)).toBe(true);
     expect(visible(lines).join(" ")).toContain("한국어");
     expect(chat.handleMouse({ type: "click", button: "left", x: 5, y, width, height: lines.length,

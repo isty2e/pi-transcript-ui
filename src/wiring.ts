@@ -1003,7 +1003,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     try { originalClear.call(this); }
     finally { project(); reportCleanup({ kind: "attachment" }, cleanup); }
   };
-  const render = function (this: ChatContainer, width: number): string[] {
+  const render = function (this: ChatContainer, width: number): readonly string[] {
     project();
     // New metadata can admit an unchanged parent; keep view preparation outside the membership cache.
     if (active && scopes.size) for (let index = 0; index < this.children.length; index++) {

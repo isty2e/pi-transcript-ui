@@ -2,17 +2,17 @@
 
 [Back to README](../README.md)
 
-pi-transcript-ui presents tool summaries and compaction checkpoints in interactive Pi sessions. Compatibility outside the tested surfaces below, including arbitrary combinations of UI extensions, is not assured.
+pi-transcript-ui presents messages, tool activity and compaction checkpoints in interactive Pi sessions. Compatibility outside the tested surfaces below, including arbitrary combinations of UI extensions, is not assured.
 
 ## Tested hosts
 
 | Pi host | Current test coverage |
 | --- | --- |
-| 1.3.0 | Primary suite: summaries, intent transport and persistence, native components, grouping, navigation, native fullscreen input and compaction |
+| 1.7.0 | Primary suite: message appearance, summaries, intent transport and persistence, native components, grouping, navigation, native fullscreen input and compaction |
 | 1.1.0 | Shared UI, session and compaction tests, structured prompts and native codemode execution |
 | 0.85.1 | Shared UI, session and compaction tests and legacy string prompts; no native codemode |
 
-Opt-in native-component checks also cover Pi 1.4.0 / Pi-Bolt 1.0.0 (`darwin-arm64-jit`): partial/final result updates, independent group/member expansion, parent rendering, detach/reattach, and original image bytes in default and self-rendered shells. Codemode checks exercise native mode construction, extension binding, renderer-owned source controls, completed child bodies, Script output, indented/flat/Original switching and retired callbacks. They combine controlled events with one pure codemode VM execution through the session's registered tool, checking separate text, return-value and console items. They use a memory terminal, without nested tool/model calls or full application startup. Pi-Bolt is not a CI host. These checks run only when `PI_TRANSCRIPT_UI_TEST_BOLT` points to a Pi-Bolt executable; they do not establish complete terminal or extension-stack compatibility.
+Opt-in checks on Pi 1.7.0 / Pi-Bolt 1.4.0 (`darwin-arm64-jit`) cover assistant markers and native thinking clicks, tool updates and disclosure, image rendering, and attachment cleanup. Codemode coverage uses native mode and renderer dispatch and one VM execution to verify separate text, return values and console output. These checks run with a memory terminal, without nested tool or model calls. Set `PI_TRANSCRIPT_UI_TEST_BOLT` to a Pi-Bolt executable to run them locally; CI runs the stock Pi suites.
 
 The SDK-based suites use matching versions of their Pi runtime dependencies, including core, AI and TUI, plus codemode and MCP where present. Vitest isolates test execution and binds this extension to the selected SDK/TUI. Compatibility hosts share a focused set of grouping, navigation, native fullscreen input and session/prompt checks. Unit, parser, detailed formatting and publication-workflow tests run only on the primary host.
 

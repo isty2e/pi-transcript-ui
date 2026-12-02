@@ -250,7 +250,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
   private parentNodes: Component[] | undefined;
   private sourceRow: SectionRow | undefined;
   private sourceSlot: Component | undefined;
-  private sourceBodyLines: { width: number; lines: string[] } | undefined;
+  private sourceBodyLines: { width: number; lines: readonly string[] } | undefined;
   private rows = new Map<number, ItemRow>();
   private rowSerial = 0;
   private outputRow: ItemRow | undefined;
@@ -469,7 +469,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
     }
   }
   get children(): Component[] { return this.frame?.children ?? [this.original]; }
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     if (!this.attached) return [];
     if (!this.frame || this.frame.width !== width) this.prepare(width);
     return this.frame?.lines ?? this.original.render(width);

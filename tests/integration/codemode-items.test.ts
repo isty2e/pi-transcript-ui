@@ -1227,7 +1227,8 @@ describe("independent native codemode items", () => {
     const groups = h.targets().filter(target => target.kind === "group");
     expect(groups.map(group => group.expanded)).toEqual([false, false]);
 
-    const mode = Object.assign(h.mode, {chatContainer: h.chat, loadedResourcesContainer: new Container(), showStatus: vi.fn()});
+    const mode = Object.assign(h.mode, {chatContainer: h.chat, loadedResourcesContainer: new Container(),
+      pendingMessagesContainer: new Container(), showStatus: vi.fn()});
     const bulk = Reflect.get(InteractiveMode.prototype, "setToolsExpanded") as (this: typeof mode, value: boolean) => void;
     const members = () => h.targets().filter(target => target.parent && groups.includes(target.parent));
     bulk.call(mode, true);

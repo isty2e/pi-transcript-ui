@@ -87,7 +87,7 @@ export class OrdinaryNoticeView extends Container {
     this.rebuild();
   }
 
-  override render(width: number): string[] {
+  override render(width: number): readonly string[] {
     const padding = this.host.outputPad();
     // Some Pi hosts only forward the setting to specific native classes during a stream.
     if (typeof padding === "number" && typeof this.native.outputPad === "number" && padding !== this.native.outputPad &&

@@ -93,7 +93,7 @@ it("sums repeated/overlapping real reads, preserves native bodies, updates/remov
     const def = createReadToolDefinition(dir);
     const members: ToolExecutionComponent[] = [];
     const widths = [12, 48, 80, 120];
-    const bodies: Map<number, string[]>[] = [];
+    const bodies: Map<number, readonly string[]>[] = [];
     for (const [index, offset] of [1, 1, 100].entries()) {
       const args = { path, offset, limit: 140 };
       const output = await def.execute(String(index), args, undefined, undefined, {} as never);
