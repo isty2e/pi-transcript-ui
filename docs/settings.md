@@ -6,7 +6,7 @@ Run `/transcript-ui settings` inside Pi and choose a category:
 
 - **Grouping** — Style, rules, and tool inclusion and exclusion lists.
 - **Intent** — Purpose text, language and generation length.
-- **Display** — Codemode presentation, tool duration, command preview mode and summary widths.
+- **Display** — Message appearance, Codemode presentation, tool duration, command previews and summary widths.
 
 Changes stay in one draft as you move between categories. Choose **Back** or press Escape inside a category to return to the main settings menu. Cancelling an individual field editor or chooser returns to its category without changing that option.
 
@@ -126,6 +126,16 @@ This option does not alter group headers or the original expanded rendering. Nat
 **Raw** shows the original first line within the same width limits, without compact structure, path, environment or substitution transformations. `[…]` marks omitted lines containing non-whitespace source; trailing blank or whitespace-only lines do not add the marker. CRLF separators are not shown; tabs and literal carriage returns are normalized for display. Raw does not mean unbounded or byte-for-byte output. See the [preview details](usage.md#command-previews).
 
 PowerShell uses the raw first-line form in either mode. Neither mode changes execution or expanded output.
+
+## Message appearance
+
+| Menu option | JSON key | Default | Values |
+| --- | --- | --- | --- |
+| Message appearance | `display.messageAppearance` | Pi (key omitted) | Pi (`"pi"`) / Codex-like (`"codex"`) / Claude-like (`"claude"`) |
+
+**Codex-like** marks user messages with `›` and replies with `•`. **Claude-like** uses `❯` and `⏺`. Both align wrapped lines under the start of the message and remove the background fill from the native user card. Tool display, the input box, and the Pi theme are unchanged.
+
+Select **Pi** to restore the original layout or before returning to a version that does not recognize this setting. A message the extension cannot adapt safely stays native. In Pi fullscreen, a selection that includes a marker copies it along with the text.
 
 ## Codemode
 

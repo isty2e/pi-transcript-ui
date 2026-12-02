@@ -4,12 +4,17 @@ import { randomUUID } from "node:crypto";
 import { INTENT_MAX_LENGTH, clampIntentLength, isRecord, type IntentPolicy } from "./intent.js";
 import { isOperationSelector, type GroupingRule, type GroupingSettings, type RuleHeading } from "./grouping-policy.js";
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits } from "./display.js";
+import { MESSAGE_APPEARANCES, type MessageAppearance } from "./message-appearance.js";
+
+interface TranscriptDisplaySettings extends DisplayLimits {
+  messageAppearance?: MessageAppearance;
+}
 
 export interface Settings {
   version: 1;
   grouping: GroupingSettings;
   intent: IntentPolicy;
-  display: DisplayLimits;
+  display: TranscriptDisplaySettings;
 }
 export function defaultSettings(): Settings {
   return { version: 1, grouping: { exploration: ["read", "grep", "find", "ls"], mutation: ["edit", "write"], standalone: [] },
@@ -105,9 +110,18 @@ export function parseSettings(value: unknown): Settings {
   if (typeof enabled !== "boolean" || !["auto", "en", "zh-CN"].includes(String(language)) || typeof maxLength !== "number" || !Number.isInteger(maxLength)) {
     throw new Error("Intent requires enabled:boolean, language:auto|en|zh-CN and integer maxLength (clamped to 16–256)");
   }
-  const display = { ...DEFAULT_DISPLAY_LIMITS };
+  const display: TranscriptDisplaySettings = { ...DEFAULT_DISPLAY_LIMITS };
   if (Object.hasOwn(value, "display")) {
-    if (!isRecord(value.display) || Object.keys(value.display).some((key) => key !== "rowMaxWidth" && key !== "commandMaxWidth" && key !== "intentMaxWidth" && key !== "commandPreview" && key !== "toolDuration" && key !== "codemode")) throw new Error("Invalid display settings or unknown display key");
+    const displayKeys = ["rowMaxWidth", "commandMaxWidth", "intentMaxWidth", "commandPreview", "toolDuration", "codemode", "messageAppearance"];
+    if (!isRecord(value.display) || Object.keys(value.display).some(key => !displayKeys.includes(key)))
+      throw new Error("Invalid display settings or unknown display key");
+
+    if (Object.hasOwn(value.display, "messageAppearance")) {
+      const appearance = value.display.messageAppearance;
+      const choice = MESSAGE_APPEARANCES.find(value => value === appearance);
+      if (!choice) throw new Error("Message appearance must be pi, codex or claude");
+      if (choice !== "pi") display.messageAppearance = choice;
+    }
     if (Object.hasOwn(value.display, "codemode")) {
       if (value.display.codemode !== "items" && value.display.codemode !== "flat" && value.display.codemode !== "native") throw new Error("Codemode must be items, flat or native");
       display.codemode = value.display.codemode;

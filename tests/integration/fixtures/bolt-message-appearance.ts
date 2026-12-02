@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { AgentSessionRuntime, AssistantMessageComponent, InteractiveMode, ModelRuntime, SessionManager, SettingsManager,
+  createAgentSessionFromServices, createAgentSessionServices } from "@earendil-works/pi-coding-agent";
+import { Container, stripTerminalSequences, type Component, type Terminal } from "@earendil-works/pi-tui";
+import product from "../../../src/index.js";
+
+interface BoltChat extends Container {
+  readonly mountedRows: readonly Component[];
+  replaceMountedChild(index: number, replacement: Component): void;
+}
+
+interface CompactableAssistant extends AssistantMessageComponent {
+  compact(): boolean;
+  isCompacted(): boolean;
+  compactedCopy(): CompactableAssistant;
+}
+
+interface ModeFixture {
+  readonly ui: Container;
+  readonly documentContainer: Container;
+  readonly chatContainer: BoltChat;
+  isInitialized: boolean;
+  bindCurrentSessionExtensions(): Promise<void>;
+  renderSessionEntries(entries: ReturnType<SessionManager["buildContextEntries"]>): void;
+  stop(): void;
+}
+
+function compactable(child: Component): child is CompactableAssistant {
+  return child instanceof AssistantMessageComponent && typeof Reflect.get(child, "compact") === "function" &&
+    typeof Reflect.get(child, "isCompacted") === "function" && typeof Reflect.get(child, "compactedCopy") === "function";
+}
+
+export async function checkBoltMessageAppearance(directory: string): Promise<void> {
+  const manager = SessionManager.inMemory(directory);
+  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+  const assistant = { role: "assistant", api: "openai-completions", provider: "fixture", model: "fixture", usage } as const;
+
+  manager.appendMessage({ role: "user", timestamp: 1, content: [{ type: "text", text: "Inspect the fixture files" }] });
+  for (const id of ["one", "two", "three"]) {
+    manager.appendMessage({ ...assistant, timestamp: 2, stopReason: "toolUse",
+      content: [{ type: "toolCall", id, name: "read", arguments: { path: id + ".txt" } }] });
+    manager.appendMessage({ role: "toolResult", toolCallId: id, toolName: "read", timestamp: 3,
+      content: [{ type: "text", text: "FILE CONTENT" }], isError: false });
+  }
+  manager.appendMessage({ ...assistant, timestamp: 4, stopReason: "stop", content: [
+    { type: "thinking", thinking: "NATIVE DETAILS" },
+    { type: "text", text: "Finished inspecting the files" },
+  ] });
+
+  const modelRuntime = await ModelRuntime.create({ authPath: join(directory, "auth.json"), modelsPath: null,
+    modelsStorePath: join(directory, "models"), refreshOnCreate: false });
+  const services = await createAgentSessionServices({ cwd: directory, agentDir: directory, modelRuntime,
+    settingsManager: SettingsManager.inMemory({ theme: "dark", outputPad: 0, hideThinkingBlock: true }),
+    resourceLoaderOptions: { noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true,
+      noContextFiles: true, extensionFactories: [product] } });
+  const model = { id: "fixture", name: "fixture", provider: "fixture", api: "openai-completions" as const,
+    baseUrl: "http://127.0.0.1:1", reasoning: false, input: ["text" as const], contextWindow: 10000, maxTokens: 100,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+  const { session } = await createAgentSessionFromServices({ services, sessionManager: manager, model, tools: ["read"] });
+  let mode: ModeFixture | undefined;
+  try {
+    const owner = new AgentSessionRuntime(session, services, async () => { throw new Error("Unexpected session replacement"); });
+    const width = 80;
+    const terminal: Terminal = { columns: width, rows: 38, kittyProtocolActive: false,
+      start() {}, stop() {}, drainInput: async () => {}, write() {}, moveBy() {}, hideCursor() {}, showCursor() {},
+      clearLine() {}, clearFromCursor() {}, clearScreen() {}, setTitle() {}, setProgress() {}, setProgramStatus() {} };
+    mode = new InteractiveMode(owner, { terminal }) as unknown as ModeFixture;
+    mode.ui.addChild(mode.documentContainer);
+    mode.isInitialized = true;
+    await mode.bindCurrentSessionExtensions();
+    mode.renderSessionEntries(manager.buildContextEntries());
+
+    const chat = mode.chatContainer;
+    const draw = () => chat.render(width).map(stripTerminalSequences).map(line => line.trimEnd());
+    const click = (rows: readonly string[], y: number, x: number) => {
+      assert.ok(y >= 0, "Click target is not visible");
+      assert.equal(chat.handleMouse({ type: "click", button: "left", x, y, width, height: rows.length,
+        screenX: x, screenY: y, shift: false, alt: false, ctrl: false })?.handled, true);
+    };
+    const runner = session.extensionRunner!;
+    const ctx = runner.createCommandContext();
+    const settings = runner.getCommand("transcript-ui")!;
+    const save = async (...choices: string[]) => {
+      const responses = ["Display", ...choices, "Back", "Save"];
+      ctx.ui.select = async () => responses.shift();
+      await settings.handler("settings", ctx);
+      assert.deepEqual(responses, []);
+    };
+    const select = (from: string, to: string) => save("Message appearance: " + from, to);
+    const saveCommandWidth = async (from: number, to: number) => {
+      let edited = false;
+      ctx.ui.input = async () => { edited = true; return String(to); };
+      await save("Command display width: " + from);
+      assert.ok(edited, "The settings command did not edit the width");
+    };
+    const groupHeading = (line: string) => /^[▸▾] Read 3 /.test(line);
+    const memberRows = (rows: readonly string[]) => rows.filter(row => /(?:one|two|three)\.txt/.test(row));
+    const openGroup = (rows: readonly string[]) => {
+      const y = rows.findIndex(groupHeading);
+      assert.ok(y >= 0, "The adjacent reads no longer form one group");
+      if (rows[y]!.startsWith("▸")) click(rows, y, 0);
+      return memberRows(draw());
+    };
+    const replies = () => chat.mountedRows.flatMap((child, index) => compactable(child) ? [{ child, index }] : []);
+    const replaceCompacted = ({ child, index }: { child: CompactableAssistant; index: number }) => {
+      assert.equal(child.compact(), true, "The actual chat did not prepare a completed reply for compaction");
+      const copy = child.compactedCopy();
+      chat.replaceMountedChild(index, copy);
+      return copy;
+    };
+
+    const native = draw();
+    assert.ok(native.includes("Inspect the fixture files"));
+    const openMembers = openGroup(native);
+    assert.equal(openMembers.length, 3);
+
+    const inPlace = replies();
+    assert.equal(inPlace.length, 4);
+    for (const { child } of inPlace) assert.equal(child.compact(), true);
+    await saveCommandWidth(120, 121);
+    assert.deepEqual(openGroup(draw()), openMembers);
+    assert.ok(inPlace.every(({ child }) => child.isCompacted()), "A settings change thawed replies in Pi appearance");
+
+    await select("Pi", "Codex-like");
+    const codex = draw();
+    assert.ok(codex.includes("› Inspect the fixture files"), "A warm user row did not adopt the Codex-like appearance");
+    assert.deepEqual(memberRows(codex), openMembers);
+    assert.ok(codex.some(line => line.startsWith("• Thinking")));
+
+    const [first, seenBridge, pendingBridge, answer] = replies();
+    const observedCopy = replaceCompacted(seenBridge!), answerCopy = replaceCompacted(answer!);
+    const copies = [replaceCompacted(first!), observedCopy, answerCopy];
+    assert.deepEqual(draw(), codex, "A native compacted replacement changed the visible transcript");
+    assert.ok(copies.every(child => child.isCompacted()), "Rendering a replacement thawed a compacted reply");
+
+    // A native replacement can arrive immediately before Save, without an intervening projection.
+    copies.push(replaceCompacted(pendingBridge!));
+    await saveCommandWidth(121, 122);
+    assert.deepEqual(openGroup(draw()), openMembers);
+    assert.ok(copies.every(child => child.isCompacted()), "A settings change thawed relocated replies");
+
+    await select("Codex-like", "Claude-like");
+    const claude = draw();
+    assert.ok(claude.includes("❯ Inspect the fixture files"));
+    assert.deepEqual(memberRows(claude), openMembers);
+    assert.ok(copies.every(child => child.isCompacted()), "A same-width appearance change thawed a reply");
+    click(claude, claude.findIndex(line => line.startsWith("⏺ Thinking")), 3);
+    assert.ok(draw().includes("⏺ NATIVE DETAILS"));
+    assert.equal(answerCopy.isCompacted(), false, "A native click did not restore the reply");
+
+    await select("Claude-like", "Pi");
+    const restored = draw();
+    assert.ok(restored.includes("Inspect the fixture files"));
+    assert.ok(restored.includes("NATIVE DETAILS"));
+    assert.deepEqual(memberRows(restored), openMembers);
+
+    observedCopy.updateContent({ ...assistant, timestamp: 2, stopReason: "toolUse", content: [
+      { type: "text", text: "An explanation before the second read" },
+      { type: "toolCall", id: "two", name: "read", arguments: { path: "two.txt" } },
+    ] });
+    draw();
+    assert.equal(observedCopy.compact(), true);
+    await saveCommandWidth(122, 123);
+    const updated = draw();
+    assert.ok(updated.includes("An explanation before the second read"));
+    assert.ok(!updated.some(groupHeading), "An old bridge hid a visible explanation");
+    assert.ok(observedCopy.isCompacted());
+  } finally {
+    try { mode?.stop(); } finally { session.dispose(); }
+  }
+}

@@ -65,8 +65,11 @@ export async function compactionFixture(options: { product?: boolean; code?: boo
   const model = { id: "fixture", name: "fixture", provider: checkpointDetails.provider, api: "openai-codex-responses" as const,
     baseUrl: checkpointDetails.baseUrl, reasoning: false, input: ["text" as const], contextWindow: 100000, maxTokens: 100,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+
+  // Pi 1.7 split compaction costs from the older cache notice setting.
+  const settings = { theme: "dark", outputPad: 0, showCacheMissNotices: true, notices: { compactionCosts: true } } as const;
   const prepareServices = () => createAgentSessionServices({ cwd: directory, agentDir: directory, modelRuntime,
-    settingsManager: SettingsManager.inMemory({ theme: "dark", outputPad: 0, showCacheMissNotices: true }),
+    settingsManager: SettingsManager.inMemory(settings),
     resourceLoaderOptions: { noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
       extensionFactories: [
         ...(options.code ? [Pi.createCodemodeExtension({ models: false })] : []),

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
-import { initTheme, ToolExecutionComponent, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { initTheme, ToolExecutionComponent, VERSION, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Container, Text, getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
 import { relatedGroupingPolicy } from "../../../src/grouping-policy.js";
 import { attachTranscriptPresentation } from "../../../src/wiring.js";
+import { checkBoltMessageAppearance } from "./bolt-message-appearance.js";
 
 export default function nativeChildrenFixture(pi: ExtensionAPI) {
-  pi.on("session_start", (_event, ctx) => {
+  pi.on("session_start", async (_event, ctx) => {
     const cases: string[] = [];
     let executed = 0;
     const output = process.env.PI_TRANSCRIPT_UI_RUNTIME_REPORT;
@@ -100,8 +101,10 @@ export default function nativeChildrenFixture(pi: ExtensionAPI) {
         assert.deepEqual(warnings, []);
         cases.push(`${shell}: independent group/member disclosure`);
       }
+      await checkBoltMessageAppearance(ctx.cwd);
+      cases.push("warm appearance changes, native compacted replacements and thinking clicks");
       assert.equal(executed, 0);
-      writeFileSync(output, JSON.stringify({ ok: true, storage, cases, executed }));
+      writeFileSync(output, JSON.stringify({ ok: true, version: VERSION, storage, cases, executed }));
     } catch (error) {
       writeFileSync(output, JSON.stringify({ ok: false, storage, cases, error: String(error),
         stack: error instanceof Error ? error.stack : undefined }));

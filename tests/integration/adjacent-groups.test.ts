@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { Container, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { AssistantMessageComponent, CustomMessageComponent, ToolExecutionComponent, createReadToolDefinition, createWriteToolDefinition, createEditToolDefinition, initTheme } from "@earendil-works/pi-coding-agent";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
+import type { MessageAppearance } from "../../src/message-appearance.js";
 
 const theme = { bold: (s: string) => s, fg: (_kind: string, s: string) => s };
 const call = { type: "toolCall", id: "call", name: "read", arguments: { path: "a" } };
@@ -21,28 +22,31 @@ function tool(path: string, name = "read", cwd = "/tmp", observed = true) {
 function fixture() {
   initTheme();
   const root = new Container(), chat = new Container(); root.addChild(chat);
-  return { root, chat, attach: () => attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() }) };
+  return { root, chat, attach: (messageAppearance: MessageAppearance = "pi") =>
+    attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), messageAppearance }) };
 }
 const render = (chat: Container, width = 120) => stripTerminalSequences(chat.render(width).join("\n"));
 
-it("merges only after native streaming completion, splits on later text, and preserves tool targets and bodies", () => {
+it.each(["pi", "codex"] as const)("%s appearance merges only after streaming completion and splits on later text", messageAppearance => {
   const { chat, attach } = fixture();
   const a = tool("same"), b = tool("./same");
   b.setExpanded(true); const body = b.render(120); b.setExpanded(false);
   chat.addChild(assistant()); chat.addChild(a);
-  const detach = attach();
+  const detach = attach(messageAppearance);
   const bridge = new AssistantMessageComponent(); chat.addChild(bridge);
   bridge.updateContent(message(), true); chat.addChild(b);
   const targets = detach.targets().filter(t => t.kind !== "group");
   expect(render(chat)).not.toContain("2 reads");
   bridge.updateContent(message(), false);
   expect(render(chat)).toContain("Read 1 file (2 reads, 2 lines)");
+  expect(bridge.render(120)).toEqual([]);
   detach.targets()[0]!.setExpanded(true);
   expect(detach.targets().filter(t => t.kind !== "group")).toEqual(targets);
   b.setExpanded(true); expect(b.render(120).slice(1)).toEqual(body);
   bridge.updateContent(message([call, { type: "text", text: "Actual explanation" }]), false);
   expect(render(chat)).not.toContain("2 reads");
   expect(render(chat)).toContain("Actual explanation");
+  if (messageAppearance === "codex") expect(render(chat)).toContain("•  Actual explanation");
   expect(detach.targets().filter(t => t.kind !== "group")).toEqual(targets);
   expect(b.render(120).slice(2)).toEqual(body);
   chat.removeChild(bridge);

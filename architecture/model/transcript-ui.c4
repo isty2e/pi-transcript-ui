@@ -10,7 +10,7 @@ model {
       description 'Registers Pi hooks, commands and shortcut; discovers the native interactive instance and owns session attachment, reconfiguration and teardown. Source: src/index.ts and src/native-mode.ts.'
     }
     rows = component 'Transcript rows and disclosure' {
-      description 'Adapts mounted native components for compact rows, adjacency groups and navigation. Observes empty tool-only Pi responses, leaves opaque entries alone and owns direct group disclosure. Source: src/wiring.ts and src/navigation.ts.'
+      description 'Adapts mounted Pi components for compact rows, adjacency groups and navigation. The same attachment styles native messages in place. Pi-Bolt retains ownership of memory compaction and instance replacement. Source: src/wiring.ts, src/message-appearance.ts, src/bolt-message-render.ts and src/navigation.ts.'
     }
     grouping = component 'Adjacent tool membership' {
       description 'Resolves rules and fallback keys from normalized tool facts. Computes local runs from keys and boundary roles without owning mounted components, bodies or folds. Source: src/grouping-policy.ts and src/adjacent-runs.ts.'
@@ -50,7 +50,7 @@ model {
     integration -[publicApi]-> pi.agent 'Registers session and request hooks'
     integration -[publicApi]-> pi.tui 'Registers commands, shortcut and attachment widget'
     integration -[hostSeam]-> pi.tui 'Discovers the interactive instance at source rendering'
-    integration -> rows 'Mounts and detaches; passes the compiled grouping policy, display limits and intent callbacks'
+    integration -> rows 'Supplies grouping, display policy and intent; applies appearance-only changes to mounted messages'
     integration -> code.sources 'Owns the observation lifecycle and supplies the current Code layout choice'
     integration -> compaction 'Attaches native entry and message presentation to the discovered mode'
     integration -> settings 'Loads policy and opens the settings command'

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Make Pi's tool activity easier to scan and inspect without changing execution or replacing the session transcript.
+Make Pi's messages and tool activity easier to scan and inspect without changing execution or replacing the session transcript.
 
 ## Requirements
 
@@ -222,6 +222,30 @@ An individual component whose structure cannot be safely adapted SHALL stay nati
 
 - **WHEN** another extension replaces a change owned by this extension
 - **THEN** detaching the presentation leaves the replacement in place
+
+### Requirement: Style native user and assistant transcript messages
+
+Optional appearances SHALL mark compatible native user and assistant messages, align wrapped text, and use the terminal background instead of the native user card fill. Pi’s current appearance SHALL be the default. Appearances SHALL preserve message content, controls, and tool presentation without changing Pi’s theme or padding settings. On compatible Pi-Bolt hosts, the appearance SHALL leave completed replies eligible for native memory compaction.
+
+#### Scenario: A transcript is restored or a reply streams
+
+- **WHEN** an alternate appearance is active and Pi mounts a compatible user or assistant message
+- **THEN** the visible message receives its role marker, but a tool-only assistant does not gain a line or change the adjacent group
+
+#### Scenario: The user selects visible transcript cells
+
+- **WHEN** the user makes a native fullscreen selection across a displayed role marker
+- **THEN** Pi copies the selected cells, including the marker
+
+#### Scenario: The user changes only the transcript appearance
+
+- **WHEN** the appearance changes or returns to Pi
+- **THEN** the mounted message presentation updates without resetting the tool group's fold or changing the surrounding UI
+
+#### Scenario: Pi-Bolt compacts a styled reply
+
+- **WHEN** Pi-Bolt compacts and replaces a completed reply in an alternate appearance
+- **THEN** the replacement keeps its appearance and group boundaries, and Pi-Bolt still restores the reply when the user clicks its content
 
 ### Requirement: Expose discovery and navigation commands
 

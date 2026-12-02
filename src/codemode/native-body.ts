@@ -16,7 +16,7 @@ interface BodyFrame {
   readonly width: number;
   readonly rawChildren: readonly Component[];
   readonly children: Component[];
-  readonly lines: string[];
+  readonly lines: readonly string[];
   readonly top: number;
 }
 
