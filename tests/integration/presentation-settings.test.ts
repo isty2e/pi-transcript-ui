@@ -53,31 +53,40 @@ it.each(["data", "accessor"])("%s children: live settings, reload and session na
     expect(tool.render(80)[1]).toContain("Check original rendering");
     expect(tool.render(80).slice(2)).toEqual(native);
     expect(tool.render(80)[1]).toContain("(1.2s)");
-    ui.select.mockResolvedValueOnce("Display").mockResolvedValueOnce("Tool duration: on").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
+    ui.select.mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Tool duration: on").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
     await commands.get("transcript-ui")!.handler("settings", ctx);
     const durationOffDisk = await readFile(join(dir, "settings.json"), "utf8");
     expect(JSON.parse(durationOffDisk).display.toolDuration).toBe(false);
     expect(tool.render(80)[1]).not.toContain("(1.2s)");
     expect(tool.render(80).slice(2)).toEqual(native);
 
-    ui.select.mockResolvedValueOnce("Display").mockResolvedValueOnce("Tool duration: off").mockResolvedValueOnce("Back").mockResolvedValueOnce("Cancel");
+    ui.select.mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Tool duration: off").mockResolvedValueOnce("Back").mockResolvedValueOnce("Cancel");
     await commands.get("transcript-ui")!.handler("settings", ctx);
     expect(await readFile(join(dir, "settings.json"), "utf8")).toBe(durationOffDisk);
     expect(tool.render(80)[1]).not.toContain("(1.2s)");
     await handlers.get("session_start")!({ reason: "reload" }, ctx);
     expect(tool.render(80)[1]).not.toContain("(1.2s)");
 
-    ui.select.mockResolvedValueOnce("Display").mockResolvedValueOnce("Tool duration: off").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
+    ui.select.mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Tool duration: off").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
     await commands.get("transcript-ui")!.handler("settings", ctx);
     expect(tool.render(80)[1]).toContain("(1.2s)");
     expect(tool.render(80).slice(2)).toEqual(native);
-    ui.select.mockResolvedValueOnce("Intent").mockResolvedValueOnce("Intent: on").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
+    ui.select.mockResolvedValueOnce("Tool purpose").mockResolvedValueOnce("Generate purpose: on").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
+    const startPrompt = () => handlers.get("before_agent_start")!({systemPrompt: "Fixture prompt"}, ctx);
+    const request = () => handlers.get("before_provider_request")!({payload: {tools: [{name: "custom", parameters}]}}, ctx);
+    expect(startPrompt()?.systemPrompt).toContain("displaySummary");
     await commands.get("transcript-ui")!.handler("settings", ctx);
     expect(JSON.parse(await readFile(join(dir, "settings.json"), "utf8")).intent.enabled).toBe(false);
     expect(tool.render(80)[1]).not.toContain("Check original rendering");
     expect(tool.render(80)[1]).toMatch(/^▾/);
     expect(tool.render(80).slice(2)).toEqual(native);
-    ui.select.mockResolvedValueOnce("Intent").mockResolvedValueOnce("Intent: off").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
+    // Pi may retry after agent_end. The provider schema must still match the prompt.
+    handlers.get("agent_end")?.({}, ctx);
+    expect(request().tools[0].parameters.properties).toHaveProperty("displaySummary");
+    handlers.get("agent_settled")?.({}, ctx);
+    expect(startPrompt()).toBeUndefined();
+    expect(request().tools[0].parameters.properties).not.toHaveProperty("displaySummary");
+    ui.select.mockResolvedValueOnce("Tool purpose").mockResolvedValueOnce("Generate purpose: off").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
     await commands.get("transcript-ui")!.handler("settings", ctx);
     expect(tool.render(80)[1]).toContain("Check original rendering");
     handlers.get("session_shutdown")!({}, ctx);
@@ -90,18 +99,18 @@ it.each(["data", "accessor"])("%s children: live settings, reload and session na
     expect(tool.render(80)[1]).not.toContain("Check original rendering");
     branch = savedBranch; handlers.get("session_tree")!({}, ctx);
     expect(tool.render(80)[1]).toContain("Check original rendering");
-    ui.select.mockResolvedValueOnce("Display").mockResolvedValueOnce("Intent display width: 48").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
+    ui.select.mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Purpose display width: 48").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
     ui.input.mockResolvedValueOnce("8");
     await commands.get("transcript-ui")!.handler("settings", ctx);
     expect(stripTerminalSequences(tool.render(80)[1]!)).toContain("Check o…");
     expect(tool.render(80).slice(2)).toEqual(native);
     const beforeCancel = tool.render(80);
-    ui.select.mockResolvedValueOnce("Display").mockResolvedValueOnce("Intent display width: 8").mockResolvedValueOnce("Back").mockResolvedValueOnce("Cancel");
+    ui.select.mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Purpose display width: 8").mockResolvedValueOnce("Back").mockResolvedValueOnce("Cancel");
     ui.input.mockResolvedValueOnce("20");
     await commands.get("transcript-ui")!.handler("settings", ctx);
     expect(tool.render(80)).toEqual(beforeCancel);
     expect(bash.render(80)[1]).toContain('git status');
-    ui.select.mockResolvedValueOnce('Display').mockResolvedValueOnce('Command preview: Compact').mockResolvedValueOnce('Raw').mockResolvedValueOnce('Back').mockResolvedValueOnce('Save');
+    ui.select.mockResolvedValueOnce('Summary details').mockResolvedValueOnce('Command preview: Compact').mockResolvedValueOnce('Raw').mockResolvedValueOnce('Back').mockResolvedValueOnce('Save');
     await commands.get('transcript-ui')!.handler('settings', ctx);
     const rawDisk = await readFile(join(dir, 'settings.json'), 'utf8');
     expect(JSON.parse(rawDisk).display.commandPreview).toBe('raw');
@@ -112,21 +121,21 @@ it.each(["data", "accessor"])("%s children: live settings, reload and session na
       expect(bash.render(width).slice(2)).toEqual(body);
       expect(bash.render(width).slice(0, 2).every(line => visibleWidth(line) <= Math.min(width, 120))).toBe(true);
     }
-    ui.select.mockResolvedValueOnce('Display').mockResolvedValueOnce('Command preview: Raw').mockResolvedValueOnce('Compact').mockResolvedValueOnce('Back').mockResolvedValueOnce('Cancel');
+    ui.select.mockResolvedValueOnce('Summary details').mockResolvedValueOnce('Command preview: Raw').mockResolvedValueOnce('Compact').mockResolvedValueOnce('Back').mockResolvedValueOnce('Cancel');
     await commands.get('transcript-ui')!.handler('settings', ctx);
     expect(await readFile(join(dir, 'settings.json'), 'utf8')).toBe(rawDisk);
     expect(bash.render(80)[1]).not.toContain('git status');
-    ui.select.mockResolvedValueOnce('Display').mockResolvedValueOnce('Command preview: Raw').mockResolvedValueOnce(undefined).mockResolvedValueOnce('Back').mockResolvedValueOnce('Cancel');
+    ui.select.mockResolvedValueOnce('Summary details').mockResolvedValueOnce('Command preview: Raw').mockResolvedValueOnce(undefined).mockResolvedValueOnce('Back').mockResolvedValueOnce('Cancel');
     await commands.get('transcript-ui')!.handler('settings', ctx);
     expect(await readFile(join(dir, 'settings.json'), 'utf8')).toBe(rawDisk);
     await handlers.get('session_start')!({ reason: 'reload' }, ctx);
     expect(bash.render(80)[1]).not.toContain('git status');
     expect(bash.render(80).slice(2)).toEqual(nativeBash);
-    ui.select.mockResolvedValueOnce('Display').mockResolvedValueOnce('Command preview: Raw').mockResolvedValueOnce('Compact').mockResolvedValueOnce('Back').mockResolvedValueOnce('Save');
+    ui.select.mockResolvedValueOnce('Summary details').mockResolvedValueOnce('Command preview: Raw').mockResolvedValueOnce('Compact').mockResolvedValueOnce('Back').mockResolvedValueOnce('Save');
     await commands.get('transcript-ui')!.handler('settings', ctx);
     expect(bash.render(80)[1]).toContain('git status');
     expect(bash.render(80).slice(2)).toEqual(nativeBash);
-    ui.select.mockResolvedValueOnce("Display").mockResolvedValueOnce("Total row width: 120").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
+    ui.select.mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Total row width: 120").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
     ui.input.mockResolvedValueOnce("24");
     await commands.get("transcript-ui")!.handler("settings", ctx);
     expect(visibleWidth(tool.render(80)[1]!)).toBeLessThanOrEqual(24);
@@ -145,7 +154,7 @@ it.each(["data", "accessor"])("%s children: live settings, reload and session na
     await handlers.get("session_start")!({reason: "reload"}, ctx);
     expect(stripTerminalSequences(chat.render(80).join("\n"))).toContain("Ran 2 calls");
 
-    ui.select.mockResolvedValueOnce("Intent").mockResolvedValueOnce("Intent: on").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
+    ui.select.mockResolvedValueOnce("Tool purpose").mockResolvedValueOnce("Generate purpose: on").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
     await commands.get("transcript-ui")!.handler("settings", ctx);
     const afterIntent = JSON.parse(await readFile(path, "utf8"));
     expect(afterIntent.intent.enabled).toBe(false);
@@ -167,7 +176,7 @@ it("changes rule precedence only on Save and keeps moved headings tied to their 
   const broad = {matchAny: {tools: ["bash", "powershell"]}, heading: {completed: "Commands"}};
   const initial = defaultSettings();
   initial.grouping.rules = Array.from({length: 8}, (_, i) => ({matchAny: {tools: ["other_" + i]}})).concat([narrow, broad]);
-  const stored = JSON.stringify(initial);
+  const stored = JSON.stringify({version: 1, ...initial});
   await writeFile(path, stored);
 
   const handlers = new Map<string, (...args: any[]) => any>();
@@ -197,7 +206,7 @@ it("changes rule precedence only on Save and keeps moved headings tied to their 
       {title: "Rules", choose: "Back"},
     ];
     ui.custom.mockImplementation(settingsChooser(steps));
-    ui.select.mockResolvedValueOnce("Grouping").mockResolvedValueOnce("Rules (10)")
+    ui.select.mockResolvedValueOnce("Tools & groups").mockResolvedValueOnce("Rules (10)")
       .mockResolvedValueOnce("Move up").mockResolvedValueOnce("Back").mockResolvedValueOnce(exit);
     return steps;
   };
@@ -224,7 +233,7 @@ it("changes rule precedence only on Save and keeps moved headings tied to their 
       {title: "Rules"},
     ];
     ui.custom.mockImplementation(settingsChooser(reopened));
-    ui.select.mockResolvedValueOnce("Grouping").mockResolvedValueOnce("Rules (10)")
+    ui.select.mockResolvedValueOnce("Tools & groups").mockResolvedValueOnce("Rules (10)")
       .mockResolvedValueOnce("Edit").mockResolvedValueOnce("Back").mockResolvedValueOnce("Cancel");
     await commands.get("transcript-ui")!.handler("settings", ctx);
     expect(reopened).toEqual([]);

@@ -280,17 +280,28 @@ The effective Tool row style SHALL apply to the transcript summaries of existing
 
 ### Requirement: Limit status color to the selected part of a tool summary
 
-Individual tool summaries SHALL use the Pi theme. Failure marker and text SHALL color only the marker and failure label, reserving the label ahead of optional details. Whole failed summary SHALL retain the full-caption failure color and subdued purpose. This choice SHALL NOT affect group headings, auxiliary Code output, or native bodies.
+Failed tool captions SHALL use the Pi theme's error color on the selected icon, name or action, argument caption and error text. Purpose, group headings, auxiliary Code output and native bodies SHALL retain their normal styling. A custom caption SHALL retain its textual failure indication ahead of optional details when it fits.
 
 #### Scenario: Use the row style's default
 
-- **WHEN** the user leaves failure emphasis on Follow row style
-- **THEN** Classic uses Whole failed summary, and Codex-like and Claude-like use Failure marker and text
+- **WHEN** the user leaves Error highlight on Style default
+- **THEN** Classic keeps its full-caption failure color and subdued purpose
+- **AND** Codex-like and Claude-like color the marker and failure label only
+
+#### Scenario: Load an existing explicit highlight
+
+- **WHEN** a saved setting uses `marker-and-text` or `whole-summary`
+- **THEN** it retains its existing behavior, coloring only the marker and failure label or coloring the full caption with a subdued purpose, respectively
 
 #### Scenario: Change emphasis without changing the call's shape
 
-- **WHEN** the user saves Whole failed summary for a Claude-like tool row
-- **THEN** its failed caption gets the full failure color without losing the Claude-like call shape
+- **WHEN** the user selects only icon and tool name for a Claude-like failed call
+- **THEN** its marker and name use the theme's error color, arguments and error text keep their usual color, and its call shape is retained
+
+#### Scenario: Keep a narrow failure visible without using color
+
+- **WHEN** the selected highlight contains no parts and the caption is too narrow for the complete failure label and call
+- **THEN** the summary uses a shorter failure indication without requiring a selected color
 
 #### Scenario: Distinguish confirmed success from an unfinished shell session
 

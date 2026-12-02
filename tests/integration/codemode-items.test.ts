@@ -886,6 +886,12 @@ describe("independent native codemode items", () => {
     expect(heading().trimStart().startsWith(
       theme.getFgAnsi("error") + `⏺ ${theme.bold("Read")}(/failed.ts) — error`,
     )).toBe(true);
+
+    h.appearance({toolRowStyle: "claude", toolFailureEmphasis: ["name", "arguments"]});
+    expect(heading()).toContain(theme.fg("error", theme.bold("Read")) + theme.fg("error", "(/failed.ts)"));
+    expect(heading()).not.toContain(theme.fg("error", "⏺"));
+    expect(heading()).not.toContain(theme.fg("error", "— error"));
+    expect(stripTerminalSequences(heading())).toContain("⏺ Read(/failed.ts) — error");
     expect(h.targets()).toContain(member);
     expect(member.expanded).toBe(true);
     expect(h.render()).toContain("NATIVE CHILD FAILURE");

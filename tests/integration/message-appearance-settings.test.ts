@@ -3,8 +3,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
-import { defaultSettings, parseSettings } from "../../src/settings.js";
-import { resolveAppearance } from "../../src/transcript-appearance.js";
+import { defaultSettings, parseSettings, parseSettingsDocument, selectedProfile } from "../../src/settings.js";
+import { FAILURE_HIGHLIGHT_PARTS, resolveAppearance } from "../../src/transcript-appearance.js";
 import { compactionFixture, usage } from "./fixtures/compaction.js";
 
 it("applies the same saved appearance to messages and groups without refolding open tools", async () => {
@@ -27,10 +27,11 @@ it("applies the same saved appearance to messages and groups without refolding o
   const runner = f.owner.session.extensionRunner, ctx = runner.createCommandContext();
   const command = runner.getCommand("transcript-ui")!;
   const select = vi.spyOn(ctx.ui, "select");
+  vi.spyOn(ctx.ui, "custom").mockResolvedValue(undefined);
   const file = join(f.directory, "transcript-settings.json");
 
   const edit = async (setting: "Transcript appearance" | "Tool row style", before: string, after: string, action: "Save" | "Cancel") => {
-    for (const choice of ["Display", `${setting}: ${before}`, after, "Back", action]) select.mockResolvedValueOnce(choice);
+    for (const choice of ["Appearance", `${setting}: ${before}`, after, "Back", action]) select.mockResolvedValueOnce(choice);
     await command.handler("settings", ctx);
   };
   const change = (before: string, after: string, action: "Save" | "Cancel" = "Save") => edit("Transcript appearance", before, after, action);
@@ -65,11 +66,10 @@ it("applies the same saved appearance to messages and groups without refolding o
   expect(members()).toEqual(codexMembers);
 
   // An explicit choice matching the current preset stays explicit after a later preset change.
-  await style("Follow preset", "Codex-like");
-  expect(select).toHaveBeenCalledWith("Tool row style", ["Follow preset", "Classic", "Codex-like", "Claude-like"]);
+  await style("Preset (Codex-like)", "Codex-like");
   expect(f.lines().some(line => line.includes("FOLLOWING TOOL BODY"))).toBe(true);
   const saved = await readFile(file, "utf8");
-  expect(parseSettings(JSON.parse(saved)).display).toMatchObject({messageAppearance: "codex", toolRowStyle: "codex"});
+  expect(selectedProfile(parseSettingsDocument(JSON.parse(saved))).settings.display).toMatchObject({messageAppearance: "codex", toolRowStyle: "codex"});
 
   await change("Codex-like", "Claude-like", "Cancel");
   expect(await readFile(file, "utf8")).toBe(saved);
@@ -95,10 +95,10 @@ it("applies the same saved appearance to messages and groups without refolding o
   const bodyVisible = () => f.lines().some(line => line.includes("FOLLOWING TOOL BODY"));
   if (!bodyVisible()) click(f.lines(), followingCodex);
   expect(bodyVisible()).toBe(true);
-  await style("Codex-like", "Follow preset");
+  await style("Codex-like", "Preset (Claude-like)");
   expect(bodyVisible()).toBe(true);
   expect(f.lines().some(line => line.startsWith("⏺ Bash(echo AFTER)"))).toBe(true);
-  expect(parseSettings(JSON.parse(await readFile(file, "utf8"))).display.toolRowStyle).toBeUndefined();
+  expect(selectedProfile(parseSettingsDocument(JSON.parse(await readFile(file, "utf8")))).settings.display.toolRowStyle).toBeUndefined();
 
   const failed = f.mode.chatContainer.children.find(child => child instanceof ToolExecutionComponent && Reflect.get(child, "toolCallId") === "second");
   if (!(failed instanceof ToolExecutionComponent)) throw new Error("Missing second read");
@@ -109,7 +109,7 @@ it("applies the same saved appearance to messages and groups without refolding o
 
   await change("Claude-like", "Classic");
   expect(f.lines()).toContain(nativeUser);
-  expect(parseSettings(JSON.parse(await readFile(file, "utf8"))).display).toEqual(defaultSettings().display);
+  expect(selectedProfile(parseSettingsDocument(JSON.parse(await readFile(file, "utf8")))).settings.display).toEqual(defaultSettings().display);
 });
 
 it("saves independent failure emphasis on open tools and keeps explicit defaults across row-style changes", async () => {
@@ -124,8 +124,9 @@ it("saves independent failure emphasis on open tools and keeps explicit defaults
 
   const runner = f.owner.session.extensionRunner, ctx = runner.createCommandContext();
   const select = vi.spyOn(ctx.ui, "select");
-  const save = async (name: string, value: string) => {
-    for (const choice of ["Display", name, value, "Back", "Save"]) select.mockResolvedValueOnce(choice);
+  vi.spyOn(ctx.ui, "custom").mockResolvedValue(undefined);
+  const save = async (...choices: string[]) => {
+    for (const choice of ["Appearance", ...choices, "Back", "Save"]) select.mockResolvedValueOnce(choice);
     await runner.getCommand("transcript-ui")!.handler("settings", ctx);
   };
   const tool = f.mode.chatContainer.children.find(child => child instanceof ToolExecutionComponent);
@@ -138,14 +139,14 @@ it("saves independent failure emphasis on open tools and keeps explicit defaults
   const original = heading();
   expect(original).toContain(error(`▾ ${ctx.ui.theme.bold("Ran")} ${command} — error`));
 
-  await save("Tool failure emphasis: Follow row style (Whole failed summary)", "Whole failed summary");
-  await save("Tool row style: Follow preset", "Claude-like");
-  expect(heading()).toContain(error(`⏺ ${ctx.ui.theme.bold("Bash")}(${command}) — error`));
+  await save("Error highlight: Style default", "Custom");
+  await save("Tool row style: Preset (Classic)", "Claude-like");
+  expect(heading()).toContain(error(ctx.ui.theme.bold("Bash")) + error(`(${command})`));
   const file = join(f.directory, "transcript-settings.json");
-  const settings = () => readFile(file, "utf8").then(data => parseSettings(JSON.parse(data)).display);
-  expect(await settings()).toMatchObject({toolRowStyle: "claude", toolFailureEmphasis: "whole-summary"});
+  const settings = () => readFile(file, "utf8").then(data => selectedProfile(parseSettingsDocument(JSON.parse(data))).settings.display);
+  expect(await settings()).toMatchObject({toolRowStyle: "claude", toolFailureEmphasis: FAILURE_HIGHLIGHT_PARTS});
 
-  await save("Tool failure emphasis: Whole failed summary", "Follow row style");
+  await save("Error highlight: Custom", "Style default");
   expect(heading()).toContain(error("⏺"));
   expect(heading()).toContain(error("— error"));
   expect((await settings()).toolFailureEmphasis).toBeUndefined();
@@ -154,10 +155,10 @@ it("saves independent failure emphasis on open tools and keeps explicit defaults
   expect(heading()).toContain(error("▾"));
   expect(heading()).toContain(error("— error"));
   expect(heading()).not.toBe(original);
-  await save("Tool row style: Codex-like", "Follow preset");
+  await save("Tool row style: Codex-like", "Preset (Classic)");
   expect(heading()).toBe(original);
 
-  await save("Tool failure emphasis: Follow row style (Whole failed summary)", "Failure marker and text");
+  await save("Error highlight: Style default", "Custom", "Tool name: On", "Off", "Arguments: On", "Off");
   expect(heading()).toContain(error("▾"));
   expect(heading()).toContain(error("— error"));
   expect(heading()).not.toEqual(original);

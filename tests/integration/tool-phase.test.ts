@@ -1,7 +1,8 @@
 import { expect, it, vi } from "vitest";
 import { initTheme, VERSION, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import { attachTranscriptPresentation, type NativeToolComponent, type RowTheme } from "../../src/wiring.js";
+import { attachTranscriptPresentation, type NativeToolComponent } from "../../src/wiring.js";
+import type { RowTheme } from "../../src/summary-style.js";
 import { piCapabilities } from "../fixtures/pi-capabilities.js";
 import { theme } from "../fixtures/pi-theme.js";
 import { nativeTool, nativeTranscript } from "./fixtures/native-components.js";

@@ -3,9 +3,10 @@ import { adjacentRuns } from "../adjacent-runs.js";
 import type { DisclosureTarget } from "../navigation.js";
 import type { GroupingKey, ToolGroupingRole } from "../grouping-policy.js";
 import type { GroupMemberSummary } from "../group-summary.js";
-import type { TranscriptAppearance } from "../transcript-appearance.js";
+import { failureEmphasisKey, type TranscriptAppearance } from "../transcript-appearance.js";
 import type { LineParts } from "../display.js";
-import type { NativeToolComponent, RowTheme } from "../wiring.js";
+import type { NativeToolComponent } from "../wiring.js";
+import type { RowTheme } from "../summary-style.js";
 import type { PatchRequest } from "../patch-request.js";
 import type { ActivityRecord, MatchedTerminal, SavedActivityPreview, ScriptOutput } from "./model.js";
 import { outputPartPreview, type OutputPart } from "./output.js";
@@ -318,7 +319,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
       appearance = `${value.showImages}:${value.imageWidthCells}:${value.outputPad}`;
     } catch { /* A missing host resolves to original rendering. */ }
     const { preset, toolRows } = this.toolkit.appearance;
-    return `${this.binding.runtime.requested()}:${this.headingIndent}:${this.parentVisible()}:${this.parentTarget.expanded}:${this.sourceRow?.expanded}:${this.outputSection?.expanded}:${appearance}:${preset}:${toolRows.style}:${toolRows.failureEmphasis}:${[...this.groups.values()].map(group => group.expanded).join(",")}`;
+    return `${this.binding.runtime.requested()}:${this.headingIndent}:${this.parentVisible()}:${this.parentTarget.expanded}:${this.sourceRow?.expanded}:${this.outputSection?.expanded}:${appearance}:${preset}:${toolRows.style}:${failureEmphasisKey(toolRows.failureEmphasis)}:${[...this.groups.values()].map(group => group.expanded).join(",")}`;
   }
   get items(): boolean {
     if (this.binding.runtime.requested() === "native") { this.wasNative = true; return false; }

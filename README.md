@@ -57,7 +57,7 @@ Run `/transcript-ui` for help and the installed version.
 
 - **Inspect details:** expand a tool to see its original call and output. Groups and their members have separate controls.
 - **Navigate tools and groups:** run `/transcript-ui tools` or press **Ctrl+Shift+O** where supported.
-- **Change settings:** run `/transcript-ui settings` to configure grouping, purpose text and display options. At the main settings menu, **Save** applies changes; **Cancel** discards them.
+- **Change settings:** run `/transcript-ui settings` to configure grouping, purpose text and appearance. **Save as new profile…** lets you try another setup without overwriting the one you use now.
 
 Pi's native fullscreen mode adds mouse disclosure; see [input support](docs/compatibility.md#input-support).
 

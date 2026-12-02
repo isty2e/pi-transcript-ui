@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { attachTranscriptPresentation, UnsupportedTranscriptContainerError, type PresentationAttachment, type PresentationOptions } from "./wiring.js";
 import { ToolNavigation, navigationComponent } from "./navigation.js";
-import { intentGuideline, isRecord } from "./intent.js";
+import { intentGuideline, isRecord, type IntentPolicy } from "./intent.js";
 import { INTENT_ENTRY, IntentTransport } from "./intent-transport.js";
 import { groupingPolicy } from "./grouping-policy.js";
-import { defaultSettings, SettingsFile, type Settings } from "./settings.js";
+import { selectedProfile, singleProfileSettings, SettingsFile, type Settings, type SettingsDocument } from "./settings.js";
 import { editSettings } from "./settings-ui.js";
 import { resolveAppearance } from "./transcript-appearance.js";
 import { CodemodeRuntime } from "./codemode/pi.js";
@@ -29,8 +29,12 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   const file = new SettingsFile(process.env["PI_TRANSCRIPT_UI_SETTINGS"] ?? join(getAgentDir(), "extensions", "pi-transcript-ui", "settings.json"));
   let reportPersistenceError: (error: unknown) => void = (error) => { process.stderr.write(`transcript-ui intent was not persisted: ${String(error)}\n`); };
   const intents = new IntentTransport((records) => pi.appendEntry(INTENT_ENTRY, records), (error) => { reportPersistenceError(error); });
-  let settings = defaultSettings();
-  const codemode = new CodemodeRuntime(pi, () => settings.display.codemode);
+  let runningProfile = selectedProfile(singleProfileSettings());
+  let runPurpose: IntentPolicy | undefined;
+  let settingsEpoch = 0;
+  let settingsEditorEpoch: number | undefined;
+  let settingsWrite: Promise<SettingsDocument> | undefined;
+  const codemode = new CodemodeRuntime(pi, () => runningProfile.settings.display.codemode);
   const codemodePresentation = new CodemodePresentation(codemode);
   const compaction = new CompactionRuntime();
   let nativeObservation: NativeModeObservation | undefined;
@@ -75,6 +79,8 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   };
   pi.registerShortcut("ctrl+shift+o", { description: "Navigate tool groups and members", handler: navigate });
   pi.on("session_start", async (_event, ctx) => {
+    settingsEpoch++;
+    runPurpose = undefined;
     nativeContext = ctx;
     closeNavigator?.();
     detach?.(); detach = undefined; reconfigure = undefined;
@@ -83,7 +89,8 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     reportPersistenceError = (error) => {
       notify(ctx, `Transcript intent was not saved: ${String(error)}`, "error");
     };
-    try { settings = (await file.load()).settings; }
+    if (settingsWrite) await settingsWrite.catch(() => { /* The settings command reports its own write failure. */ });
+    try { runningProfile = selectedProfile((await file.load()).document); }
     catch (error) { notify(ctx, `Settings not loaded: ${String(error)}`, "error"); }
     intents.restore(ctx.sessionManager.getBranch());
     codemode.start(ctx);
@@ -98,6 +105,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
         if (!live) { detach?.(); detach = undefined; return; }
         if (toolAttachmentFailure) { codemode.start(ctx); codemode.captureMode(nativeObservation?.mode); codemode.setRoot(tui); }
         try {
+          const {settings} = runningProfile;
           const options: PresentationOptions = {
             getTheme: () => ctx.ui.theme, requestRender: () => tui.requestRender(), grouping: groupingPolicy(settings.grouping), displayLimits: settings.display,
             appearance: resolveAppearance(settings.display),
@@ -135,6 +143,8 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   });
   pi.on("session_tree", (_event, ctx) => { intents.restore(ctx.sessionManager.getBranch()); });
   pi.on("session_shutdown", (_event, ctx) => {
+    settingsEpoch++;
+    runPurpose = undefined;
     live = false;
     const failures: unknown[] = [];
     for (const cleanup of [
@@ -146,43 +156,72 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     if (failures.length) notify(ctx, `Transcript cleanup incomplete: ${String(failures[0])}`, "error");
   });
   pi.on("before_agent_start", (event) => {
+    const purpose = runPurpose = {...runningProfile.settings.intent};
     const options = event.systemPromptOptions;
     if (options && "sections" in options && isRecord(options.sections)) {
-      if (settings.intent.enabled) options.sections[INTENT_PROMPT_SECTION] = intentGuideline(settings.intent.language);
+      if (purpose.enabled) options.sections[INTENT_PROMPT_SECTION] = intentGuideline(purpose.language);
       else delete options.sections[INTENT_PROMPT_SECTION];
       return;
     }
 
-    if (settings.intent.enabled) return {
-      systemPrompt: `${event.systemPrompt}\n\n${intentGuideline(settings.intent.language)}`,
+    if (purpose.enabled) return {
+      systemPrompt: `${event.systemPrompt}\n\n${intentGuideline(purpose.language)}`,
     };
   });
   pi.on("before_provider_request", (event, ctx) => {
     const active = new Set(pi.getActiveTools());
-    return intents.preparePayload(event.payload, pi.getAllTools().filter((tool) => active.has(tool.name)), settings.intent, (message) => {
+    return intents.preparePayload(event.payload, pi.getAllTools().filter((tool) => active.has(tool.name)), runPurpose ?? runningProfile.settings.intent, (message) => {
       if (warned.has(message)) return;
       warned.add(message);
       notify(ctx, message, "warning");
     });
   });
+  pi.on("agent_settled", () => { runPurpose = undefined; });
   pi.on("message_end", (event) => {
     const message = intents.prepareMessage(event.message);
     return message === event.message ? undefined : { message: message as typeof event.message };
   });
   const openSettings = async (ctx: ExtensionContext): Promise<void> => {
     if (!ctx.hasUI) return;
+    const epoch = settingsEpoch;
+    if (settingsEditorEpoch === epoch || settingsWrite) return;
+    settingsEditorEpoch = epoch;
+    const isCurrent = () => epoch === settingsEpoch;
     try {
-      const updated = await editSettings(ctx.ui, file);
-      if (!updated) return;
+      const loaded = await file.load();
+      if (!isCurrent()) return;
+      const change = await editSettings(ctx.ui, loaded.document, runningProfile, ctx.mode === "tui");
+      if (!change || !isCurrent()) return;
 
-      const withoutAppearance = ({display: {messageAppearance, toolRowStyle, toolFailureEmphasis, ...display}, ...other}: Settings) =>
-        ({...other, display});
-      const sameExceptAppearance = isDeepStrictEqual(withoutAppearance(settings), withoutAppearance(updated));
-      settings = updated;
-      if (detach && sameExceptAppearance) detach.setAppearance(resolveAppearance(updated.display));
-      else reconfigure?.();
-      ctx.ui.notify(`Transcript UI settings saved: ${file.path}`, "info");
-    } catch (error) { ctx.ui.notify(`Settings unchanged: ${String(error)}`, "error"); }
+      const write = file.save(change.document, loaded.original, isCurrent);
+      settingsWrite = write;
+      let committed: SettingsDocument;
+      try { committed = await write; }
+      finally { settingsWrite = undefined; }
+      if (!isCurrent()) return;
+
+      try {
+        if (change.applyProfileId !== undefined) {
+          const profile = committed.profiles.find(profile => profile.id === change.applyProfileId)!;
+          const previous = runningProfile.settings;
+          const updated = profile.settings;
+          const withoutAppearance = ({display: {messageAppearance, toolRowStyle, toolFailureEmphasis, ...display}, ...other}: Settings) =>
+            ({...other, display});
+          runningProfile = profile;
+          if (detach && isDeepStrictEqual(withoutAppearance(previous), withoutAppearance(updated))) {
+            detach.setAppearance(resolveAppearance(updated.display));
+          } else reconfigure?.();
+        } else {
+          const saved = committed.profiles.find(profile => profile.id === runningProfile.id);
+          if (saved) runningProfile = {...runningProfile, name: saved.name};
+        }
+        ctx.ui.notify(`Transcript UI settings saved: ${runningProfile.name}`, "info");
+      } catch (error) { ctx.ui.notify(`Settings saved, but this window could not refresh: ${String(error)}`, "error"); }
+    } catch (error) {
+      if (isCurrent()) ctx.ui.notify(`Settings unchanged: ${String(error)}`, "error");
+    } finally {
+      if (settingsEditorEpoch === epoch) settingsEditorEpoch = undefined;
+    }
   };
   const showHelp = (ctx: ExtensionContext): void => {
     notify(ctx, [

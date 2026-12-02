@@ -1,40 +1,126 @@
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { APPEARANCE_LABELS, editAppearance } from "./appearance-settings-ui.js";
 import { editGroupingRules, GROUPING_STYLES } from "./grouping-settings-ui.js";
 import type { GroupingStyle } from "./grouping-policy.js";
-import { parseSettings, type Settings, type SettingsFile } from "./settings.js";
-import { APPEARANCE_PRESETS, TOOL_FAILURE_EMPHASES, resolveAppearance, type AppearancePreset, type ToolFailureEmphasis } from "./transcript-appearance.js";
+import { defaultSettings, parseProfileName, parseSettings, selectedProfile,
+  type Settings, type SettingsDocument, type SettingsProfile } from "./settings.js";
+import { APPEARANCE_PRESETS } from "./transcript-appearance.js";
 
 type SettingsUI = Pick<ExtensionContext["ui"], "select" | "editor" | "input" | "notify" | "custom">;
-const CATEGORIES = ["Grouping", "Intent", "Display"] as const;
+const CATEGORIES = ["Tools & groups", "Summary details", "Tool purpose"] as const;
 type SettingsCategory = typeof CATEGORIES[number];
 const CODEMODE_CHOICES = [
-  { value: "items", label: "Independent items (indented)" },
-  { value: "flat", label: "Independent items (flat)" },
+  { value: "items", label: "Separate items (indented)" },
+  { value: "flat", label: "Separate items (flat)" },
   { value: "native", label: "Original" },
 ] as const;
-const APPEARANCE_LABELS = {
-  pi: "Classic",
-  codex: "Codex-like",
-  claude: "Claude-like",
-} satisfies Record<AppearancePreset, string>;
-const FOLLOW_PRESET = "Follow preset";
-const FAILURE_EMPHASIS_LABELS = {
-  "marker-and-text": "Failure marker and text",
-  "whole-summary": "Whole failed summary",
-} satisfies Record<ToolFailureEmphasis, string>;
-const FOLLOW_ROW_STYLE = "Follow row style";
 
-export async function editSettings(ui: SettingsUI, file: SettingsFile): Promise<Settings | undefined> {
-  const loaded = await file.load();
-  let draft = loaded.settings;
+export interface SettingsEdit {
+  readonly document: SettingsDocument;
+  readonly applyProfileId?: string;
+}
+
+async function askName(ui: SettingsUI, title: string, profiles: readonly SettingsProfile[], existing?: SettingsProfile): Promise<string | undefined> {
+  const input = await ui.input(title, existing?.name);
+  if (input === undefined) return undefined;
+  try {
+    const name = parseProfileName(input);
+    if (profiles.some(profile => profile.id !== existing?.id && profile.name === name)) throw new Error("A profile already has that name");
+    return name;
+  } catch (error) { ui.notify(String(error), "error"); return undefined; }
+}
+
+async function manageProfiles(ui: SettingsUI, document: SettingsDocument, currentId: string): Promise<SettingsEdit | undefined> {
+  const removable = document.profiles.filter(profile => profile.id !== currentId && profile.id !== document.activeProfile);
+  const action = await ui.select("Manage profiles", ["Rename a profile…", ...(removable.length ? ["Delete a profile…"] : []), "Back"]);
+  if (action === "Rename a profile…") {
+    const label = await ui.select("Rename a profile", [...document.profiles.map(profile => `Rename ${profile.name}`), "Back"]);
+    const target = document.profiles.find(profile => `Rename ${profile.name}` === label);
+    if (!target) return undefined;
+    const name = await askName(ui, "New profile name", document.profiles, target);
+    if (!name || name === target.name) return undefined;
+    return {document: {...document, profiles: document.profiles.map(profile => profile.id === target.id ? {...target, name} : profile)}};
+  }
+  if (action === "Delete a profile…") {
+    const label = await ui.select("Delete a profile", [...removable.map(profile => `Delete ${profile.name}`), "Back"]);
+    const target = removable.find(profile => `Delete ${profile.name}` === label);
+    if (!target || await ui.select(`Delete ${target.name}?`, ["Cancel", `Delete ${target.name}`]) !== label) return undefined;
+    return {document: {...document, profiles: document.profiles.filter(profile => profile.id !== target.id)}};
+  }
+  return undefined;
+}
+
+export async function editSettings(ui: SettingsUI, document: SettingsDocument, current: SettingsProfile,
+  inlinePreview = false): Promise<SettingsEdit | undefined> {
+  const saved = document.profiles.find(profile => profile.id === current.id);
+  const initial = saved?.settings ?? current.settings;
+  let draft = structuredClone(initial);
+  const name = saved?.name ?? current.name;
+  const profileLabel = `Profile: ${name}…`;
+  const startup = selectedProfile(document);
+  const discrepancies = [
+    ...(!saved ? ["This window’s profile is no longer saved"] :
+      !isDeepStrictEqual(saved.settings, current.settings) ? ["Editing newer saved settings"] : []),
+    ...(startup.id !== current.id ? [`Next session: ${startup.name}`] : []),
+  ];
+  const title = "Transcript UI settings" + (discrepancies.length ? "\n" + discrepancies.join(" · ") : "");
+  const withDraft = () => document.profiles.map(profile => profile === saved ? {...saved, settings: draft} : profile);
+  const use = async (target: SettingsProfile, created = false): Promise<SettingsEdit | undefined> => {
+    let profiles = document.profiles;
+    if (!isDeepStrictEqual(draft, initial)) {
+      const save = `Save ${name} and use ${target.name}`;
+      const discard = `Discard changes and use ${target.name}`;
+      const choice = await ui.select(`Unsaved changes to ${name}`, [...(saved ? [save] : []), discard, "Keep editing"]);
+      if (saved && choice === save) profiles = withDraft();
+      else if (choice !== discard) return undefined;
+    }
+    return {document: {activeProfile: target.id, profiles: created ? [...profiles, target] : profiles}, applyProfileId: target.id};
+  };
+
   let category: SettingsCategory | undefined;
   while (true) {
     if (category === undefined) {
-      const chosen = await ui.select("Transcript UI settings", [...CATEGORIES, "Save", "Cancel"]);
+      const chosen = await ui.select(title, [profileLabel, "Appearance", ...CATEGORIES, ...(saved ? ["Save"] : []), "Save as new profile…", "Cancel"]);
       if (chosen === undefined || chosen === "Cancel") return undefined;
-      if (chosen === "Save") {
-        await file.save(draft, loaded.original);
-        return draft;
+      if (chosen === "Save" && saved) {
+        return {document: {...document, profiles: withDraft()}, applyProfileId: saved.id};
+      }
+      if (chosen === "Save as new profile…") {
+        const copyName = await askName(ui, "New profile name", document.profiles);
+        if (!copyName) continue;
+        const target = {id: randomUUID(), name: copyName, settings: draft};
+        return {document: {activeProfile: target.id, profiles: [...document.profiles, target]}, applyProfileId: target.id};
+      }
+      if (chosen === profileLabel) {
+        const available = document.profiles.filter(profile => profile.id !== current.id ||
+          profile.id !== document.activeProfile || !isDeepStrictEqual(profile.settings, current.settings));
+        const action = await ui.select(`Profiles — ${name} in use`, [
+          ...available.map(profile => `Use ${profile.name}`), "New from defaults…", "Manage profiles…", "Back",
+        ]);
+        const target = available.find(profile => `Use ${profile.name}` === action);
+        let change: SettingsEdit | undefined;
+        if (target) change = await use(target);
+        else if (action === "New from defaults…") {
+          const newName = await askName(ui, "New profile name", document.profiles);
+          if (!newName) continue;
+          const look = await ui.select("Starting appearance", Object.values(APPEARANCE_LABELS));
+          const preset = APPEARANCE_PRESETS.find(preset => APPEARANCE_LABELS[preset] === look);
+          if (!preset) continue;
+          const settings = defaultSettings();
+          if (preset !== "pi") settings.display.messageAppearance = preset;
+          change = await use({id: randomUUID(), name: newName, settings}, true);
+        } else if (action === "Manage profiles…") {
+          if (!isDeepStrictEqual(draft, initial)) ui.notify("Save or discard your edits before managing profiles", "info");
+          else change = await manageProfiles(ui, document, current.id);
+        }
+        if (change) return change;
+        continue;
+      }
+      if (chosen === "Appearance") {
+        draft = {...draft, display: await editAppearance(ui, draft.display, name, inlinePreview)};
+        continue;
       }
       category = CATEGORIES.find(value => value === chosen);
       continue;
@@ -43,26 +129,21 @@ export async function editSettings(ui: SettingsUI, file: SettingsFile): Promise<
     const style = draft.grouping.style ?? "related";
     const inactiveLists = style === "rules-only" || style === "none" ? " — inactive" : "";
     const inactiveRules = style === "none" ? " — inactive" : "";
-    const failureLabel = FAILURE_EMPHASIS_LABELS[resolveAppearance(draft.display).toolRows.failureEmphasis];
-    const emphasis = draft.display.toolFailureEmphasis === undefined ? `${FOLLOW_ROW_STYLE} (${failureLabel})` : failureLabel;
     const options = [
-      { category: "Grouping", id: "grouping-style", label: `Style: ${GROUPING_STYLES[style]}` },
-      { category: "Grouping", id: "grouping-rules", label: `Rules (${draft.grouping.rules?.length ?? 0})${inactiveRules}` },
-      { category: "Grouping", id: "exploration", label: `Exploration tools (${draft.grouping.exploration.length})${inactiveLists}` },
-      { category: "Grouping", id: "mutation", label: `Mutation tools (${draft.grouping.mutation.length})${inactiveLists}` },
-      { category: "Intent", id: "intent-enabled", label: `Intent: ${draft.intent.enabled ? "on" : "off"}` },
-      { category: "Intent", id: "intent-language", label: `Intent language: ${draft.intent.language}` },
-      { category: "Intent", id: "intent-length", label: `Intent generation length: ${draft.intent.maxLength}` },
-      { category: "Display", id: "message-appearance", label: `Transcript appearance: ${APPEARANCE_LABELS[draft.display.messageAppearance ?? "pi"]}` },
-      { category: "Display", id: "tool-row-style", label: `Tool row style: ${draft.display.toolRowStyle ? APPEARANCE_LABELS[draft.display.toolRowStyle] : FOLLOW_PRESET}` },
-      { category: "Display", id: "tool-failure-emphasis", label: `Tool failure emphasis: ${emphasis}` },
-      { category: "Display", id: "commandMaxWidth", label: `Command display width: ${draft.display.commandMaxWidth}` },
-      { category: "Display", id: "intentMaxWidth", label: `Intent display width: ${draft.display.intentMaxWidth}` },
-      { category: "Display", id: "rowMaxWidth", label: `Total row width: ${draft.display.rowMaxWidth}` },
-      { category: "Grouping", id: "standalone", label: `Standalone tools (${draft.grouping.standalone?.length ?? 0})${inactiveRules}` },
-      { category: "Display", id: "command-preview", label: `Command preview: ${draft.display.commandPreview === "raw" ? "Raw" : "Compact"}` },
-      { category: "Display", id: "tool-duration", label: `Tool duration: ${draft.display.toolDuration ? "on" : "off"}` },
-      { category: "Display", id: "codemode", label: `Codemode: ${CODEMODE_CHOICES.find(choice => choice.value === draft.display.codemode)!.label}` },
+      { category: "Tools & groups", id: "grouping-style", label: `Style: ${GROUPING_STYLES[style]}` },
+      { category: "Tools & groups", id: "grouping-rules", label: `Rules (${draft.grouping.rules?.length ?? 0})${inactiveRules}` },
+      { category: "Tools & groups", id: "exploration", label: `Exploration tools (${draft.grouping.exploration.length})${inactiveLists}` },
+      { category: "Tools & groups", id: "mutation", label: `Mutation tools (${draft.grouping.mutation.length})${inactiveLists}` },
+      { category: "Tools & groups", id: "standalone", label: `Standalone tools (${draft.grouping.standalone?.length ?? 0})${inactiveRules}` },
+      { category: "Tools & groups", id: "codemode", label: `Code results: ${CODEMODE_CHOICES.find(choice => choice.value === draft.display.codemode)!.label}` },
+      { category: "Tool purpose", id: "intent-enabled", label: `Generate purpose: ${draft.intent.enabled ? "on" : "off"}` },
+      { category: "Tool purpose", id: "intent-language", label: `Language: ${draft.intent.language}` },
+      { category: "Tool purpose", id: "intent-length", label: `Generation length: ${draft.intent.maxLength}` },
+      { category: "Summary details", id: "commandMaxWidth", label: `Command display width: ${draft.display.commandMaxWidth}` },
+      { category: "Summary details", id: "intentMaxWidth", label: `Purpose display width: ${draft.display.intentMaxWidth}` },
+      { category: "Summary details", id: "rowMaxWidth", label: `Total row width: ${draft.display.rowMaxWidth}` },
+      { category: "Summary details", id: "command-preview", label: `Command preview: ${draft.display.commandPreview === "raw" ? "Raw" : "Compact"}` },
+      { category: "Summary details", id: "tool-duration", label: `Tool duration: ${draft.display.toolDuration ? "on" : "off"}` },
     ] as const satisfies readonly { category: SettingsCategory; id: string; label: string }[];
     const visibleOptions = options.filter(option => option.category === category);
     const chosen = await ui.select(`Transcript UI settings — ${category}`, [...visibleOptions.map(option => option.label), "Back"]);
@@ -109,13 +190,13 @@ export async function editSettings(ui: SettingsUI, file: SettingsFile): Promise<
         candidate.display.toolDuration = !candidate.display.toolDuration;
         break;
       case "intent-language": {
-        const language = await ui.select("Intent language", ["auto", "en", "zh-CN"]);
+        const language = await ui.select("Purpose language", ["auto", "en", "zh-CN"]);
         if (!language) continue;
         candidate.intent.language = language as Settings["intent"]["language"];
         break;
       }
       case "intent-length": {
-        const value = await ui.input("Intent generation maximum characters (16–256)", String(draft.intent.maxLength));
+        const value = await ui.input("Purpose generation maximum characters (16–256)", String(draft.intent.maxLength));
         if (value === undefined || !value.trim()) continue;
         candidate.intent.maxLength = Number(value);
         break;
@@ -135,32 +216,8 @@ export async function editSettings(ui: SettingsUI, file: SettingsFile): Promise<
         candidate.display.commandPreview = mode === "Raw" ? "raw" : "compact";
         break;
       }
-      case "message-appearance":
-      case "tool-row-style": {
-        const toolRows = selection.id === "tool-row-style";
-        const styles = Object.values(APPEARANCE_LABELS);
-        const label = await ui.select(toolRows ? "Tool row style" : "Transcript appearance", toolRows ? [FOLLOW_PRESET, ...styles] : styles);
-        if (toolRows && label === FOLLOW_PRESET) delete candidate.display.toolRowStyle;
-        else {
-          const choice = APPEARANCE_PRESETS.find(preset => APPEARANCE_LABELS[preset] === label);
-          if (!choice) continue;
-          if (toolRows) candidate.display.toolRowStyle = choice;
-          else candidate.display.messageAppearance = choice;
-        }
-        break;
-      }
-      case "tool-failure-emphasis": {
-        const label = await ui.select("Tool failure emphasis", [FOLLOW_ROW_STYLE, ...Object.values(FAILURE_EMPHASIS_LABELS)]);
-        if (label === FOLLOW_ROW_STYLE) delete candidate.display.toolFailureEmphasis;
-        else {
-          const choice = TOOL_FAILURE_EMPHASES.find(value => FAILURE_EMPHASIS_LABELS[value] === label);
-          if (!choice) continue;
-          candidate.display.toolFailureEmphasis = choice;
-        }
-        break;
-      }
       case "codemode": {
-        const mode = await ui.select("Codemode presentation", CODEMODE_CHOICES.map(choice => choice.label));
+        const mode = await ui.select("Code results", CODEMODE_CHOICES.map(choice => choice.label));
         const choice = CODEMODE_CHOICES.find(choice => choice.label === mode);
         if (!choice) continue;
         candidate.display.codemode = choice.value;

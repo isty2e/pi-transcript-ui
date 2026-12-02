@@ -1,21 +1,20 @@
-import { mkdir, open, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, open, rename, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { INTENT_MAX_LENGTH, clampIntentLength, isRecord, type IntentPolicy } from "./intent.js";
 import { isOperationSelector, type GroupingRule, type GroupingSettings, type RuleHeading } from "./grouping-policy.js";
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits } from "./display.js";
-import { APPEARANCE_PRESETS, TOOL_FAILURE_EMPHASES, type AppearanceSettings } from "./transcript-appearance.js";
+import { APPEARANCE_PRESETS, FAILURE_HIGHLIGHT_PARTS, TOOL_FAILURE_EMPHASES, type AppearanceSettings } from "./transcript-appearance.js";
 
-type TranscriptDisplaySettings = DisplayLimits & AppearanceSettings;
+export type TranscriptDisplaySettings = DisplayLimits & AppearanceSettings;
 
 export interface Settings {
-  version: 1;
   grouping: GroupingSettings;
   intent: IntentPolicy;
   display: TranscriptDisplaySettings;
 }
 export function defaultSettings(): Settings {
-  return { version: 1, grouping: { exploration: ["read", "grep", "find", "ls"], mutation: ["edit", "write"], standalone: [] },
+  return { grouping: { exploration: ["read", "grep", "find", "ls"], mutation: ["edit", "write"], standalone: [] },
     intent: { enabled: true, language: "auto", maxLength: INTENT_MAX_LENGTH }, display: { ...DEFAULT_DISPLAY_LIMITS } };
 }
 export function validSettingsToolName(name: unknown): name is string {
@@ -99,8 +98,8 @@ function parseGrouping(value: Record<string, unknown>): GroupingSettings {
 }
 
 export function parseSettings(value: unknown): Settings {
-  if (!isRecord(value) || value.version !== 1 || !isRecord(value.grouping) || !isRecord(value.intent)) throw new Error("Expected settings version 1 with grouping and intent objects");
-  for (const [object, allowed] of [[value, ["version", "grouping", "intent", "display"]], [value.grouping, ["exploration", "mutation", "standalone", "style", "rules"]], [value.intent, ["enabled", "language", "maxLength"]]] as const) {
+  if (!isRecord(value) || !isRecord(value.grouping) || !isRecord(value.intent)) throw new Error("Expected grouping and intent settings");
+  for (const [object, allowed] of [[value, ["grouping", "intent", "display"]], [value.grouping, ["exploration", "mutation", "standalone", "style", "rules"]], [value.intent, ["enabled", "language", "maxLength"]]] as const) {
     if (Object.keys(object).some((key) => !(allowed as readonly string[]).includes(key))) throw new Error("Unknown settings key; refusing to silently discard it");
   }
   const grouping = parseGrouping(value.grouping);
@@ -130,8 +129,11 @@ export function parseSettings(value: unknown): Settings {
     if (Object.hasOwn(value.display, "toolFailureEmphasis")) {
       const emphasis = value.display.toolFailureEmphasis;
       const choice = TOOL_FAILURE_EMPHASES.find(option => option === emphasis);
-      if (!choice) throw new Error("Tool failure emphasis must be marker-and-text or whole-summary");
-      display.toolFailureEmphasis = choice;
+      if (choice) display.toolFailureEmphasis = choice;
+      else if (Array.isArray(emphasis) && emphasis.length <= FAILURE_HIGHLIGHT_PARTS.length &&
+        [...emphasis].every(part => FAILURE_HIGHLIGHT_PARTS.some(option => part === option))) {
+        display.toolFailureEmphasis = FAILURE_HIGHLIGHT_PARTS.filter(part => emphasis.includes(part));
+      } else throw new Error("Tool failure emphasis must be marker-and-text, whole-summary or an array of highlight parts");
     }
     if (Object.hasOwn(value.display, "codemode")) {
       if (value.display.codemode !== "items" && value.display.codemode !== "flat" && value.display.codemode !== "native") throw new Error("Codemode must be items, flat or native");
@@ -153,8 +155,68 @@ export function parseSettings(value: unknown): Settings {
       display[key] = width;
     }
   }
-  return { version: 1, grouping, intent: { enabled, language: language as IntentPolicy["language"], maxLength: clampIntentLength(maxLength) }, display };
+  return { grouping, intent: { enabled, language: language as IntentPolicy["language"], maxLength: clampIntentLength(maxLength) }, display };
 }
+
+export interface SettingsProfile {
+  readonly id: string;
+  readonly name: string;
+  readonly settings: Settings;
+}
+
+export interface SettingsDocument {
+  readonly activeProfile: string;
+  readonly profiles: readonly SettingsProfile[];
+}
+
+export function singleProfileSettings(settings = defaultSettings()): SettingsDocument {
+  return {activeProfile: "default", profiles: [{id: "default", name: "Default", settings}]};
+}
+
+export function selectedProfile(document: SettingsDocument): SettingsProfile {
+  const profile = document.profiles.find(profile => profile.id === document.activeProfile);
+  if (!profile) throw new Error("Selected settings profile does not exist");
+  return profile;
+}
+
+export function parseProfileName(value: unknown): string {
+  if (typeof value === "string") {
+    const name = value.trim();
+    if (name && name.length <= 128 && [...name].length <= 64 && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)) return name;
+  }
+  throw new Error("Use a nonblank profile name of at most 64 characters without control characters");
+}
+
+export function parseSettingsDocument(value: unknown): SettingsDocument {
+  if (!isRecord(value)) throw new Error("Expected a versioned settings object");
+  const {version, ...fields} = value;
+  if (version === 1) {
+    const settings = parseSettings(fields);
+    if (typeof settings.display.toolFailureEmphasis === "object") throw new Error("Custom error highlights require settings version 2");
+    return singleProfileSettings(settings);
+  }
+  if (version !== 2) throw new Error("Expected settings version 1 or 2");
+
+  if (Object.keys(fields).some(key => key !== "activeProfile" && key !== "profiles") ||
+    typeof fields.activeProfile !== "string" || !Array.isArray(fields.profiles)) {
+    throw new Error("Version 2 requires a selected profile ID and a list of profiles");
+  }
+  const ids = new Set<string>(), names = new Set<string>();
+  const profiles = [...fields.profiles].map((profile: unknown): SettingsProfile => {
+    if (!isRecord(profile) || Object.keys(profile).some(key => key !== "id" && key !== "name" && key !== "settings") ||
+      typeof profile.id !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(profile.id)) {
+      throw new Error("Invalid settings profile or profile ID");
+    }
+    const name = parseProfileName(profile.name);
+    if (ids.has(profile.id) || names.has(name)) throw new Error("Settings profile names and IDs must be unique");
+    ids.add(profile.id); names.add(name);
+    return {id: profile.id, name, settings: parseSettings(profile.settings)};
+  });
+  if (!ids.has(fields.activeProfile)) throw new Error("Selected settings profile does not exist");
+  return {activeProfile: fields.activeProfile, profiles};
+}
+
+const MAX_SETTINGS_BYTES = 1024 * 1024;
 
 export class SettingsFile {
   constructor(readonly path: string) {}
@@ -163,7 +225,7 @@ export class SettingsFile {
     try { file = await open(this.path, "r"); }
     catch (error) { if (isRecord(error) && error.code === "ENOENT") return undefined; throw error; }
     try {
-      const buffer = Buffer.alloc(1024 * 1024 + 1);
+      const buffer = Buffer.alloc(MAX_SETTINGS_BYTES + 1);
       let length = 0;
       while (length < buffer.length) {
         const { bytesRead } = await file.read(buffer, length, buffer.length - length, null);
@@ -171,24 +233,38 @@ export class SettingsFile {
         length += bytesRead;
       }
       if (length === buffer.length) throw new Error("Settings file exceeds 1 MiB");
-      return buffer.subarray(0, length).toString("utf8");
+      return new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(buffer.subarray(0, length));
     } finally { await file.close(); }
   }
-  async load(): Promise<{ settings: Settings; original: string | undefined }> {
+  async load(): Promise<{ document: SettingsDocument; original: string | undefined }> {
     const original = await this.raw();
-    return { settings: original === undefined ? defaultSettings() : parseSettings(JSON.parse(original)), original };
+    return {document: original === undefined ? singleProfileSettings() : parseSettingsDocument(JSON.parse(original)), original};
   }
-  async save(settings: Settings, expected: string | undefined): Promise<void> {
-    const data = JSON.stringify(parseSettings(settings), null, 2) + "\n";
-    if (Buffer.byteLength(data) > 1024 * 1024) throw new Error("Settings exceed 1 MiB");
-    if (await this.raw() !== expected) throw new Error("Settings changed since this dialog opened; reopen it before saving");
+  async save(next: SettingsDocument, expected: string | undefined, canCommit = () => true): Promise<SettingsDocument> {
+    const document = parseSettingsDocument({version: 2, ...next});
+    const {id, name, settings} = selectedProfile(document);
+    const legacy = document.profiles.length === 1 && id === "default" && name === "Default" &&
+      typeof settings.display.toolFailureEmphasis !== "object";
+    const data = JSON.stringify(legacy ? {version: 1, ...settings} : {version: 2, ...document}, null, 2) + "\n";
+    if (Buffer.byteLength(data) > MAX_SETTINGS_BYTES) throw new Error("Settings exceed 1 MiB");
+    if (!canCommit()) throw new Error("The session changed; reopen settings before saving");
+
     await mkdir(dirname(this.path), { recursive: true });
     const temp = `${this.path}.${randomUUID()}.tmp`;
+    const file = await open(temp, "wx", 0o600);
     try {
-      await writeFile(temp, data, { flag: "wx", mode: 0o600 });
+      try { await file.writeFile(data); }
+      finally { await file.close(); }
+      if (await this.raw() !== expected) throw new Error("Settings changed since this dialog opened; reopen it before saving");
+      if (!canCommit()) throw new Error("The session changed; reopen settings before saving");
       await rename(temp, this.path);
-    } finally {
-      await unlink(temp).catch((error: unknown) => { if (!isRecord(error) || error.code !== "ENOENT") throw error; });
+    } catch (error) {
+      try { await unlink(temp); }
+      catch (cleanup) {
+        if (!isRecord(cleanup) || cleanup.code !== "ENOENT") throw new Error(`${String(error)}; could not remove the temporary settings file: ${String(cleanup)}`);
+      }
+      throw error;
     }
+    return document;
   }
 }

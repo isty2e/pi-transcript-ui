@@ -1,7 +1,8 @@
 import { expect, it, vi } from "vitest";
 import { Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { createReadToolDefinition, createEditToolDefinition, createWriteToolDefinition, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
-import { attachTranscriptPresentation, styleLine } from "../../src/wiring.js";
+import { attachTranscriptPresentation } from "../../src/wiring.js";
+import { styleLine } from "../../src/summary-style.js";
 
 const patch = "--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new\n";
 const result = (text = "a\nb", isError = false) => ({ content: [{ type: "text", text }], isError });
