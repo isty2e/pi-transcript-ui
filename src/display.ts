@@ -178,36 +178,47 @@ export function displayFor(toolName: unknown, args: unknown, capability?: FileMu
 }
 
 /** Render the target back to its display text. */
-export function targetText(target: DisplayTarget, limits: Readonly<Partial<DisplayLimits>> = DEFAULT_DISPLAY_LIMITS, width = Infinity): string {
+export function targetText(target: DisplayTarget, limits: Readonly<Partial<DisplayLimits>> = DEFAULT_DISPLAY_LIMITS,
+  width = Infinity, plainText = false): string {
+  const normalize = (text: string) => plainText ? callText(text) : text;
+
   switch (target.kind) {
     case "none":
       return "";
     case "path":
-      return pathPreview(target.path, Math.min(MAX_TARGET_WIDTH, width));
+      return pathPreview(normalize(target.path), Math.min(MAX_TARGET_WIDTH, width));
     case "patch-request": {
       const { targetCount, single: entry } = target.request;
       if (!entry) return clip(`${targetCount} targets`, width);
       const available = Math.min(MAX_TARGET_WIDTH, width);
-      if (entry.moveTo === undefined) return pathPreview(compactHome(entry.path), available);
+      const source = normalize(compactHome(entry.path));
+      if (entry.moveTo === undefined) return pathPreview(source, available);
+
       const half = Math.max(0, Math.floor((available - 3) / 2));
-      return clip(`${pathPreview(compactHome(entry.path), half)} → ${pathPreview(compactHome(entry.moveTo), half)}`, available);
+      const destination = normalize(compactHome(entry.moveTo));
+      return clip(`${pathPreview(source, half)} → ${pathPreview(destination, half)}`, available);
     }
     case "query":
-      return clip(`"${clip(target.query, MAX_TARGET_WIDTH)}"`, width);
+      return clip(`"${clip(normalize(target.query), MAX_TARGET_WIDTH)}"`, width);
     case "nested-calls": {
       if (!target.calls) return "";
       const names = target.calls.names.map(({ name, count }) => {
-        const label = clip(stripTerminalSequences(name).replace(/[\u0000-\u001f\u007f-\u009f]/g, " "), 24);
-        return `${label}${count > 1 ? ` ×${count}` : ""}`;
+        const label = plainText ? callText(name) : stripTerminalSequences(name).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
+        return `${clip(label, 24)}${count > 1 ? ` ×${count}` : ""}`;
       });
       if (target.calls.moreNames) names.push("…");
       return clip(names.join(", "), Math.min(MAX_TARGET_WIDTH, width));
     }
     case "opaque-command":
-      return commandPreview(target.command, Math.min(width, limits.commandMaxWidth ?? DEFAULT_DISPLAY_LIMITS.commandMaxWidth),
-        undefined, "raw");
-    case "command":
-      return commandPreview(target.command, Math.min(width, limits.commandMaxWidth ?? DEFAULT_DISPLAY_LIMITS.commandMaxWidth), target.shell, limits.commandPreview);
+    case "command": {
+      const available = Math.min(width, limits.commandMaxWidth ?? DEFAULT_DISPLAY_LIMITS.commandMaxWidth);
+      const preview = target.kind === "command"
+        ? commandPreview(target.command, available, target.shell, limits.commandPreview)
+        : commandPreview(target.command, available, undefined, "raw");
+
+      // The previewer needs the original shell syntax. Fit the cleaned caption, not a modified command.
+      return plainText ? clip(callText(preview), available) : preview;
+    }
   }
 }
 
@@ -262,10 +273,7 @@ function summaryParts(toolName: string, display: ToolDisplay | null, outcome: st
   const originalAction = actionOverride ?? (display ? actionForms[display.action][phase] : toolName);
   const streaming = phase !== "settled";
   const ending = streaming ? phase === "pending" && claude ? " — pending…" : "…" : "";
-  const renderTarget = (budget?: number) => {
-    const text = display ? targetText(display.target, limits, budget) : "";
-    return claude ? callText(text) : text;
-  };
+  const renderTarget = (budget?: number) => display ? targetText(display.target, limits, budget, claude) : "";
   const target = renderTarget();
   const callName = claude && target.trim() && display?.target.kind !== "nested-calls"
     ? claudeCallLabels.get(toolName) ?? callText(toolName).trim()

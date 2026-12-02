@@ -130,6 +130,31 @@ describe("row lines", () => {
     expect(joinLine(runningLine("grep", display, undefined, layout))).toBe('⏺ Grep("찾기 keyword later")…');
   });
 
+  it.each([
+    {toolName: "grep", label: "Grep", field: "pattern", target: "after\v\fmath"},
+    {toolName: "read", label: "Read", field: "path", target: "/demo\v\fxy"},
+  ])("fits a normalized $toolName target without cutting the outcome from a narrow row", ({toolName, label, field, target}) => {
+    const layout = {width: 33, toolRow: {style: "claude", expanded: false}} as const;
+    const render = (value: string) => joinLine(settledLine({toolName, display: displayFor(toolName, {[field]: value}),
+      outputLines: 2, isError: true, metrics: NO_SUMMARY_METRICS, layout}));
+    const row = render(target);
+
+    expect(visibleWidth(row)).toBeLessThanOrEqual(layout.width);
+    expect(row).toBe(render(target.replace(/[\v\f]/g, " ")));
+    expect(row.startsWith(`⏺ ${label}(`)).toBe(true);
+    expect(row.endsWith(") — error (2 lines)")).toBe(true);
+  });
+
+  it("keeps Claude-like command previews within their own width before adding call chrome", () => {
+    const layout = {limits: {commandMaxWidth: 16}, toolRow: {style: "claude", expanded: false}} as const;
+    const display = displayFor("bash", {command: "printf hello\v\fworld"});
+    const row = joinLine(runningLine("bash", display, undefined, layout));
+    const preview = /^⏺ Bash\((printf .+)\)…$/.exec(row)?.[1];
+
+    expect(preview).toBeDefined();
+    expect(visibleWidth(preview!)).toBeLessThanOrEqual(layout.limits.commandMaxWidth);
+  });
+
   it("joins text blocks like the reference core", () => {
     expect(resultBody(content)).toBe("a\nb\nc");
   });
