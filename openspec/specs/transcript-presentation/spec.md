@@ -279,7 +279,7 @@ Individual tool summaries SHALL use the Pi theme. Failure marker and text SHALL 
 #### Scenario: Use the row style's default
 
 - **WHEN** the user leaves failure emphasis on Follow row style
-- **THEN** Classic and Codex-like use Whole failed summary and Claude-like uses Failure marker and text
+- **THEN** Classic uses Whole failed summary, and Codex-like and Claude-like use Failure marker and text
 
 #### Scenario: Change emphasis without changing the call's shape
 
@@ -288,7 +288,7 @@ Individual tool summaries SHALL use the Pi theme. Failure marker and text SHALL 
 
 #### Scenario: Distinguish confirmed success from an unfinished shell session
 
-- **WHEN** a Claude-like row has positive evidence that the individual call succeeded
+- **WHEN** a Codex-like or Claude-like row has positive evidence that the individual call succeeded
 - **THEN** its marker uses the theme's success color, independently of failure emphasis
 - **AND** Code aggregates, cancelled or unconfirmed calls, and exec_command or write_stdin without a validated zero exit remain neutral unless marked failed by their producer
 

@@ -20,9 +20,19 @@ export interface TranscriptAppearance {
   readonly toolRows: ToolRowAppearance;
 }
 
+const TOOL_ROW_DEFAULTS = {
+  pi: {failureEmphasis: "whole-summary", successMarker: false},
+  codex: {failureEmphasis: "marker-and-text", successMarker: true},
+  claude: {failureEmphasis: "marker-and-text", successMarker: true},
+} as const satisfies Record<AppearancePreset, {failureEmphasis: ToolFailureEmphasis; successMarker: boolean}>;
+
+export function usesSuccessMarker(style: AppearancePreset): boolean {
+  return TOOL_ROW_DEFAULTS[style].successMarker;
+}
+
 export function resolveAppearance({
   messageAppearance: preset = "pi", toolRowStyle: style = preset,
-  toolFailureEmphasis: failureEmphasis = style === "claude" ? "marker-and-text" : "whole-summary",
+  toolFailureEmphasis: failureEmphasis = TOOL_ROW_DEFAULTS[style].failureEmphasis,
 }: AppearanceSettings = {}): TranscriptAppearance {
   return { preset, toolRows: { style, failureEmphasis } };
 }

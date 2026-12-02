@@ -141,9 +141,9 @@ PowerShell uses the raw first-line form in either mode. Neither mode changes exe
 
 **Tool row style** overrides only the summaries of individual calls, including calls inside Code. An explicit choice stays in effect after a preset change; choose **Follow preset** to restore the link. Switching styles leaves grouping rules, open groups, and expanded tool bodies unchanged.
 
-**Tool failure emphasis** controls where the active Pi theme's error color appears. **Failure marker and text** colors the marker and error label. The tool name and arguments keep their normal colors. **Whole failed summary** colors the full caption and keeps the purpose text subdued. Classic and Codex-like default to the full caption; Claude-like defaults to the marker and label. Either choice works with any row style and stays set when you switch styles.
+**Tool failure emphasis** controls where the active Pi theme's error color appears. **Failure marker and text** colors the marker and error label. The tool name and arguments keep their normal colors. **Whole failed summary** colors the full caption and keeps the purpose text subdued. Classic defaults to the full caption. Codex-like and Claude-like default to the marker and label. Either choice works with any row style and stays set when you switch styles.
 
-Claude-like uses the theme's success color on the marker when a tool reports successful completion. For `exec_command` and `write_stdin`, it also needs a confirmed zero exit; a nonzero exit alone is not a tool failure. Code's aggregate header stays neutral unless the invocation itself fails.
+Codex-like and Claude-like use the theme's success color on the marker when a tool reports successful completion. For `exec_command` and `write_stdin`, they also need a confirmed zero exit; a nonzero exit alone is not a tool failure. Code's aggregate header stays neutral unless the invocation itself fails.
 
 Both alternate presets align wrapped message text and use the terminal background for user messages. Messages the extension cannot adapt keep their native appearance. In Pi fullscreen, copying a selection includes any role marker it covers.
 

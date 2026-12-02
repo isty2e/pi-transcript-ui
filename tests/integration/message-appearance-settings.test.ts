@@ -143,7 +143,12 @@ it("saves independent failure emphasis on open tools and keeps explicit defaults
   expect(heading()).toContain(error("⏺"));
   expect(heading()).toContain(error("— error"));
   expect((await settings()).toolFailureEmphasis).toBeUndefined();
-  await save("Tool row style: Claude-like", "Follow preset");
+
+  await save("Tool row style: Claude-like", "Codex-like");
+  expect(heading()).toContain(error("▾"));
+  expect(heading()).toContain(error("— error"));
+  expect(heading()).not.toBe(original);
+  await save("Tool row style: Codex-like", "Follow preset");
   expect(heading()).toBe(original);
 
   await save("Tool failure emphasis: Follow row style (Whole failed summary)", "Failure marker and text");

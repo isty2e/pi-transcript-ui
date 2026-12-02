@@ -13,6 +13,7 @@ import type { RequestedPatchSummary } from "./patch-request.js";
 import type { CodeInvocationSummary, CodemodeSummary } from "./codemode/summary.js";
 import { toolDurationMs } from "./tool-duration.js";
 import type { ToolPhase } from "./tool-phase.js";
+import { usesSuccessMarker } from "./transcript-appearance.js";
 
 export interface SummaryRequest {
   readonly args: unknown;
@@ -186,9 +187,10 @@ export function createNativeSummaryReader() {
 
 type SummaryLayout = {intent?: string | null | undefined; layout?: RowLayout};
 
-export function toolSummaryLine(summary: ToolSummary, layout: SummaryLayout = {}): LineParts {
-  const parts = projectToolSummary(summary, layout);
-  const success = layout.layout?.toolRow?.style === "claude" && summary.reportedSuccess &&
+export function toolSummaryLine(summary: ToolSummary, layoutContext: SummaryLayout = {}): LineParts {
+  const parts = projectToolSummary(summary, layoutContext);
+  const style = layoutContext.layout?.toolRow?.style;
+  const success = style !== undefined && usesSuccessMarker(style) && summary.reportedSuccess &&
     !summary.code && summary.toolName !== "codemode" &&
     (!isShellSessionTool(summary.toolName) || summary.shell?.exitCode === 0);
   return success ? {...parts, accent: {kind: "success-marker"}} : parts;

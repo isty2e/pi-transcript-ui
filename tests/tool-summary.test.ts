@@ -5,7 +5,7 @@ import { argumentPreview } from "../src/codemode/argument-preview.js";
 import { fileReadFor } from "../src/read-body.js";
 import { fileMutationFor } from "../src/file-mutation.js";
 import { joinLine } from "../src/display.js";
-import { resolveAppearance } from "../src/transcript-appearance.js";
+import { resolveAppearance, type AppearancePreset } from "../src/transcript-appearance.js";
 import { styleLine } from "../src/wiring.js";
 
 type Input = Parameters<typeof interpretToolSummary>[0];
@@ -18,11 +18,10 @@ function summarize(toolName: keyof typeof schemas, args: unknown, change: Partia
 }
 const line = (summary: ReturnType<typeof summarize>) => joinLine(toolSummaryLine(summary));
 
-const claude = {toolRow: {...resolveAppearance({toolRowStyle: "claude"}).toolRows, expanded: false}};
-const styled = (summary: ReturnType<typeof summarize>) => styleLine({
+const styled = (summary: ReturnType<typeof summarize>, toolRowStyle: AppearancePreset = "claude") => styleLine({
   bold: text => text,
   fg: (kind, text) => `<${kind}>${text}</${kind}>`,
-}, toolSummaryLine(summary, {layout: claude}));
+}, toolSummaryLine(summary, {layout: {toolRow: {...resolveAppearance({toolRowStyle}).toolRows, expanded: false}}}));
 
 it("marks reported individual success, not an unfinished or aggregate Code outcome", () => {
   const path = {path: "src/main.ts"};
@@ -43,19 +42,22 @@ it("marks reported individual success, not an unfinished or aggregate Code outco
   expect(styled(code)).toBe("⏺ Ran code (record incomplete)");
 });
 
-it("keeps shell transport success separate from an evidenced zero exit", () => {
+it.each([
+  {style: "codex", marker: "•", action: "Ran git status"},
+  {style: "claude", marker: "⏺", action: "exec_command(git status)"},
+] as const)("$style keeps shell transport success separate from an evidenced zero exit", ({style, marker, action}) => {
   const parameters = {type: "object", properties: {cmd: {type: "string"}}, required: ["cmd"]};
   const render = (exitCode: number | undefined, recognized = true, isError = false) => styled(summarize("read", {cmd: "git status"}, {
     toolName: "exec_command", lifecycle: {kind: "native", phase: "settled"},
     capabilities: {read: undefined, mutation: undefined, patch: undefined}, parameters: recognized ? parameters : undefined,
     result: {details: {chunkId: "fixture", wallTimeSeconds: 0.1, exitCode}, isError},
-  }));
+  }), style);
 
-  expect(render(0)).toBe("<success>⏺</success> exec_command(git status) (exit 0)");
-  expect(render(7)).toBe("⏺ exec_command(git status) (exit 7)");
-  expect(render(undefined)).toBe("⏺ exec_command(git status)");
+  expect(render(0)).toBe(`<success>${marker}</success> ${action} (exit 0)`);
+  expect(render(7)).toBe(`${marker} ${action} (exit 7)`);
+  expect(render(undefined)).toBe(`${marker} ${action}`);
   expect(render(0, false)).not.toMatch(/<success>|<error>/);
-  expect(render(0, true, true)).toBe("<error>⏺</error> exec_command(git status) <error>— error</error> (exit 0)");
+  expect(render(0, true, true)).toBe(`<error>${marker}</error> ${action} <error>— error</error> (exit 0)`);
 });
 
 it("keeps a known Code duration, otherwise uses only a final observation of the same call", () => {
