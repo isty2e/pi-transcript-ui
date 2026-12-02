@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { Container, Text, visibleWidth } from "@earendil-works/pi-tui";
 import { checkpointRouteMismatch, COMPACTION_DISPLAY_TYPE, declaredCheckpointRoute, readCheckpointNotice } from "../src/compaction/producer.js";
 import { CompactionView } from "../src/compaction/view.js";
+import { entryNotice } from "../src/notices/source.js";
 
 const details = { strategy: "openai-responses-compaction-v2", provider: "openai-codex", api: "openai-codex-responses",
   model: "recorded-model", baseUrl: "https://fixture.invalid/v1", createdAt: "2026-10-30T00:00:00Z", compactedWindow: [] };
@@ -33,10 +34,11 @@ it("does not traverse opaque payloads or validate unrelated producer diagnostics
 it("reads the notice occurrence separately from the recorded checkpoint reference", () => {
   const entry = { type: "custom", id: "notice", customType: COMPACTION_DISPLAY_TYPE,
     data: { compactionEntryId: "checkpoint", content: "Recorded use", kind: "usage" } };
-  expect(readCheckpointNotice("session", entry)).toEqual({
-    notice: { sessionId: "session", entryId: "notice" }, checkpointEntryId: "checkpoint",
-  });
-  expect(readCheckpointNotice("session", { ...entry, data: { ...entry.data, kind: "unknown" } })).toBeUndefined();
+  const notice = entryNotice("session", entry)!;
+  expect(readCheckpointNotice(notice)).toEqual({ notice, checkpointEntryId: "checkpoint" });
+  expect(notice).toMatchObject({ sessionId: "session", entryId: "notice" });
+  expect(notice.source).toBe(entry);
+  expect(readCheckpointNotice(entryNotice("session", { ...entry, data: { ...entry.data, kind: "unknown" } })!)).toBeUndefined();
 });
 
 it("keeps one collapsed line and renders the complete original detail on expansion", () => {

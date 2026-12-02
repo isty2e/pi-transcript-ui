@@ -29,6 +29,8 @@ interface NativeAccess {
   renderSessionEntries(entries: SessionEntry[]): unknown;
   handleEvent(event: AgentSessionEvent): Promise<void>;
   rebuildChatFromMessages(): void;
+  showSelector(create: (done: () => void) => { component: Component }): void;
+  showSettingsSelector(): void;
   setToolsExpanded(value: boolean): void;
   updateAvailableProviderCount(): Promise<void>;
   stop(): void;
