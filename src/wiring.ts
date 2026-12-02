@@ -19,10 +19,12 @@ import { codemodeSummary, type CodeInvocationSummary } from "./codemode/summary.
 import type { CodemodeParent } from "./codemode/pi.js";
 import { toolDurationMs } from "./tool-duration.js";
 import { toolPhase, type ToolPhase } from "./tool-phase.js";
+import { addMessageGutter, messageGutter, type MessageAppearance, type MessageRole } from "./message-appearance.js";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 
 export interface RowTheme {
   getFgAnsi?: Theme["getFgAnsi"];
+  getBgAnsi?: Theme["getBgAnsi"];
   bold(text: string): string;
   fg(style: "error" | "toolDiffAdded" | "toolDiffRemoved" | "thinkingText", text: string): string;
 }
@@ -81,9 +83,12 @@ interface NativeAssistantComponent extends Component {
 
 type BoundaryRole = typeof GROUP_BARRIER | typeof GROUP_BRIDGE;
 const assistantPrototype = Pi.AssistantMessageComponent?.prototype;
+const userPrototype = Pi.UserMessageComponent?.prototype;
 // These references detect later prototype changes, not wrappers installed before this module loads.
 const assistantRender = assistantPrototype?.render;
+const userRender = userPrototype?.render;
 const containerRender = Container.prototype.render;
+const containerMouse = Container.prototype.handleMouse;
 
 function isAssistant(component: Component): component is NativeAssistantComponent {
   if (!assistantPrototype || Reflect.getPrototypeOf(component) !== assistantPrototype) return false;
@@ -93,10 +98,10 @@ function isAssistant(component: Component): component is NativeAssistantComponen
     Array.isArray(value.children) && Array.isArray(value.contentContainer?.children);
 }
 
-function assistantGroupingRole(component: Component): BoundaryRole {
+function assistantGroupingRole(component: Component, ownsAppearance = false): BoundaryRole {
   if (!isAssistant(component) || component.isStreaming || !component.hasToolCalls) return GROUP_BARRIER;
   const content = component.contentContainer;
-  return component.render === assistantRender && Container.prototype.render === containerRender &&
+  return (component.render === assistantRender || ownsAppearance) && Container.prototype.render === containerRender &&
     Reflect.getPrototypeOf(content) === Container.prototype && content.render === containerRender &&
     component.children.length === 1 && component.children[0] === content && content.children.length === 0
     ? GROUP_BRIDGE : GROUP_BARRIER;
@@ -209,6 +214,7 @@ export interface PresentationOptions {
   getTheme(): RowTheme;
   requestRender(): void;
   grouping?: GroupingPolicy;
+  messageAppearance?: MessageAppearance;
   displayLimits?: Readonly<Partial<DisplayLimits>>;
   resolveIntent?(toolCallId: string, args: unknown): string | undefined;
   resolveParameters?(toolName: string): unknown;
@@ -219,6 +225,7 @@ export interface PresentationOptions {
 export interface PresentationAttachment {
   (): void;
   targets(): readonly DisclosureTarget[];
+  setMessageAppearance(appearance: MessageAppearance): void;
 }
 
 interface CleanupFailure { readonly slot: string; readonly error: unknown }
@@ -274,6 +281,58 @@ function propertyDescriptor(target: Component, key: string): PropertyDescriptor 
     owner = Object.getPrototypeOf(owner);
   }
   return undefined;
+}
+
+interface MessageAppearanceBinding {
+  ownsRender(): boolean;
+  release(): CleanupOutcome;
+}
+
+function bindMessageAppearance(component: Component, role: MessageRole, appearance: () => MessageAppearance,
+    getTheme: PresentationOptions["getTheme"], onFailure: (failure: CleanupOutcome) => void): MessageAppearanceBinding | undefined {
+  const prototype = role === "user" ? userPrototype : assistantPrototype;
+  const render = role === "user" ? userRender : assistantRender;
+  if (!prototype || !render || Reflect.getPrototypeOf(component) !== prototype ||
+      component.render !== render || component.handleMouse !== containerMouse ||
+      !Object.isExtensible(component) || Object.hasOwn(component, "render") || Object.hasOwn(component, "handleMouse")) return undefined;
+
+  let active = true;
+  const compatible = () => active && prototype.render === render && prototype.handleMouse === containerMouse &&
+    Container.prototype.render === containerRender && Container.prototype.handleMouse === containerMouse &&
+    component.render === paint && component.handleMouse === handleMouse;
+  const gutter = (width: number) => {
+    const padding = (component as Component & { outputPad?: unknown }).outputPad;
+    return compatible() && typeof padding === "number" ? messageGutter(appearance(), role, width, padding) : undefined;
+  };
+
+  const paint: Component["render"] = function (this: Component, width) {
+    const layout = gutter(width);
+    if (!layout) return Reflect.apply(active ? prototype.render : render, this, [width]);
+    const background = role === "user" ? getTheme().getBgAnsi?.("userMessageBg") : undefined;
+    return addMessageGutter(Reflect.apply(render, this, [width - layout.columns]), layout, background);
+  };
+  const handleMouse: typeof containerMouse = function (this: Component, event) {
+    const layout = gutter(event.width);
+    if (!layout) return Reflect.apply(active ? prototype.handleMouse : containerMouse, this, [event]);
+    if (event.x < layout.columns) return undefined;
+    return Reflect.apply(containerMouse, this, [{ ...event, x: event.x - layout.columns, width: event.width - layout.columns }]);
+  };
+  const ownRender = { value: paint, writable: true, configurable: true, enumerable: false };
+  const ownMouse = { value: handleMouse, writable: true, configurable: true, enumerable: false };
+  const release = () => {
+    active = false;
+    return combineCleanup([
+      restoreIfOwned(component, "handleMouse", ownMouse, () => restoreDescriptor(component, "handleMouse", undefined)),
+      restoreIfOwned(component, "render", ownRender, () => restoreDescriptor(component, "render", undefined)),
+    ]);
+  };
+  try {
+    Object.defineProperties(component, { render: ownRender, handleMouse: ownMouse });
+    return { ownsRender: compatible, release };
+  } catch (error) {
+    onFailure(release());
+    throw error;
+  }
 }
 
 interface NativeChildrenAccess {
@@ -583,6 +642,8 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   const decorations = new Map<NativeToolComponent, ToolDecoration>();
   const groupingRoles = new Map<NativeToolComponent, ToolGroupingRole>();
   const assistantRoles = new Map<Component, BoundaryRole>();
+  const messageLooks = new Map<Component, MessageAppearanceBinding>();
+  let messageAppearance = options.messageAppearance ?? "pi";
   const parameters = new Map<NativeToolComponent, unknown>();
   const scopes = new Map<NativeToolComponent, CodemodeScope>();
   const sources = new Map<Component, NativeToolComponent>();
@@ -600,7 +661,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   };
   const readAssistantRole = (child: Component): BoundaryRole => {
     if (!assistantRoles.has(child)) return GROUP_BARRIER;
-    const role = assistantGroupingRole(child);
+    const role = assistantGroupingRole(child, messageLooks.get(child)?.ownsRender());
     assistantRoles.set(child, role);
     return role;
   };
@@ -656,6 +717,24 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   const reportCleanup = (source: CleanupSource, outcome: CleanupOutcome) => {
     if (outcome.kind === "cleanup-incomplete") reportSafely(() => options.onCleanupIncomplete?.(source, outcome));
   };
+  const observeMessageAppearance = (child: Component) => {
+    if (messageAppearance === "pi" || messageLooks.has(child)) return;
+    try {
+      const role = isAssistant(child) ? "assistant"
+        : userPrototype && Reflect.getPrototypeOf(child) === userPrototype ? "user" : undefined;
+      if (!role) return;
+      const binding = bindMessageAppearance(child, role, () => messageAppearance, options.getTheme,
+        failure => reportCleanup({ kind: "attachment" }, failure));
+      if (binding) messageLooks.set(child, binding);
+    } catch (error) {
+      reportUnsupported("message appearance", error);
+    }
+  };
+  const releaseMessageAppearance = (child: Component): CleanupOutcome => {
+    const binding = messageLooks.get(child);
+    messageLooks.delete(child);
+    return binding?.release() ?? COMPLETE;
+  };
   const unpublishTool = (child: NativeToolComponent, binding: ToolDecoration): CleanupOutcome => {
     if (decorations.get(child) !== binding) return COMPLETE;
     structureDirty = true;
@@ -666,12 +745,13 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     return attemptCleanup("group membership", () => binding.group?.removeMember(child));
   };
   const releaseChild = (child: Component): CleanupOutcome => {
+    const appearance = releaseMessageAppearance(child);
     const release = releases.get(child);
-    if (!release) return COMPLETE;
+    if (!release) return appearance;
     structureDirty = true;
     releases.delete(child);
-    try { return release(); }
-    catch (error) { return cleanupOutcome([{ slot: "component release", error }]); }
+    try { return combineCleanup([appearance, release()]); }
+    catch (error) { return combineCleanup([appearance, cleanupOutcome([{ slot: "component release", error }])]); }
   };
   const observe = (child: Component, initiallyMounted: boolean): void => {
     if (!active || releases.has(child) || declined.has(child)) return;
@@ -711,6 +791,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
           else reportCleanup({ kind: "attachment" }, cleanup);
         }
       }
+      observeMessageAppearance(child);
       advanceGroup(readAssistantRole(child));
       return;
     }
@@ -861,7 +942,9 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     try {
       observedChildren = container.children.slice();
       const current = observedChildren.map(child => sources.get(child) ?? child), present = new Set(current);
-      for (const child of releases.keys()) if (!present.has(child)) reportCleanup({ kind: "attachment" }, releaseChild(child));
+      for (const child of [...releases.keys(), ...messageLooks.keys()]) {
+        if (!present.has(child)) reportCleanup({ kind: "attachment" }, releaseChild(child));
+      }
       for (const child of current) observeSafely(child);
       const mounted = current.filter(isTool);
       const parents = new Set(mounted);
@@ -891,7 +974,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   };
   const clearDecorations = () => {
     const outcomes: CleanupOutcome[] = [];
-    for (const child of releases.keys()) outcomes.push(releaseChild(child));
+    for (const child of [...releases.keys(), ...messageLooks.keys()]) outcomes.push(releaseChild(child));
     run = null;
     return combineCleanup(outcomes);
   };
@@ -957,6 +1040,16 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     unproject(); options.codemode?.suspend();
     reportCleanup({ kind: "attachment" }, combineCleanup([clearDecorations(), restoreChatMethods()]));
   }, {
+    setMessageAppearance(appearance: MessageAppearance): void {
+      if (!active || appearance === messageAppearance) return;
+      messageAppearance = appearance;
+      if (appearance === "pi") {
+        for (const child of messageLooks.keys()) reportCleanup({ kind: "attachment" }, releaseMessageAppearance(child));
+      } else {
+        for (const child of sourceChildren()) observeMessageAppearance(child);
+      }
+      options.requestRender();
+    },
     targets: (): readonly DisclosureTarget[] => {
       const visible: DisclosureTarget[] = [];
       const groups = new Set<DisclosureTarget>();

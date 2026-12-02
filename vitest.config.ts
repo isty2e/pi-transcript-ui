@@ -23,6 +23,7 @@ const compatibilityCases = [
 
   "tests/integration/adjacent-groups.test.ts",
   "tests/integration/navigation.test.ts",
+  "tests/integration/message-appearance.test.ts",
   "tests/integration/presentation-settings.test.ts",
 
   "tests/integration/intent-session.test.ts",
