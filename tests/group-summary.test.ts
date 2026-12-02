@@ -2,19 +2,58 @@ import { expect, it } from "vitest";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import type { GroupingKey } from "../src/grouping-policy.js";
 import { joinLine } from "../src/display.js";
-import { groupSummary, type GroupMemberSummary } from "../src/group-summary.js";
+import { groupSummary, groupView, type GroupMemberSummary } from "../src/group-summary.js";
 import { NO_SUMMARY_METRICS, UNAVAILABLE_OUTPUT } from "../src/tool-metrics.js";
 
 function member(fields: Partial<GroupMemberSummary> = {}): GroupMemberSummary {
-  return { operation: "unknown", knownOperation: undefined, phase: "settled", status: "ok", readPath: undefined, metrics: NO_SUMMARY_METRICS,
+  return { toolName: "fixture", display: null, operation: "unknown", knownOperation: undefined, phase: "settled", status: "ok", readPath: undefined, metrics: NO_SUMMARY_METRICS,
     requestedPatch: undefined, output: UNAVAILABLE_OUTPUT, ...fields };
 }
 function readMember(path: string, lines: number): GroupMemberSummary {
-  return member({operation: "read", knownOperation: "read", readPath: path,
+  return member({toolName: "read", display: {action: "Read", target: {kind: "path", path}},
+    operation: "read", knownOperation: "read", readPath: path,
     metrics: {...NO_SUMMARY_METRICS, read: {kind: "known", value: {lines, source: "body"}}}});
 }
 const summarize = (members: GroupMemberSummary[], key: GroupingKey = "exploration", expanded = false) =>
   groupSummary({ members, key, expanded });
+
+it("projects bounded request captions only for folded Codex-like groups", () => {
+  const read = readMember("/src/한글.ts", 4);
+  const search = member({toolName: "grep", operation: "search", knownOperation: "content-search",
+    display: {action: "Search", target: {kind: "query", query: "to\ndo\t\x1b[31mred\x1b[39m"}}});
+  const input = {key: "exploration", members: [search, read, member({toolName: "custom"}), read, read], expanded: false} as const;
+
+  const codex = groupView({...input, appearance: "codex", width: 34});
+  expect(codex.preview).toEqual(['  └ Search "to do red"', "    Read /src/한글.ts", "    custom", "    … 2 more"]);
+  expect(codex.preview.every(line => visibleWidth(line) <= 34)).toBe(true);
+  expect(groupView({...input, appearance: "codex", width: 4}).preview).toEqual([]);
+  expect(groupView({...input, appearance: "codex", expanded: true}).preview).toEqual([]);
+  expect(groupView({...input, appearance: "pi"})).toEqual({title: groupSummary(input), preview: []});
+});
+
+it("uses the Claude-like exploration tally without losing counts or measurements", () => {
+  const search = member({operation: "search", knownOperation: "content-search",
+    display: {action: "Search", target: {kind: "query", query: "TODO"}}});
+  const a = readMember("/src/a.ts", 2), b = readMember("/src/b.ts", 3);
+  const input = {key: "exploration", members: [search, a, b], expanded: false, appearance: "claude"} as const;
+  const heading = (value: Parameters<typeof groupView>[0]) => joinLine(groupView(value).title);
+
+  expect(heading(input)).toBe("▸ Searched for 1 pattern, read 2 files (5 lines)");
+  expect(heading({...input, members: [search, a, {...b, metrics: NO_SUMMARY_METRICS}]})).toContain("(partial 1/2: 2 lines)");
+  expect(heading({...input, members: [search, a, a]})).toContain("read 1 file in 2 calls");
+  expect(heading({...input, members: [search, a, {...b, readPath: undefined}]})).toContain("made 2 read calls");
+  const fallback = joinLine(groupSummary(input));
+  expect(heading({...input, width: visibleWidth(fallback)})).toBe(fallback);
+
+  for (const members of [[search, a, {...b, status: "error" as const}],
+    [search, a, {...b, status: "cancelled" as const}], [search, a, {...b, status: "unknown" as const}],
+    [search, a, {...b, phase: "running" as const, status: "running" as const}], [search, a, {...b, display: null}]]) {
+    const degraded = {...input, members};
+    expect(heading(degraded)).toBe(joinLine(groupSummary(degraded)));
+  }
+  const explicit = {...input, key: "rule:0" as const, heading: {completed: "Checked"}};
+  expect(heading(explicit)).toBe("▸ Checked · 3 calls");
+});
 
 it("uses the shell execution phases for a rule with only recognized shell calls", () => {
   const run = member({operation: "execute", knownOperation: "run"});

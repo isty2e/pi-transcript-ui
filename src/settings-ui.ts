@@ -45,7 +45,7 @@ export async function editSettings(ui: SettingsUI, file: SettingsFile): Promise<
       { category: "Intent", id: "intent-enabled", label: `Intent: ${draft.intent.enabled ? "on" : "off"}` },
       { category: "Intent", id: "intent-language", label: `Intent language: ${draft.intent.language}` },
       { category: "Intent", id: "intent-length", label: `Intent generation length: ${draft.intent.maxLength}` },
-      { category: "Display", id: "message-appearance", label: `Message appearance: ${MESSAGE_APPEARANCE_CHOICES[draft.display.messageAppearance ?? "pi"]}` },
+      { category: "Display", id: "message-appearance", label: `Transcript appearance: ${MESSAGE_APPEARANCE_CHOICES[draft.display.messageAppearance ?? "pi"]}` },
       { category: "Display", id: "commandMaxWidth", label: `Command display width: ${draft.display.commandMaxWidth}` },
       { category: "Display", id: "intentMaxWidth", label: `Intent display width: ${draft.display.intentMaxWidth}` },
       { category: "Display", id: "rowMaxWidth", label: `Total row width: ${draft.display.rowMaxWidth}` },
@@ -126,7 +126,7 @@ export async function editSettings(ui: SettingsUI, file: SettingsFile): Promise<
         break;
       }
       case "message-appearance": {
-        const label = await ui.select("Message appearance", Object.values(MESSAGE_APPEARANCE_CHOICES));
+        const label = await ui.select("Transcript appearance", Object.values(MESSAGE_APPEARANCE_CHOICES));
         const choice = (Object.entries(MESSAGE_APPEARANCE_CHOICES) as [MessageAppearance, string][])
           .find(([, title]) => title === label)?.[0];
         if (!choice) continue;

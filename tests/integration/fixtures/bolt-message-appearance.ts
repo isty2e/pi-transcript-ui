@@ -88,19 +88,19 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
       await settings.handler("settings", ctx);
       assert.deepEqual(responses, []);
     };
-    const select = (from: string, to: string) => save("Message appearance: " + from, to);
+    const select = (from: string, to: string) => save("Transcript appearance: " + from, to);
     const saveCommandWidth = async (from: number, to: number) => {
       let edited = false;
       ctx.ui.input = async () => { edited = true; return String(to); };
       await save("Command display width: " + from);
       assert.ok(edited, "The settings command did not edit the width");
     };
-    const groupHeading = (line: string) => /^[▸▾] Read 3 /.test(line);
+    const groupHeading = (line: string) => /^[▸▾•] Read 3 /.test(line);
     const memberRows = (rows: readonly string[]) => rows.filter(row => /(?:one|two|three)\.txt/.test(row));
     const openGroup = (rows: readonly string[]) => {
       const y = rows.findIndex(groupHeading);
       assert.ok(y >= 0, "The adjacent reads no longer form one group");
-      if (rows[y]!.startsWith("▸")) click(rows, y, 0);
+      if (!rows[y]!.startsWith("▾")) click(rows, y, 0);
       return memberRows(draw());
     };
     const replies = () => chat.mountedRows.flatMap((child, index) => compactable(child) ? [{ child, index }] : []);
@@ -123,7 +123,14 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
     assert.deepEqual(openGroup(draw()), openMembers);
     assert.ok(inPlace.every(({ child }) => child.isCompacted()), "A settings change thawed replies in Pi appearance");
 
+    const expandedPi = draw();
+    click(expandedPi, expandedPi.findIndex(groupHeading), 0);
+    assert.ok(draw().some(line => line.startsWith("▸ Read 3 ")));
     await select("Pi", "Codex-like");
+    const folded = draw();
+    assert.ok(folded.some(line => line.startsWith("• Read 3 ")), "A warm group did not adopt the Codex-like appearance");
+    assert.ok(folded.includes("    Read three.txt"));
+    click(folded, folded.indexOf("    Read three.txt"), 0);
     const codex = draw();
     assert.ok(codex.includes("› Inspect the fixture files"), "A warm user row did not adopt the Codex-like appearance");
     assert.deepEqual(memberRows(codex), openMembers);
