@@ -137,7 +137,7 @@ PowerShell uses the raw first-line form in either mode. Neither mode changes exe
 
 **Classic** is the original Pi Transcript UI layout. **Codex-like** marks user messages with `›` and replies with `•`. Folded calls use a bullet, as in `• Ran git status --short`. A folded group previews up to three member requests, with a count of remaining calls when it fits.
 
-**Claude-like** marks user messages with `❯` and replies with `⏺`. Tool summaries put the request target in parentheses when available, as in `⏺ Bash(git status --short)`. Folded groups use an indented heading without a triangle, such as `Searched for 1 pattern, read 2 files`.
+**Claude-like** marks user messages with `❯` and replies with `⏺`. Tool summaries put the request target in parentheses when available, as in `⏺ Bash(git status --short)`. Groups use an indented heading without an arrow, such as `Searched for 1 pattern, read 2 files`. Opening a group keeps the heading and reveals its calls below it.
 
 **Tool row style** overrides only the summaries of individual calls, including calls inside Code. An explicit choice stays in effect after a preset change; choose **Follow preset** to restore the link. Switching styles leaves grouping rules, open groups, and expanded tool bodies unchanged.
 

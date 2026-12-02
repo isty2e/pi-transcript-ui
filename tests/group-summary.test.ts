@@ -39,6 +39,7 @@ it("uses the Claude-like exploration tally without losing counts or measurements
   const heading = (value: Parameters<typeof groupView>[0]) => joinLine(groupView(value).title);
 
   expect(heading(input)).toBe("  Searched for 1 pattern, read 2 files (5 lines)");
+  expect(heading({...input, expanded: true})).toBe(heading(input));
   expect(heading({...input, members: [search, a, {...b, metrics: NO_SUMMARY_METRICS}]})).toContain("(partial 1/2: 2 lines)");
   expect(heading({...input, members: [search, a, a]})).toContain("read 1 file in 2 calls");
   expect(heading({...input, members: [search, a, {...b, readPath: undefined}]})).toContain("made 2 read calls");

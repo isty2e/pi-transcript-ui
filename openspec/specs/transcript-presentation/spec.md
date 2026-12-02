@@ -257,10 +257,16 @@ The Classic appearance SHALL leave the existing group presentation unchanged. Al
 - **THEN** its heading is followed by a bounded preview of member requests that fits the available width, with an omitted count when more members remain and the count fits
 - **AND** the preview is part of the group’s one disclosure target, and individual tool rows are shown only on expansion
 
+#### Scenario: Open or close a Claude-like group
+
+- **WHEN** an existing group uses the Claude-like appearance
+- **THEN** its heading is subdued and indented without a triangle in both disclosure states
+- **AND** the same heading is available to open and close the group
+
 #### Scenario: View an exploration group in Claude-like appearance
 
 - **WHEN** a completed automatic exploration group has evidenced read and search requests with known good outcomes
-- **THEN** its folded heading is subdued and indented without a triangle, and can distinguish the operations and their counts when they fit; otherwise it uses the existing evidenced aggregate
+- **THEN** its heading can distinguish the operations and their counts when they fit; otherwise it uses the existing evidenced aggregate
 
 ### Requirement: Style existing individual tool call summaries
 

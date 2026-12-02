@@ -943,6 +943,16 @@ describe("independent native codemode items", () => {
     expect(h.targets().filter(target => target.parent === group)).toEqual(members);
     expect(group.expanded).toBe(true);
     expect(output.expanded).toBe(false);
+
+    const title = opened.find(line => /^ +Read 2 /.test(line));
+    const isTitle = (line: string) => line === title;
+    click(opened, isTitle);
+    expect(group.expanded).toBe(false);
+    expect(draw().join("\n")).not.toContain("NESTED READ BODY");
+    click(draw(), isTitle);
+    expect(group.expanded).toBe(true);
+    expect(draw().join("\n")).toContain("NESTED READ BODY");
+    expect(h.targets().filter(target => target.parent === group)).toEqual(members);
   });
 
   it("reuses the captured native host without leaving another lookup hook installed", () => {

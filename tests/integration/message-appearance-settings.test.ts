@@ -81,7 +81,13 @@ it("applies the same saved appearance to messages and groups without refolding o
 
   await change("Codex-like", "Claude-like");
   expect(f.lines()).toContain("❯ Compare the saved files");
-  expect(f.lines().some(line => /^(?: {2}|▾ )Searched for 1 pattern, read 2 files \(2 lines\)$/.test(line))).toBe(true);
+  const claudeHeading = (line: string) => line === "  Searched for 1 pattern, read 2 files (2 lines)";
+  expect(members()).toEqual([]);
+  click(f.lines(), claudeHeading);
+  expect(members()).toEqual(codexMembers);
+  click(f.lines(), claudeHeading);
+  expect(members()).toEqual([]);
+
   const followingCodex = (line: string) => /^[•▾] Ran echo AFTER/.test(line);
   expect(f.lines().some(followingCodex)).toBe(true);
   await style("Codex-like", "Classic", "Cancel");

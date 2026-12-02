@@ -40,7 +40,8 @@ it("styles restored messages without changing individual tool rows or disclosure
     const toolRows = () => chat.children.filter(child => !(child instanceof UserMessageComponent) &&
       !(child instanceof AssistantMessageComponent)).flatMap(child => child.render(width));
     const before = toolRows();
-    const individualRows = (lines: readonly string[]) => lines.filter(line => !stripTerminalSequences(line).startsWith("▾ Read"));
+    const individualRows = (lines: readonly string[]) =>
+      lines.filter(line => !/^(?:▾ | {2})Read 2 /.test(stripTerminalSequences(line)));
     const background = getTheme().getBgAnsi("userMessageBg");
     expect(background.length).toBeGreaterThan(0);
     expect(userBefore.some(line => line.includes(background))).toBe(true);
@@ -59,7 +60,7 @@ it("styles restored messages without changing individual tool rows or disclosure
     expect(visible(user.render(width))[0]).toMatch(/^❯ A wide prompt/);
     expect(visible(chat.render(width))).toContain("⏺ The first response.");
     const claude = toolRows();
-    expect(visible(claude)).toEqual(visible(before));
+    expect(visible(claude)).toEqual(visible(before).map(line => line.replace(/^▾ (?=Read 2 )/, "  ")));
     expect(individualRows(claude)).toEqual(individualRows(before));
     expect(appearance.targets()[0]).toBe(group);
     expect(group.expanded).toBe(true);
