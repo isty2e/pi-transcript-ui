@@ -6,14 +6,14 @@ import { GROUP_BARRIER, GROUP_BRIDGE, stepAdjacentRun, type GroupingRole } from 
 import { recognizedToolOperation, type FileCapabilities } from "./classify.js";
 import { relatedGroupingPolicy, type GroupingKey, type GroupingPolicy, type ToolGroupingRole } from "./grouping-policy.js";
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts } from "./display.js";
-import { styleLine, type RowTheme } from "./summary-style.js";
+import { styleGroup, styleLine, type RowTheme } from "./summary-style.js";
 import { createNativeSummaryReader, interpretToolSummary, toolSummaryLine, type ReadPathBase } from "./tool-summary.js";
 import { intentFromArgs } from "./intent.js";
 import type { DisclosureTarget } from "./navigation.js";
 import { fileReadFor } from "./read-body.js";
 import { fileMutationFor } from "./file-mutation.js";
 import { createPatchRequestParser, type PatchRequest } from "./patch-request.js";
-import { groupView, type GroupMemberSummary } from "./group-summary.js";
+import type { GroupMemberSummary } from "./group-summary.js";
 import type { CodemodePresentation, CodemodeScope, GroupRow, ItemToolkit, CodemodeProjection } from "./codemode/view.js";
 import { createCommandColorizer } from "./shell-colors.js";
 import { codemodeSummary, type CodeInvocationSummary } from "./codemode/summary.js";
@@ -670,17 +670,10 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const {select: selectGroup, headings}: GroupingPolicy = options.grouping ?? relatedGroupingPolicy();
   const sourceChildren = () => container.children.map(child => sources.get(child) ?? child);
   const renderGroup = (key: GroupingKey, members: readonly GroupMemberSummary[], expanded: boolean, width: number, indent = 0) => {
-    const view = groupView({ key, members, expanded, heading: headings?.get(key), width: Math.max(0, width - indent),
-      appearance: appearance.preset, limits: options.displayLimits });
-    const theme = options.getTheme();
+    const lines = styleGroup(options.getTheme(), { key, members, expanded, heading: headings?.get(key),
+      width: Math.max(0, width - indent), appearance: appearance.preset, limits: options.displayLimits });
     const padding = " ".repeat(indent);
-    const title = styleLine(theme, view.title);
-    if (appearance.preset === "claude") {
-      const foreground = theme.getFgAnsi?.("thinkingText") ?? "";
-      // Resume the subdued foreground after a highlighted failure or change count.
-      return [padding + theme.fg("thinkingText", title.replace(/\x1b\[(?:22;)?39m/g, reset => reset + foreground))];
-    }
-    return [padding + title, ...view.preview.map(line => padding + line)];
+    return indent ? lines.map(line => padding + line) : lines;
   };
 
   let run: ToolGroup | null = null;

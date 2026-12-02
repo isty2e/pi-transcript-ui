@@ -240,14 +240,15 @@ export class SettingsFile {
     const original = await this.raw();
     return {document: original === undefined ? singleProfileSettings() : parseSettingsDocument(JSON.parse(original)), original};
   }
-  async save(next: SettingsDocument, expected: string | undefined, canCommit = () => true): Promise<SettingsDocument> {
+  async save(next: SettingsDocument, expected: string | undefined,
+    allow: (phase: "prepare" | "replace") => boolean = () => true): Promise<SettingsDocument> {
     const document = parseSettingsDocument({version: 2, ...next});
     const {id, name, settings} = selectedProfile(document);
     const legacy = document.profiles.length === 1 && id === "default" && name === "Default" &&
       typeof settings.display.toolFailureEmphasis !== "object";
     const data = JSON.stringify(legacy ? {version: 1, ...settings} : {version: 2, ...document}, null, 2) + "\n";
     if (Buffer.byteLength(data) > MAX_SETTINGS_BYTES) throw new Error("Settings exceed 1 MiB");
-    if (!canCommit()) throw new Error("The session changed; reopen settings before saving");
+    if (!allow("prepare")) throw new Error("The session changed; reopen settings before saving");
 
     await mkdir(dirname(this.path), { recursive: true });
     const temp = `${this.path}.${randomUUID()}.tmp`;
@@ -256,7 +257,7 @@ export class SettingsFile {
       try { await file.writeFile(data); }
       finally { await file.close(); }
       if (await this.raw() !== expected) throw new Error("Settings changed since this dialog opened; reopen it before saving");
-      if (!canCommit()) throw new Error("The session changed; reopen settings before saving");
+      if (!allow("replace")) throw new Error("The session changed; reopen settings before saving");
       await rename(temp, this.path);
     } catch (error) {
       try { await unlink(temp); }

@@ -137,6 +137,31 @@ it("keeps explicit empty highlight separate from inheritance even in a single pr
   expect(JSON.parse((await file.load()).original!).version).toBe(1);
 });
 
+it.each(["marker-and-text", "whole-summary"] as const)("keeps the v1 %s override when checks are restored across editor visits", async legacy => {
+  const file = await store(), settings = defaultSettings();
+  settings.display.toolFailureEmphasis = legacy;
+  await file.save(singleProfileSettings(settings), undefined);
+  const loaded = await file.load();
+  const ui = dialog(["Appearance", "Icon: On", "Off", "Back", "Appearance", "Icon: Off", "On", "Back", "Save"]);
+  const edit = await editSettings(ui, loaded.document, selectedProfile(loaded.document));
+  await file.save(edit!.document, loaded.original);
+
+  const restored = await file.load();
+  expect(JSON.parse(restored.original!).version).toBe(1);
+  expect(selectedProfile(restored.document).settings.display.toolFailureEmphasis).toBe(legacy);
+});
+
+it("does not resurrect a legacy override after resetting to the style default", async () => {
+  const settings = defaultSettings();
+  settings.display.toolFailureEmphasis = "whole-summary";
+  const document = singleProfileSettings(settings);
+  const ui = dialog(["Appearance", "Error highlight: Custom", "Style default", "Back", "Appearance",
+    "Error highlight: Style default", "Custom", "Icon: On", "Off", "Icon: Off", "On", "Back", "Save"]);
+  const edit = await editSettings(ui, document, selectedProfile(document));
+
+  expect(selectedProfile(edit!.document).settings.display.toolFailureEmphasis).toEqual(["icon", "name", "arguments", "error-text"]);
+});
+
 it("rejects invalid inactive profiles, missing selection and duplicate names or IDs", () => {
   const multiple = twoProfiles(), first = multiple.profiles[0]!, trial = multiple.profiles[1]!;
   const parse = (profiles: readonly SettingsProfile[], activeProfile = first.id) =>

@@ -1,4 +1,5 @@
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { TUI } from "@earendil-works/pi-tui";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -20,6 +21,22 @@ export const TRANSCRIPT_UI_VERSION = packageMetadata.version;
 const WIDGET_KEY = "pi-transcript-ui-attachment";
 const INTENT_PROMPT_SECTION = "pi_transcript_ui_intent";
 const NATIVE_HOST_NOTICE = "Transcript UI cannot attach to this host's transcript; original tool display is unchanged.";
+const SETTINGS_NOTICE = Symbol.for("pi-transcript-ui.settings-save-notice.v1");
+
+interface SettingsNotice {
+  readonly message: string;
+  readonly level: "info" | "warning" | "error";
+}
+
+interface PendingSettingsWrite {
+  readonly result: Promise<SettingsDocument>;
+  readonly admission: { replacing: boolean };
+}
+
+// Pi creates a fresh extension on replacement, but retains the window's TUI.
+const noticeScope = globalThis as typeof globalThis & {[SETTINGS_NOTICE]?: WeakMap<TUI, SettingsNotice>};
+const settingsNotices = noticeScope[SETTINGS_NOTICE] ??= new WeakMap<TUI, SettingsNotice>();
+
 function notify(ctx: ExtensionContext, message: string, level: "info" | "warning" | "error"): void {
   if (ctx.hasUI) ctx.ui.notify(message, level);
   else process.stderr.write(`transcript-ui: ${message}\n`);
@@ -31,9 +48,10 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   const intents = new IntentTransport((records) => pi.appendEntry(INTENT_ENTRY, records), (error) => { reportPersistenceError(error); });
   let runningProfile = selectedProfile(singleProfileSettings());
   let runPurpose: IntentPolicy | undefined;
-  let settingsEpoch = 0;
-  let settingsEditorEpoch: number | undefined;
-  let settingsWrite: Promise<SettingsDocument> | undefined;
+  let settingsSession: symbol | undefined;
+  let editorSession: symbol | undefined;
+  let settingsWrite: PendingSettingsWrite | undefined;
+  let settingsWindow: TUI | undefined;
   const codemode = new CodemodeRuntime(pi, () => runningProfile.settings.display.codemode);
   const codemodePresentation = new CodemodePresentation(codemode);
   const compaction = new CompactionRuntime();
@@ -79,7 +97,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   };
   pi.registerShortcut("ctrl+shift+o", { description: "Navigate tool groups and members", handler: navigate });
   pi.on("session_start", async (_event, ctx) => {
-    settingsEpoch++;
+    settingsSession = Symbol();
     runPurpose = undefined;
     nativeContext = ctx;
     closeNavigator?.();
@@ -89,7 +107,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     reportPersistenceError = (error) => {
       notify(ctx, `Transcript intent was not saved: ${String(error)}`, "error");
     };
-    if (settingsWrite) await settingsWrite.catch(() => { /* The settings command reports its own write failure. */ });
+    if (settingsWrite?.admission.replacing) await settingsWrite.result.catch(() => {});
     try { runningProfile = selectedProfile((await file.load()).document); }
     catch (error) { notify(ctx, `Settings not loaded: ${String(error)}`, "error"); }
     intents.restore(ctx.sessionManager.getBranch());
@@ -99,6 +117,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     else if (nativeFailure) reportNativeFailure(nativeFailure);
     live = true;
     ctx.ui.setWidget(WIDGET_KEY, (tui) => {
+      settingsWindow = tui;
       codemode.setRoot(tui);
       reconfigure = () => {
         closeNavigator?.();
@@ -138,14 +157,22 @@ export default function transcriptUi(pi: ExtensionAPI): void {
         }
       };
       if (live && !detach) reconfigure();
+      const notice = settingsNotices.get(tui);
+      if (notice) {
+        settingsNotices.delete(tui);
+        notify(ctx, notice.message, notice.level);
+      }
       return { render: () => [], invalidate: () => {} };
     });
   });
   pi.on("session_tree", (_event, ctx) => { intents.restore(ctx.sessionManager.getBranch()); });
-  pi.on("session_shutdown", (_event, ctx) => {
-    settingsEpoch++;
+  pi.on("session_shutdown", async (event, ctx) => {
+    settingsSession = undefined;
     runPurpose = undefined;
     live = false;
+    const write = settingsWrite, window = settingsWindow;
+    settingsWrite = undefined;
+    settingsWindow = undefined;
     const failures: unknown[] = [];
     for (const cleanup of [
       () => codemode.shutdown(), stopNative, () => closeNavigator?.(),
@@ -154,6 +181,17 @@ export default function transcriptUi(pi: ExtensionAPI): void {
       () => { if (ctx.mode === "tui") ctx.ui.setWidget(WIDGET_KEY, undefined); },
     ]) try { cleanup(); } catch (error) { failures.push(error); }
     if (failures.length) notify(ctx, `Transcript cleanup incomplete: ${String(failures[0])}`, "error");
+    if (!write) return;
+
+    let notice: SettingsNotice = {message: "Settings not saved: the session changed before the file was replaced.", level: "warning"};
+    if (write.admission.replacing) {
+      try {
+        await write.result;
+        notice = {message: "Transcript UI settings saved.", level: "info"};
+      } catch (error) { notice = {message: `Settings unchanged: ${String(error)}`, level: "error"}; }
+    }
+    if (window && event.reason !== "quit") settingsNotices.set(window, notice);
+    else notify(ctx, notice.message, notice.level);
   });
   pi.on("before_agent_start", (event) => {
     const purpose = runPurpose = {...runningProfile.settings.intent};
@@ -182,22 +220,27 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     return message === event.message ? undefined : { message: message as typeof event.message };
   });
   const openSettings = async (ctx: ExtensionContext): Promise<void> => {
-    if (!ctx.hasUI) return;
-    const epoch = settingsEpoch;
-    if (settingsEditorEpoch === epoch || settingsWrite) return;
-    settingsEditorEpoch = epoch;
-    const isCurrent = () => epoch === settingsEpoch;
+    const session = settingsSession;
+    if (!session || editorSession === session || settingsWrite || !ctx.hasUI) return;
+    editorSession = session;
+    const isCurrent = () => session === settingsSession;
     try {
       const loaded = await file.load();
       if (!isCurrent()) return;
       const change = await editSettings(ctx.ui, loaded.document, runningProfile, ctx.mode === "tui");
       if (!change || !isCurrent()) return;
 
-      const write = file.save(change.document, loaded.original, isCurrent);
+      const admission = {replacing: false};
+      const result = file.save(change.document, loaded.original, phase => {
+        if (!isCurrent()) return false;
+        if (phase === "replace") admission.replacing = true;
+        return true;
+      });
+      const write = {result, admission};
       settingsWrite = write;
       let committed: SettingsDocument;
-      try { committed = await write; }
-      finally { settingsWrite = undefined; }
+      try { committed = await result; }
+      finally { if (settingsWrite === write) settingsWrite = undefined; }
       if (!isCurrent()) return;
 
       try {
@@ -220,7 +263,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     } catch (error) {
       if (isCurrent()) ctx.ui.notify(`Settings unchanged: ${String(error)}`, "error");
     } finally {
-      if (settingsEditorEpoch === epoch) settingsEditorEpoch = undefined;
+      if (editorSession === session) editorSession = undefined;
     }
   };
   const showHelp = (ctx: ExtensionContext): void => {

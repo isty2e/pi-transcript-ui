@@ -156,7 +156,7 @@ In the terminal, **Appearance** shows a **Preview** below the settings. Use the 
 
 **Error highlight** controls which parts of a failed tool caption use the Pi theme's error color. Classic defaults to coloring the full caption; Codex-like and Claude-like color the icon and error label. Choose **Custom** to adjust the parts independently. Unchecking **Error text** keeps the error label in its normal color. Custom choices stay set when you change styles.
 
-Version 2 stores the parts as an array, such as `["icon", "name"]` or `[]` for no error color. The older `"marker-and-text"` and `"whole-summary"` values retain their appearance until edited.
+Version 2 stores the parts as an array, such as `["icon", "name"]` or `[]` for no error color. If you have an older `"marker-and-text"` or `"whole-summary"` setting, returning the checkboxes to their original state keeps it. Choose **Style default** to clear that override.
 
 Codex-like and Claude-like use the theme's success color on the marker when a tool reports successful completion. For `exec_command` and `write_stdin`, they also need a confirmed zero exit; a nonzero exit alone is not a tool failure. Code's aggregate header stays neutral unless the invocation itself fails.
 

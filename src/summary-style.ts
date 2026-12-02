@@ -1,12 +1,23 @@
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { changeText, failureText, joinLine, type CommandSpan, type LineParts } from "./display.js";
+import { groupView } from "./group-summary.js";
 
 export interface RowTheme {
   getFgAnsi?: Theme["getFgAnsi"];
   getBgAnsi?: Theme["getBgAnsi"];
   bold(text: string): string;
   fg(style: "error" | "success" | "toolDiffAdded" | "toolDiffRemoved" | "thinkingText", text: string): string;
+}
+
+export function styleGroup(theme: RowTheme, input: Parameters<typeof groupView>[0]): string[] {
+  const {title, preview} = groupView(input);
+  const heading = styleLine(theme, title);
+  if (input.appearance !== "claude") return [heading, ...preview];
+
+  const foreground = theme.getFgAnsi?.("thinkingText") ?? "";
+  // Resume the subdued foreground after a highlighted failure or change count.
+  return [theme.fg("thinkingText", heading.replace(/\x1b\[(?:22;)?39m/g, reset => reset + foreground))];
 }
 
 export function styleLine(theme: RowTheme, parts: LineParts,

@@ -1,14 +1,13 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { groupSummary } from "./group-summary.js";
 import { addMessageGutter, messageGutter } from "./message-appearance.js";
 import type { TranscriptDisplaySettings } from "./settings.js";
 import { createCommandColorizer } from "./shell-colors.js";
-import { styleLine, type RowTheme } from "./summary-style.js";
+import { styleGroup, styleLine, type RowTheme } from "./summary-style.js";
 import { interpretToolSummary, toolSummaryLine } from "./tool-summary.js";
 import {
   APPEARANCE_PRESETS, FAILURE_HIGHLIGHT_PARTS, failureHighlightParts, resolveAppearance,
-  type AppearancePreset, type FailureHighlightPart,
+  type AppearancePreset, type FailureHighlightPart, type LegacyFailureEmphasis,
 } from "./transcript-appearance.js";
 
 export const APPEARANCE_LABELS = {
@@ -33,54 +32,74 @@ interface FieldChoice {
   set(index: number): void;
 }
 
-function fields(draft: TranscriptDisplaySettings): FieldChoice[] {
-  const look = draft.messageAppearance ?? "pi";
+interface AppearanceDraft {
+  display: TranscriptDisplaySettings;
+  legacyHighlight: LegacyFailureEmphasis | undefined;
+}
+
+function fields(draft: AppearanceDraft): FieldChoice[] {
+  const {display} = draft;
+  const look = display.messageAppearance ?? "pi";
   const styles = Object.values(APPEARANCE_LABELS);
-  const highlight = draft.toolFailureEmphasis;
+  const highlight = display.toolFailureEmphasis;
   const parts = highlight === undefined ? undefined : failureHighlightParts(highlight);
   return [
     {label: "Transcript appearance", values: styles,
       selected: APPEARANCE_PRESETS.indexOf(look),
       set(i) {
         const preset = APPEARANCE_PRESETS[i];
-        if (!preset || preset === "pi") delete draft.messageAppearance;
-        else draft.messageAppearance = preset;
+        if (!preset || preset === "pi") delete display.messageAppearance;
+        else display.messageAppearance = preset;
       }},
     {label: "Tool row style", values: [`Preset (${APPEARANCE_LABELS[look]})`, ...styles],
-      selected: draft.toolRowStyle === undefined ? 0 : APPEARANCE_PRESETS.indexOf(draft.toolRowStyle) + 1,
+      selected: display.toolRowStyle === undefined ? 0 : APPEARANCE_PRESETS.indexOf(display.toolRowStyle) + 1,
       set(i) {
         const style = APPEARANCE_PRESETS[i - 1];
-        if (style) draft.toolRowStyle = style;
-        else delete draft.toolRowStyle;
+        if (style) display.toolRowStyle = style;
+        else delete display.toolRowStyle;
       }},
     {label: "Error highlight", values: ["Style default", "Custom"],
       selected: highlight === undefined ? 0 : 1,
       set(i) {
-        if (i === 0) delete draft.toolFailureEmphasis;
-        else if (highlight === undefined) draft.toolFailureEmphasis = failureHighlightParts(resolveAppearance(draft).toolRows.failureEmphasis);
+        if (i === 0) {
+          delete display.toolFailureEmphasis;
+          draft.legacyHighlight = undefined;
+        } else if (highlight === undefined) {
+          display.toolFailureEmphasis = failureHighlightParts(resolveAppearance(display).toolRows.failureEmphasis);
+        }
       }},
     ...(parts === undefined ? [] : FAILURE_HIGHLIGHT_PARTS.map((part): FieldChoice => {
       return {label: PART_LABELS[part], values: ["Off", "On"], selected: parts.includes(part) ? 1 : 0,
         set(i) {
-          draft.toolFailureEmphasis = FAILURE_HIGHLIGHT_PARTS.filter(key => key === part ? i === 1 : parts.includes(key));
+          const selected = FAILURE_HIGHLIGHT_PARTS.filter(key => key === part ? i === 1 : parts.includes(key));
+          const legacy = draft.legacyHighlight;
+          const original = legacy !== undefined ? failureHighlightParts(legacy) : undefined;
+          display.toolFailureEmphasis = legacy !== undefined && original?.length === selected.length &&
+            original.every(key => selected.includes(key)) ? legacy : selected;
         }};
     })),
   ];
 }
 
-function fitAppearance(fields: readonly string[], sample: readonly string[], focus: number,
+function fitAppearance(fields: readonly string[], sample: readonly string[][], focus: number,
   heading: string, preview: string, terminalRows: number): string[] {
   const help = "↑↓ Select    ←→ Change    Esc Back";
   const room = Math.max(1, terminalRows - 4);
-  const full = [heading, "", ...fields, "", preview, ...sample, "", help];
+  const full = [heading, "", ...fields, "", preview, ...sample.flat(), "", help];
   if (full.length <= room) return full;
 
   // Leave room for Pi's footer. In a split pane, keep the current field and failed example visible.
-  if (room < 5) return [fields[focus]!, preview, sample.at(-1)!, help].slice(0, room);
+  if (room < 5) return [fields[focus]!, preview, ...sample.at(-1)!, help].slice(0, room);
   const count = Math.min(fields.length, room - 4);
   const start = Math.max(0, Math.min(focus - Math.floor(count / 2), fields.length - count));
-  const examples = room - count - 3;
-  return [heading, ...fields.slice(start, start + count), preview, ...sample.slice(-examples), help];
+  let examples = room - count - 3;
+  const visible: string[] = [];
+  for (const block of [...sample].reverse()) {
+    if (block.length > examples) continue;
+    visible.unshift(...block);
+    examples -= block.length;
+  }
+  return [heading, ...fields.slice(start, start + count), preview, ...visible, help];
 }
 
 function sample(toolName: string, args: Record<string, string>, isError = false) {
@@ -94,29 +113,31 @@ const sampleGroup = [
 ];
 const sampleCalls = [sample("bash", {command: "git status --short"}), sample("bash", {command: "npm test"}, true)];
 
-function appearanceSample(draft: TranscriptDisplaySettings, width: number, theme: RowTheme, colors: ReturnType<typeof createCommandColorizer>): string[] {
+function appearanceSample(draft: TranscriptDisplaySettings, width: number, theme: RowTheme, colors: ReturnType<typeof createCommandColorizer>): string[][] {
   const {preset, toolRows} = resolveAppearance(draft);
   const user = "Check the worktree and run tests.";
   const assistant = "I’ll inspect the files first.";
   const userGutter = messageGutter(preset, "user", width, 0);
   const assistantGutter = messageGutter(preset, "assistant", width, 0);
-  const group = groupSummary({key: "exploration", members: sampleGroup, expanded: false, width}, preset);
+  const groupWidth = Math.min(width, draft.rowMaxWidth);
+  const group = styleGroup(theme, {key: "exploration", members: sampleGroup, expanded: false,
+    width: groupWidth, appearance: preset, limits: draft}).map(line => truncateToWidth(line, groupWidth));
   const layout = {width, limits: draft, toolRow: {...toolRows, expanded: false}};
   return [
-    userGutter ? addMessageGutter([user], userGutter)[0]! : user,
-    assistantGutter ? addMessageGutter([assistant], assistantGutter)[0]! : assistant,
-    styleLine(theme, group),
-    ...sampleCalls.map(call => styleLine(theme, toolSummaryLine(call, {layout}),
-      (command, text, targetTheme) => colors.format(command, text, targetTheme))),
+    userGutter ? addMessageGutter([user], userGutter) : [user],
+    assistantGutter ? addMessageGutter([assistant], assistantGutter) : [assistant],
+    group,
+    ...sampleCalls.map(call => [styleLine(theme, toolSummaryLine(call, {layout}),
+      (command, text, targetTheme) => colors.format(command, text, targetTheme))]),
   ];
 }
 
-export async function editAppearance(ui: AppearanceUI, current: TranscriptDisplaySettings,
-  name: string, inlinePreview: boolean): Promise<TranscriptDisplaySettings> {
-  const draft = {...current};
+export async function editAppearance(ui: AppearanceUI, current: AppearanceDraft,
+  name: string, inlinePreview: boolean): Promise<AppearanceDraft> {
+  const draft = {...current, display: {...current.display}};
   const heading = `Appearance — ${name}`;
   if (inlinePreview && typeof ui.custom === "function") {
-    const result = await ui.custom<TranscriptDisplaySettings>((tui, theme, _keys, done) => {
+    const result = await ui.custom<AppearanceDraft>((tui, theme, _keys, done) => {
       let focus = 0;
       const colors = createCommandColorizer();
       return {
@@ -130,7 +151,7 @@ export async function editAppearance(ui: AppearanceUI, current: TranscriptDispla
             const line = `${i === focus ? "→" : " "} ${caption} ${value}`;
             return i === focus ? theme.fg("accent", line) : line;
           });
-          const sample = appearanceSample(draft, width, theme, colors);
+          const sample = appearanceSample(draft.display, width, theme, colors);
           return fitAppearance(rows, sample, focus, theme.bold(heading), theme.bold("Preview"), tui.terminal.rows)
             .map(line => truncateToWidth(line, width, "…"));
         },

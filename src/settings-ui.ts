@@ -57,6 +57,8 @@ export async function editSettings(ui: SettingsUI, document: SettingsDocument, c
   const saved = document.profiles.find(profile => profile.id === current.id);
   const initial = saved?.settings ?? current.settings;
   let draft = structuredClone(initial);
+  const initialHighlight = initial.display.toolFailureEmphasis;
+  let legacyHighlight = typeof initialHighlight === "string" ? initialHighlight : undefined;
   const name = saved?.name ?? current.name;
   const profileLabel = `Profile: ${name}…`;
   const startup = selectedProfile(document);
@@ -119,7 +121,9 @@ export async function editSettings(ui: SettingsUI, document: SettingsDocument, c
         continue;
       }
       if (chosen === "Appearance") {
-        draft = {...draft, display: await editAppearance(ui, draft.display, name, inlinePreview)};
+        const edited = await editAppearance(ui, {display: draft.display, legacyHighlight}, name, inlinePreview);
+        draft = {...draft, display: edited.display};
+        legacyHighlight = edited.legacyHighlight;
         continue;
       }
       category = CATEGORIES.find(value => value === chosen);

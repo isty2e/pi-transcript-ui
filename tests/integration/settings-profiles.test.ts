@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import { selectedProfile, SettingsFile } from "../../src/settings.js";
+import { selectedProfile, defaultSettings, singleProfileSettings, SettingsFile } from "../../src/settings.js";
 import { compactionFixture, usage } from "./fixtures/compaction.js";
 
 it("previews an unsaved profile in Pi's Appearance component, applies it, and restores Default", async () => {
@@ -71,4 +71,53 @@ it("previews an unsaved profile in Pi's Appearance component, applies it, and re
   expect(selectedProfile(restored.document).name).toBe("Default");
   expect(restored.document.profiles).toEqual(saved.document.profiles);
   expect(notices.mock.calls.every(([, level]) => level !== "error")).toBe(true);
+});
+
+it.each(["claude", "codex"] as const)("renders the %s group preview like the live transcript", async appearance => {
+  const f = await compactionFixture({extraTools: ["grep", "read"]});
+  const settings = defaultSettings();
+  settings.display.messageAppearance = appearance;
+  settings.display.rowMaxWidth = 28;
+  const file = new SettingsFile(join(f.directory, "transcript-settings.json"));
+  await file.save(singleProfileSettings(settings), undefined);
+  await f.owner.newSession();
+
+  const calls = [
+    {type: "toolCall" as const, id: "g", name: "grep", arguments: {pattern: "test"}},
+    {type: "toolCall" as const, id: "r1", name: "read", arguments: {path: "/src/tools.ts"}},
+    {type: "toolCall" as const, id: "r2", name: "read", arguments: {path: "/tests/tools.test.ts"}},
+  ];
+  f.manager.appendMessage({role: "assistant", timestamp: 1, api: "openai-codex-responses", provider: "openai-codex",
+    model: "fixture", usage: usage(), stopReason: "toolUse", content: calls});
+  for (const call of calls) f.manager.appendMessage({role: "toolResult", toolCallId: call.id, toolName: call.name,
+    timestamp: 2, isError: false, content: []});
+  f.draw();
+
+  const runner = f.owner.session.extensionRunner, ctx = runner.createCommandContext();
+  const theme = ctx.ui.theme;
+  const live = f.mode.chatContainer.render(100);
+  const start = live.findIndex(line => /(?:Searched|Explored) /.test(stripTerminalSequences(line)));
+  expect(start).toBeGreaterThanOrEqual(0);
+  const group = live.slice(start, start + (appearance === "codex" ? 4 : 1));
+  if (appearance === "claude") expect(group[0]).toContain(theme.getFgAnsi("thinkingText"));
+  else expect(group.map(stripTerminalSequences).slice(1)).toEqual([
+    expect.stringMatching(/^  └ Search .*test/), "    Read /src/tools.ts", expect.stringMatching(/^    Read .*tools\.test\.ts/),
+  ]);
+
+  vi.spyOn(ctx.ui, "select").mockResolvedValueOnce("Appearance").mockResolvedValueOnce("Cancel");
+  const editing = runner.getCommand("transcript-ui")!.handler("settings", ctx);
+  const component = await vi.waitFor(() => {
+    const focused = f.mode.ui.getFocusedComponent();
+    expect(focused?.render(100).map(stripTerminalSequences)).toContain("Preview");
+    return focused!;
+  });
+  try {
+    const preview = component.render(100);
+    const index = preview.findIndex(line => /(?:Searched|Explored) /.test(stripTerminalSequences(line)));
+    expect(index).toBeGreaterThanOrEqual(0);
+    expect(preview.slice(index, index + group.length)).toEqual(group);
+  } finally {
+    component.handleInput?.("\x1b");
+    await editing;
+  }
 });

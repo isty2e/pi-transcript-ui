@@ -160,6 +160,11 @@ Error highlight SHALL offer Style default or Custom selection of the icon, tool 
 - **THEN** the explicit selection is retained
 - **AND** Style default restores the currently effective row style's default
 
+#### Scenario: Restore the original legacy highlight in the draft
+
+- **WHEN** the user changes the checked parts of a legacy highlight and restores the same set before saving, without resetting to Style default
+- **THEN** the original highlight and its file-format compatibility are preserved, even after leaving and reopening Appearance
+
 ### Requirement: Apply changes only on successful Save
 
 Actions that save settings or change profile selection SHALL validate and persist before applying presentation without reload. A failed replacement SHALL keep running settings unchanged and report the failure. A detected change since opening SHALL refuse the write without claiming a lock against simultaneous writers. Cancel SHALL discard only the current draft.
@@ -173,6 +178,12 @@ Actions that save settings or change profile selection SHALL validate and persis
 
 - **WHEN** a write detects a change since the editor was opened
 - **THEN** the editor does not overwrite it and directs the user to reopen the dialog
+
+#### Scenario: Replace the session during an accepted settings write
+
+- **WHEN** a session is replaced after a settings action starts saving but before its final file swap has begun
+- **THEN** the write is cancelled and a notice reports that outcome to the same window or dialog client
+- **AND** a swap that has already begun settles before the next session loads settings, and the notice reports its actual result
 
 ### Requirement: Save independent complete profiles
 
@@ -233,6 +244,11 @@ The interactive terminal Appearance screen SHALL show an inline sample in the ac
 
 - **WHEN** the user opens Custom and changes a failure highlight selection in Appearance
 - **THEN** the sample shows the selected error-colored parts without another menu or applying the draft
+
+#### Scenario: Compare group appearances
+
+- **WHEN** the group example fits in the preview
+- **THEN** it uses the transcript's group styling, member previews and configured row width for that preset
 
 #### Scenario: Use settings through a non-terminal dialog host
 
