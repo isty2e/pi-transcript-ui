@@ -23,7 +23,7 @@ export interface GroupRow extends Component, DisclosureTarget {
   inheritExpansion(other: GroupRow): void;
 }
 export interface ItemToolkit {
-  row(read: (width: number | undefined, format: (parts: LineParts, error?: boolean) => string) => string): Component & { readonly text: string; dispose(): void };
+  row(read: (width: number | undefined, format: (parts: LineParts) => string) => string): Component & { readonly text: string; dispose(): void };
   getTheme(): RowTheme;
   readonly appearance: TranscriptAppearance;
   describe(record: ActivityRecord, matched: MatchedTerminal | undefined, source: ActivitySummarySource | undefined,
@@ -130,10 +130,10 @@ class ItemRow implements Component, DisclosureTarget {
     const scope = this.scope;
     return scope.toolkit.row((width, format) => {
       const indent = scope.headingIndent + (this.group || this.section ? 2 : 0);
-      const parts = this.description?.line(width === undefined ? undefined : Math.max(0, width - indent), this.expanded)
-        ?? { marker: this.expanded ? "▾" : "▸", action: this.outputCaption, rest: this.outputPreview ? ` — ${this.outputPreview}` : "" };
-      return `${" ".repeat(indent)}${format(parts,
-        this.description ? this.description.member.status === "error" : scope.binding.facts.outcome?.isError === true)}`;
+      const parts: LineParts = this.description?.line(width === undefined ? undefined : Math.max(0, width - indent), this.expanded)
+        ?? { marker: this.expanded ? "▾" : "▸", action: this.outputCaption, rest: this.outputPreview ? ` — ${this.outputPreview}` : "",
+          ...(scope.binding.facts.outcome?.isError === true ? {accent: {kind: "failed-summary"}} : {}) };
+      return `${" ".repeat(indent)}${format(parts)}`;
     });
   }
   get header(): Component & { readonly text: string } { return this.headerValue; }
@@ -318,7 +318,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
       appearance = `${value.showImages}:${value.imageWidthCells}:${value.outputPad}`;
     } catch { /* A missing host resolves to original rendering. */ }
     const { preset, toolRows } = this.toolkit.appearance;
-    return `${this.binding.runtime.requested()}:${this.headingIndent}:${this.parentVisible()}:${this.parentTarget.expanded}:${this.sourceRow?.expanded}:${this.outputSection?.expanded}:${appearance}:${preset}:${toolRows}:${[...this.groups.values()].map(group => group.expanded).join(",")}`;
+    return `${this.binding.runtime.requested()}:${this.headingIndent}:${this.parentVisible()}:${this.parentTarget.expanded}:${this.sourceRow?.expanded}:${this.outputSection?.expanded}:${appearance}:${preset}:${toolRows.style}:${toolRows.failureEmphasis}:${[...this.groups.values()].map(group => group.expanded).join(",")}`;
   }
   get items(): boolean {
     if (this.binding.runtime.requested() === "native") { this.wasNative = true; return false; }

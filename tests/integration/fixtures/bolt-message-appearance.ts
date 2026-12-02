@@ -152,6 +152,7 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
     await select("Codex-like", "Claude-like");
     const claude = draw();
     assert.ok(claude.includes("❯ Inspect the fixture files"));
+    assert.match(claude.find(groupHeading) ?? "", /^ {2}Read 3 /);
     assert.deepEqual(memberRows(claude), openMembers.map(row => row.replace(/▸ Read (\S+)/, "⏺ Read($1)")));
     assert.ok(copies.every(child => child.isCompacted()), "A same-width appearance change thawed a reply");
     await save("Tool row style: Follow preset", "Classic");

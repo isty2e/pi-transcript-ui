@@ -5,6 +5,8 @@ import { argumentPreview } from "../src/codemode/argument-preview.js";
 import { fileReadFor } from "../src/read-body.js";
 import { fileMutationFor } from "../src/file-mutation.js";
 import { joinLine } from "../src/display.js";
+import { resolveAppearance, type AppearancePreset } from "../src/transcript-appearance.js";
+import { styleLine } from "../src/wiring.js";
 
 type Input = Parameters<typeof interpretToolSummary>[0];
 const schemas = {read: createReadTool("/tmp").parameters, write: createWriteTool("/tmp").parameters, edit: createEditTool("/tmp").parameters};
@@ -15,6 +17,48 @@ function summarize(toolName: keyof typeof schemas, args: unknown, change: Partia
     capabilities: {mutation, read, patch: undefined}, ...change});
 }
 const line = (summary: ReturnType<typeof summarize>) => joinLine(toolSummaryLine(summary));
+
+const styled = (summary: ReturnType<typeof summarize>, toolRowStyle: AppearancePreset = "claude") => styleLine({
+  bold: text => text,
+  fg: (kind, text) => `<${kind}>${text}</${kind}>`,
+}, toolSummaryLine(summary, {layout: {toolRow: {...resolveAppearance({toolRowStyle}).toolRows, expanded: false}}}));
+
+it("marks reported individual success, not an unfinished or aggregate Code outcome", () => {
+  const path = {path: "src/main.ts"};
+  expect(styled(summarize("read", path, {lifecycle: {kind: "native", phase: "settled"}, result: {isError: false}})))
+    .toContain("<success>⏺</success> Read(src/main.ts)");
+  expect(styled(summarize("read", path))).toContain("<success>⏺</success> Read(src/main.ts)");
+  expect(styled(summarize("read", path, {lifecycle: {kind: "native", phase: "settled"}}))).not.toContain("<success>");
+  for (const status of ["running", "cancelled"] as const) {
+    const row = styled(summarize("read", path, {lifecycle: {kind: "activity", status, parentFinal: true}}));
+    expect(row).not.toContain("<success>");
+    expect(row).toContain(status === "cancelled" ? "— cancelled" : "— completion unknown");
+  }
+
+  const code = summarize("read", {}, {
+    toolName: "codemode", result: {isError: false}, lifecycle: {kind: "native", phase: "settled"},
+    code: {activity: {phase: "settled", calls: undefined, incomplete: true}, outcome: {isError: false, durationMs: undefined}},
+  });
+  expect(styled(code)).toBe("⏺ Ran code (record incomplete)");
+});
+
+it.each([
+  {style: "codex", marker: "•", action: "Ran git status"},
+  {style: "claude", marker: "⏺", action: "exec_command(git status)"},
+] as const)("$style keeps shell transport success separate from an evidenced zero exit", ({style, marker, action}) => {
+  const parameters = {type: "object", properties: {cmd: {type: "string"}}, required: ["cmd"]};
+  const render = (exitCode: number | undefined, recognized = true, isError = false) => styled(summarize("read", {cmd: "git status"}, {
+    toolName: "exec_command", lifecycle: {kind: "native", phase: "settled"},
+    capabilities: {read: undefined, mutation: undefined, patch: undefined}, parameters: recognized ? parameters : undefined,
+    result: {details: {chunkId: "fixture", wallTimeSeconds: 0.1, exitCode}, isError},
+  }), style);
+
+  expect(render(0)).toBe(`<success>${marker}</success> ${action} (exit 0)`);
+  expect(render(7)).toBe(`${marker} ${action} (exit 7)`);
+  expect(render(undefined)).toBe(`${marker} ${action}`);
+  expect(render(0, false)).not.toMatch(/<success>|<error>/);
+  expect(render(0, true, true)).toBe(`<error>${marker}</error> ${action} <error>— error</error> (exit 0)`);
+});
 
 it("keeps a known Code duration, otherwise uses only a final observation of the same call", () => {
   const verdict = (phase: "settled" | "running", durationMs: number | undefined) => summarize("read", {}, {

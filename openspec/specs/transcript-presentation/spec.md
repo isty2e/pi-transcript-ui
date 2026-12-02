@@ -257,20 +257,46 @@ The Classic appearance SHALL leave the existing group presentation unchanged. Al
 - **THEN** its heading is followed by a bounded preview of member requests that fits the available width, with an omitted count when more members remain and the count fits
 - **AND** the preview is part of the group’s one disclosure target, and individual tool rows are shown only on expansion
 
+#### Scenario: Open or close a Claude-like group
+
+- **WHEN** an existing group uses the Claude-like appearance
+- **THEN** its heading is subdued and indented without a triangle in both disclosure states
+- **AND** the same heading is available to open and close the group
+
 #### Scenario: View an exploration group in Claude-like appearance
 
 - **WHEN** a completed automatic exploration group has evidenced read and search requests with known good outcomes
-- **THEN** its folded heading is subdued and indented without a triangle, and can distinguish the operations and their counts when they fit; otherwise it uses the existing evidenced aggregate
+- **THEN** its heading can distinguish the operations and their counts when they fit; otherwise it uses the existing evidenced aggregate
 
 ### Requirement: Style existing individual tool call summaries
 
-The effective Tool row style SHALL apply to the transcript summaries of existing tool calls, including Code activities, without changing tool arguments, grouping, disclosure, or renderer-owned bodies. Style SHALL preserve the source of operation, phase, status, intent and measurements. Classic SHALL retain the existing presentation.
+The effective Tool row style SHALL apply to the transcript summaries of existing tool calls, including Code activities, without changing tool arguments, grouping, disclosure, or renderer-owned bodies. Style SHALL preserve the source of operation, phase, status, intent and measurements. Classic SHALL retain its existing presentation when no independent emphasis overrides it.
 
 #### Scenario: Style a settled shell call
 
 - **WHEN** a shell call has an admitted command target
 - **THEN** Codex-like can show a bullet with its existing action summary and Claude-like can show the tool name with its target in parentheses, subject to the available width
 - **AND** changing the style does not rerun the call or replace its expanded body
+
+### Requirement: Limit status color to the selected part of a tool summary
+
+Individual tool summaries SHALL use the Pi theme. Failure marker and text SHALL color only the marker and failure label, reserving the label ahead of optional details. Whole failed summary SHALL retain the full-caption failure color and subdued purpose. This choice SHALL NOT affect group headings, auxiliary Code output, or native bodies.
+
+#### Scenario: Use the row style's default
+
+- **WHEN** the user leaves failure emphasis on Follow row style
+- **THEN** Classic uses Whole failed summary, and Codex-like and Claude-like use Failure marker and text
+
+#### Scenario: Change emphasis without changing the call's shape
+
+- **WHEN** the user saves Whole failed summary for a Claude-like tool row
+- **THEN** its failed caption gets the full failure color without losing the Claude-like call shape
+
+#### Scenario: Distinguish confirmed success from an unfinished shell session
+
+- **WHEN** a Codex-like or Claude-like row has positive evidence that the individual call succeeded
+- **THEN** its marker uses the theme's success color, independently of failure emphasis
+- **AND** Code aggregates, cancelled or unconfirmed calls, and exec_command or write_stdin without a validated zero exit remain neutral unless marked failed by their producer
 
 ### Requirement: Expose discovery and navigation commands
 

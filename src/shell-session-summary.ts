@@ -27,6 +27,10 @@ function receiptExitCode(details: unknown, toolName: string): number | undefined
   return undefined;
 }
 
+export function isShellSessionTool(name: string): boolean {
+  return name === "exec_command" || name === "write_stdin";
+}
+
 /** Project the common request subset; unknown schemas, input channels and receipts stay opaque. */
 export function shellSessionSummary({ toolName, parameters, args, result, isPartial, completeRequest = true }: {
   readonly toolName: string;
@@ -37,7 +41,7 @@ export function shellSessionSummary({ toolName, parameters, args, result, isPart
   readonly completeRequest?: boolean;
 }): ShellSessionSummary | undefined {
   try {
-    if (toolName !== "exec_command" && toolName !== "write_stdin") return undefined;
+    if (!isShellSessionTool(toolName)) return undefined;
     if (!supportedDirectSchema(parameters) || !isRecord(parameters) || parameters.type !== "object" ||
       !isRecord(parameters.properties) || !Array.isArray(parameters.required) || !isRecord(args)) return undefined;
 

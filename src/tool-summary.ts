@@ -7,12 +7,13 @@ import { codemodeLine, displayFor, recordedActivityLine, requestOnlyLine, runnin
 import { countTextLines, returnedOutput, summaryMetrics, UNAVAILABLE_OUTPUT,
   type ReturnedOutput, type SummaryMetrics } from "./tool-metrics.js";
 import { requestedWrittenLineCount } from "./file-mutation.js";
-import { shellSessionSummary, type ShellSessionSummary } from "./shell-session-summary.js";
+import { isShellSessionTool, shellSessionSummary, type ShellSessionSummary } from "./shell-session-summary.js";
 import { observeReadBody, type ReadBodyEvidence } from "./read-body.js";
 import type { RequestedPatchSummary } from "./patch-request.js";
 import type { CodeInvocationSummary, CodemodeSummary } from "./codemode/summary.js";
 import { toolDurationMs } from "./tool-duration.js";
 import type { ToolPhase } from "./tool-phase.js";
+import { usesSuccessMarker } from "./transcript-appearance.js";
 
 export interface SummaryRequest {
   readonly args: unknown;
@@ -45,6 +46,7 @@ export interface ToolSummary {
   readonly phase: ToolPhase;
   readonly status: SummaryStatus;
   readonly resultReceived: boolean;
+  readonly reportedSuccess: boolean;
   readonly readPath: string | undefined;
   readonly output: ReturnedOutput;
   readonly requestedPatch: RequestedPatchSummary | undefined;
@@ -127,7 +129,10 @@ export function interpretToolSummary(input: SummaryInput, observedRead?: ReadObs
     ? code?.outcome?.durationMs ?? observedDuration ?? input.recordedDurationMs
     : undefined;
 
-  return {toolName, operation, knownOperation, display, shell, phase, status, resultReceived: result !== undefined, readPath, output, metrics,
+  const reportedSuccess = phase === "settled" && status === "ok" &&
+    (result !== undefined || lifecycle.kind === "activity" && lifecycle.status === "ok");
+  return {toolName, operation, knownOperation, display, shell, phase, status, resultReceived: result !== undefined, reportedSuccess,
+    readPath, output, metrics,
     durationMs, code: code?.activity, preview, declaredAction: input.declaredAction,
     requestedPatch: display?.target.kind === "patch-request" ? display.target.request : undefined,
     requestedExtent: !result && phase === "settled" && display?.action === "Read" ? requestedExtent(request) : undefined,
@@ -180,13 +185,24 @@ export function createNativeSummaryReader() {
   };
 }
 
-export function toolSummaryLine(summary: ToolSummary, layoutContext: {intent?: string | null | undefined; layout?: RowLayout} = {}): LineParts {
+type SummaryLayout = {intent?: string | null | undefined; layout?: RowLayout};
+
+export function toolSummaryLine(summary: ToolSummary, layoutContext: SummaryLayout = {}): LineParts {
+  const parts = projectToolSummary(summary, layoutContext);
+  const style = layoutContext.layout?.toolRow?.style;
+  const success = style !== undefined && usesSuccessMarker(style) && summary.reportedSuccess &&
+    !summary.code && summary.toolName !== "codemode" &&
+    (!isShellSessionTool(summary.toolName) || summary.shell?.exitCode === 0);
+  return success ? {...parts, accent: {kind: "success-marker"}} : parts;
+}
+
+function projectToolSummary(summary: ToolSummary, layoutContext: SummaryLayout): LineParts {
   const {toolName, display, shell, phase, status, resultReceived, output, metrics} = summary;
   const isError = status === "error";
   const context = { ...layoutContext, durationMs: summary.durationMs };
   if (summary.code) return codemodeLine({ summary: summary.code, isError, ...context });
   if (phase !== "settled") return shell ? requestOnlyLine({toolName, display, status, phase, ...context})
-    : runningLine(toolName, display, context.intent, context.layout, phase);
+    : runningLine(toolName, display, context.intent, context.layout, phase, isError);
 
   if (resultReceived && status !== "cancelled" && status !== "unknown") {
     if (shell) return requestOnlyLine({toolName, display, status, phase, exitCode: shell.exitCode, ...context});

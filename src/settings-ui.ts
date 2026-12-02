@@ -2,7 +2,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { editGroupingRules, GROUPING_STYLES } from "./grouping-settings-ui.js";
 import type { GroupingStyle } from "./grouping-policy.js";
 import { parseSettings, type Settings, type SettingsFile } from "./settings.js";
-import { APPEARANCE_PRESETS, type AppearancePreset } from "./transcript-appearance.js";
+import { APPEARANCE_PRESETS, TOOL_FAILURE_EMPHASES, resolveAppearance, type AppearancePreset, type ToolFailureEmphasis } from "./transcript-appearance.js";
 
 type SettingsUI = Pick<ExtensionContext["ui"], "select" | "editor" | "input" | "notify" | "custom">;
 const CATEGORIES = ["Grouping", "Intent", "Display"] as const;
@@ -18,6 +18,11 @@ const APPEARANCE_LABELS = {
   claude: "Claude-like",
 } satisfies Record<AppearancePreset, string>;
 const FOLLOW_PRESET = "Follow preset";
+const FAILURE_EMPHASIS_LABELS = {
+  "marker-and-text": "Failure marker and text",
+  "whole-summary": "Whole failed summary",
+} satisfies Record<ToolFailureEmphasis, string>;
+const FOLLOW_ROW_STYLE = "Follow row style";
 
 export async function editSettings(ui: SettingsUI, file: SettingsFile): Promise<Settings | undefined> {
   const loaded = await file.load();
@@ -38,6 +43,8 @@ export async function editSettings(ui: SettingsUI, file: SettingsFile): Promise<
     const style = draft.grouping.style ?? "related";
     const inactiveLists = style === "rules-only" || style === "none" ? " — inactive" : "";
     const inactiveRules = style === "none" ? " — inactive" : "";
+    const failureLabel = FAILURE_EMPHASIS_LABELS[resolveAppearance(draft.display).toolRows.failureEmphasis];
+    const emphasis = draft.display.toolFailureEmphasis === undefined ? `${FOLLOW_ROW_STYLE} (${failureLabel})` : failureLabel;
     const options = [
       { category: "Grouping", id: "grouping-style", label: `Style: ${GROUPING_STYLES[style]}` },
       { category: "Grouping", id: "grouping-rules", label: `Rules (${draft.grouping.rules?.length ?? 0})${inactiveRules}` },
@@ -48,6 +55,7 @@ export async function editSettings(ui: SettingsUI, file: SettingsFile): Promise<
       { category: "Intent", id: "intent-length", label: `Intent generation length: ${draft.intent.maxLength}` },
       { category: "Display", id: "message-appearance", label: `Transcript appearance: ${APPEARANCE_LABELS[draft.display.messageAppearance ?? "pi"]}` },
       { category: "Display", id: "tool-row-style", label: `Tool row style: ${draft.display.toolRowStyle ? APPEARANCE_LABELS[draft.display.toolRowStyle] : FOLLOW_PRESET}` },
+      { category: "Display", id: "tool-failure-emphasis", label: `Tool failure emphasis: ${emphasis}` },
       { category: "Display", id: "commandMaxWidth", label: `Command display width: ${draft.display.commandMaxWidth}` },
       { category: "Display", id: "intentMaxWidth", label: `Intent display width: ${draft.display.intentMaxWidth}` },
       { category: "Display", id: "rowMaxWidth", label: `Total row width: ${draft.display.rowMaxWidth}` },
@@ -138,6 +146,16 @@ export async function editSettings(ui: SettingsUI, file: SettingsFile): Promise<
           if (!choice) continue;
           if (toolRows) candidate.display.toolRowStyle = choice;
           else candidate.display.messageAppearance = choice;
+        }
+        break;
+      }
+      case "tool-failure-emphasis": {
+        const label = await ui.select("Tool failure emphasis", [FOLLOW_ROW_STYLE, ...Object.values(FAILURE_EMPHASIS_LABELS)]);
+        if (label === FOLLOW_ROW_STYLE) delete candidate.display.toolFailureEmphasis;
+        else {
+          const choice = TOOL_FAILURE_EMPHASES.find(value => FAILURE_EMPHASIS_LABELS[value] === label);
+          if (!choice) continue;
+          candidate.display.toolFailureEmphasis = choice;
         }
         break;
       }

@@ -6,7 +6,7 @@ Run `/transcript-ui settings` inside Pi and choose a category:
 
 - **Grouping** — Style, rules, and tool inclusion and exclusion lists.
 - **Intent** — Purpose text, language and generation length.
-- **Display** — Transcript appearance, tool row style, Codemode presentation, tool duration, command previews and summary widths.
+- **Display** — Transcript appearance, tool row style, failure emphasis, Codemode presentation, tool duration, command previews and summary widths.
 
 Changes stay in one draft as you move between categories. Choose **Back** or press Escape inside a category to return to the main settings menu. Cancelling an individual field editor or chooser returns to its category without changing that option.
 
@@ -133,16 +133,21 @@ PowerShell uses the raw first-line form in either mode. Neither mode changes exe
 | --- | --- | --- | --- |
 | Transcript appearance | `display.messageAppearance` | Classic (key omitted) | Classic (`"pi"`), Codex-like (`"codex"`), Claude-like (`"claude"`) |
 | Tool row style | `display.toolRowStyle` | Follow preset (key omitted) | Follow preset, or any of the three styles above |
+| Tool failure emphasis | `display.toolFailureEmphasis` | Follow row style (key omitted) | Failure marker and text (`"marker-and-text"`) or Whole failed summary (`"whole-summary"`) |
 
 **Classic** is the original Pi Transcript UI layout. **Codex-like** marks user messages with `›` and replies with `•`. Folded calls use a bullet, as in `• Ran git status --short`. A folded group previews up to three member requests, with a count of remaining calls when it fits.
 
-**Claude-like** marks user messages with `❯` and replies with `⏺`. Tool summaries put the request target in parentheses when available, as in `⏺ Bash(git status --short)`. Folded groups use an indented heading without a triangle, such as `Searched for 1 pattern, read 2 files`.
+**Claude-like** marks user messages with `❯` and replies with `⏺`. Tool summaries put the request target in parentheses when available, as in `⏺ Bash(git status --short)`. Groups use an indented heading without an arrow, such as `Searched for 1 pattern, read 2 files`. Opening a group keeps the heading and reveals its calls below it.
 
 **Tool row style** overrides only the summaries of individual calls, including calls inside Code. An explicit choice stays in effect after a preset change; choose **Follow preset** to restore the link. Switching styles leaves grouping rules, open groups, and expanded tool bodies unchanged.
 
+**Tool failure emphasis** controls where the active Pi theme's error color appears. **Failure marker and text** colors the marker and error label. The tool name and arguments keep their normal colors. **Whole failed summary** colors the full caption and keeps the purpose text subdued. Classic defaults to the full caption. Codex-like and Claude-like default to the marker and label. Either choice works with any row style and stays set when you switch styles.
+
+Codex-like and Claude-like use the theme's success color on the marker when a tool reports successful completion. For `exec_command` and `write_stdin`, they also need a confirmed zero exit; a nonzero exit alone is not a tool failure. Code's aggregate header stays neutral unless the invocation itself fails.
+
 Both alternate presets align wrapped message text and use the terminal background for user messages. Messages the extension cannot adapt keep their native appearance. In Pi fullscreen, copying a selection includes any role marker it covers.
 
-To restore the original layout, select **Classic** and **Follow preset**. Save those choices before switching to an older version that does not recognize the appearance settings.
+To restore the original layout, select **Classic**, **Follow preset**, and **Follow row style**. Save those choices before switching to an older version that does not recognize the appearance settings.
 
 ## Codemode
 

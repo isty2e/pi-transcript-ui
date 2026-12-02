@@ -127,6 +127,21 @@ Display settings SHALL offer Classic, Codex-like and Claude-like presets for mes
 - **THEN** individual tool calls retain the selected style until the user chooses Follow preset
 - **AND** the changes do not reset disclosure
 
+### Requirement: Choose failure emphasis independently of the tool row style
+
+Display settings SHALL offer Tool failure emphasis with Follow row style, Failure marker and text, and Whole failed summary. Omission SHALL use the default of the effective Tool row style. An explicit choice SHALL apply to any row style and survive a change of the preset or row style until the user chooses Follow row style. Saves SHALL use the existing draft contract and apply in place without resetting disclosure.
+
+#### Scenario: Combine Classic rows and failure indicators
+
+- **WHEN** the effective Tool row style is Classic and the user saves Failure marker and text
+- **THEN** failed calls retain their Classic shape, while their names and arguments are not covered by the failure color
+
+#### Scenario: Keep an explicit selection across appearance changes
+
+- **WHEN** an explicit failure emphasis matches today's default and the user later saves a different Tool row style
+- **THEN** the explicit emphasis is retained
+- **AND** clearing it restores the currently effective row style's default
+
 ### Requirement: Apply changes only on successful Save
 
 Save SHALL validate and persist the draft before applying it immediately without reload. Failed saves before replacement SHALL keep running settings unchanged and report the failure. Save SHALL refuse a detected file change since the dialog opened without claiming a lock against simultaneous writers. Closing the main menu without Save SHALL discard the draft.

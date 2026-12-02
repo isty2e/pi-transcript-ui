@@ -76,7 +76,7 @@ it("keeps mutation, purpose and error styling aligned after the common time metr
     const parts = settledLine({ toolName: "edit", display: { action: "Edit", target: { kind: "path", path: "f.txt" } },
       outputLines: 1, isError, durationMs: 1234, intent: "Inspect changes", metrics: { ...NO_SUMMARY_METRICS,
         patch: { kind: "known", value: { added: 3, removed: 1 } } } });
-    const styled = styleLine({ bold: text => text, fg: (_kind, text) => `\u001b[31m${text}\u001b[0m` }, parts, isError);
+    const styled = styleLine({ bold: text => text, fg: (_kind, text) => `\u001b[31m${text}\u001b[0m` }, parts);
     expect(stripTerminalSequences(styled)).toBe(joinLine(parts));
     expect(joinLine(parts)).toContain("(1.2s) — Inspect changes");
     expect(joinLine(parts).includes("— error")).toBe(isError);
