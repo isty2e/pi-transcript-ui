@@ -86,6 +86,7 @@ const assistantPrototype = Pi.AssistantMessageComponent?.prototype;
 const userPrototype = Pi.UserMessageComponent?.prototype;
 // These references detect later prototype changes, not wrappers installed before this module loads.
 const assistantRender = assistantPrototype?.render;
+const assistantMouse = assistantPrototype?.handleMouse;
 const userRender = userPrototype?.render;
 const containerRender = Container.prototype.render;
 const containerMouse = Container.prototype.handleMouse;
@@ -292,12 +293,13 @@ function bindMessageAppearance(component: Component, role: MessageRole, appearan
     getTheme: PresentationOptions["getTheme"], onFailure: (failure: CleanupOutcome) => void): MessageAppearanceBinding | undefined {
   const prototype = role === "user" ? userPrototype : assistantPrototype;
   const render = role === "user" ? userRender : assistantRender;
-  if (!prototype || !render || Reflect.getPrototypeOf(component) !== prototype ||
-      component.render !== render || component.handleMouse !== containerMouse ||
+  const mouse = role === "user" ? containerMouse : assistantMouse;
+  if (!prototype || !render || !mouse || Reflect.getPrototypeOf(component) !== prototype ||
+      component.render !== render || component.handleMouse !== mouse ||
       !Object.isExtensible(component) || Object.hasOwn(component, "render") || Object.hasOwn(component, "handleMouse")) return undefined;
 
   let active = true;
-  const compatible = () => active && prototype.render === render && prototype.handleMouse === containerMouse &&
+  const compatible = () => active && prototype.render === render && prototype.handleMouse === mouse &&
     Container.prototype.render === containerRender && Container.prototype.handleMouse === containerMouse &&
     component.render === paint && component.handleMouse === handleMouse;
   const gutter = (width: number) => {
@@ -313,9 +315,9 @@ function bindMessageAppearance(component: Component, role: MessageRole, appearan
   };
   const handleMouse: typeof containerMouse = function (this: Component, event) {
     const layout = gutter(event.width);
-    if (!layout) return Reflect.apply(active ? prototype.handleMouse : containerMouse, this, [event]);
+    if (!layout) return (active ? prototype.handleMouse : mouse)?.call(this, event);
     if (event.x < layout.columns) return undefined;
-    return Reflect.apply(containerMouse, this, [{ ...event, x: event.x - layout.columns, width: event.width - layout.columns }]);
+    return mouse.call(this, { ...event, x: event.x - layout.columns, width: event.width - layout.columns });
   };
   const ownRender = { value: paint, writable: true, configurable: true, enumerable: false };
   const ownMouse = { value: handleMouse, writable: true, configurable: true, enumerable: false };

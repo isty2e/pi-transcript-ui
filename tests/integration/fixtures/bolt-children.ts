@@ -1,9 +1,45 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
-import { initTheme, ToolExecutionComponent, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Container, Text, getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
+import { AssistantMessageComponent, initTheme, ToolExecutionComponent, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { Container, Text, getCapabilities, setCapabilities, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { relatedGroupingPolicy } from "../../../src/grouping-policy.js";
 import { attachTranscriptPresentation } from "../../../src/wiring.js";
+
+function checkAssistantAppearance(): void {
+  const usage = {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+    cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0}};
+  const reply = new AssistantMessageComponent({role: "assistant", api: "openai-completions", provider: "fixture",
+    model: "fixture", timestamp: 0, stopReason: "stop", usage, content: [
+      {type: "thinking", thinking: "NATIVE REASONING"},
+      {type: "text", text: "A reply restored from its message"},
+    ]}, true, undefined, "Thinking details", 0);
+  const root = new Container(), chat = new Container();
+  root.addChild(chat); chat.addChild(reply);
+  const theme = { bold: (text: string) => text, fg: (_style: string, text: string) => text };
+  const appearance = attachTranscriptPresentation(root, {
+    getTheme: () => theme, requestRender() {}, messageAppearance: "codex",
+  });
+  const width = 58;
+  const firstRow = () => chat.render(width).map(stripTerminalSequences).findIndex(line => line.startsWith("• Thinking details"));
+  try {
+    assert.ok(firstRow() >= 0, "Restored assistant reply has no appearance marker");
+    const renderLive: unknown = Reflect.get(reply, "renderLive");
+    const compact: unknown = Reflect.get(reply, "compact");
+    if (typeof renderLive === "function" && typeof compact === "function") {
+      Reflect.apply(renderLive, reply, [width - visibleWidth("• ")]);
+      assert.equal(Reflect.apply(compact, reply, []), true, "Native assistant was not ready for click-to-restore");
+    }
+
+    const y = firstRow(), x = 3;
+    assert.ok(y >= 0, "The marker was lost during native compact rendering");
+    assert.equal(chat.handleMouse({type: "click", button: "left", x, y, width, height: chat.render(width).length,
+      screenX: x, screenY: y, shift: false, alt: false, ctrl: false})?.handled, true);
+    assert.ok(chat.render(width).some(line => stripTerminalSequences(line).startsWith("• NATIVE REASONING")));
+    appearance.setMessageAppearance("pi");
+    assert.ok(chat.render(width).some(line => stripTerminalSequences(line).trimEnd() === "NATIVE REASONING"));
+    assert.equal(chat.children[0], reply);
+  } finally { appearance(); }
+}
 
 export default function nativeChildrenFixture(pi: ExtensionAPI) {
   pi.on("session_start", (_event, ctx) => {
@@ -100,6 +136,8 @@ export default function nativeChildrenFixture(pi: ExtensionAPI) {
         assert.deepEqual(warnings, []);
         cases.push(`${shell}: independent group/member disclosure`);
       }
+      checkAssistantAppearance();
+      cases.push("assistant marker, native thinking click and restoration");
       assert.equal(executed, 0);
       writeFileSync(output, JSON.stringify({ ok: true, storage, cases, executed }));
     } catch (error) {
