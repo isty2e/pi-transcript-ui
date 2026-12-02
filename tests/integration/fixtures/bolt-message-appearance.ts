@@ -38,7 +38,7 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
   const assistant = { role: "assistant", api: "openai-completions", provider: "fixture", model: "fixture", usage } as const;
 
   manager.appendMessage({ role: "user", timestamp: 1, content: [{ type: "text", text: "Inspect the fixture files" }] });
-  for (const id of ["one", "two"]) {
+  for (const id of ["one", "two", "three"]) {
     manager.appendMessage({ ...assistant, timestamp: 2, stopReason: "toolUse",
       content: [{ type: "toolCall", id, name: "read", arguments: { path: id + ".txt" } }] });
     manager.appendMessage({ role: "toolResult", toolCallId: id, toolName: "read", timestamp: 3,
@@ -82,20 +82,46 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
     const runner = session.extensionRunner!;
     const ctx = runner.createCommandContext();
     const settings = runner.getCommand("transcript-ui")!;
-    const select = async (from: string, to: string) => {
-      const responses = ["Display", "Message appearance: " + from, to, "Back", "Save"];
+    const save = async (...choices: string[]) => {
+      const responses = ["Display", ...choices, "Back", "Save"];
       ctx.ui.select = async () => responses.shift();
       await settings.handler("settings", ctx);
       assert.deepEqual(responses, []);
     };
-    const groupHeading = (line: string) => /^[▸▾] Read 2 /.test(line);
-    const memberRows = (rows: readonly string[]) => rows.filter(row => /(?:one|two)\.txt/.test(row));
+    const select = (from: string, to: string) => save("Message appearance: " + from, to);
+    const saveCommandWidth = async (from: number, to: number) => {
+      let edited = false;
+      ctx.ui.input = async () => { edited = true; return String(to); };
+      await save("Command display width: " + from);
+      assert.ok(edited, "The settings command did not edit the width");
+    };
+    const groupHeading = (line: string) => /^[▸▾] Read 3 /.test(line);
+    const memberRows = (rows: readonly string[]) => rows.filter(row => /(?:one|two|three)\.txt/.test(row));
+    const openGroup = (rows: readonly string[]) => {
+      const y = rows.findIndex(groupHeading);
+      assert.ok(y >= 0, "The adjacent reads no longer form one group");
+      if (rows[y]!.startsWith("▸")) click(rows, y, 0);
+      return memberRows(draw());
+    };
+    const replies = () => chat.mountedRows.flatMap((child, index) => compactable(child) ? [{ child, index }] : []);
+    const replaceCompacted = ({ child, index }: { child: CompactableAssistant; index: number }) => {
+      assert.equal(child.compact(), true, "The actual chat did not prepare a completed reply for compaction");
+      const copy = child.compactedCopy();
+      chat.replaceMountedChild(index, copy);
+      return copy;
+    };
 
     const native = draw();
     assert.ok(native.includes("Inspect the fixture files"));
-    click(native, native.findIndex(groupHeading), 0);
-    const openMembers = memberRows(draw());
-    assert.equal(openMembers.length, 2);
+    const openMembers = openGroup(native);
+    assert.equal(openMembers.length, 3);
+
+    const inPlace = replies();
+    assert.equal(inPlace.length, 4);
+    for (const { child } of inPlace) assert.equal(child.compact(), true);
+    await saveCommandWidth(120, 121);
+    assert.deepEqual(openGroup(draw()), openMembers);
+    assert.ok(inPlace.every(({ child }) => child.isCompacted()), "A settings change thawed replies in Pi appearance");
 
     await select("Pi", "Codex-like");
     const codex = draw();
@@ -103,16 +129,17 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
     assert.deepEqual(memberRows(codex), openMembers);
     assert.ok(codex.some(line => line.startsWith("• Thinking")));
 
-    const previous = chat.mountedRows.flatMap((child, index) => compactable(child) ? [{ child, index }] : []);
-    assert.equal(previous.length, 3);
-    const copies = previous.map(({ child, index }) => {
-      assert.equal(child.compact(), true, "A completed reply could not compact after the actual chat rendered it");
-      const copy = child.compactedCopy();
-      chat.replaceMountedChild(index, copy);
-      return copy;
-    });
+    const [first, seenBridge, pendingBridge, answer] = replies();
+    const observedCopy = replaceCompacted(seenBridge!), answerCopy = replaceCompacted(answer!);
+    const copies = [replaceCompacted(first!), observedCopy, answerCopy];
     assert.deepEqual(draw(), codex, "A native compacted replacement changed the visible transcript");
     assert.ok(copies.every(child => child.isCompacted()), "Rendering a replacement thawed a compacted reply");
+
+    // A native replacement can arrive immediately before Save, without an intervening projection.
+    copies.push(replaceCompacted(pendingBridge!));
+    await saveCommandWidth(121, 122);
+    assert.deepEqual(openGroup(draw()), openMembers);
+    assert.ok(copies.every(child => child.isCompacted()), "A settings change thawed relocated replies");
 
     await select("Codex-like", "Claude-like");
     const claude = draw();
@@ -121,13 +148,25 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
     assert.ok(copies.every(child => child.isCompacted()), "A same-width appearance change thawed a reply");
     click(claude, claude.findIndex(line => line.startsWith("⏺ Thinking")), 3);
     assert.ok(draw().includes("⏺ NATIVE DETAILS"));
-    assert.equal(copies.at(-1)!.isCompacted(), false, "A native click did not restore the reply");
+    assert.equal(answerCopy.isCompacted(), false, "A native click did not restore the reply");
 
     await select("Claude-like", "Pi");
     const restored = draw();
     assert.ok(restored.includes("Inspect the fixture files"));
     assert.ok(restored.includes("NATIVE DETAILS"));
     assert.deepEqual(memberRows(restored), openMembers);
+
+    observedCopy.updateContent({ ...assistant, timestamp: 2, stopReason: "toolUse", content: [
+      { type: "text", text: "An explanation before the second read" },
+      { type: "toolCall", id: "two", name: "read", arguments: { path: "two.txt" } },
+    ] });
+    draw();
+    assert.equal(observedCopy.compact(), true);
+    await saveCommandWidth(122, 123);
+    const updated = draw();
+    assert.ok(updated.includes("An explanation before the second read"));
+    assert.ok(!updated.some(groupHeading), "An old bridge hid a visible explanation");
+    assert.ok(observedCopy.isCompacted());
   } finally {
     try { mode?.stop(); } finally { session.dispose(); }
   }

@@ -2,7 +2,7 @@ import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { attachTranscriptPresentation, UnsupportedTranscriptContainerError, type PresentationAttachment } from "./wiring.js";
+import { attachTranscriptPresentation, UnsupportedTranscriptContainerError, type PresentationAttachment, type PresentationOptions } from "./wiring.js";
 import { ToolNavigation, navigationComponent } from "./navigation.js";
 import { intentGuideline, isRecord } from "./intent.js";
 import { INTENT_ENTRY, IntentTransport } from "./intent-transport.js";
@@ -94,11 +94,10 @@ export default function transcriptUi(pi: ExtensionAPI): void {
       codemode.setRoot(tui);
       reconfigure = () => {
         closeNavigator?.();
-        detach?.(); detach = undefined;
-        if (!live) return;
+        if (!live) { detach?.(); detach = undefined; return; }
         if (toolAttachmentFailure) { codemode.start(ctx); codemode.captureMode(nativeObservation?.mode); codemode.setRoot(tui); }
         try {
-          detach = attachTranscriptPresentation(tui, {
+          const options: PresentationOptions = {
             getTheme: () => ctx.ui.theme, requestRender: () => tui.requestRender(), grouping: groupingPolicy(settings.grouping), displayLimits: settings.display,
             messageAppearance: settings.display.messageAppearance ?? "pi",
             codemode: codemodePresentation,
@@ -111,7 +110,8 @@ export default function transcriptUi(pi: ExtensionAPI): void {
               const issueCount = failure.failures.length;
               ctx.ui.notify(`transcript-ui cleanup incomplete (${context}, ${issueCount} issue${issueCount === 1 ? "" : "s"}): ${first.slot}: ${String(first.error)}`, "error");
             },
-          });
+          };
+          detach = detach ? detach.replace(options) : attachTranscriptPresentation(tui, options);
           toolAttachmentFailure = undefined;
           tui.requestRender();
         } catch (error) {

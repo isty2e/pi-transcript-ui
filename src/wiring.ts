@@ -96,8 +96,7 @@ function isAssistant(component: Component): component is NativeAssistantComponen
   if (!assistantPrototype || Reflect.getPrototypeOf(component) !== assistantPrototype) return false;
   const value = component as Partial<NativeAssistantComponent>;
   return typeof value.updateContent === "function" &&
-    typeof value.isStreaming === "boolean" && typeof value.hasToolCalls === "boolean" &&
-    (boltMessageRendering !== undefined || Array.isArray(value.children) && Array.isArray(value.contentContainer?.children));
+    typeof value.isStreaming === "boolean" && typeof value.hasToolCalls === "boolean";
 }
 
 function assistantGroupingRole(component: Component, ownsAppearance = false, prior: BoundaryRole = GROUP_BARRIER): BoundaryRole {
@@ -231,6 +230,7 @@ export interface PresentationOptions {
 }
 export interface PresentationAttachment {
   (): void;
+  replace(options: PresentationOptions): PresentationAttachment;
   targets(): readonly DisclosureTarget[];
   setMessageAppearance(appearance: MessageAppearance): void;
 }
@@ -655,8 +655,22 @@ export class UnsupportedTranscriptContainerError extends Error {
   }
 }
 
+interface AssistantBridgeHandoff {
+  readonly chat: ChatContainer;
+  readonly bridges: WeakSet<Component>;
+}
+
+interface AssistantObservation {
+  readonly update: NativeAssistantComponent["updateContent"];
+  role: BoundaryRole;
+}
+
 /** Attach to the actual chat container without owning the editor or footer. */
 export function attachTranscriptPresentation(root: unknown, options: PresentationOptions): PresentationAttachment {
+  return bindTranscriptPresentation(root, options);
+}
+
+function bindTranscriptPresentation(root: unknown, options: PresentationOptions, handoff?: AssistantBridgeHandoff): PresentationAttachment {
   const children = isRecord(root) ? root.children : undefined;
   const document = (Array.isArray(children) ? children[0] : undefined) as Partial<ChatContainer> | undefined;
   // Pi 0.85.1 puts header, resource notices and chat inside its document.
@@ -681,8 +695,8 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   const declined = new WeakSet<Component>();
   const decorations = new Map<NativeToolComponent, ToolDecoration>();
   const groupingRoles = new Map<NativeToolComponent, ToolGroupingRole>();
-  const assistantRoles = new Map<Component, BoundaryRole>();
-  const compactedBridges = new WeakSet<Component>();
+  const assistantObservations = new Map<Component, AssistantObservation>();
+  const pendingAssistantBridges = handoff?.chat === container ? handoff.bridges : new WeakSet<Component>();
   const messageLooks = new Map<Component, MessageAppearanceBinding>();
   let messageAppearance = options.messageAppearance ?? "pi";
   const parameters = new Map<NativeToolComponent, unknown>();
@@ -701,11 +715,11 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     return run;
   };
   const readAssistantRole = (child: Component): BoundaryRole => {
-    const prior = assistantRoles.get(child);
-    if (prior === undefined) return GROUP_BARRIER;
-    const role = assistantGroupingRole(child, messageLooks.get(child)?.ownsRender(), prior);
-    assistantRoles.set(child, role);
-    return role;
+    const observation = assistantObservations.get(child);
+    if (!observation) return GROUP_BARRIER;
+    const prior = Reflect.get(child, "updateContent") === observation.update ? observation.role : GROUP_BARRIER;
+    observation.role = assistantGroupingRole(child, messageLooks.get(child)?.ownsRender(), prior);
+    return observation.role;
   };
   let active = true;
   let structureDirty = true;
@@ -797,6 +811,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   };
   const observe = (child: Component, initiallyMounted: boolean): void => {
     if (!active || releases.has(child) || declined.has(child)) return;
+    const priorAssistantRole = pendingAssistantBridges.delete(child) ? GROUP_BRIDGE : GROUP_BARRIER;
     if (!isTool(child)) {
       if (isAssistant(child)) {
         const original = child.updateContent;
@@ -804,7 +819,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
         let observing = true;
         const update: typeof original = function (this: NativeAssistantComponent, ...args) {
           if (!active || !observing) return original.apply(this, args);
-          const previous = assistantRoles.get(child);
+          const previous = assistantObservations.get(child)?.role;
           const result = original.apply(this, args);
           try {
             if (active && observing && previous !== readAssistantRole(child)) reconcile();
@@ -827,7 +842,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
               if (this === child && observing && active && child.updateContent === update) {
                 try {
                   if (bolt.isCompacted.call(child) && readAssistantRole(child) === GROUP_BRIDGE &&
-                      isAssistant(copy) && bolt.isCompacted.call(copy)) compactedBridges.add(copy);
+                      isAssistant(copy) && bolt.isCompacted.call(copy)) pendingAssistantBridges.add(copy);
                 } catch (error) { reportUnsupported("assistant group bridge", error); }
               }
               return copy;
@@ -835,7 +850,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
           } : undefined;
         const release = () => {
           observing = false;
-          assistantRoles.delete(child);
+          assistantObservations.delete(child);
           return combineCleanup([
             restoreIfOwned(child, "updateContent", expected, () => restoreDescriptor(child, "updateContent", descriptor)),
             ...(compactedCopy ? [restoreIfOwned(child, "compactedCopy", compactedCopy,
@@ -845,8 +860,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
         try {
           Object.defineProperty(child, "updateContent", expected);
           if (compactedCopy) Object.defineProperty(child, "compactedCopy", compactedCopy);
-          const prior = compactedBridges.delete(child) ? GROUP_BRIDGE : GROUP_BARRIER;
-          assistantRoles.set(child, assistantGroupingRole(child, false, prior));
+          assistantObservations.set(child, { update, role: assistantGroupingRole(child, false, priorAssistantRole) });
           releases.set(child, release);
         } catch (error) {
           declined.add(child);
@@ -1098,12 +1112,29 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     reportCleanup({ kind: "attachment" }, combineCleanup([clearDecorations(), restoreChatMethods()]));
     throw error;
   }
-  return Object.assign(() => {
+  const release = () => {
+    if (!active) return COMPLETE;
     active = false;
     observedChildren = [];
     unproject(); options.codemode?.suspend();
-    reportCleanup({ kind: "attachment" }, combineCleanup([clearDecorations(), restoreChatMethods()]));
-  }, {
+    const cleanup = combineCleanup([clearDecorations(), restoreChatMethods()]);
+    reportCleanup({ kind: "attachment" }, cleanup);
+    return cleanup;
+  };
+  return Object.assign(() => { release(); }, {
+    replace(next: PresentationOptions): PresentationAttachment {
+      if (!active) throw new Error("Cannot replace a detached transcript presentation");
+      const bridges = new WeakSet<Component>();
+      // Only carry observations for instances still in this chat into the synchronous successor.
+      for (const child of container.children) {
+        const observation = assistantObservations.get(child);
+        if (pendingAssistantBridges.has(child) ||
+            observation?.role === GROUP_BRIDGE && Reflect.get(child, "updateContent") === observation.update)
+          bridges.add(child);
+      }
+      const cleanup = release();
+      return bindTranscriptPresentation(root, next, cleanup.kind === "complete" ? { chat: container, bridges } : undefined);
+    },
     setMessageAppearance(appearance: MessageAppearance): void {
       if (!active || appearance === messageAppearance) return;
       messageAppearance = appearance;
