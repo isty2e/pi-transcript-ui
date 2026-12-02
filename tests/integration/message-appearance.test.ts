@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { AssistantMessageComponent, UserMessageComponent, initTheme } from "@earendil-works/pi-coding-agent";
 import { Container, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
+import { resolveAppearance } from "../../src/transcript-appearance.js";
 import { fullscreenInput } from "../fixtures/native-fullscreen.js";
 import { compactionFixture, usage } from "./fixtures/compaction.js";
 
@@ -30,7 +31,8 @@ it("styles restored messages without changing individual tool rows or disclosure
   const source = [...chat.children];
   const userBefore = user.render(width);
   const getTheme = () => f.owner.session.extensionRunner.getUIContext().theme;
-  const appearance = attachTranscriptPresentation(f.mode.ui, { getTheme, requestRender() {}, messageAppearance: "codex" });
+  const appearance = attachTranscriptPresentation(f.mode.ui, { getTheme, requestRender() {},
+    appearance: resolveAppearance({messageAppearance: "codex", toolRowStyle: "pi"}) });
   try {
     const group = appearance.targets()[0]!;
     expect(group.kind).toBe("group");
@@ -53,7 +55,7 @@ it("styles restored messages without changing individual tool rows or disclosure
     expect(chat.render(width).every(line => visibleWidth(line) <= width)).toBe(true);
     expect(chat.children).toEqual(source);
 
-    appearance.setMessageAppearance("claude");
+    appearance.setAppearance(resolveAppearance({messageAppearance: "claude", toolRowStyle: "pi"}));
     expect(visible(user.render(width))[0]).toMatch(/^❯ A wide prompt/);
     expect(visible(chat.render(width))).toContain("⏺ The first response.");
     const claude = toolRows();
@@ -62,7 +64,7 @@ it("styles restored messages without changing individual tool rows or disclosure
     expect(appearance.targets()[0]).toBe(group);
     expect(group.expanded).toBe(true);
 
-    appearance.setMessageAppearance("pi");
+    appearance.setAppearance(resolveAppearance());
     expect(user.render(width)).toEqual(userBefore);
     expect(toolRows()).toEqual(before);
     expect(appearance.targets()[0]).toBe(group);
@@ -73,7 +75,7 @@ it("styles restored messages without changing individual tool rows or disclosure
 
 it("fits native streaming messages and routes the thinking control after padding changes", async () => {
   const f = await compactionFixture({ product: false });
-  const look = attachTranscriptPresentation(f.mode.ui, { getTheme: () => theme, requestRender() {}, messageAppearance: "claude" });
+  const look = attachTranscriptPresentation(f.mode.ui, { getTheme: () => theme, requestRender() {}, appearance: resolveAppearance({messageAppearance: "claude"}) });
   const chat = f.mode.chatContainer;
   try {
     const thought = { type: "thinking" as const, thinking: "Native details" };
@@ -120,7 +122,7 @@ it("keeps foreign and later replaced message renderers native", () => {
   chat.addChild(foreign);
   chat.addChild(new Text("Opaque", 0, 0));
 
-  const look = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender() {}, messageAppearance: "codex" });
+  const look = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender() {}, appearance: resolveAppearance({messageAppearance: "codex"}) });
   try {
     expect(visible(chat.render(80))).toEqual(["›  Own message", "FOREIGN", "Opaque"]);
     const replacement = vi.spyOn(UserMessageComponent.prototype, "render").mockReturnValue(["PROTOTYPE OWNER"]);
@@ -139,7 +141,7 @@ it("copies the displayed cells through the native fullscreen selection", () => {
   const root = new Container(), chat = new Container();
   root.addChild(chat);
   chat.addChild(new UserMessageComponent("Copy this", undefined, 0));
-  const look = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender() {}, messageAppearance: "claude" });
+  const look = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender() {}, appearance: resolveAppearance({messageAppearance: "claude"}) });
   const copies: string[] = [];
   const screen = fullscreenInput(root, async value => { copies.push(value); return true; });
   try {

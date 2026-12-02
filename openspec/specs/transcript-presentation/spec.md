@@ -239,7 +239,7 @@ Optional appearances SHALL mark compatible native user and assistant messages, a
 
 #### Scenario: The user changes only the transcript appearance
 
-- **WHEN** the appearance changes or returns to Pi
+- **WHEN** the appearance changes or returns to Classic
 - **THEN** the mounted message and group presentation updates without resetting any fold or changing the surrounding UI
 
 #### Scenario: Pi-Bolt compacts a styled reply
@@ -249,7 +249,7 @@ Optional appearances SHALL mark compatible native user and assistant messages, a
 
 ### Requirement: Apply transcript appearances to tool groups
 
-The Pi appearance SHALL leave the existing group presentation unchanged. Alternate appearances SHALL style existing groups in the transcript and among Code siblings without changing group membership, individual tool rows, renderer-owned bodies, or disclosure targets. The presentation SHALL retain evidenced counts, metrics, user headings and status when they fit, without inferring missing targets or outcomes.
+The Classic appearance SHALL leave the existing group presentation unchanged. Alternate appearances SHALL style existing groups in the transcript and among Code siblings without changing group membership, renderer-owned bodies, or disclosure targets. The presentation SHALL retain evidenced counts, metrics, user headings and status when they fit, without inferring missing targets or outcomes.
 
 #### Scenario: View a folded group in Codex-like appearance
 
@@ -260,7 +260,17 @@ The Pi appearance SHALL leave the existing group presentation unchanged. Alterna
 #### Scenario: View an exploration group in Claude-like appearance
 
 - **WHEN** a completed automatic exploration group has evidenced read and search requests with known good outcomes
-- **THEN** a subdued one-line heading can distinguish the operations and their counts when they fit; otherwise the existing evidenced aggregate is used
+- **THEN** its folded heading is subdued and indented without a triangle, and can distinguish the operations and their counts when they fit; otherwise it uses the existing evidenced aggregate
+
+### Requirement: Style existing individual tool call summaries
+
+The effective Tool row style SHALL apply to the transcript summaries of existing tool calls, including Code activities, without changing tool arguments, grouping, disclosure, or renderer-owned bodies. Style SHALL preserve the source of operation, phase, status, intent and measurements. Classic SHALL retain the existing presentation.
+
+#### Scenario: Style a settled shell call
+
+- **WHEN** a shell call has an admitted command target
+- **THEN** Codex-like can show a bullet with its existing action summary and Claude-like can show the tool name with its target in parentheses, subject to the available width
+- **AND** changing the style does not rerun the call or replace its expanded body
 
 ### Requirement: Expose discovery and navigation commands
 

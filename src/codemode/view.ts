@@ -3,7 +3,7 @@ import { adjacentRuns } from "../adjacent-runs.js";
 import type { DisclosureTarget } from "../navigation.js";
 import type { GroupingKey, ToolGroupingRole } from "../grouping-policy.js";
 import type { GroupMemberSummary } from "../group-summary.js";
-import type { MessageAppearance } from "../message-appearance.js";
+import type { TranscriptAppearance } from "../transcript-appearance.js";
 import type { LineParts } from "../display.js";
 import type { NativeToolComponent, RowTheme } from "../wiring.js";
 import type { PatchRequest } from "../patch-request.js";
@@ -16,7 +16,7 @@ export interface ItemDescription {
   readonly groupingRole: ToolGroupingRole;
   readonly member: GroupMemberSummary;
   readonly patchRequest: PatchRequest | undefined;
-  line(width?: number): LineParts;
+  line(width: number | undefined, expanded: boolean): LineParts;
 }
 export interface GroupRow extends Component, DisclosureTarget {
   readonly kind: "group";
@@ -25,7 +25,7 @@ export interface GroupRow extends Component, DisclosureTarget {
 export interface ItemToolkit {
   row(read: (width: number | undefined, format: (parts: LineParts, error?: boolean) => string) => string): Component & { readonly text: string; dispose(): void };
   getTheme(): RowTheme;
-  readonly groupAppearance: MessageAppearance;
+  readonly appearance: TranscriptAppearance;
   describe(record: ActivityRecord, matched: MatchedTerminal | undefined, source: ActivitySummarySource | undefined,
     parentFinal: boolean): ItemDescription;
   group(key: GroupingKey, members: () => readonly GroupMemberSummary[], parent: () => DisclosureTarget,
@@ -130,9 +130,9 @@ class ItemRow implements Component, DisclosureTarget {
     const scope = this.scope;
     return scope.toolkit.row((width, format) => {
       const indent = scope.headingIndent + (this.group || this.section ? 2 : 0);
-      const parts = this.description?.line(width === undefined ? undefined : Math.max(0, width - indent))
-        ?? { marker: "", action: this.outputCaption, rest: this.outputPreview ? ` — ${this.outputPreview}` : "" };
-      return `${" ".repeat(indent)}${format({ ...parts, marker: this.expanded ? "▾" : "▸" },
+      const parts = this.description?.line(width === undefined ? undefined : Math.max(0, width - indent), this.expanded)
+        ?? { marker: this.expanded ? "▾" : "▸", action: this.outputCaption, rest: this.outputPreview ? ` — ${this.outputPreview}` : "" };
+      return `${" ".repeat(indent)}${format(parts,
         this.description ? this.description.member.status === "error" : scope.binding.facts.outcome?.isError === true)}`;
     });
   }
@@ -317,7 +317,8 @@ export class CodemodeScope implements Component, CodemodeProjection {
       const value = this.binding.runtime.appearance();
       appearance = `${value.showImages}:${value.imageWidthCells}:${value.outputPad}`;
     } catch { /* A missing host resolves to original rendering. */ }
-    return `${this.binding.runtime.requested()}:${this.headingIndent}:${this.parentVisible()}:${this.parentTarget.expanded}:${this.sourceRow?.expanded}:${this.outputSection?.expanded}:${appearance}:${this.toolkit.groupAppearance}:${[...this.groups.values()].map(group => group.expanded).join(",")}`;
+    const { preset, toolRows } = this.toolkit.appearance;
+    return `${this.binding.runtime.requested()}:${this.headingIndent}:${this.parentVisible()}:${this.parentTarget.expanded}:${this.sourceRow?.expanded}:${this.outputSection?.expanded}:${appearance}:${preset}:${toolRows}:${[...this.groups.values()].map(group => group.expanded).join(",")}`;
   }
   get items(): boolean {
     if (this.binding.runtime.requested() === "native") { this.wasNative = true; return false; }

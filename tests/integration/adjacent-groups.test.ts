@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { Container, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { AssistantMessageComponent, CustomMessageComponent, ToolExecutionComponent, createReadToolDefinition, createWriteToolDefinition, createEditToolDefinition, initTheme } from "@earendil-works/pi-coding-agent";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
-import type { MessageAppearance } from "../../src/message-appearance.js";
+import { resolveAppearance, type AppearancePreset } from "../../src/transcript-appearance.js";
 
 const theme = { bold: (s: string) => s, fg: (_kind: string, s: string) => s };
 const call = { type: "toolCall", id: "call", name: "read", arguments: { path: "a" } };
@@ -22,8 +22,8 @@ function tool(path: string, name = "read", cwd = "/tmp", observed = true) {
 function fixture() {
   initTheme();
   const root = new Container(), chat = new Container(); root.addChild(chat);
-  return { root, chat, attach: (messageAppearance: MessageAppearance = "pi") =>
-    attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), messageAppearance }) };
+  return { root, chat, attach: (messageAppearance: AppearancePreset = "pi") =>
+    attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), appearance: resolveAppearance({messageAppearance}) }) };
 }
 const render = (chat: Container, width = 120) => stripTerminalSequences(chat.render(width).join("\n"));
 

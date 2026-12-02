@@ -6,7 +6,7 @@ Run `/transcript-ui settings` inside Pi and choose a category:
 
 - **Grouping** — Style, rules, and tool inclusion and exclusion lists.
 - **Intent** — Purpose text, language and generation length.
-- **Display** — Transcript appearance, Codemode presentation, tool duration, command previews and summary widths.
+- **Display** — Transcript appearance, tool row style, Codemode presentation, tool duration, command previews and summary widths.
 
 Changes stay in one draft as you move between categories. Choose **Back** or press Escape inside a category to return to the main settings menu. Cancelling an individual field editor or chooser returns to its category without changing that option.
 
@@ -131,15 +131,18 @@ PowerShell uses the raw first-line form in either mode. Neither mode changes exe
 
 | Menu option | JSON key | Default | Values |
 | --- | --- | --- | --- |
-| Transcript appearance | `display.messageAppearance` | Pi (key omitted) | Pi (`"pi"`) / Codex-like (`"codex"`) / Claude-like (`"claude"`) |
+| Transcript appearance | `display.messageAppearance` | Classic (key omitted) | Classic (`"pi"`), Codex-like (`"codex"`), Claude-like (`"claude"`) |
+| Tool row style | `display.toolRowStyle` | Follow preset (key omitted) | Follow preset, or any of the three styles above |
 
-**Codex-like** marks user messages with `›` and replies with `•`. A folded tool group shows its heading and up to three member requests, with a count of any remaining calls when it fits.
+**Classic** is the original Pi Transcript UI layout. **Codex-like** marks user messages with `›` and replies with `•`. Folded calls use a bullet, as in `• Ran git status --short`. A folded group previews up to three member requests, with a count of remaining calls when it fits.
 
-**Claude-like** uses `❯` and `⏺` and shows subdued, one-line group headings. A completed exploration can show a breakdown such as `Searched for 1 pattern, read 2 files` when the requests support those counts and the summary fits.
+**Claude-like** marks user messages with `❯` and replies with `⏺`. Tool summaries put the request target in parentheses when available, as in `⏺ Bash(git status --short)`. Folded groups use an indented heading without a triangle, such as `Searched for 1 pattern, read 2 files`.
 
-Both alternate styles align wrapped message text and use the terminal background for user messages. They leave grouping rules, individual tool rows and bodies, the input box, and the Pi theme unchanged. Switching the appearance leaves open groups and tool bodies open. In Pi fullscreen, copying a selection includes any role marker it covers.
+**Tool row style** overrides only the summaries of individual calls, including calls inside Code. An explicit choice stays in effect after a preset change; choose **Follow preset** to restore the link. Switching styles leaves grouping rules, open groups, and expanded tool bodies unchanged.
 
-Select **Pi** to restore the default transcript layout or before switching to a version that does not recognize this setting. Messages the extension cannot adapt safely keep their native appearance.
+Both alternate presets align wrapped message text and use the terminal background for user messages. Messages the extension cannot adapt keep their native appearance. In Pi fullscreen, copying a selection includes any role marker it covers.
+
+To restore the original layout, select **Classic** and **Follow preset**. Save those choices before switching to an older version that does not recognize the appearance settings.
 
 ## Codemode
 

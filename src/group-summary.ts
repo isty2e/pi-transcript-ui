@@ -6,7 +6,7 @@ import { readCountText } from "./read-body.js";
 import type { ToolPhase } from "./tool-phase.js";
 import type { ToolSummary } from "./tool-summary.js";
 import type { GroupingKey, RuleHeading } from "./grouping-policy.js";
-import type { MessageAppearance } from "./message-appearance.js";
+import type { AppearancePreset } from "./transcript-appearance.js";
 
 export type GroupMemberSummary = Pick<ToolSummary, "toolName" | "display" | "operation" | "knownOperation" |
   "phase" | "status" | "readPath" | "metrics" | "requestedPatch" | "output">;
@@ -73,7 +73,7 @@ function explorationTally(members: readonly GroupMemberSummary[]): { wording: st
 }
 
 /** Aggregate current evidence only; native identity, membership and disclosure live in the adapter. */
-export function groupSummary(input: GroupSummaryInput, appearance: MessageAppearance = "pi"): LineParts {
+export function groupSummary(input: GroupSummaryInput, appearance: AppearancePreset = "pi"): LineParts {
   const { key, members, expanded, heading, width } = input;
   const { phase, verb } = selectSummary(input);
   const done = phase === "settled";
@@ -86,7 +86,7 @@ export function groupSummary(input: GroupSummaryInput, appearance: MessageAppear
   const headingPhase = (unknown || cancelled) && done ? "pending" : phase;
   const override = headingPhase === "running" ? heading?.inProgress : headingPhase === "settled" ? heading?.completed : undefined;
   const automatic = verb[headingPhase];
-  const marker = expanded ? "▾" : appearance === "codex" ? "•" : "▸";
+  const marker = expanded ? "▾" : appearance === "codex" ? "•" : appearance === "claude" ? " " : "▸";
   const separator = verb === verbs.call ? " · " : " ";
   const status = `${failed ? ` — ${failureText(failed)}` : ""}${cancelled ? ` — ${cancelled} cancelled` : ""}${unknown ? ` — ${unknown} completion unknown` : ""}`;
   const suffix = done ? "" : "…";
@@ -178,7 +178,7 @@ function previewText(text: string): string {
 }
 
 /** The extra lines describe requests, not additional disclosure targets or rendered tool bodies. */
-export function groupView(input: GroupSummaryInput & { readonly appearance: MessageAppearance; readonly limits?: Readonly<Partial<DisplayLimits>> | undefined }):
+export function groupView(input: GroupSummaryInput & { readonly appearance: AppearancePreset; readonly limits?: Readonly<Partial<DisplayLimits>> | undefined }):
     { readonly title: LineParts; readonly preview: readonly string[] } {
   const title = groupSummary(input, input.appearance);
   const {appearance, expanded, members, limits} = input;

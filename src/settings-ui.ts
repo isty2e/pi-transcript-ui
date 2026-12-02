@@ -2,7 +2,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { editGroupingRules, GROUPING_STYLES } from "./grouping-settings-ui.js";
 import type { GroupingStyle } from "./grouping-policy.js";
 import { parseSettings, type Settings, type SettingsFile } from "./settings.js";
-import type { MessageAppearance } from "./message-appearance.js";
+import { APPEARANCE_PRESETS, type AppearancePreset } from "./transcript-appearance.js";
 
 type SettingsUI = Pick<ExtensionContext["ui"], "select" | "editor" | "input" | "notify" | "custom">;
 const CATEGORIES = ["Grouping", "Intent", "Display"] as const;
@@ -12,11 +12,12 @@ const CODEMODE_CHOICES = [
   { value: "flat", label: "Independent items (flat)" },
   { value: "native", label: "Original" },
 ] as const;
-const MESSAGE_APPEARANCE_CHOICES = {
-  pi: "Pi",
+const APPEARANCE_LABELS = {
+  pi: "Classic",
   codex: "Codex-like",
   claude: "Claude-like",
-} satisfies Record<MessageAppearance, string>;
+} satisfies Record<AppearancePreset, string>;
+const FOLLOW_PRESET = "Follow preset";
 
 export async function editSettings(ui: SettingsUI, file: SettingsFile): Promise<Settings | undefined> {
   const loaded = await file.load();
@@ -45,7 +46,8 @@ export async function editSettings(ui: SettingsUI, file: SettingsFile): Promise<
       { category: "Intent", id: "intent-enabled", label: `Intent: ${draft.intent.enabled ? "on" : "off"}` },
       { category: "Intent", id: "intent-language", label: `Intent language: ${draft.intent.language}` },
       { category: "Intent", id: "intent-length", label: `Intent generation length: ${draft.intent.maxLength}` },
-      { category: "Display", id: "message-appearance", label: `Transcript appearance: ${MESSAGE_APPEARANCE_CHOICES[draft.display.messageAppearance ?? "pi"]}` },
+      { category: "Display", id: "message-appearance", label: `Transcript appearance: ${APPEARANCE_LABELS[draft.display.messageAppearance ?? "pi"]}` },
+      { category: "Display", id: "tool-row-style", label: `Tool row style: ${draft.display.toolRowStyle ? APPEARANCE_LABELS[draft.display.toolRowStyle] : FOLLOW_PRESET}` },
       { category: "Display", id: "commandMaxWidth", label: `Command display width: ${draft.display.commandMaxWidth}` },
       { category: "Display", id: "intentMaxWidth", label: `Intent display width: ${draft.display.intentMaxWidth}` },
       { category: "Display", id: "rowMaxWidth", label: `Total row width: ${draft.display.rowMaxWidth}` },
@@ -125,12 +127,18 @@ export async function editSettings(ui: SettingsUI, file: SettingsFile): Promise<
         candidate.display.commandPreview = mode === "Raw" ? "raw" : "compact";
         break;
       }
-      case "message-appearance": {
-        const label = await ui.select("Transcript appearance", Object.values(MESSAGE_APPEARANCE_CHOICES));
-        const choice = (Object.entries(MESSAGE_APPEARANCE_CHOICES) as [MessageAppearance, string][])
-          .find(([, title]) => title === label)?.[0];
-        if (!choice) continue;
-        candidate.display.messageAppearance = choice;
+      case "message-appearance":
+      case "tool-row-style": {
+        const toolRows = selection.id === "tool-row-style";
+        const styles = Object.values(APPEARANCE_LABELS);
+        const label = await ui.select(toolRows ? "Tool row style" : "Transcript appearance", toolRows ? [FOLLOW_PRESET, ...styles] : styles);
+        if (toolRows && label === FOLLOW_PRESET) delete candidate.display.toolRowStyle;
+        else {
+          const choice = APPEARANCE_PRESETS.find(preset => APPEARANCE_LABELS[preset] === label);
+          if (!choice) continue;
+          if (toolRows) candidate.display.toolRowStyle = choice;
+          else candidate.display.messageAppearance = choice;
+        }
         break;
       }
       case "codemode": {
