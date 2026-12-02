@@ -12,7 +12,7 @@ pi-transcript-ui presents messages, tool activity and compaction checkpoints in 
 | 1.1.0 | Shared UI, session and compaction tests, structured prompts and native codemode execution |
 | 0.85.1 | Shared UI, session and compaction tests and legacy string prompts; no native codemode |
 
-Opt-in checks on Pi 1.7.0 / Pi-Bolt 1.4.0 (`darwin-arm64-jit`) cover assistant markers and native thinking clicks, tool updates and disclosure, image rendering, and attachment cleanup. Codemode coverage uses native mode and renderer dispatch and one VM execution to verify separate text, return values and console output. These checks run with a memory terminal, without nested tool or model calls. Set `PI_TRANSCRIPT_UI_TEST_BOLT` to a Pi-Bolt executable to run them locally; CI runs the stock Pi suites.
+Opt-in checks on Pi-Bolt 1.4.0 (Pi SDK 1.7.0, `darwin-arm64-jit`) cover changing the appearance of existing messages, compacting and restoring completed replies, tool disclosure, and image rendering. Codemode checks verify separate text, return values, and console output. These checks use a memory terminal and make no nested tool or model calls. Set `PI_TRANSCRIPT_UI_TEST_BOLT` to a Pi-Bolt executable to run them locally; CI runs the stock Pi suites.
 
 The SDK-based suites use matching versions of their Pi runtime dependencies, including core, AI and TUI, plus codemode and MCP where present. Vitest isolates test execution and binds this extension to the selected SDK/TUI. Compatibility hosts share a focused set of grouping, navigation, native fullscreen input and session/prompt checks. Unit, parser, detailed formatting and publication-workflow tests run only on the primary host.
 

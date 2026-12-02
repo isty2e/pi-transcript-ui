@@ -10,7 +10,7 @@ model {
       description 'Registers Pi hooks, commands and shortcut; discovers the native interactive instance and owns session attachment, reconfiguration and teardown. Source: src/index.ts and src/native-mode.ts.'
     }
     rows = component 'Transcript rows and disclosure' {
-      description 'Adapts mounted Pi components for compact rows, adjacency groups and navigation. The same attachment optionally styles native user and assistant messages without replacing their instances or regrouping tools. Source: src/wiring.ts, src/message-appearance.ts and src/navigation.ts.'
+      description 'Adapts mounted Pi components for compact rows, adjacency groups and navigation. The same attachment styles native messages in place. Pi-Bolt retains ownership of memory compaction and instance replacement. Source: src/wiring.ts, src/message-appearance.ts, src/bolt-message-render.ts and src/navigation.ts.'
     }
     grouping = component 'Adjacent tool membership' {
       description 'Resolves rules and fallback keys from normalized tool facts. Computes local runs from keys and boundary roles without owning mounted components, bodies or folds. Source: src/grouping-policy.ts and src/adjacent-runs.ts.'

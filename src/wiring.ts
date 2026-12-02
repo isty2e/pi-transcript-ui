@@ -20,6 +20,7 @@ import type { CodemodeParent } from "./codemode/pi.js";
 import { toolDurationMs } from "./tool-duration.js";
 import { toolPhase, type ToolPhase } from "./tool-phase.js";
 import { addMessageGutter, messageGutter, type MessageAppearance, type MessageRole } from "./message-appearance.js";
+import { boltMessageRendering, type BoltLiveLines } from "./bolt-message-render.js";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 
 export interface RowTheme {
@@ -96,15 +97,20 @@ function isAssistant(component: Component): component is NativeAssistantComponen
   const value = component as Partial<NativeAssistantComponent>;
   return typeof value.updateContent === "function" &&
     typeof value.isStreaming === "boolean" && typeof value.hasToolCalls === "boolean" &&
-    Array.isArray(value.children) && Array.isArray(value.contentContainer?.children);
+    (boltMessageRendering !== undefined || Array.isArray(value.children) && Array.isArray(value.contentContainer?.children));
 }
 
-function assistantGroupingRole(component: Component, ownsAppearance = false): BoundaryRole {
+function assistantGroupingRole(component: Component, ownsAppearance = false, prior: BoundaryRole = GROUP_BARRIER): BoundaryRole {
   if (!isAssistant(component) || component.isStreaming || !component.hasToolCalls) return GROUP_BARRIER;
+  if ((!ownsAppearance && component.render !== assistantRender) || Container.prototype.render !== containerRender)
+    return GROUP_BARRIER;
+  // In Pi-Bolt the content getter thaws the message. Only reuse proof from this reply or its native compacted copy.
+  if (boltMessageRendering?.isCompacted.call(component)) return prior;
   const content = component.contentContainer;
-  return (component.render === assistantRender || ownsAppearance) && Container.prototype.render === containerRender &&
-    Reflect.getPrototypeOf(content) === Container.prototype && content.render === containerRender &&
-    component.children.length === 1 && component.children[0] === content && content.children.length === 0
+  const children = component.children;
+  return content && Reflect.getPrototypeOf(content) === Container.prototype && content.render === containerRender &&
+    Array.isArray(children) && children.length === 1 && children[0] === content &&
+    Array.isArray(content.children) && content.children.length === 0
     ? GROUP_BRIDGE : GROUP_BARRIER;
 }
 export function styleLine(theme: RowTheme, parts: LineParts, error = false,
@@ -298,23 +304,51 @@ function bindMessageAppearance(component: Component, role: MessageRole, appearan
       component.render !== render || component.handleMouse !== mouse ||
       !Object.isExtensible(component) || Object.hasOwn(component, "render") || Object.hasOwn(component, "handleMouse")) return undefined;
 
+  const bolt = role === "assistant" ? boltMessageRendering : undefined;
+  const hasNativeLiveRender = () => !bolt || Reflect.get(component, "renderLive") === bolt.renderLive;
+  if (!hasNativeLiveRender()) return undefined;
+
   let active = true;
   const compatible = () => active && prototype.render === render && prototype.handleMouse === mouse &&
     Container.prototype.render === containerRender && Container.prototype.handleMouse === containerMouse &&
-    component.render === paint && component.handleMouse === handleMouse;
+    component.render === paint && component.handleMouse === handleMouse && hasNativeLiveRender();
   const gutter = (width: number) => {
     const padding = (component as Component & { outputPad?: unknown }).outputPad;
-    return compatible() && typeof padding === "number" ? messageGutter(appearance(), role, width, padding) : undefined;
+    return typeof padding === "number" ? messageGutter(appearance(), role, width, padding) : undefined;
   };
 
-  const paint: Component["render"] = function (this: Component, width) {
+  let frame: { source: BoltLiveLines; revision: number; marker: string; width: number; styled: BoltLiveLines } | undefined;
+  const live = bolt && function (this: Component, width: number): BoltLiveLines | undefined {
+    if (this !== component || !compatible()) {
+      frame = undefined;
+      return undefined;
+    }
     const layout = gutter(width);
+    const source = bolt.renderLive.call(component, width - (layout?.columns ?? 0));
+    if (!layout || source.lines.length === 0) {
+      frame = undefined;
+      return source;
+    }
+    if (frame?.source === source && frame.revision === source.revision && frame.marker === layout.marker && frame.width === width)
+      return frame.styled;
+
+    const styled = new bolt.Lines();
+    styled.lines = addMessageGutter(source.lines, layout);
+    frame = { source, revision: source.revision, marker: layout.marker, width, styled };
+    return styled;
+  };
+  const paint: Component["render"] = function (this: Component, width) {
+    if (live) {
+      const result = live.call(this, width);
+      return result ? result.lines : Reflect.apply(active ? prototype.render : render, this, [width]);
+    }
+    const layout = compatible() ? gutter(width) : undefined;
     if (!layout) return Reflect.apply(active ? prototype.render : render, this, [width]);
     const background = role === "user" ? getTheme().getBgAnsi?.("userMessageBg") : undefined;
     return addMessageGutter(Reflect.apply(render, this, [width - layout.columns]), layout, background);
   };
   const handleMouse: typeof containerMouse = function (this: Component, event) {
-    const layout = gutter(event.width);
+    const layout = compatible() ? gutter(event.width) : undefined;
     if (!layout) return (active ? prototype.handleMouse : mouse)?.call(this, event);
     if (event.x < layout.columns) return undefined;
     return mouse.call(this, { ...event, x: event.x - layout.columns, width: event.width - layout.columns });
@@ -323,13 +357,17 @@ function bindMessageAppearance(component: Component, role: MessageRole, appearan
   const ownMouse = { value: handleMouse, writable: true, configurable: true, enumerable: false };
   const release = () => {
     active = false;
+    frame = undefined;
     return combineCleanup([
       restoreIfOwned(component, "handleMouse", ownMouse, () => restoreDescriptor(component, "handleMouse", undefined)),
       restoreIfOwned(component, "render", ownRender, () => restoreDescriptor(component, "render", undefined)),
+      attemptCleanup("message repaint", () => boltMessageRendering?.notify(component)),
     ]);
   };
   try {
+    if (live) bolt?.markLive(paint, live);
     Object.defineProperties(component, { render: ownRender, handleMouse: ownMouse });
+    boltMessageRendering?.notify(component);
     return { ownsRender: compatible, release };
   } catch (error) {
     onFailure(release());
@@ -644,6 +682,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   const decorations = new Map<NativeToolComponent, ToolDecoration>();
   const groupingRoles = new Map<NativeToolComponent, ToolGroupingRole>();
   const assistantRoles = new Map<Component, BoundaryRole>();
+  const compactedBridges = new WeakSet<Component>();
   const messageLooks = new Map<Component, MessageAppearanceBinding>();
   let messageAppearance = options.messageAppearance ?? "pi";
   const parameters = new Map<NativeToolComponent, unknown>();
@@ -662,8 +701,9 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
     return run;
   };
   const readAssistantRole = (child: Component): BoundaryRole => {
-    if (!assistantRoles.has(child)) return GROUP_BARRIER;
-    const role = assistantGroupingRole(child, messageLooks.get(child)?.ownsRender());
+    const prior = assistantRoles.get(child);
+    if (prior === undefined) return GROUP_BARRIER;
+    const role = assistantGroupingRole(child, messageLooks.get(child)?.ownsRender(), prior);
     assistantRoles.set(child, role);
     return role;
   };
@@ -776,15 +816,37 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
           }
           return result;
         };
-        const expected = { ...(descriptor ?? { configurable: true, enumerable: true, writable: true }), value: update };
+        // Pi-Bolt's native compaction copies enumerable fields, not instance bindings.
+        const expected = { ...(descriptor ?? { configurable: true, enumerable: !boltMessageRendering, writable: true }), value: update };
+        const bolt = boltMessageRendering;
+        const compactedCopy = bolt && !Object.hasOwn(child, "compactedCopy") &&
+          Reflect.get(child, "compactedCopy") === bolt.compactedCopy ? {
+            configurable: true, enumerable: false, writable: true,
+            value: function (this: Component) {
+              const copy = bolt.compactedCopy.call(this);
+              if (this === child && observing && active && child.updateContent === update) {
+                try {
+                  if (bolt.isCompacted.call(child) && readAssistantRole(child) === GROUP_BRIDGE &&
+                      isAssistant(copy) && bolt.isCompacted.call(copy)) compactedBridges.add(copy);
+                } catch (error) { reportUnsupported("assistant group bridge", error); }
+              }
+              return copy;
+            },
+          } : undefined;
         const release = () => {
           observing = false;
           assistantRoles.delete(child);
-          return restoreIfOwned(child, "updateContent", expected, () => restoreDescriptor(child, "updateContent", descriptor));
+          return combineCleanup([
+            restoreIfOwned(child, "updateContent", expected, () => restoreDescriptor(child, "updateContent", descriptor)),
+            ...(compactedCopy ? [restoreIfOwned(child, "compactedCopy", compactedCopy,
+              () => restoreDescriptor(child, "compactedCopy", undefined))] : []),
+          ]);
         };
         try {
           Object.defineProperty(child, "updateContent", expected);
-          assistantRoles.set(child, assistantGroupingRole(child));
+          if (compactedCopy) Object.defineProperty(child, "compactedCopy", compactedCopy);
+          const prior = compactedBridges.delete(child) ? GROUP_BRIDGE : GROUP_BARRIER;
+          assistantRoles.set(child, assistantGroupingRole(child, false, prior));
           releases.set(child, release);
         } catch (error) {
           declined.add(child);
@@ -1048,7 +1110,10 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
       if (appearance === "pi") {
         for (const child of messageLooks.keys()) reportCleanup({ kind: "attachment" }, releaseMessageAppearance(child));
       } else {
-        for (const child of sourceChildren()) observeMessageAppearance(child);
+        for (const child of sourceChildren()) {
+          if (messageLooks.has(child)) boltMessageRendering?.notify(child);
+          else observeMessageAppearance(child);
+        }
       }
       options.requestRender();
     },
