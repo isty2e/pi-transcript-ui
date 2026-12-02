@@ -1,7 +1,6 @@
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import type { AppearancePreset } from "./transcript-appearance.js";
 
-export const MESSAGE_APPEARANCES = ["pi", "codex", "claude"] as const;
-export type MessageAppearance = typeof MESSAGE_APPEARANCES[number];
 export type MessageRole = "user" | "assistant";
 
 const ROLE_MARKERS = {
@@ -14,7 +13,7 @@ export interface MessageGutter {
   readonly columns: number;
 }
 
-export function messageGutter(appearance: MessageAppearance, role: MessageRole, width: number, padding: number): MessageGutter | undefined {
+export function messageGutter(appearance: AppearancePreset, role: MessageRole, width: number, padding: number): MessageGutter | undefined {
   if (appearance === "pi" || !Number.isSafeInteger(padding) || padding < 0) return undefined;
   const marker = ROLE_MARKERS[appearance][role];
   const columns = visibleWidth(marker);

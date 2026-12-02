@@ -19,7 +19,8 @@ import { codemodeSummary, type CodeInvocationSummary } from "./codemode/summary.
 import type { CodemodeParent } from "./codemode/pi.js";
 import { toolDurationMs } from "./tool-duration.js";
 import { toolPhase, type ToolPhase } from "./tool-phase.js";
-import { addMessageGutter, messageGutter, type MessageAppearance, type MessageRole } from "./message-appearance.js";
+import { addMessageGutter, messageGutter, type MessageRole } from "./message-appearance.js";
+import { resolveAppearance, type AppearancePreset, type TranscriptAppearance } from "./transcript-appearance.js";
 import { boltMessageRendering, type BoltLiveLines } from "./bolt-message-render.js";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 
@@ -215,7 +216,7 @@ export interface PresentationOptions {
   getTheme(): RowTheme;
   requestRender(): void;
   grouping?: GroupingPolicy;
-  messageAppearance?: MessageAppearance;
+  appearance?: TranscriptAppearance;
   displayLimits?: Readonly<Partial<DisplayLimits>>;
   resolveIntent?(toolCallId: string, args: unknown): string | undefined;
   resolveParameters?(toolName: string): unknown;
@@ -227,7 +228,7 @@ export interface PresentationAttachment {
   (): void;
   replace(options: PresentationOptions): PresentationAttachment;
   targets(): readonly DisclosureTarget[];
-  setMessageAppearance(appearance: MessageAppearance): void;
+  setAppearance(appearance: TranscriptAppearance): void;
 }
 
 interface CleanupFailure { readonly slot: string; readonly error: unknown }
@@ -290,7 +291,7 @@ interface MessageAppearanceBinding {
   release(): CleanupOutcome;
 }
 
-function bindMessageAppearance(component: Component, role: MessageRole, appearance: () => MessageAppearance,
+function bindMessageAppearance(component: Component, role: MessageRole, appearance: () => AppearancePreset,
     getTheme: PresentationOptions["getTheme"], onFailure: (failure: CleanupOutcome) => void): MessageAppearanceBinding | undefined {
   const prototype = role === "user" ? userPrototype : assistantPrototype;
   const render = role === "user" ? userRender : assistantRender;
@@ -427,6 +428,7 @@ type DecorationAttempt = { kind: "decorated"; binding: ToolDecoration } |
 
 /** Scoped native-tree access leaves Pi's state, definition, shell and lifecycle authoritative. */
 function decorateTool(tool: NativeToolComponent, initialGroup: ToolGroup | null, options: PresentationOptions, capabilities: FileCapabilities,
+  toolRowStyle: () => AppearancePreset,
   onUpdate: (() => void) | undefined,
   onFailure: (error: unknown, cleanup: CleanupOutcome) => void, parameters?: unknown): DecorationAttempt {
   let group = initialGroup;
@@ -493,7 +495,8 @@ function decorateTool(tool: NativeToolComponent, initialGroup: ToolGroup | null,
     const indent = group && group.members.length > 1 ? "  " : "";
     const contentWidth = width === undefined ? undefined : Math.max(0, width - indent.length);
     const limits = options.displayLimits ?? DEFAULT_DISPLAY_LIMITS;
-    const limitsKey = `${limits.rowMaxWidth}:${limits.commandMaxWidth}:${limits.intentMaxWidth}:${limits.commandPreview}:${limits.toolDuration}`;
+    const toolRow = { style: toolRowStyle(), expanded: tool.expanded };
+    const limitsKey = `${limits.rowMaxWidth}:${limits.commandMaxWidth}:${limits.intentMaxWidth}:${limits.commandPreview}:${limits.toolDuration}:${toolRow.style}:${toolRow.expanded}`;
     const home = process.env["HOME"];
     const intent = options.resolveIntent ? options.resolveIntent(tool.toolCallId, tool.args) : intentFromArgs(tool.args);
     const nativePhase = phaseFor(tool);
@@ -510,7 +513,7 @@ function decorateTool(tool: NativeToolComponent, initialGroup: ToolGroup | null,
       entry.intent === intent && entry.phase === phase && entry.code === code &&
       entry.limits === limitsKey && entry.home === home && entry.command === command && entry.isError === isError && entry.durationMs === durationMs) : undefined;
     if (!cachedSummary) {
-      const layout = { limits, ...(contentWidth === undefined ? {} : { width: contentWidth }) };
+      const layout = { limits, toolRow, ...(contentWidth === undefined ? {} : { width: contentWidth }) };
       const summary = currentSummary(nativePhase, code);
       const parts = toolSummaryLine(summary, { intent, layout });
       cachedSummary = { revision, width: contentWidth, intent, phase, code, limits: limitsKey, home, parts,
@@ -518,8 +521,7 @@ function decorateTool(tool: NativeToolComponent, initialGroup: ToolGroup | null,
       if (cacheable) { summaries.unshift(cachedSummary); summaries.length = Math.min(summaries.length, 2); }
       else summaries = [];
     }
-    const { parts } = cachedSummary;
-    return `${indent}${format({ ...parts, marker: tool.expanded ? "▾" : "▸" }, cachedSummary.isError)}`;
+    return `${indent}${format(cachedSummary.parts, cachedSummary.isError)}`;
   }, options.getTheme, options.displayLimits?.rowMaxWidth);
   // Items mode paints the live call slot only through its separate Call row.
   const body: Component & { readonly children: Component[] } = {
@@ -693,7 +695,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const assistantObservations = new Map<Component, AssistantObservation>();
   const pendingAssistantBridges = handoff?.chat === container ? handoff.bridges : new WeakSet<Component>();
   const messageLooks = new Map<Component, MessageAppearanceBinding>();
-  let messageAppearance = options.messageAppearance ?? "pi";
+  let appearance = options.appearance ?? resolveAppearance();
   const parameters = new Map<NativeToolComponent, unknown>();
   const scopes = new Map<NativeToolComponent, CodemodeScope>();
   const sources = new Map<Component, NativeToolComponent>();
@@ -702,11 +704,11 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const sourceChildren = () => container.children.map(child => sources.get(child) ?? child);
   const renderGroup = (key: GroupingKey, members: readonly GroupMemberSummary[], expanded: boolean, width: number, indent = 0) => {
     const view = groupView({ key, members, expanded, heading: headings?.get(key), width: Math.max(0, width - indent),
-      appearance: messageAppearance, limits: options.displayLimits });
+      appearance: appearance.preset, limits: options.displayLimits });
     const theme = options.getTheme();
     const padding = " ".repeat(indent);
     const title = styleLine(theme, view.title);
-    if (messageAppearance === "claude") {
+    if (appearance.preset === "claude") {
       const foreground = theme.getFgAnsi?.("thinkingText") ?? "";
       // Resume the subdued foreground after a highlighted failure or change count.
       return [padding + theme.fg("thinkingText", title.replace(/\x1b\[(?:22;)?39m/g, reset => reset + foreground))];
@@ -742,7 +744,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const toolkit: ItemToolkit = {
     row: read => createSummaryRow(read, options.getTheme, options.displayLimits?.rowMaxWidth),
     getTheme: () => options.getTheme(),
-    get groupAppearance() { return messageAppearance; },
+    get appearance() { return appearance; },
     requestRender: options.requestRender,
     describe(record, matched, source, parentFinal) {
       const input = matched ? options.codemode?.runtime.input(matched) : undefined;
@@ -762,8 +764,9 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
         lifecycle: {kind: "activity", status: record.status, parentFinal}, preview: record.preview,
         declaredAction: mutation?.action ?? (read ? "Read" : patchParser ? "Patch" : undefined)});
       const groupingRole = selectGroup(record.name, summary.knownOperation);
-      return { groupingRole, member: summary, patchRequest: patch, line(width) {
-        const layout = { limits: options.displayLimits ?? DEFAULT_DISPLAY_LIMITS, ...(width === undefined ? {} : { width }) };
+      return { groupingRole, member: summary, patchRequest: patch, line(width, expanded) {
+        const layout = { limits: options.displayLimits ?? DEFAULT_DISPLAY_LIMITS, toolRow: { style: appearance.toolRows, expanded },
+          ...(width === undefined ? {} : { width }) };
         const id = input?.id ?? record.id;
         const intent = options.resolveIntent ? id ? options.resolveIntent(id, args) : undefined : intentFromArgs(args);
         return toolSummaryLine(summary, { intent, layout });
@@ -780,12 +783,12 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     if (outcome.kind === "cleanup-incomplete") reportSafely(() => options.onCleanupIncomplete?.(source, outcome));
   };
   const observeMessageAppearance = (child: Component) => {
-    if (messageAppearance === "pi" || messageLooks.has(child)) return;
+    if (appearance.preset === "pi" || messageLooks.has(child)) return;
     try {
       const role = isAssistant(child) ? "assistant"
         : userPrototype && Reflect.getPrototypeOf(child) === userPrototype ? "user" : undefined;
       if (!role) return;
-      const binding = bindMessageAppearance(child, role, () => messageAppearance, options.getTheme,
+      const binding = bindMessageAppearance(child, role, () => appearance.preset, options.getTheme,
         failure => reportCleanup({ kind: "attachment" }, failure));
       if (binding) messageLooks.set(child, binding);
     } catch (error) {
@@ -927,7 +930,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     };
     let attempt: DecorationAttempt;
     try {
-      attempt = decorateTool(child, group, options, capability, () => {
+      attempt = decorateTool(child, group, options, capability, () => appearance.toolRows, () => {
         if (parsePatch) refresh();
         attachCodeScope();
       }, failed, parameters.get(child));
@@ -1141,15 +1144,18 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       const cleanup = release();
       return bindTranscriptPresentation(root, next, cleanup.kind === "complete" ? { chat: container, bridges } : undefined);
     },
-    setMessageAppearance(appearance: MessageAppearance): void {
-      if (!active || appearance === messageAppearance) return;
-      messageAppearance = appearance;
-      if (appearance === "pi") {
-        for (const child of messageLooks.keys()) reportCleanup({ kind: "attachment" }, releaseMessageAppearance(child));
-      } else {
-        for (const child of sourceChildren()) {
-          if (messageLooks.has(child)) boltMessageRendering?.notify(child);
-          else observeMessageAppearance(child);
+    setAppearance(next: TranscriptAppearance): void {
+      if (!active || next.preset === appearance.preset && next.toolRows === appearance.toolRows) return;
+      const messagesChanged = next.preset !== appearance.preset;
+      appearance = next;
+      if (messagesChanged) {
+        if (next.preset === "pi") {
+          for (const child of messageLooks.keys()) reportCleanup({ kind: "attachment" }, releaseMessageAppearance(child));
+        } else {
+          for (const child of sourceChildren()) {
+            if (messageLooks.has(child)) boltMessageRendering?.notify(child);
+            else observeMessageAppearance(child);
+          }
         }
       }
       options.requestRender();

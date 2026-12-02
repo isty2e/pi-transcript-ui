@@ -38,21 +38,21 @@ it("uses the Claude-like exploration tally without losing counts or measurements
   const input = {key: "exploration", members: [search, a, b], expanded: false, appearance: "claude"} as const;
   const heading = (value: Parameters<typeof groupView>[0]) => joinLine(groupView(value).title);
 
-  expect(heading(input)).toBe("▸ Searched for 1 pattern, read 2 files (5 lines)");
+  expect(heading(input)).toBe("  Searched for 1 pattern, read 2 files (5 lines)");
   expect(heading({...input, members: [search, a, {...b, metrics: NO_SUMMARY_METRICS}]})).toContain("(partial 1/2: 2 lines)");
   expect(heading({...input, members: [search, a, a]})).toContain("read 1 file in 2 calls");
   expect(heading({...input, members: [search, a, {...b, readPath: undefined}]})).toContain("made 2 read calls");
-  const fallback = joinLine(groupSummary(input));
+  const fallback = `  ${joinLine(groupSummary(input)).slice(2)}`;
   expect(heading({...input, width: visibleWidth(fallback)})).toBe(fallback);
 
   for (const members of [[search, a, {...b, status: "error" as const}],
     [search, a, {...b, status: "cancelled" as const}], [search, a, {...b, status: "unknown" as const}],
     [search, a, {...b, phase: "running" as const, status: "running" as const}], [search, a, {...b, display: null}]]) {
     const degraded = {...input, members};
-    expect(heading(degraded)).toBe(joinLine(groupSummary(degraded)));
+    expect(heading(degraded)).toBe(`  ${joinLine(groupSummary(degraded)).slice(2)}`);
   }
   const explicit = {...input, key: "rule:0" as const, heading: {completed: "Checked"}};
-  expect(heading(explicit)).toBe("▸ Checked · 3 calls");
+  expect(heading(explicit)).toBe("  Checked · 3 calls");
 });
 
 it("uses the shell execution phases for a rule with only recognized shell calls", () => {

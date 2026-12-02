@@ -3,7 +3,7 @@ import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
 import { createEditToolDefinition, createWriteToolDefinition } from "@earendil-works/pi-coding-agent";
 import { fileMutationFor } from "../src/file-mutation.js";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { displayFor, joinLine, recordedActivityLine, resultBody, runningLine, settledLine } from "../src/display.js";
+import { displayFor, joinLine, recordedActivityLine, requestOnlyLine, resultBody, runningLine, settledLine } from "../src/display.js";
 
 describe("displayFor", () => {
   it("derives action plus target for every built-in shape", () => {
@@ -83,6 +83,51 @@ describe("row lines", () => {
   it("falls back to the safe generic line without rendering arguments", () => {
     expect(joinLine(runningLine("read", null))).toBe("▸ read…");
     expect(joinLine(settledLine({ toolName: "read", display: null, outputLines: 3, isError: false, metrics: NO_SUMMARY_METRICS }))).toBe("▸ read (3 lines)");
+  });
+
+  it("styles the same admitted command without dropping status, timing or purpose", () => {
+    const input = { toolName: "bash", display: displayFor("bash", {command: "git status --short"}),
+      outputLines: undefined, isError: true, durationMs: 1200, intent: "Check for local changes", metrics: NO_SUMMARY_METRICS };
+    const summary = (style: "pi" | "codex" | "claude", expanded = false) =>
+      joinLine(settledLine({...input, layout: {toolRow: {style, expanded}}}));
+
+    expect(summary("pi")).toBe("▸ Ran git status --short — error (1.2s) — Check for local changes");
+    expect(summary("codex")).toBe("• Ran git status --short — error (1.2s) — Check for local changes");
+    expect(summary("codex", true)).toBe("▾ Ran git status --short — error (1.2s) — Check for local changes");
+    expect(summary("claude")).toBe("⏺ Bash(git status --short) — error (1.2s) — Check for local changes");
+  });
+
+  it("fits Claude-like call delimiters before assigning command and intent spans", () => {
+    const layout = {width: 33, toolRow: {style: "claude", expanded: false}} as const;
+    const display = displayFor("bash", {command: "git status --short --untracked-files=no"});
+    const parts = settledLine({toolName: "bash", display, outputLines: undefined, isError: false, durationMs: 1200,
+      intent: "Inspect 작업 tree for changes", metrics: NO_SUMMARY_METRICS, layout});
+
+    expect(visibleWidth(joinLine(parts))).toBeLessThanOrEqual(layout.width);
+    expect(parts.rest).toMatch(/^\(git .*…\) \(1\.2s\)/);
+    const command = parts.command!;
+    expect(parts.rest.slice(0, command.offset)).toBe("(");
+    expect(parts.rest[command.offset + command.length]).toBe(")");
+    const narrow = settledLine({toolName: "bash", display, outputLines: undefined, isError: false,
+      metrics: NO_SUMMARY_METRICS, layout: {...layout, width: 7}});
+    expect(joinLine(narrow)).not.toContain("(");
+    expect(visibleWidth(joinLine(narrow))).toBeLessThanOrEqual(7);
+  });
+
+  it("distinguishes pending, running and unknown calls without interpreting opaque previews", () => {
+    const layout = {toolRow: {style: "claude", expanded: false}} as const;
+    const display = displayFor("read", {path: "f.txt"});
+    expect(joinLine(runningLine("read", display, undefined, layout, "pending"))).toBe("⏺ Read(f.txt) — pending…");
+    expect(joinLine(runningLine("read", display, undefined, layout))).toBe("⏺ Read(f.txt)…");
+    expect(joinLine(requestOnlyLine({toolName: "read", display, status: "unknown", phase: "settled", layout})))
+      .toBe("⏺ Read(f.txt) — completion unknown");
+    expect(joinLine(recordedActivityLine("exec_command", undefined, "ok", layout))).toBe("⏺ Ran");
+  });
+
+  it("keeps renderer control sequences and line breaks out of Claude-like call captions", () => {
+    const display = displayFor("grep", {pattern: "\x1b[31m찾기\x1b[0m\nkeyword\u2028later"});
+    const layout = {toolRow: {style: "claude", expanded: false}} as const;
+    expect(joinLine(runningLine("grep", display, undefined, layout))).toBe('⏺ Grep("찾기 keyword later")…');
   });
 
   it("joins text blocks like the reference core", () => {

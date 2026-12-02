@@ -4,11 +4,9 @@ import { randomUUID } from "node:crypto";
 import { INTENT_MAX_LENGTH, clampIntentLength, isRecord, type IntentPolicy } from "./intent.js";
 import { isOperationSelector, type GroupingRule, type GroupingSettings, type RuleHeading } from "./grouping-policy.js";
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits } from "./display.js";
-import { MESSAGE_APPEARANCES, type MessageAppearance } from "./message-appearance.js";
+import { APPEARANCE_PRESETS, type AppearanceSettings } from "./transcript-appearance.js";
 
-interface TranscriptDisplaySettings extends DisplayLimits {
-  messageAppearance?: MessageAppearance;
-}
+type TranscriptDisplaySettings = DisplayLimits & AppearanceSettings;
 
 export interface Settings {
   version: 1;
@@ -112,15 +110,21 @@ export function parseSettings(value: unknown): Settings {
   }
   const display: TranscriptDisplaySettings = { ...DEFAULT_DISPLAY_LIMITS };
   if (Object.hasOwn(value, "display")) {
-    const displayKeys = ["rowMaxWidth", "commandMaxWidth", "intentMaxWidth", "commandPreview", "toolDuration", "codemode", "messageAppearance"];
+    const displayKeys = ["rowMaxWidth", "commandMaxWidth", "intentMaxWidth", "commandPreview", "toolDuration", "codemode", "messageAppearance", "toolRowStyle"];
     if (!isRecord(value.display) || Object.keys(value.display).some(key => !displayKeys.includes(key)))
       throw new Error("Invalid display settings or unknown display key");
 
     if (Object.hasOwn(value.display, "messageAppearance")) {
       const appearance = value.display.messageAppearance;
-      const choice = MESSAGE_APPEARANCES.find(value => value === appearance);
+      const choice = APPEARANCE_PRESETS.find(value => value === appearance);
       if (!choice) throw new Error("Transcript appearance must be pi, codex or claude");
       if (choice !== "pi") display.messageAppearance = choice;
+    }
+    if (Object.hasOwn(value.display, "toolRowStyle")) {
+      const toolRowStyle = value.display.toolRowStyle;
+      const style = APPEARANCE_PRESETS.find(option => option === toolRowStyle);
+      if (!style) throw new Error("Tool row style must be pi, codex or claude");
+      display.toolRowStyle = style;
     }
     if (Object.hasOwn(value.display, "codemode")) {
       if (value.display.codemode !== "items" && value.display.codemode !== "flat" && value.display.codemode !== "native") throw new Error("Codemode must be items, flat or native");

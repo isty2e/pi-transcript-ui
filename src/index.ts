@@ -9,6 +9,7 @@ import { INTENT_ENTRY, IntentTransport } from "./intent-transport.js";
 import { groupingPolicy } from "./grouping-policy.js";
 import { defaultSettings, SettingsFile } from "./settings.js";
 import { editSettings } from "./settings-ui.js";
+import { resolveAppearance } from "./transcript-appearance.js";
 import { CodemodeRuntime } from "./codemode/pi.js";
 import { CodemodePresentation } from "./codemode/view.js";
 import { CompactionRuntime } from "./compaction/pi.js";
@@ -99,7 +100,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
         try {
           const options: PresentationOptions = {
             getTheme: () => ctx.ui.theme, requestRender: () => tui.requestRender(), grouping: groupingPolicy(settings.grouping), displayLimits: settings.display,
-            messageAppearance: settings.display.messageAppearance ?? "pi",
+            appearance: resolveAppearance(settings.display),
             codemode: codemodePresentation,
             resolveParameters: name => pi.getAllTools().find(tool => tool.name === name)?.parameters,
             resolveIntent: (id, args) => settings.intent.enabled ? intents.resolve(id, args, settings.intent.maxLength) : undefined,
@@ -175,11 +176,11 @@ export default function transcriptUi(pi: ExtensionAPI): void {
       if (!updated) return;
 
       const sameExceptAppearance = isDeepStrictEqual(
-        { ...settings, display: { ...settings.display, messageAppearance: "pi" } },
-        { ...updated, display: { ...updated.display, messageAppearance: "pi" } },
+        { ...settings, display: { ...settings.display, messageAppearance: undefined, toolRowStyle: undefined } },
+        { ...updated, display: { ...updated.display, messageAppearance: undefined, toolRowStyle: undefined } },
       );
       settings = updated;
-      if (detach && sameExceptAppearance) detach.setMessageAppearance(updated.display.messageAppearance ?? "pi");
+      if (detach && sameExceptAppearance) detach.setAppearance(resolveAppearance(updated.display));
       else reconfigure?.();
       ctx.ui.notify(`Transcript UI settings saved: ${file.path}`, "info");
     } catch (error) { ctx.ui.notify(`Settings unchanged: ${String(error)}`, "error"); }

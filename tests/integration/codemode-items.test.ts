@@ -11,6 +11,7 @@ import { CodemodeRuntime } from "../../src/codemode/pi.js";
 import { CodemodePresentation } from "../../src/codemode/view.js";
 import { groupingPolicy, relatedGroupingPolicy, type GroupingPolicy } from "../../src/grouping-policy.js";
 import { defaultSettings } from "../../src/settings.js";
+import { resolveAppearance, type AppearanceSettings } from "../../src/transcript-appearance.js";
 import type { DisplayLimits } from "../../src/display.js";
 import type { ToolGroupingRules } from "../../src/classify.js";
 import { ToolNavigation } from "../../src/navigation.js";
@@ -150,7 +151,7 @@ function fixture(options: { expanded?: boolean; containerExpanded?: boolean; col
         { requestRender: requests } as never, "/tmp");
     },
     targets: () => detach.targets(),
-    appearance: (value: Parameters<typeof detach.setMessageAppearance>[0]) => detach.setMessageAppearance(value),
+    appearance: (settings: AppearanceSettings) => detach.setAppearance(resolveAppearance(settings)),
     layout(value: DisplayLimits["codemode"], reattach = true) { layout = value; if (reattach) { detach(); detach = attach(); } },
     showImages(value: boolean) { showImages = value; },
     padding(value: number) { pad = value; for (const child of chat.children) if ("setOutputPad" in child) (child as { setOutputPad(value: number): void }).setOutputPad(value); },
@@ -886,7 +887,7 @@ describe("independent native codemode items", () => {
     const output = foldedTargets.find(target => target.label.includes("Script output"))!;
     expect(group.expanded).toBe(false);
 
-    h.appearance("codex");
+    h.appearance({messageAppearance: "codex"});
     const folded = draw();
     expect(folded).toContain("    └ Read /one.ts");
     expect(folded).toContain("      Read /two.ts");
@@ -900,15 +901,22 @@ describe("independent native codemode items", () => {
     const openedGroup = draw();
     const members = h.targets().filter(target => target.parent === group);
     expect(members).toHaveLength(2);
-    click(openedGroup, line => /^\s*▸ Read \/two\.ts/.test(line));
+    click(openedGroup, line => /^\s*• Read \/two\.ts/.test(line));
 
-    h.appearance("claude");
+    h.appearance({messageAppearance: "codex", toolRowStyle: "claude"});
+    const overridden = draw();
+    expect(overridden.map(line => line.trim()).some(line => line.startsWith("⏺ Read(/one.ts)"))).toBe(true);
+    expect(overridden.map(line => line.trim()).some(line => line.startsWith("▾ Read 2 "))).toBe(true);
+    click(overridden, line => /^\s*▾ Script output/.test(line));
+    expect(output.expanded).toBe(false);
+
+    h.appearance({messageAppearance: "claude"});
     const opened = draw();
     expect(opened.join("\n")).toContain("NESTED READ BODY");
     expect(opened).not.toContain("      Read /two.ts");
     expect(h.targets().filter(target => target.parent === group)).toEqual(members);
     expect(group.expanded).toBe(true);
-    expect(output.expanded).toBe(true);
+    expect(output.expanded).toBe(false);
   });
 
   it("reuses the captured native host without leaving another lookup hook installed", () => {

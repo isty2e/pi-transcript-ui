@@ -12,6 +12,7 @@ import { summarizePatchRequest, type PatchRequest, type RequestedPatchSummary } 
 import type { CodemodeSummary } from "./codemode/summary.js";
 import type { ShellSessionSummary } from "./shell-session-summary.js";
 import type { ToolPhase } from "./tool-phase.js";
+import type { AppearancePreset } from "./transcript-appearance.js";
 
 const actionForms = {
   Read: { pending: "Read", running: "Reading", settled: "Read" },
@@ -35,6 +36,11 @@ const recordedActions: ReadonlyMap<string, keyof typeof actionForms> = new Map([
   ["write_stdin", "Use shell session"], ["codemode", "Code"],
 ]);
 
+const claudeCallLabels: ReadonlyMap<string, string> = new Map([
+  ["bash", "Bash"], ["powershell", "PowerShell"], ["read", "Read"], ["grep", "Grep"],
+  ["find", "Find"], ["ls", "List"], ["edit", "Edit"], ["write", "Write"],
+]);
+
 export interface CommandSpan {
   readonly source: string;
   readonly width: number;
@@ -54,6 +60,7 @@ export const DEFAULT_DISPLAY_LIMITS: Readonly<DisplayLimits> = { rowMaxWidth: 12
 export interface RowLayout {
   limits?: Readonly<Partial<DisplayLimits>>;
   width?: number;
+  toolRow?: Readonly<{ style: AppearancePreset; expanded: boolean }>;
 }
 interface ToolSummaryContext {
   readonly intent?: string | null | undefined;
@@ -241,30 +248,50 @@ function clip(text: string, width: number): string {
   return truncateToWidth(text.replace(/[\r\n\t]/g, " "), Math.max(0, width), "…");
 }
 
+function callText(text: string): string {
+  return stripTerminalSequences(text).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ");
+}
+
 function summaryParts(toolName: string, display: ToolDisplay | null, outcome: string, phase: ToolPhase,
   { intent, layout = {}, durationMs }: ToolSummaryContext, delta?: EditDelta, actionOverride?: string): LineParts {
   const limits = { ...DEFAULT_DISPLAY_LIMITS, ...layout.limits };
   const width = Math.min(layout.width ?? limits.rowMaxWidth, limits.rowMaxWidth);
-  const action = actionOverride ?? (display ? actionForms[display.action][phase] : toolName);
+  const toolRow = layout.toolRow;
+  const claude = toolRow?.style === "claude";
+  const marker = claude ? "⏺" : toolRow?.expanded ? "▾" : toolRow?.style === "codex" ? "•" : "▸";
+  const originalAction = actionOverride ?? (display ? actionForms[display.action][phase] : toolName);
   const streaming = phase !== "settled";
-  const ending = streaming ? "…" : "";
+  const ending = streaming ? phase === "pending" && claude ? " — pending…" : "…" : "";
+  const renderTarget = (budget?: number) => {
+    const text = display ? targetText(display.target, limits, budget) : "";
+    return claude ? callText(text) : text;
+  };
+  const target = renderTarget();
+  const callName = claude && target.trim() && display?.target.kind !== "nested-calls"
+    ? claudeCallLabels.get(toolName) ?? callText(toolName).trim()
+    : "";
+  const asCall = callName !== "" && visibleWidth(`${marker} ${callName}(…)${outcome}${ending}`) <= width;
+  const action = asCall ? callName : originalAction;
+  const beforeTarget = asCall ? "(" : " ", afterTarget = asCall ? ")" : "";
+  const chromeWidth = beforeTarget.length + afterTarget.length;
+
   const duration = !streaming && limits.toolDuration && durationMs !== undefined ? toolDurationText(durationMs) : undefined;
-  const timing = duration !== undefined && visibleWidth(`▸ ${action}${outcome} (${duration})${ending}`) <= width
+  const timing = duration !== undefined && visibleWidth(`${marker} ${action}${asCall ? "(…)" : ""}${outcome} (${duration})${ending}`) <= width
     ? ` (${duration})` : "";
   const shownOutcome = outcome + timing;
-  const remaining = Math.max(0, width - visibleWidth(`▸ ${action}${shownOutcome}${ending}`));
-  const target = display ? targetText(display.target, limits) : "";
-  const targetReserve = target ? Math.min(visibleWidth(target) + 1, Math.ceil(remaining / 2)) : 0;
+  const remaining = Math.max(0, width - visibleWidth(`${marker} ${action}${shownOutcome}${ending}`));
+  const targetReserve = target ? Math.min(visibleWidth(target) + chromeWidth, Math.ceil(remaining / 2)) : 0;
   const purpose = intent?.trim();
   const intentBudget = Math.max(0, Math.min(limits.intentMaxWidth, remaining - targetReserve - 3));
   const shownIntent = purpose && intentBudget > 0 ? clip(purpose, intentBudget) : "";
   const tail = shownIntent && stripTerminalSequences(shownIntent) !== "…" ? ` — ${shownIntent}` : "";
-  const targetBudget = Math.max(0, remaining - visibleWidth(tail) - 1);
-  const shownTarget = display && targetBudget > 0 ? targetText(display.target, limits, targetBudget) : "";
-  const head = shownTarget ? ` ${shownTarget}` : "";
-  return { marker: "▸", action, rest: `${head}${shownOutcome}${tail}${ending}`,
+  const targetBudget = Math.max(0, remaining - visibleWidth(tail) - chromeWidth);
+  const shownTarget = targetBudget > 0 ? renderTarget(targetBudget) : "";
+  const head = shownTarget ? `${beforeTarget}${shownTarget}${afterTarget}` : "";
+  return { marker, action, rest: `${head}${shownOutcome}${tail}${ending}`,
     ...(shownTarget && display?.target.kind === "command" && display.target.shell === undefined && limits.commandPreview === "compact"
-      ? { command: { source: display.target.command, width: Math.min(targetBudget, limits.commandMaxWidth), offset: 1, length: shownTarget.length } } : {}),
+      ? { command: { source: display.target.command, width: Math.min(targetBudget, limits.commandMaxWidth),
+        offset: beforeTarget.length, length: shownTarget.length } } : {}),
     ...(tail ? { intent: { offset: head.length + shownOutcome.length, length: tail.length } } : {}),
     ...(delta ? { change: { ...delta, offset: head.length } } : {}) };
 }
@@ -415,7 +442,7 @@ export function changeText(change: CountedChange, format: (kind: "toolDiffAdded"
 export interface LineParts {
   readonly marker: string;
   readonly action: string;
-  /** Everything after the action, leading space included (or "" / "…"). */
+  /** Everything after the action, including any target delimiters. */
   readonly rest: string;
   readonly command?: CommandSpan;
   readonly intent?: Readonly<{ offset: number; length: number }>;
