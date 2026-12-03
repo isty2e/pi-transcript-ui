@@ -173,12 +173,14 @@ To restore the default appearance, select **Classic**, **Preset** for tool rows 
 
 | Menu option | JSON key | Default | Values |
 | --- | --- | --- | --- |
-| Tool calls in Codemode | `display.codemode` | Separate (nested) (`"items"`) | Separate (nested) (`"items"`) / Separate (flat) (`"flat"`) / Original (`"native"`) |
-| Call & script output | `display.showCodeSections` | Show (key omitted) | Show (`true`) / Hide (`false`) |
+| Tool calls in Codemode | `display.codemode` | Separate (flat) (`"flat"`) | Separate (nested) (`"items"`) / Separate (flat) (`"flat"`) / Original (`"native"`) |
+| Call & script output | `display.showCodeSections` | Hide (`false`) | Show (`true`) / Hide (`false`) |
 
 In **Tools & groups**, **Separate (nested)** keeps tool calls inside the Code card. **Separate (flat)** replaces an eligible card with its verified calls, which can join neighboring tool groups. **Call & script output** controls separate script details in either layout. **Original** opens the whole renderer Pi selects and leaves the saved Show/Hide choice in place. Both settings are per profile. They apply to Pi Codemode and compatible JavaScript `exec` calls. See [browsing Codemode and exec](usage.md#codemode).
 
-An existing `"flat"` setting now brings verified calls into the transcript instead of just removing indentation. To keep them inside the Code card, choose **Separate (nested)**. Before downgrading to a release without **Call & script output**, remove `display.showCodeSections` wherever it is present.
+These defaults apply to all starting appearances and to omitted fields in existing settings. If your file used the old Show default by omitting the key, select **Show** to save it explicitly.
+
+The older indentation-only `"flat"` setting now brings verified calls into the transcript. To keep them inside the Code card, choose **Separate (nested)**. Before downgrading to a release without **Call & script output**, remove `display.showCodeSections` wherever it is present.
 
 ## Settings file
 
@@ -213,7 +215,8 @@ The file is created only when you save. After editing it outside Pi, run `/reloa
     "intentMaxWidth": 48,
     "commandPreview": "compact",
     "toolDuration": true,
-    "codemode": "items"
+    "codemode": "flat",
+    "showCodeSections": false
   }
 }
 ```

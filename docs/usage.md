@@ -171,7 +171,7 @@ An empty input string or omitted optional input checks for output; a nonempty st
 
 ### Codemode
 
-Pi's native `codemode` and compatible saved JavaScript `exec` calls open into separate sections by default:
+Pi's native `codemode` and compatible JavaScript `exec` calls show verified tool calls in the transcript by default. With **Separate (nested)** and **Call & script output: Show**, a Code card opens like this:
 
 ```text
 ▾ Ran code read ×2, bash (3 calls) (1.2s)
@@ -201,7 +201,7 @@ With **Related activities**, adjacent Bash or PowerShell launches, compatible sh
 
 #### Flat layout
 
-Choose **Tools & groups → Tool calls in Codemode → Separate (flat)** to see verified calls from the script alongside ordinary tools. A Read, a successful Code invocation with two Reads, and another Read can form one four-call group. With **No grouping**, they appear as four separate rows. Expand individual rows as usual.
+**Separate (flat)** shows verified calls from the script alongside ordinary tools. A Read, a successful Code invocation with two Reads, and another Read can form one four-call group. With **No grouping**, they appear as four separate rows. Expand individual rows as usual.
 
 With **Call & script output** set to **Show**, open **Script details** after the script's calls; if those calls are grouped, expand the group first. The details do not change the group or its call count. With **Hide**, a replaced script has no detail row.
 

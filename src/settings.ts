@@ -5,18 +5,30 @@ import { INTENT_MAX_LENGTH, clampIntentLength, isRecord, type IntentPolicy } fro
 import { isOperationSelector, type GroupingRule, type GroupingSettings, type RuleHeading } from "./grouping-policy.js";
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits } from "./display.js";
 import { APPEARANCE_PRESETS, FAILURE_HIGHLIGHT_PARTS, TOOL_FAILURE_EMPHASES, WORKING_INDICATOR_OVERRIDES,
-  type AppearanceSettings } from "./transcript-appearance.js";
+  type AppearancePreset, type AppearanceSettings } from "./transcript-appearance.js";
 
-export type TranscriptDisplaySettings = DisplayLimits & AppearanceSettings;
+export type CodeLayout = "items" | "flat" | "native";
+export type TranscriptDisplaySettings = DisplayLimits & AppearanceSettings & {
+  codemode: CodeLayout;
+  showCodeSections: boolean;
+};
 
 export interface Settings {
   grouping: GroupingSettings;
   intent: IntentPolicy;
   display: TranscriptDisplaySettings;
 }
-export function defaultSettings(): Settings {
-  return { grouping: { exploration: ["read", "grep", "find", "ls"], mutation: ["edit", "write"], standalone: [] },
-    intent: { enabled: true, language: "auto", maxLength: INTENT_MAX_LENGTH }, display: { ...DEFAULT_DISPLAY_LIMITS } };
+function defaultDisplaySettings(appearance: AppearancePreset = "pi"): TranscriptDisplaySettings {
+  return { ...DEFAULT_DISPLAY_LIMITS, codemode: "flat", showCodeSections: false,
+    ...(appearance === "pi" ? {} : {messageAppearance: appearance}) };
+}
+
+export function defaultSettings(appearance: AppearancePreset = "pi"): Settings {
+  return {
+    grouping: { exploration: ["read", "grep", "find", "ls"], mutation: ["edit", "write"], standalone: [] },
+    intent: { enabled: true, language: "auto", maxLength: INTENT_MAX_LENGTH },
+    display: defaultDisplaySettings(appearance),
+  };
 }
 export function validSettingsToolName(name: unknown): name is string {
   return typeof name === "string" && !!name.trim() && name.length <= 512 && !/[\u0000-\u001f\u007f-\u009f]/.test(name);
@@ -108,7 +120,7 @@ export function parseSettings(value: unknown): Settings {
   if (typeof enabled !== "boolean" || !["auto", "en", "zh-CN"].includes(String(language)) || typeof maxLength !== "number" || !Number.isInteger(maxLength)) {
     throw new Error("Intent requires enabled:boolean, language:auto|en|zh-CN and integer maxLength (clamped to 16–256)");
   }
-  const display: TranscriptDisplaySettings = { ...DEFAULT_DISPLAY_LIMITS };
+  const display = defaultDisplaySettings();
   if (Object.hasOwn(value, "display")) {
     const displayKeys = ["rowMaxWidth", "commandMaxWidth", "intentMaxWidth", "commandPreview", "toolDuration", "codemode",
       "showCodeSections", "messageAppearance", "toolRowStyle", "toolFailureEmphasis", "workingIndicator"];
@@ -149,7 +161,7 @@ export function parseSettings(value: unknown): Settings {
     }
     if (Object.hasOwn(value.display, "showCodeSections")) {
       if (typeof value.display.showCodeSections !== "boolean") throw new Error("Show Code sections must be boolean");
-      if (!value.display.showCodeSections) display.showCodeSections = false;
+      display.showCodeSections = value.display.showCodeSections;
     }
     if (Object.hasOwn(value.display, "commandPreview")) {
       const mode = value.display.commandPreview;

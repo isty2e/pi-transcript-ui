@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GROUP_BARRIER } from "../src/adjacent-runs.js";
 import { groupingPolicy } from "../src/grouping-policy.js";
-import { defaultSettings, parseSettings, parseSettingsDocument, selectedProfile, SettingsFile } from "../src/settings.js";
+import { defaultSettings, parseSettings, selectedProfile, SettingsFile } from "../src/settings.js";
 import { editSingleProfile as editSettings, loadSelectedSettings, saveSingleSettings } from "./fixtures/single-profile-settings.js";
 const dirs: string[] = [];
 afterEach(async () => { await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true }))); });
@@ -13,6 +13,7 @@ it("uses defaults without creating a file, then atomically saves and reloads", a
   const store = await file();
   const { settings, original } = await loadSelectedSettings(store);
   expect(original).toBeUndefined();
+  expect(settings.display).toMatchObject({codemode: "flat", showCodeSections: false});
   await expect(readFile(store.path)).rejects.toMatchObject({ code: "ENOENT" });
   settings.grouping.exploration = ["mcp_docs", "__proto__", "server/tool,with space"];
   await saveSingleSettings(store, settings, original);
@@ -48,28 +49,24 @@ it.each([undefined, null, "false", "true", 0, 1, {}, []])("rejects a non-boolean
   const settings = defaultSettings();
   expect(() => parseSettings({ ...settings, display: { ...settings.display, toolDuration } })).toThrow();
 });
-it("defaults missing codemode to items without rewriting old bytes, then persists explicit native", async () => {
+it.each([1, 2] as const)("uses the new Codemode defaults for omissions in version %s and keeps explicit choices", async version => {
   const store = await file();
-  const { codemode: _omitted, ...display } = defaultSettings().display;
-  const bytes = JSON.stringify({ version: 1, ...defaultSettings(), display });
+  const { codemode: _layout, showCodeSections: _sections, ...display } = defaultSettings().display;
+  const settings = { ...defaultSettings(), display };
+  const bytes = JSON.stringify(version === 1 ? {version, ...settings}
+    : {version, activeProfile: "older", profiles: [{id: "older", name: "Older", settings}]});
   await writeFile(store.path, bytes);
-  const loaded = await loadSelectedSettings(store);
-  expect(loaded.settings.display.codemode).toBe("items");
+  const {document, original} = await store.load();
+  const profile = selectedProfile(document);
+  expect(profile.settings.display).toMatchObject({codemode: "flat", showCodeSections: false});
   expect(await readFile(store.path, "utf8")).toBe(bytes);
 
-  loaded.settings.display.codemode = "native";
-  await saveSingleSettings(store, loaded.settings, loaded.original);
-  expect((await loadSelectedSettings(store)).settings.display.codemode).toBe("native");
-});
-it("persists flat codemode independently of grouping and other display settings", async () => {
-  const store = await file();
-  const loaded = await loadSelectedSettings(store);
-  const settings = { ...loaded.settings, display: { ...loaded.settings.display, codemode: "flat" as const } };
-  await saveSingleSettings(store, settings, loaded.original);
-  expect((await loadSelectedSettings(store)).settings).toEqual(settings);
-  const raw = JSON.parse(await readFile(store.path, "utf8"));
-  expect(raw.version).toBe(1);
-  expect(selectedProfile(parseSettingsDocument(raw)).settings).toEqual(settings);
+  profile.settings.display.codemode = "items";
+  profile.settings.display.showCodeSections = true;
+  await store.save(document, original);
+  const reloaded = await store.load();
+  expect(JSON.parse(reloaded.original!).version).toBe(version);
+  expect(selectedProfile(reloaded.document).settings.display).toMatchObject({codemode: "items", showCodeSections: true});
 });
 it.each([undefined, null, true, 0, {}, [], "original", "auto"])("rejects an invalid codemode setting: %j", codemode => {
   expect(() => parseSettings({ ...defaultSettings(), display: { codemode } })).toThrow();

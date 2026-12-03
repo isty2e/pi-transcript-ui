@@ -9,8 +9,7 @@ import { AgentSessionRuntime, InteractiveMode, ModelRuntime, SessionManager, Set
 import { Box, Container, Text, stripTerminalSequences, type Component, type Terminal } from "@earendil-works/pi-tui";
 import transcriptUi from "../../../src/index.js";
 import { COMPACTION_DISPLAY_TYPE } from "../../../src/compaction/producer.js";
-import { defaultSettings } from "../../../src/settings.js";
-import type { DisplayLimits } from "../../../src/display.js";
+import { defaultSettings, type CodeLayout } from "../../../src/settings.js";
 import type { GroupingStyle } from "../../../src/grouping-policy.js";
 
 export const checkpointDetails = { strategy: "openai-responses-compaction-v2", provider: "openai-codex", api: "openai-codex-responses",
@@ -52,19 +51,18 @@ afterEach(async () => {
 
 export async function compactionFixture(options: { product?: boolean; code?: boolean;
   renderer?: (entry: { data?: unknown }, theme: Theme, expanded: boolean) => Component | undefined;
-  beforeProduct?: ExtensionFactory[]; afterProduct?: ExtensionFactory[]; originalCode?: boolean; extraTools?: string[];
-  codeLayout?: DisplayLimits["codemode"]; groupingStyle?: GroupingStyle; showCodeSections?: boolean;
+  beforeProduct?: ExtensionFactory[]; afterProduct?: ExtensionFactory[]; extraTools?: string[];
+  codeLayout?: CodeLayout; groupingStyle?: GroupingStyle; showCodeSections?: boolean;
   rejectToolAttachment?: boolean } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "transcript-compaction-"));
   vi.stubEnv("PI_CODING_AGENT_DIR", directory);
   const settingsPath = join(directory, "transcript-settings.json");
   vi.stubEnv("PI_TRANSCRIPT_UI_SETTINGS", settingsPath);
-  if (options.originalCode || options.codeLayout || options.groupingStyle || options.showCodeSections !== undefined) {
+  if (options.codeLayout || options.groupingStyle || options.showCodeSections !== undefined) {
     const settings = defaultSettings();
     if (options.codeLayout) settings.display.codemode = options.codeLayout;
-    else if (options.originalCode) settings.display.codemode = "native";
     if (options.groupingStyle) settings.grouping.style = options.groupingStyle;
-    if (options.showCodeSections === false) settings.display.showCodeSections = false;
+    if (options.showCodeSections !== undefined) settings.display.showCodeSections = options.showCodeSections;
     await writeFile(settingsPath, JSON.stringify({version: 1, ...settings}));
   }
   let requests = 0, starts = 0, writes = 0;

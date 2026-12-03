@@ -195,6 +195,7 @@ export interface PresentationOptions {
   grouping?: GroupingPolicy;
   appearance?: TranscriptAppearance;
   displayLimits?: Readonly<Partial<DisplayLimits>>;
+  showCodeSections?: boolean;
   resolveIntent?(toolCallId: string, args: unknown): string | undefined;
   resolveParameters?(toolName: string): unknown;
   codemode?: CodemodePresentation;
@@ -739,7 +740,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     row: read => createSummaryRow(read, options.getTheme, options.displayLimits?.rowMaxWidth),
     getTheme: () => options.getTheme(),
     get appearance() { return appearance; },
-    showScriptSections: options.displayLimits?.showCodeSections !== false,
+    showScriptSections: options.showCodeSections === true,
     requestRender: options.requestRender,
     readOrder: () => readPendingOrder(),
     activityChanged(scope) {

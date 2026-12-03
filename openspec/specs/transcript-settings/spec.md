@@ -122,7 +122,7 @@ A rule MAY include heading with inProgress and completed overrides. Each supplie
 
 ### Requirement: Use the supported display and intent options
 
-Intent SHALL default to enabled, auto and 48 Unicode code points; en and zh-CN are also supported. Integer generation length SHALL clamp to 16–256. The row, command and intent widths SHALL be 1–4,096 terminal columns, defaulting to 120, 120 and 48. Duration SHALL default on. Command preview SHALL offer compact (default) and raw. Tool calls in Codemode SHALL offer Separate (nested) (`items`, default), Separate (flat) (`flat`) and Original (`native`).
+Intent SHALL default to enabled, auto and 48 Unicode code points; en and zh-CN are also supported. Integer generation length SHALL clamp to 16–256. The row, command and intent widths SHALL be 1–4,096 terminal columns, defaulting to 120, 120 and 48. Duration SHALL default on. Command preview SHALL offer compact (default) and raw. Tool calls in Codemode SHALL offer Separate (nested) (`items`), Separate (flat) (`flat`) and Original (`native`).
 
 #### Scenario: An option exceeds its upper bound
 
@@ -142,7 +142,7 @@ Intent SHALL default to enabled, auto and 48 Unicode code points; en and zh-CN a
 
 ### Requirement: Configure script sections independently of Code placement
 
-Call & script output SHALL default to Show. Hide SHALL be selected independently of placement.
+Call & script output SHALL offer Show and Hide independently of placement. Save SHALL write the selected boolean as `display.showCodeSections`.
 
 #### Scenario: Change the Code placement without resetting script details
 
@@ -223,8 +223,15 @@ A profile SHALL hold all extension settings, including inactive rules and explic
 
 #### Scenario: Start from extension defaults
 
-- **WHEN** the user creates a profile from defaults and chooses a starting appearance
-- **THEN** the new profile starts with extension defaults and that appearance and is used in this window
+- **WHEN** there is no settings file, or the user chooses New from defaults with a starting appearance
+- **THEN** the new profile starts with Separate (flat) and Call & script output set to Hide, with Classic for Default or the chosen starting appearance
+- **AND** creating a profile from defaults uses it in this window without changing other saved profiles
+
+#### Scenario: Load saved settings with omitted Codemode options
+
+- **WHEN** version 1 or 2 settings omit one or both Codemode options
+- **THEN** a missing `display.codemode` means Separate (flat) and a missing `display.showCodeSections` means Hide
+- **AND** loading does not rewrite the file or replace either explicit choice
 
 #### Scenario: Rename or delete a profile
 

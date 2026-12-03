@@ -145,6 +145,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
             getTheme: () => ctx.ui.theme, requestRender: () => tui.requestRender(), grouping: groupingPolicy(settings.grouping), displayLimits: settings.display,
             appearance: resolveAppearance(settings.display),
             codemode: codemodePresentation,
+            showCodeSections: settings.display.showCodeSections,
             resolveParameters: name => pi.getAllTools().find(tool => tool.name === name)?.parameters,
             resolveIntent: (id, args) => settings.intent.enabled ? intents.resolve(id, args, settings.intent.maxLength) : undefined,
             onUnsupported: (name, error) => ctx.ui.notify(`transcript-ui kept ${name} native: ${String(error)}`, "warning"),
