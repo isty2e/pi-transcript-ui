@@ -281,26 +281,28 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detail: str
   const originalAction = options.action ?? (display ? actionForms[display.action][phase] : toolName);
   const streaming = phase !== "settled";
   const ending = streaming ? phase === "pending" && claude ? " — pending…" : "…" : "";
-  const indicatorFailure = options.failure !== undefined && toolRow?.failureEmphasis === "marker-and-text";
-  const errorLabel = options.failure === "label" || indicatorFailure ? ERROR_LABEL : "";
+  const emphasis = options.failure && toolRow?.failureEmphasis;
+  const custom = typeof emphasis === "object" ? emphasis : undefined;
+  const reserveFailure = custom !== undefined || emphasis === "marker-and-text";
+  const errorLabel = options.failure === "label" || reserveFailure ? ERROR_LABEL : "";
   const preview = options.preview ? stripTerminalSequences(options.preview) : "";
-  const titleBudget = indicatorFailure ? width - visibleWidth(`${marker} ${errorLabel}${ending}`) : width;
-  if (indicatorFailure && titleBudget < 1) {
+  const titleBudget = reserveFailure ? width - visibleWidth(`${marker} ${errorLabel}${ending}`) : width;
+  if (reserveFailure && titleBudget < 1) {
     return {marker: width >= 5 ? "error" : width >= 1 ? "!" : "", action: "", rest: "",
-      accent: {kind: "failure-indicator"}};
+      ...(!custom || custom.includes("error-text") ? {accent: {kind: "failure-indicator"}} : {})};
   }
 
   // A recorded preview is not a request target, even when it occupies the same space.
-  const renderTarget = (budget?: number) => indicatorFailure && preview ? clip(callText(preview), budget ?? width)
-    : display ? targetText(display.target, limits, budget, claude || indicatorFailure) : "";
+  const renderTarget = (budget?: number) => reserveFailure && preview ? clip(callText(preview), budget ?? width)
+    : display ? targetText(display.target, limits, budget, claude || reserveFailure) : "";
   const target = renderTarget();
   const callName = claude && target.trim() && display && display.target.kind !== "none" && display.target.kind !== "nested-calls"
     ? claudeCallLabels.get(toolName) ?? callText(toolName).trim()
     : "";
-  let outcome = `${!indicatorFailure && preview ? ` ${preview}` : ""}${errorLabel}${detail}`;
+  let outcome = `${!reserveFailure && preview ? ` ${preview}` : ""}${errorLabel}${detail}`;
   const asCall = callName !== "" && visibleWidth(`${marker} ${callName}(…)${outcome}${ending}`) <= width;
   let action = asCall ? callName : originalAction;
-  if (indicatorFailure) {
+  if (reserveFailure) {
     action = clip(callText(action).trim() || "Tool", titleBudget);
     if (visibleWidth(action + detail) > titleBudget) outcome = errorLabel;
   }
@@ -320,8 +322,16 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detail: str
   const targetBudget = Math.max(0, remaining - visibleWidth(tail) - chromeWidth);
   const shownTarget = targetBudget > 0 ? renderTarget(targetBudget) : "";
   const head = shownTarget ? `${beforeTarget}${shownTarget}${afterTarget}` : "";
-  const accent: LineParts["accent"] = indicatorFailure
-    ? {kind: "failure-indicator", label: {offset: head.length + 1, length: ERROR_LABEL.length - 1}}
+  const label = {offset: head.length + 1, length: ERROR_LABEL.length - 1};
+  const accent: LineParts["accent"] = custom ? {
+    kind: "custom-failure",
+    icon: custom.includes("icon"),
+    name: custom.includes("name"),
+    ...(head && custom.includes("arguments") ? {
+      arguments: {offset: asCall ? 0 : 1, length: head.length - (asCall ? 0 : 1)},
+    } : {}),
+    ...(custom.includes("error-text") ? {label} : {}),
+  } : reserveFailure ? {kind: "failure-indicator", label}
     : options.failure ? {kind: "failed-summary"} : undefined;
   return { marker, action, rest: `${head}${shownOutcome}${tail}${ending}`,
     ...(accent ? {accent} : {}),
@@ -478,6 +488,7 @@ type TextSpan = Readonly<{ offset: number; length: number }>;
 type StatusAccent =
   | Readonly<{ kind: "success-marker" }>
   | Readonly<{ kind: "failure-indicator"; label?: TextSpan }>
+  | Readonly<{ kind: "custom-failure"; icon: boolean; name: boolean; arguments?: TextSpan; label?: TextSpan }>
   | Readonly<{ kind: "failed-summary" }>;
 
 /** Action and derived outcome offsets stay addressable for styling without searching text. */

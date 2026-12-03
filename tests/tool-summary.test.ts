@@ -6,7 +6,7 @@ import { fileReadFor } from "../src/read-body.js";
 import { fileMutationFor } from "../src/file-mutation.js";
 import { joinLine } from "../src/display.js";
 import { resolveAppearance, type AppearancePreset } from "../src/transcript-appearance.js";
-import { styleLine } from "../src/wiring.js";
+import { styleLine } from "../src/summary-style.js";
 
 type Input = Parameters<typeof interpretToolSummary>[0];
 const schemas = {read: createReadTool("/tmp").parameters, write: createWriteTool("/tmp").parameters, edit: createEditTool("/tmp").parameters};

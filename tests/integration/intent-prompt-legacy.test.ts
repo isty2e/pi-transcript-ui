@@ -58,7 +58,7 @@ it("appends guidance through the real legacy runner even though legacy systemPro
 it("leaves the real legacy prompt unchanged when intent is disabled", async () => {
   const settings = defaultSettings();
   settings.intent.enabled = false;
-  await writeFile(settingsPath, JSON.stringify(settings));
+  await writeFile(settingsPath, JSON.stringify({version: 1, ...settings}));
   const { runner, errors } = await legacyRunner();
   const options: BuildSystemPromptOptions = { cwd: directory, customPrompt: "Original legacy instructions" };
   const original = renderLegacy(options);

@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { shellSessionSummary } from "../src/shell-session-summary.js";
 import { displayFor, joinLine, runningLine, shellSessionLine, targetText } from "../src/display.js";
-import { styleLine } from "../src/wiring.js";
+import { styleLine } from "../src/summary-style.js";
 
 const schema = (name: string, extras: Record<string, unknown> = {}) => ({ type: "object",
   properties: { [name === "exec_command" ? "cmd" : "session_id"]: { type: name === "exec_command" ? "string" : "number" },

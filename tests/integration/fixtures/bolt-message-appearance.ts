@@ -82,17 +82,18 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
     const runner = session.extensionRunner!;
     const ctx = runner.createCommandContext();
     const settings = runner.getCommand("transcript-ui")!;
-    const save = async (...choices: string[]) => {
-      const responses = ["Display", ...choices, "Back", "Save"];
+    ctx.ui.custom = (async () => undefined) as typeof ctx.ui.custom;
+    const save = async (category: string, ...choices: string[]) => {
+      const responses = [category, ...choices, "Back", "Save"];
       ctx.ui.select = async () => responses.shift();
       await settings.handler("settings", ctx);
       assert.deepEqual(responses, []);
     };
-    const select = (from: string, to: string) => save("Transcript appearance: " + from, to);
+    const select = (from: string, to: string) => save("Appearance", "Transcript appearance: " + from, to);
     const saveCommandWidth = async (from: number, to: number) => {
       let edited = false;
       ctx.ui.input = async () => { edited = true; return String(to); };
-      await save("Command display width: " + from);
+      await save("Summary details", "Command display width: " + from);
       assert.ok(edited, "The settings command did not edit the width");
     };
     const groupHeading = (line: string) => /^(?:[▸▾•] | {2})Read 3 /.test(line);
@@ -155,10 +156,10 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
     assert.match(claude.find(groupHeading) ?? "", /^ {2}Read 3 /);
     assert.deepEqual(memberRows(claude), openMembers.map(row => row.replace(/▸ Read (\S+)/, "⏺ Read($1)")));
     assert.ok(copies.every(child => child.isCompacted()), "A same-width appearance change thawed a reply");
-    await save("Tool row style: Follow preset", "Classic");
+    await save("Appearance", "Tool row style: Preset (Claude-like)", "Classic");
     assert.deepEqual(memberRows(draw()), openMembers);
     assert.ok(draw().includes("❯ Inspect the fixture files"));
-    await save("Tool row style: Classic", "Follow preset");
+    await save("Appearance", "Tool row style: Classic", "Preset (Claude-like)");
     click(claude, claude.findIndex(line => line.startsWith("⏺ Thinking")), 3);
     assert.ok(draw().includes("⏺ NATIVE DETAILS"));
     assert.equal(answerCopy.isCompacted(), false, "A native click did not restore the reply");

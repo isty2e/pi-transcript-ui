@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext, ExtensionHandler, SessionStartEvent } from "@earendil-works/pi-coding-agent";
 import { CombinedAutocompleteProvider } from "@earendil-works/pi-tui";
 import transcriptUi from "../src/index.js";
 
@@ -21,17 +21,25 @@ afterEach(async () => {
 
 function commandHarness() {
   const registerCommand = vi.fn<ExtensionAPI["registerCommand"]>();
-  transcriptUi({ on: vi.fn(), registerCommand, registerShortcut: vi.fn() } as never);
+  const on = vi.fn<(name: string, handler: ExtensionHandler<SessionStartEvent>) => void>();
+  transcriptUi({ on, registerCommand, registerShortcut: vi.fn() } as never);
   const command = registerCommand.mock.calls.find(([name]) => name === "transcript-ui")?.[1];
   if (!command) throw new Error("Transcript UI command was not registered");
   const ui = {
-    notify: vi.fn(), select: vi.fn(async () => "Cancel"), input: vi.fn(), editor: vi.fn(), custom: vi.fn(),
+    notify: vi.fn(), select: vi.fn(async () => "Cancel"), input: vi.fn(), editor: vi.fn(), custom: vi.fn(), setWidget: vi.fn(),
   };
-  const context = { mode: "tui", hasUI: true, ui } as unknown as ExtensionCommandContext;
+  const context = {
+    mode: "tui", hasUI: true, ui, sessionManager: {getBranch: () => [], getEntries: () => []},
+  } as unknown as ExtensionCommandContext;
   const autocomplete = new CombinedAutocompleteProvider(
     registerCommand.mock.calls.map(([name, options]) => ({ name, ...options })), directory,
   );
-  return { command, context, ui, autocomplete };
+  async function startSession() {
+    const start = on.mock.calls.find(([name]) => name === "session_start")?.[1];
+    if (!start) throw new Error("Missing session start handler");
+    await start({type: "session_start", reason: "startup"}, context);
+  }
+  return { command, context, ui, autocomplete, startSession };
 }
 
 it("shows the same help for empty input and help without opening dialogs or writing settings", async () => {
@@ -59,7 +67,8 @@ it.each(["ping", "Settings", "settings extra", "tools extra", "help extra", "set
 );
 
 it("opens settings with surrounding whitespace and leaves cancellation unsaved", async () => {
-  const { command, context, ui } = commandHarness();
+  const { command, context, ui, startSession } = commandHarness();
+  await startSession();
   await command.handler(" settings \t", context);
   expect(ui.select).toHaveBeenCalledWith("Transcript UI settings", expect.arrayContaining(["Save", "Cancel"]));
   expect(ui.notify).not.toHaveBeenCalled();
@@ -67,7 +76,8 @@ it("opens settings with surrounding whitespace and leaves cancellation unsaved",
 });
 
 it("retains settings load-error reporting without overwriting the file", async () => {
-  const { command, context, ui } = commandHarness();
+  const { command, context, ui, startSession } = commandHarness();
+  await startSession();
   await writeFile(settingsPath, "invalid JSON");
   await command.handler("settings", context);
   expect(ui.notify).toHaveBeenCalledWith(expect.stringContaining("Settings unchanged:"), "error");
@@ -97,7 +107,8 @@ it("prints help without UI and does not open settings in print mode", async () =
 });
 
 it("completes the root command and inserts an executable subcommand through native autocomplete", async () => {
-  const { autocomplete, command, context, ui } = commandHarness();
+  const { autocomplete, command, context, ui, startSession } = commandHarness();
+  await startSession();
   const rootInput = "/transcript-u";
   const root = await autocomplete.getSuggestions([rootInput], 0, rootInput.length, { signal: new AbortController().signal });
   if (!root?.items[0]) throw new Error("Missing root completion");

@@ -5,14 +5,15 @@ import { Container, Spacer, stripTerminalSequences, truncateToWidth, type Compon
 import { GROUP_BARRIER, GROUP_BRIDGE, stepAdjacentRun, type GroupingRole } from "./adjacent-runs.js";
 import { recognizedToolOperation, type FileCapabilities } from "./classify.js";
 import { relatedGroupingPolicy, type GroupingKey, type GroupingPolicy, type ToolGroupingRole } from "./grouping-policy.js";
-import { changeText, failureText, joinLine, DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts, type CommandSpan } from "./display.js";
+import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts } from "./display.js";
+import { styleGroup, styleLine, type RowTheme } from "./summary-style.js";
 import { createNativeSummaryReader, interpretToolSummary, toolSummaryLine, type ReadPathBase } from "./tool-summary.js";
 import { intentFromArgs } from "./intent.js";
 import type { DisclosureTarget } from "./navigation.js";
 import { fileReadFor } from "./read-body.js";
 import { fileMutationFor } from "./file-mutation.js";
 import { createPatchRequestParser, type PatchRequest } from "./patch-request.js";
-import { groupView, type GroupMemberSummary } from "./group-summary.js";
+import type { GroupMemberSummary } from "./group-summary.js";
 import type { CodemodePresentation, CodemodeScope, GroupRow, ItemToolkit, CodemodeProjection } from "./codemode/view.js";
 import { createCommandColorizer } from "./shell-colors.js";
 import { codemodeSummary, type CodeInvocationSummary } from "./codemode/summary.js";
@@ -20,16 +21,8 @@ import type { CodemodeParent } from "./codemode/pi.js";
 import { toolDurationMs } from "./tool-duration.js";
 import { toolPhase, type ToolPhase } from "./tool-phase.js";
 import { addMessageGutter, messageGutter, type MessageRole } from "./message-appearance.js";
-import { resolveAppearance, type AppearancePreset, type ToolRowAppearance, type TranscriptAppearance } from "./transcript-appearance.js";
+import { failureEmphasisKey, resolveAppearance, type AppearancePreset, type ToolRowAppearance, type TranscriptAppearance } from "./transcript-appearance.js";
 import { boltMessageRendering, type BoltLiveLines } from "./bolt-message-render.js";
-import type { Theme } from "@earendil-works/pi-coding-agent";
-
-export interface RowTheme {
-  getFgAnsi?: Theme["getFgAnsi"];
-  getBgAnsi?: Theme["getBgAnsi"];
-  bold(text: string): string;
-  fg(style: "error" | "success" | "toolDiffAdded" | "toolDiffRemoved" | "thinkingText", text: string): string;
-}
 
 /** Structural boundary for the actual Pi instance, not a locally imported class. */
 export interface NativeToolComponent extends Component {
@@ -113,40 +106,6 @@ function assistantGroupingRole(component: Component, ownsAppearance = false, pri
     Array.isArray(content.children) && content.children.length === 0
     ? GROUP_BRIDGE : GROUP_BARRIER;
 }
-export function styleLine(theme: RowTheme, parts: LineParts,
-  colorCommand?: (command: CommandSpan, text: string, theme: RowTheme) => string): string {
-  const accent = parts.accent;
-  const error = accent?.kind === "failed-summary";
-  let rest = parts.intent ? parts.rest.slice(0, parts.intent.offset) : parts.rest;
-  if (parts.change && !error) {
-    const { offset } = parts.change;
-    const original = ` ${changeText(parts.change)}`;
-    rest = rest.slice(0, offset) + ` ${changeText(parts.change, (kind, text) => theme.fg(kind, text))}` + rest.slice(offset + original.length);
-  }
-  if (parts.failure && !error) {
-    const { count, offset } = parts.failure;
-    const text = failureText(count);
-    rest = rest.slice(0, offset) + theme.fg("error", text) + rest.slice(offset + text.length);
-  }
-  if (accent?.kind === "failure-indicator" && accent.label) {
-    const {offset, length} = accent.label;
-    rest = rest.slice(0, offset) + theme.fg("error", rest.slice(offset, offset + length)) + rest.slice(offset + length);
-  }
-  if (parts.command && colorCommand && !error) {
-    const { offset, length } = parts.command;
-    rest = rest.slice(0, offset) + colorCommand(parts.command, rest.slice(offset, offset + length), theme) + rest.slice(offset + length);
-  }
-  const markerColor = accent?.kind === "success-marker" ? "success" : accent?.kind === "failure-indicator" ? "error" : undefined;
-  const marker = markerColor && parts.marker ? theme.fg(markerColor, parts.marker) : parts.marker;
-  const line = joinLine({marker, action: parts.action ? theme.bold(parts.action) : "", rest});
-  const prefix = error ? theme.fg("error", line) : line;
-  if (!parts.intent) return prefix;
-  const { offset, length } = parts.intent;
-  const purpose = theme.fg("thinkingText", stripTerminalSequences(parts.rest.slice(offset, offset + length)));
-  const ending = parts.rest.slice(offset + length);
-  return prefix + purpose + (error && ending ? theme.fg("error", ending) : ending);
-}
-
 class SummaryLines implements Component {
   private fitted: { width: number; text: readonly string[]; lines: string[] }[] = [];
   constructor(private readonly read: (width: number) => readonly string[], private readonly maxWidth = DEFAULT_DISPLAY_LIMITS.rowMaxWidth) {}
@@ -504,7 +463,7 @@ function decorateTool(tool: NativeToolComponent, initialGroup: ToolGroup | null,
     const contentWidth = width === undefined ? undefined : Math.max(0, width - indent.length);
     const limits = options.displayLimits ?? DEFAULT_DISPLAY_LIMITS;
     const toolRow = { ...toolRowAppearance(), expanded: tool.expanded };
-    const limitsKey = `${limits.rowMaxWidth}:${limits.commandMaxWidth}:${limits.intentMaxWidth}:${limits.commandPreview}:${limits.toolDuration}:${toolRow.style}:${toolRow.failureEmphasis}:${toolRow.expanded}`;
+    const limitsKey = `${limits.rowMaxWidth}:${limits.commandMaxWidth}:${limits.intentMaxWidth}:${limits.commandPreview}:${limits.toolDuration}:${toolRow.style}:${failureEmphasisKey(toolRow.failureEmphasis)}:${toolRow.expanded}`;
     const home = process.env["HOME"];
     const intent = options.resolveIntent ? options.resolveIntent(tool.toolCallId, tool.args) : intentFromArgs(tool.args);
     const nativePhase = phaseFor(tool);
@@ -711,17 +670,10 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const {select: selectGroup, headings}: GroupingPolicy = options.grouping ?? relatedGroupingPolicy();
   const sourceChildren = () => container.children.map(child => sources.get(child) ?? child);
   const renderGroup = (key: GroupingKey, members: readonly GroupMemberSummary[], expanded: boolean, width: number, indent = 0) => {
-    const view = groupView({ key, members, expanded, heading: headings?.get(key), width: Math.max(0, width - indent),
-      appearance: appearance.preset, limits: options.displayLimits });
-    const theme = options.getTheme();
+    const lines = styleGroup(options.getTheme(), { key, members, expanded, heading: headings?.get(key),
+      width: Math.max(0, width - indent), appearance: appearance.preset, limits: options.displayLimits });
     const padding = " ".repeat(indent);
-    const title = styleLine(theme, view.title);
-    if (appearance.preset === "claude") {
-      const foreground = theme.getFgAnsi?.("thinkingText") ?? "";
-      // Resume the subdued foreground after a highlighted failure or change count.
-      return [padding + theme.fg("thinkingText", title.replace(/\x1b\[(?:22;)?39m/g, reset => reset + foreground))];
-    }
-    return [padding + title, ...view.preview.map(line => padding + line)];
+    return indent ? lines.map(line => padding + line) : lines;
   };
 
   let run: ToolGroup | null = null;
@@ -1155,7 +1107,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     setAppearance(next: TranscriptAppearance): void {
       const messagesChanged = next.preset !== appearance.preset;
       if (!active || !messagesChanged && next.toolRows.style === appearance.toolRows.style &&
-        next.toolRows.failureEmphasis === appearance.toolRows.failureEmphasis) return;
+        failureEmphasisKey(next.toolRows.failureEmphasis) === failureEmphasisKey(appearance.toolRows.failureEmphasis)) return;
       appearance = next;
       if (messagesChanged) {
         if (next.preset === "pi") {

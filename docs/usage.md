@@ -187,13 +187,13 @@ A **Saved preview** shows retained content rather than the original renderer res
 
 **Script output** shows what the invocation supplied, separately from its child renderers. Native Codemode can show verified output items, sections from complete printed numbering, or combined output. Only the recognized native header at the start of the result can be omitted as framing. Compatible saved `exec` calls display their delivered text and images together, including status and informational blocks. To inspect output that Pi spilled to a file, use the path in its notice.
 
-If another extension changes a compatible `exec` result before Pi saves it, **Independent items** shows the saved output once the record is matched to that call. **Original** leaves the native card as Pi displays it.
+If another extension changes a compatible `exec` result before Pi saves it, **Separate items** shows the saved output once the record is matched to that call. **Original** leaves the native card as Pi displays it.
 
 Script output uses Pi's text and media rendering without a tool-card background or extra vertical padding. Inline child bodies omit only the identified Pi leading separator, preserving renderer spacing and horizontal output padding.
 
 Complete JSON objects and arrays in Script output can be formatted with two-space indentation and inline arrays of scalars. Status and other identified informational blocks keep their text. Formatting is limited to 50 KiB and 2,000 logical lines across the result, both before and after formatting. If either version exceeds a limit or formatting fails, the text stays as supplied; these limits do not truncate output.
 
-Use **Display → Codemode → Independent items (flat)** to remove the extra heading indentation, or **Original** to open the whole selected renderer instead. If the invocation cannot be shown as independent items, it opens the whole renderer automatically. A recognized invocation keeps the same compact Code summary in either case. A yielded row describes how that invocation returned. `wait` and unsupported compound calls keep their ordinary display.
+Use **Tools & groups → Code results → Separate items (flat)** to remove the extra heading indentation, or **Original** to open the whole selected renderer instead. If the invocation cannot be shown as separate items, it opens the whole renderer automatically. A recognized invocation keeps the same compact Code summary in either case. A yielded row describes how that invocation returned. `wait` and unsupported compound calls keep their ordinary display.
 
 `×2` counts calls with the same name, `so far` refers to the latest activity during execution, and a child error does not necessarily mean the parent failed. `0 calls` means the recording is empty; a missing total means the activity count was unavailable. A top-level group counts the Code invocation once. See the [Codemode setting](settings.md#codemode) and the [code invocation specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/code-invocation-presentation/spec.md).
 
@@ -219,7 +219,7 @@ Ran code read ×2 (2 calls) (1.2s)
 
 Time comes from Pi's recorded final `durationMs`, available for top-level calls from Pi 1.1.0. Codemode activities use their observed terminal duration, or their supplied recorded duration when only metadata is available. Missing or unusable values, partial results and older saved calls without timing omit it; they do not imply zero. A recorded zero displays as `0.0s`. There is no separate live clock or fallback to provider receipt text. Shell-session time describes that `exec_command` or `write_stdin` invocation, not the lifetime of the process it may leave running. Groups do not sum member times, which can overlap.
 
-Turn **Display → Tool duration** off to hide time on every individual summary, including codemode. The whole timing token is omitted if it cannot fit within the row's fixed content and width limit. The setting does not suppress timing supplied by the original expanded renderer. See the [setting](settings.md#tool-duration).
+Turn **Summary details → Tool duration** off to hide time on every individual summary, including codemode. The whole timing token is omitted if it cannot fit within the row's fixed content and width limit. The setting does not suppress timing supplied by the original expanded renderer. See the [setting](settings.md#tool-duration).
 
 ## Command previews
 

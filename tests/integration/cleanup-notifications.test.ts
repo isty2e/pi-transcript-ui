@@ -172,7 +172,7 @@ it("continues settings application and shutdown bookkeeping when cleanup notific
     const native = restorationFault(h.makeTool("settings"));
     h.chat.addChild(native.proxy); native.arm();
     h.ui.notify.mockImplementation((_message, level) => { if (level === "error") throw new Error("notification failed"); });
-    h.ui.select.mockResolvedValueOnce("Display").mockResolvedValueOnce("Tool duration: on").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
+    h.ui.select.mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Tool duration: on").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
     await expect(h.commands.get("transcript-ui")!.handler("settings", h.ctx)).resolves.toBeUndefined();
     const saved = JSON.parse(await readFile(h.settingsPath, "utf8")) as { display: { toolDuration: boolean } };
     expect(saved.display.toolDuration).toBe(false);

@@ -18,7 +18,11 @@ export const usage = () => ({ input: 1200, output: 100, cacheRead: 500, cacheWri
   cost: { input: 0.01, output: 0.002, cacheRead: 0.001, cacheWrite: 0, total: 0.013 } });
 
 interface NativeAccess {
-  readonly ui: Container & { requestRender(): void; queryTerminalColors(): Promise<Record<string, never>> };
+  readonly ui: Container & {
+    requestRender(): void;
+    getFocusedComponent(): Component | null;
+    queryTerminalColors(): Promise<Record<string, never>>;
+  };
   readonly documentContainer: Container;
   readonly chatContainer: Container;
   readonly sessionManager: SessionManager;
@@ -55,7 +59,7 @@ export async function compactionFixture(options: { product?: boolean; code?: boo
   if (options.originalCode) {
     const settings = defaultSettings();
     settings.display = {...settings.display, codemode: "native"};
-    await writeFile(settingsPath, JSON.stringify(settings));
+    await writeFile(settingsPath, JSON.stringify({version: 1, ...settings}));
   }
   let requests = 0, starts = 0, writes = 0;
   vi.stubGlobal("fetch", () => { requests++; throw new Error("No model requests in display fixture"); });
@@ -99,9 +103,9 @@ export async function compactionFixture(options: { product?: boolean; code?: boo
     const services = await prepareServices();
     return { ...await makeSession(services, request.sessionManager, request.sessionStartEvent), services, diagnostics: [] };
   });
-  const terminal: Terminal = { columns: 100, rows: 40, kittyProtocolActive: false,
+  const terminal = { columns: 100, rows: 40, kittyProtocolActive: false,
     start() { starts++; }, stop() {}, drainInput: async () => {}, write() { writes++; }, moveBy() {}, hideCursor() {}, showCursor() {},
-    clearLine() {}, clearFromCursor() {}, clearScreen() {}, setTitle() {}, setProgress() {}, setProgramStatus() {} };
+    clearLine() {}, clearFromCursor() {}, clearScreen() {}, setTitle() {}, setProgress() {}, setProgramStatus() {} } satisfies Terminal;
   const mode = new InteractiveMode(owner, { terminal }) as unknown as NativeAccess;
   mode.ui.requestRender = () => {};
   mode.ui.queryTerminalColors = async () => ({});
@@ -120,7 +124,7 @@ export async function compactionFixture(options: { product?: boolean; code?: boo
   });
   await mode.bindCurrentSessionExtensions();
   return {
-    directory, owner, mode, modelRuntime,
+    directory, owner, mode, modelRuntime, terminal,
     get manager() { return owner.session.sessionManager; },
     lines(width = 100) { return mode.chatContainer.render(width).map(stripTerminalSequences).map(line => line.trimEnd()); },
     render() { return mode.chatContainer.render(100).map(stripTerminalSequences).join("\n"); },

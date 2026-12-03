@@ -40,21 +40,22 @@ views {
 
   dynamic view attachment-lifecycle {
     title 'Attach, reconfigure and detach transcript presentation'
-    description 'Interactive success path. Native-mode discovery for code, checkpoints and notices is separate from widget attachment. On replacement or shutdown the scope retires without owning Pi history.'
+    description 'Interactive success path. Native-mode discovery for code, checkpoints and notices is separate from widget attachment. Integration retires each session once. Overlapping replacements share a cleanup and wait for the result of an already submitted settings swap. The same TUI receives a single outcome without retaining the retired context or writing to Pi history.'
     variant sequence
 
     pi.agent -> transcript.integration 'session_start: scope lifecycle to the current session'
-    transcript.integration -> transcript.settings 'Load settings policy'
+    transcript.integration -> transcript.settings 'Load the file’s selected profile'
     transcript.integration -> transcript.intent 'Restore branch-local purpose records'
     transcript.integration -> transcript.code.sources 'Start interactive observation before attaching the widget'
     transcript.integration -> pi.tui 'Register the attachment widget'
     pi.tui -> transcript.integration 'Provide the mounted UI through the widget factory'
     transcript.integration -> transcript.rows 'Attach ordinary row decoration and its optional code presentation'
     operator -> transcript.integration 'Run the settings command'
-    transcript.integration -> transcript.settings 'Open the draft'
-    transcript.settings -> settingsFile 'Check the source and save valid policy'
-    transcript.integration <- transcript.settings 'Return the saved policy'
-    transcript.integration -> transcript.rows 'Reconfigure the attachment with the saved policy'
+    transcript.integration -> transcript.settings 'Open the draft for the profile applied in this window'
+    transcript.settings -> transcript.summaries 'Render the draft appearance sample'
+    transcript.settings -> settingsFile 'Check the source and save the edited profile or selected identity'
+    transcript.integration <- transcript.settings 'Return the committed settings'
+    transcript.integration -> transcript.rows 'Apply the committed profile’s presentation'
     pi.agent -> transcript.integration 'session_shutdown: retire this attachment'
     transcript.integration -> transcript.code.sources 'Stop observation and release capture'
     transcript.integration -> transcript.compaction 'Restore owned checkpoint and notice slots and stop native discovery'

@@ -1,13 +1,14 @@
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { TUI } from "@earendil-works/pi-tui";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { attachTranscriptPresentation, UnsupportedTranscriptContainerError, type PresentationAttachment, type PresentationOptions } from "./wiring.js";
 import { ToolNavigation, navigationComponent } from "./navigation.js";
-import { intentGuideline, isRecord } from "./intent.js";
+import { intentGuideline, isRecord, type IntentPolicy } from "./intent.js";
 import { INTENT_ENTRY, IntentTransport } from "./intent-transport.js";
 import { groupingPolicy } from "./grouping-policy.js";
-import { defaultSettings, SettingsFile, type Settings } from "./settings.js";
+import { selectedProfile, singleProfileSettings, SettingsFile, type Settings, type SettingsDocument } from "./settings.js";
 import { editSettings } from "./settings-ui.js";
 import { resolveAppearance } from "./transcript-appearance.js";
 import { CodemodeRuntime } from "./codemode/pi.js";
@@ -20,6 +21,22 @@ export const TRANSCRIPT_UI_VERSION = packageMetadata.version;
 const WIDGET_KEY = "pi-transcript-ui-attachment";
 const INTENT_PROMPT_SECTION = "pi_transcript_ui_intent";
 const NATIVE_HOST_NOTICE = "Transcript UI cannot attach to this host's transcript; original tool display is unchanged.";
+const SETTINGS_NOTICE = Symbol.for("pi-transcript-ui.settings-save-notice.v1");
+
+interface SettingsNotice {
+  readonly message: string;
+  readonly level: "info" | "warning" | "error";
+}
+
+interface PendingSettingsWrite {
+  readonly result: Promise<SettingsDocument>;
+  readonly admission: { replacing: boolean };
+}
+
+// Pi creates a fresh extension on replacement, but retains the window's TUI.
+const noticeScope = globalThis as typeof globalThis & {[SETTINGS_NOTICE]?: WeakMap<TUI, SettingsNotice>};
+const settingsNotices = noticeScope[SETTINGS_NOTICE] ??= new WeakMap<TUI, SettingsNotice>();
+
 function notify(ctx: ExtensionContext, message: string, level: "info" | "warning" | "error"): void {
   if (ctx.hasUI) ctx.ui.notify(message, level);
   else process.stderr.write(`transcript-ui: ${message}\n`);
@@ -29,8 +46,14 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   const file = new SettingsFile(process.env["PI_TRANSCRIPT_UI_SETTINGS"] ?? join(getAgentDir(), "extensions", "pi-transcript-ui", "settings.json"));
   let reportPersistenceError: (error: unknown) => void = (error) => { process.stderr.write(`transcript-ui intent was not persisted: ${String(error)}\n`); };
   const intents = new IntentTransport((records) => pi.appendEntry(INTENT_ENTRY, records), (error) => { reportPersistenceError(error); });
-  let settings = defaultSettings();
-  const codemode = new CodemodeRuntime(pi, () => settings.display.codemode);
+  let runningProfile = selectedProfile(singleProfileSettings());
+  let runPurpose: IntentPolicy | undefined;
+  let settingsSession: symbol | undefined;
+  let editorSession: symbol | undefined;
+  let settingsWrite: PendingSettingsWrite | undefined;
+  let settingsWindow: TUI | undefined;
+  let retiringSession: Promise<void> | undefined;
+  const codemode = new CodemodeRuntime(pi, () => runningProfile.settings.display.codemode);
   const codemodePresentation = new CodemodePresentation(codemode);
   const compaction = new CompactionRuntime();
   let nativeObservation: NativeModeObservation | undefined;
@@ -75,6 +98,12 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   };
   pi.registerShortcut("ctrl+shift+o", { description: "Navigate tool groups and members", handler: navigate });
   pi.on("session_start", async (_event, ctx) => {
+    if (retiringSession) {
+      await retiringSession;
+      retiringSession = undefined;
+    }
+    settingsSession = Symbol();
+    runPurpose = undefined;
     nativeContext = ctx;
     closeNavigator?.();
     detach?.(); detach = undefined; reconfigure = undefined;
@@ -83,7 +112,8 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     reportPersistenceError = (error) => {
       notify(ctx, `Transcript intent was not saved: ${String(error)}`, "error");
     };
-    try { settings = (await file.load()).settings; }
+    if (settingsWrite?.admission.replacing) await settingsWrite.result.catch(() => {});
+    try { runningProfile = selectedProfile((await file.load()).document); }
     catch (error) { notify(ctx, `Settings not loaded: ${String(error)}`, "error"); }
     intents.restore(ctx.sessionManager.getBranch());
     codemode.start(ctx);
@@ -92,12 +122,14 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     else if (nativeFailure) reportNativeFailure(nativeFailure);
     live = true;
     ctx.ui.setWidget(WIDGET_KEY, (tui) => {
+      settingsWindow = tui;
       codemode.setRoot(tui);
       reconfigure = () => {
         closeNavigator?.();
         if (!live) { detach?.(); detach = undefined; return; }
         if (toolAttachmentFailure) { codemode.start(ctx); codemode.captureMode(nativeObservation?.mode); codemode.setRoot(tui); }
         try {
+          const {settings} = runningProfile;
           const options: PresentationOptions = {
             getTheme: () => ctx.ui.theme, requestRender: () => tui.requestRender(), grouping: groupingPolicy(settings.grouping), displayLimits: settings.display,
             appearance: resolveAppearance(settings.display),
@@ -130,59 +162,123 @@ export default function transcriptUi(pi: ExtensionAPI): void {
         }
       };
       if (live && !detach) reconfigure();
+      const notice = settingsNotices.get(tui);
+      if (notice) {
+        settingsNotices.delete(tui);
+        notify(ctx, notice.message, notice.level);
+      }
       return { render: () => [], invalidate: () => {} };
     });
   });
   pi.on("session_tree", (_event, ctx) => { intents.restore(ctx.sessionManager.getBranch()); });
-  pi.on("session_shutdown", (_event, ctx) => {
+  pi.on("session_shutdown", async (event, ctx) => {
+    if (retiringSession) return retiringSession;
+
+    settingsSession = undefined;
+    runPurpose = undefined;
     live = false;
-    const failures: unknown[] = [];
-    for (const cleanup of [
-      () => codemode.shutdown(), stopNative, () => closeNavigator?.(),
-      () => { detach?.(); detach = undefined; reconfigure = undefined; },
-      () => codemodePresentation.dispose(),
-      () => { if (ctx.mode === "tui") ctx.ui.setWidget(WIDGET_KEY, undefined); },
-    ]) try { cleanup(); } catch (error) { failures.push(error); }
-    if (failures.length) notify(ctx, `Transcript cleanup incomplete: ${String(failures[0])}`, "error");
+    const write = settingsWrite, window = settingsWindow;
+    settingsWrite = undefined;
+    settingsWindow = undefined;
+    const publish = (notice: SettingsNotice) => {
+      if (window && event.reason !== "quit") settingsNotices.set(window, notice);
+      else notify(ctx, notice.message, notice.level);
+    };
+    const submitted = write?.admission.replacing ? write.result : undefined;
+    // Overlapping replacements must join the same retirement before any of them can load settings.
+    const retirement = retiringSession = submitted ? submitted.then(
+      () => publish({message: "Transcript UI settings saved.", level: "info"}),
+      error => publish({message: `Settings unchanged: ${String(error)}`, level: "error"}),
+    ) : Promise.resolve();
+
+    try {
+      const failures: unknown[] = [];
+      for (const cleanup of [
+        () => codemode.shutdown(), stopNative, () => closeNavigator?.(),
+        () => { detach?.(); detach = undefined; reconfigure = undefined; },
+        () => codemodePresentation.dispose(),
+        () => { if (ctx.mode === "tui") ctx.ui.setWidget(WIDGET_KEY, undefined); },
+      ]) try { cleanup(); } catch (error) { failures.push(error); }
+      if (failures.length) notify(ctx, `Transcript cleanup incomplete: ${String(failures[0])}`, "error");
+      if (write && !submitted) {
+        publish({message: "Settings not saved: the session changed before the file was replaced.", level: "warning"});
+      }
+    } finally {
+      await retirement;
+    }
   });
   pi.on("before_agent_start", (event) => {
+    const purpose = runPurpose = {...runningProfile.settings.intent};
     const options = event.systemPromptOptions;
     if (options && "sections" in options && isRecord(options.sections)) {
-      if (settings.intent.enabled) options.sections[INTENT_PROMPT_SECTION] = intentGuideline(settings.intent.language);
+      if (purpose.enabled) options.sections[INTENT_PROMPT_SECTION] = intentGuideline(purpose.language);
       else delete options.sections[INTENT_PROMPT_SECTION];
       return;
     }
 
-    if (settings.intent.enabled) return {
-      systemPrompt: `${event.systemPrompt}\n\n${intentGuideline(settings.intent.language)}`,
+    if (purpose.enabled) return {
+      systemPrompt: `${event.systemPrompt}\n\n${intentGuideline(purpose.language)}`,
     };
   });
   pi.on("before_provider_request", (event, ctx) => {
     const active = new Set(pi.getActiveTools());
-    return intents.preparePayload(event.payload, pi.getAllTools().filter((tool) => active.has(tool.name)), settings.intent, (message) => {
+    return intents.preparePayload(event.payload, pi.getAllTools().filter((tool) => active.has(tool.name)), runPurpose ?? runningProfile.settings.intent, (message) => {
       if (warned.has(message)) return;
       warned.add(message);
       notify(ctx, message, "warning");
     });
   });
+  pi.on("agent_settled", () => { runPurpose = undefined; });
   pi.on("message_end", (event) => {
     const message = intents.prepareMessage(event.message);
     return message === event.message ? undefined : { message: message as typeof event.message };
   });
   const openSettings = async (ctx: ExtensionContext): Promise<void> => {
-    if (!ctx.hasUI) return;
+    const session = settingsSession;
+    if (!session || editorSession === session || settingsWrite || !ctx.hasUI) return;
+    editorSession = session;
+    const isCurrent = () => session === settingsSession;
     try {
-      const updated = await editSettings(ctx.ui, file);
-      if (!updated) return;
+      const loaded = await file.load();
+      if (!isCurrent()) return;
+      const change = await editSettings(ctx.ui, loaded.document, runningProfile, ctx.mode === "tui");
+      if (!change || !isCurrent()) return;
 
-      const withoutAppearance = ({display: {messageAppearance, toolRowStyle, toolFailureEmphasis, ...display}, ...other}: Settings) =>
-        ({...other, display});
-      const sameExceptAppearance = isDeepStrictEqual(withoutAppearance(settings), withoutAppearance(updated));
-      settings = updated;
-      if (detach && sameExceptAppearance) detach.setAppearance(resolveAppearance(updated.display));
-      else reconfigure?.();
-      ctx.ui.notify(`Transcript UI settings saved: ${file.path}`, "info");
-    } catch (error) { ctx.ui.notify(`Settings unchanged: ${String(error)}`, "error"); }
+      const admission = {replacing: false};
+      const result = file.save(change.document, loaded.original, phase => {
+        if (!isCurrent()) return false;
+        if (phase === "replace") admission.replacing = true;
+        return true;
+      });
+      const write = {result, admission};
+      settingsWrite = write;
+      let committed: SettingsDocument;
+      try { committed = await result; }
+      finally { if (settingsWrite === write) settingsWrite = undefined; }
+      if (!isCurrent()) return;
+
+      try {
+        if (change.applyProfileId !== undefined) {
+          const profile = committed.profiles.find(profile => profile.id === change.applyProfileId)!;
+          const previous = runningProfile.settings;
+          const updated = profile.settings;
+          const withoutAppearance = ({display: {messageAppearance, toolRowStyle, toolFailureEmphasis, ...display}, ...other}: Settings) =>
+            ({...other, display});
+          runningProfile = profile;
+          if (detach && isDeepStrictEqual(withoutAppearance(previous), withoutAppearance(updated))) {
+            detach.setAppearance(resolveAppearance(updated.display));
+          } else reconfigure?.();
+        } else {
+          const saved = committed.profiles.find(profile => profile.id === runningProfile.id);
+          if (saved) runningProfile = {...runningProfile, name: saved.name};
+        }
+        ctx.ui.notify(`Transcript UI settings saved: ${runningProfile.name}`, "info");
+      } catch (error) { ctx.ui.notify(`Settings saved, but this window could not refresh: ${String(error)}`, "error"); }
+    } catch (error) {
+      if (isCurrent()) ctx.ui.notify(`Settings unchanged: ${String(error)}`, "error");
+    } finally {
+      if (editorSession === session) editorSession = undefined;
+    }
   };
   const showHelp = (ctx: ExtensionContext): void => {
     notify(ctx, [

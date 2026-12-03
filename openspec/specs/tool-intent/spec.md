@@ -56,3 +56,13 @@ Purpose SHALL be optional. When shown, purpose SHALL be visually separate from t
 
 - **WHEN** the command or target explains the call and no purpose is supplied
 - **THEN** the summary has no substitute and can use the remaining width for its description
+
+### Requirement: Keep purpose guidance and provider schemas on the same run policy
+
+When a run composes its prompt, the extension SHALL use the same tool-purpose policy for that prompt and subsequent provider requests of the run. Changing profiles or saving settings can update presentation immediately; it SHALL NOT change the captured generation policy.
+
+#### Scenario: Save another purpose policy while a run is active
+
+- **WHEN** a user changes tool-purpose settings between provider requests of a run
+- **THEN** subsequent requests and retries of that run continue using the policy captured for its prompt
+- **AND** a new prompt uses the newly applied settings

@@ -2,15 +2,26 @@
 
 [Back to README](../README.md)
 
-Run `/transcript-ui settings` inside Pi and choose a category:
+Run `/transcript-ui settings` inside Pi. The first row shows the profile this window is using. Each profile holds all of this extension's settings, including its grouping rules, widths, and tool purpose options.
 
-- **Grouping** — Style, rules, and tool inclusion and exclusion lists.
-- **Intent** — Purpose text, language and generation length.
-- **Display** — Transcript appearance, tool row style, failure emphasis, Codemode presentation, tool duration, command previews and summary widths.
+- **Appearance** — Transcript appearance, individual tool row style and error highlight.
+- **Tools & groups** — Grouping rules, tool lists and how to open Code results.
+- **Summary details** — Display widths, command previews and tool duration.
+- **Tool purpose** — Purpose generation, language and length.
 
-Changes stay in one draft as you move between categories. Choose **Back** or press Escape inside a category to return to the main settings menu. Cancelling an individual field editor or chooser returns to its category without changing that option.
+**Back** and Escape keep your draft when leaving a category. **Save** saves the draft to this profile and applies it here. **Cancel** or Escape at the main menu discards unsaved changes.
 
-At the main settings menu, **Save** saves and applies all draft changes immediately. **Cancel** or Escape discards the entire draft.
+## Profiles
+
+You start with **Default**. To try another setup without losing yours:
+
+1. Edit the settings you want to try, then choose **Save as new profile…**. This saves and uses the draft under a new name. The original stays as last saved.
+2. For a clean setup instead, choose **Profile → New from defaults…**, name it, and pick a starting appearance.
+3. To return, choose **Profile → Use Default** (or the name of your original profile). No additional Save is needed.
+
+Before switching away from unsaved edits, the editor asks whether to save them, discard them, or keep editing. **Manage profiles…** renames or deletes saved profiles. To delete the profile in use or selected for startup, use another profile first. Names must be distinct and fit on one line, with at most 64 characters.
+
+**Use** also selects the profile for new sessions. Other open windows keep their current settings. If the startup selection differs, the editor shows it separately; a regular **Save** edits this window's profile without changing the startup selection.
 
 ## Grouping
 
@@ -81,11 +92,11 @@ Tools without a compatible schema keep their original inputs. Freeform custom to
 
 | Menu option | JSON key | Default | Values |
 | --- | --- | --- | --- |
-| Intent | `intent.enabled` | On (`true`) | On / Off |
-| Intent language | `intent.language` | `auto` | `auto`, `en`, `zh-CN` |
-| Intent generation length | `intent.maxLength` | 48 | Integer, clamped to 16–256 Unicode code points |
+| Generate purpose | `intent.enabled` | On (`true`) | On / Off |
+| Language | `intent.language` | `auto` | `auto`, `en`, `zh-CN` |
+| Generation length | `intent.maxLength` | 48 | Integer, clamped to 16–256 Unicode code points |
 
-Turning intent off stops requesting purpose text and hides it in summaries. It does not delete saved session history. See [intent prompt composition](compatibility.md#intent-prompt-composition) for interaction with other extensions' prompt changes.
+Turning off purpose generation hides purpose text immediately without deleting it from history. Requests that belong to a run already in progress keep the policy used for its prompt. See [intent prompt composition](compatibility.md#intent-prompt-composition).
 
 `auto` asks for the user's language; `en` asks for English and `zh-CN` for Simplified Chinese. These settings guide the model; they do not require every call to include a purpose or translate previously saved text.
 
@@ -97,7 +108,7 @@ Generation length and display width are different limits. Generation length coun
 | --- | --- | --- | --- |
 | Total row width | `display.rowMaxWidth` | 120 | Integer, 1–4096 terminal columns |
 | Command display width | `display.commandMaxWidth` | 120 | Integer, 1–4096 terminal columns |
-| Intent display width | `display.intentMaxWidth` | 48 | Integer, 1–4096 terminal columns |
+| Purpose display width | `display.intentMaxWidth` | 48 | Integer, 1–4096 terminal columns |
 
 **Total row width** caps the whole tool summary, including indentation, the expansion marker, description, status, counts and purpose. The viewport can impose a smaller limit. Expanded output is not subject to this summary cap.
 
@@ -129,33 +140,37 @@ PowerShell uses the raw first-line form in either mode. Neither mode changes exe
 
 ## Transcript appearance
 
+In the terminal, **Appearance** shows a **Preview** below the settings. Use the arrow keys to change a setting and see the sample in your Pi theme. The sample updates before you save.
+
 | Menu option | JSON key | Default | Values |
 | --- | --- | --- | --- |
 | Transcript appearance | `display.messageAppearance` | Classic (key omitted) | Classic (`"pi"`), Codex-like (`"codex"`), Claude-like (`"claude"`) |
-| Tool row style | `display.toolRowStyle` | Follow preset (key omitted) | Follow preset, or any of the three styles above |
-| Tool failure emphasis | `display.toolFailureEmphasis` | Follow row style (key omitted) | Failure marker and text (`"marker-and-text"`) or Whole failed summary (`"whole-summary"`) |
+| Tool row style | `display.toolRowStyle` | Preset (key omitted) | Preset, or any of the three styles above |
+| Error highlight | `display.toolFailureEmphasis` | Style default (key omitted) | Custom parts: `"icon"`, `"name"`, `"arguments"`, `"error-text"` |
 
 **Classic** is the original Pi Transcript UI layout. **Codex-like** marks user messages with `›` and replies with `•`. Folded calls use a bullet, as in `• Ran git status --short`. A folded group previews up to three member requests, with a count of remaining calls when it fits.
 
 **Claude-like** marks user messages with `❯` and replies with `⏺`. Tool summaries put the request target in parentheses when available, as in `⏺ Bash(git status --short)`. Groups use an indented heading without an arrow, such as `Searched for 1 pattern, read 2 files`. Opening a group keeps the heading and reveals its calls below it.
 
-**Tool row style** overrides only the summaries of individual calls, including calls inside Code. An explicit choice stays in effect after a preset change; choose **Follow preset** to restore the link. Switching styles leaves grouping rules, open groups, and expanded tool bodies unchanged.
+**Tool row style** overrides only the summaries of individual calls, including calls inside Code. An explicit choice stays in effect after a preset change; choose **Preset** to use its default again. Switching styles leaves grouping rules, open groups, and expanded tool bodies unchanged.
 
-**Tool failure emphasis** controls where the active Pi theme's error color appears. **Failure marker and text** colors the marker and error label. The tool name and arguments keep their normal colors. **Whole failed summary** colors the full caption and keeps the purpose text subdued. Classic defaults to the full caption. Codex-like and Claude-like default to the marker and label. Either choice works with any row style and stays set when you switch styles.
+**Error highlight** controls which parts of a failed tool caption use the Pi theme's error color. Classic defaults to coloring the full caption; Codex-like and Claude-like color the icon and error label. Choose **Custom** to adjust the parts independently. Unchecking **Error text** keeps the error label in its normal color. Custom choices stay set when you change styles.
+
+Version 2 stores the parts as an array, such as `["icon", "name"]` or `[]` for no error color. If you have an older `"marker-and-text"` or `"whole-summary"` setting, returning the checkboxes to their original state keeps it. Choose **Style default** to clear that override.
 
 Codex-like and Claude-like use the theme's success color on the marker when a tool reports successful completion. For `exec_command` and `write_stdin`, they also need a confirmed zero exit; a nonzero exit alone is not a tool failure. Code's aggregate header stays neutral unless the invocation itself fails.
 
 Both alternate presets align wrapped message text and use the terminal background for user messages. Messages the extension cannot adapt keep their native appearance. In Pi fullscreen, copying a selection includes any role marker it covers.
 
-To restore the original layout, select **Classic**, **Follow preset**, and **Follow row style**. Save those choices before switching to an older version that does not recognize the appearance settings.
+To restore the original appearance, select **Classic**, **Preset (Classic)**, and **Style default**.
 
 ## Codemode
 
 | Menu option | JSON key | Default | Values |
 | --- | --- | --- | --- |
-| Codemode | `display.codemode` | Independent items (indented) (`"items"`) | Independent items (indented) (`"items"`) / Independent items (flat) (`"flat"`) / Original (`"native"`) |
+| Code results | `display.codemode` | Separate items (indented) (`"items"`) | Separate items (indented) (`"items"`) / Separate items (flat) (`"flat"`) / Original (`"native"`) |
 
-Use **Independent items (indented)** or **Independent items (flat)** to browse Call, activity and Script output separately. Choose **Original** to open the whole selected renderer with the same compact Code summary. These choices do not change the renderer's own code visibility setting. See [browsing Codemode and exec](usage.md#codemode) for examples and fallback behavior.
+In **Tools & groups**, choose **Separate items** to browse Call, activity and Script output separately, with or without indentation. Choose **Original** to open the whole selected renderer. This setting also works with **No grouping**. See [browsing Codemode and exec](usage.md#codemode) for fallback behavior.
 
 Save applies the chosen layout immediately. To go back to a release without this setting, remove the key; if the older release supports only items and native, choose one of those before reverting.
 
@@ -169,7 +184,7 @@ You do not need to edit JSON to use the settings menu. For manual editing, the d
 
 If you configure a different Pi agent directory, the `extensions/pi-transcript-ui/settings.json` suffix is relative to that directory. Set `PI_TRANSCRIPT_UI_SETTINGS` before starting Pi to override the complete file path.
 
-The file is created only when you save. After editing it outside Pi, run `/reload` to apply the changes.
+The file is created only when you save. After editing it outside Pi, run `/reload` to load the selected profile. If the editor reports that the file changed, reopen it before retrying.
 
 ### Default configuration
 
@@ -197,6 +212,10 @@ The file is created only when you save. After editing it outside Pi, run `/reloa
 }
 ```
 
-If Save reports that the file changed, reopen the editor before retrying. When upgrading an older version-1 file, leave newer optional fields out to use their defaults. If a compatible custom writer now groups automatically, add its exact name to **Standalone tools**; removing it from a positive list is not the same as excluding it.
+### Named profiles
+
+Existing version-1 settings load as **Default** without rewriting the file. Version 2 stores `activeProfile` as an ID and `profiles` as a list of entries with `id`, `name`, and `settings`. Each entry's `settings` has the same grouping, intent, and display objects, with no inner version. IDs and names must be unique. Keep the ID when renaming a profile.
+
+A second profile, a renamed Default, or a custom highlight array requires version 2. Older versions of the extension cannot read version 2; keep a version-1 copy if you need to downgrade. All profiles share the 1 MiB file limit.
 
 See the [settings specification on the development branch](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/transcript-settings/spec.md) for file validation and save behavior.

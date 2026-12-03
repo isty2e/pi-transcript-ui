@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { displayFor, joinLine, runningLine, settledLine, targetText } from "../src/display.js";
 import { defaultSettings, parseSettings, SettingsFile } from "../src/settings.js";
-import { editSettings } from "../src/settings-ui.js";
+import { editSingleProfile as editSettings, loadSelectedSettings } from "./fixtures/single-profile-settings.js";
 
 it("gives the command space before intent in running, completed and error rows", () => {
   const command = "npm run integration -- " + "x".repeat(200);
@@ -59,9 +59,9 @@ it("loads old files without rewriting or replacing explicit intent limits", asyn
     const store = new SettingsFile(join(dir, "settings.json"));
     const { display: _display, ...legacy } = defaultSettings();
     legacy.intent.maxLength = 96;
-    const original = JSON.stringify(legacy);
+    const original = JSON.stringify({version: 1, ...legacy});
     await writeFile(store.path, original);
-    const loaded = await store.load();
+    const loaded = await loadSelectedSettings(store);
     expect(loaded.settings.intent.maxLength).toBe(96);
     expect(loaded.settings.display).toEqual({ rowMaxWidth: 120, commandMaxWidth: 120, intentMaxWidth: 48, commandPreview: 'compact', toolDuration: true, codemode: 'items' });
     expect(await readFile(store.path, "utf8")).toBe(original);
@@ -80,16 +80,16 @@ it("saves generation and all display limits and discards cancelled width changes
   try {
     const store = new SettingsFile(join(dir, "settings.json"));
     const ui = { custom: vi.fn(), select: vi.fn(), input: vi.fn(), editor: vi.fn(), notify: vi.fn() };
-    ui.select.mockResolvedValueOnce("Display").mockResolvedValueOnce("Command display width: 120").mockResolvedValueOnce("Intent display width: 48").mockResolvedValueOnce("Back")
-      .mockResolvedValueOnce("Intent").mockResolvedValueOnce("Intent generation length: 48").mockResolvedValueOnce("Back")
-      .mockResolvedValueOnce("Display").mockResolvedValueOnce("Total row width: 120").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
+    ui.select.mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Command display width: 120").mockResolvedValueOnce("Purpose display width: 48").mockResolvedValueOnce("Back")
+      .mockResolvedValueOnce("Tool purpose").mockResolvedValueOnce("Generation length: 48").mockResolvedValueOnce("Back")
+      .mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Total row width: 120").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
     ui.input.mockResolvedValueOnce("160").mockResolvedValueOnce("32").mockResolvedValueOnce("24").mockResolvedValueOnce("100");
     const saved = await editSettings(ui, store);
     expect(saved?.display).toEqual({ rowMaxWidth: 100, commandMaxWidth: 160, intentMaxWidth: 32, commandPreview: 'compact', toolDuration: true, codemode: 'items' });
     expect(saved?.intent.maxLength).toBe(24);
-    expect((await store.load()).settings).toEqual(saved);
+    expect((await loadSelectedSettings(store)).settings).toEqual(saved);
     const original = await readFile(store.path, "utf8");
-    ui.select.mockResolvedValueOnce("Display").mockResolvedValueOnce("Command display width: 160").mockResolvedValueOnce("Back").mockResolvedValueOnce("Cancel");
+    ui.select.mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Command display width: 160").mockResolvedValueOnce("Back").mockResolvedValueOnce("Cancel");
     ui.input.mockResolvedValueOnce("200");
     expect(await editSettings(ui, store)).toBeUndefined();
     expect(await readFile(store.path, "utf8")).toBe(original);

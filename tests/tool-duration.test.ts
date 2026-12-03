@@ -6,7 +6,7 @@ import { toolDurationMs } from "../src/tool-duration.js";
 import { codemodeSummary } from "../src/codemode/summary.js";
 import { codemodeLine, displayFor, joinLine, settledLine, shellSessionLine } from "../src/display.js";
 import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
-import { styleLine } from "../src/wiring.js";
+import { styleLine } from "../src/summary-style.js";
 
 const { formatToolDuration } = await import(join(getPackageDir(), "dist/core/tools/render-utils.js")) as {
   formatToolDuration(ms: number): string;

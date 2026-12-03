@@ -108,14 +108,14 @@ it("replaces language and removes only its section after saved settings changes,
     sections: { unrelated: "Keep this section" } });
   expect(renderStructured(result.systemPromptOptions).split(intentGuideline("auto"))).toHaveLength(2);
 
-  await saveIntent(runner, ["Intent", "Intent language: auto", "en", "Back", "Save"]);
+  await saveIntent(runner, ["Tool purpose", "Language: auto", "en", "Back", "Save"]);
   result = await start("Next turn", result.systemPromptOptions);
   const english = renderStructured(result.systemPromptOptions);
   expect(english.split(intentGuideline("en"))).toHaveLength(2);
   expect(english).not.toContain(intentGuideline("auto"));
   expect(result.systemPromptOptions.forceSystemPrompt).toBeUndefined();
 
-  await saveIntent(runner, ["Intent", "Intent: on", "Back", "Save"]);
+  await saveIntent(runner, ["Tool purpose", "Generate purpose: on", "Back", "Save"]);
   result = await start("Disabled turn", result.systemPromptOptions);
   const disabled = renderStructured(result.systemPromptOptions);
   expect(disabled).not.toContain("displaySummary");
@@ -124,7 +124,7 @@ it("replaces language and removes only its section after saved settings changes,
   expect(disabled).toContain("Keep this section");
   expect(result.systemPromptOptions.forceSystemPrompt).toBeUndefined();
 
-  await saveIntent(runner, ["Intent", "Intent: off", "Back", "Save"]);
+  await saveIntent(runner, ["Tool purpose", "Generate purpose: off", "Back", "Save"]);
   result = await start("Re-enabled turn", result.systemPromptOptions);
   expect(renderStructured(result.systemPromptOptions).split(intentGuideline("en"))).toHaveLength(2);
   expect(result.systemPromptOptions.sections?.unrelated).toBe("Keep this section");
@@ -134,7 +134,7 @@ it("replaces language and removes only its section after saved settings changes,
 it("starts disabled without contributing guidance or altering existing structured sections", async () => {
   const settings = defaultSettings();
   settings.intent.enabled = false;
-  await writeFile(settingsPath, JSON.stringify(settings));
+  await writeFile(settingsPath, JSON.stringify({version: 1, ...settings}));
   const { errors, start } = await structuredRunner();
   const options: StructuredPromptOptions = { cwd: directory, customPrompt: "Original instructions", sections: { other: "Other instructions" } };
   const result = await start("Disabled turn", options);

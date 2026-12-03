@@ -8,12 +8,24 @@ Let users control summaries, grouping and intent in Pi or in a versioned setting
 
 ### Requirement: Resolve and validate versioned settings
 
-The extension SHALL use PI_TRANSCRIPT_UI_SETTINGS when set, otherwise extensions/pi-transcript-ui/settings.json under Pi's agent directory. A missing file SHALL use defaults without writing a file. Version 1 SHALL require grouping.exploration, grouping.mutation and the intent object. Omitted display options and grouping.standalone SHALL receive defaults without rewriting the file. Unknown keys, invalid values and files over 1 MiB SHALL be reported rather than silently discarded or rewritten.
+Settings SHALL use PI_TRANSCRIPT_UI_SETTINGS or, by default, extensions/pi-transcript-ui/settings.json under Pi's agent directory. A missing file SHALL load defaults without writing. Version 1 SHALL require grouping.exploration, grouping.mutation and intent. Version 2 SHALL validate every profile and the selected identity. Unknown keys, invalid values and files over 1 MiB SHALL be reported without rewriting.
 
 #### Scenario: Read an older version-1 file
 
 - **WHEN** a valid file omits the display object and standalone list
 - **THEN** defaults fill those settings in use without changing the file
+- **AND** the settings are available as the Default profile
+
+#### Scenario: Keep compatible storage when possible
+
+- **WHEN** only the implicit Default profile exists and all of its settings fit version 1
+- **THEN** Save writes version 1
+- **AND** additional profiles, a renamed Default or a new Custom highlight selection require version 2
+
+#### Scenario: Reject an invalid inactive profile
+
+- **WHEN** a version-2 file refers to a missing selected profile or has any invalid profile
+- **THEN** the extension reports the invalid file rather than dropping a profile or guessing a selection
 
 ### Requirement: Validate exact-name grouping lists
 
@@ -68,7 +80,7 @@ An omitted style SHALL use related, and omitted rules SHALL mean no explicit rul
 
 ### Requirement: Edit grouping style and ordered rules in Pi
 
-The Grouping menu SHALL expose Style and Rules alongside the existing tool lists. Rules SHALL be listed in first-match order and support adding, editing, moving and deleting. The menu SHALL indicate inactive rules or lists without clearing them. A rule editor SHALL show its heading preview, Match any entries and a separate heading action.
+Tools & groups SHALL expose grouping style, rules in first-match order, exact-name lists and Code result organization. Rules SHALL support adding, editing, moving and deleting. Inactive rules or lists SHALL remain visible without being cleared. A rule editor SHALL show its heading preview, Match any entries and a separate heading action. Summary details SHALL contain display widths, command preview and timing; Tool purpose SHALL contain generation settings.
 
 #### Scenario: A style disables part of the policy
 
@@ -78,11 +90,16 @@ The Grouping menu SHALL expose Style and Rules alongside the existing tool lists
 #### Scenario: Change rule precedence
 
 - **WHEN** the user moves an overlapping rule above another and saves
-- **THEN** the new order takes effect immediately and is shown when the settings are reopened
+- **THEN** the new order takes effect immediately and is shown when settings are reopened
+
+#### Scenario: View Code items without adjacent tool grouping
+
+- **WHEN** No grouping and separate Code items are selected
+- **THEN** calls are not grouped by adjacency and supported Code children still appear as separate items
 
 ### Requirement: Isolate tentative rule edits
 
-Done SHALL validate a tentative rule and replace its entry in the settings draft; Escape SHALL discard the tentative rule. Reordering and deletion SHALL modify only the draft. Only the main Save SHALL persist and apply the draft.
+Done SHALL validate a tentative rule and replace its entry in the settings draft; Escape SHALL discard the tentative rule. Reordering and deletion SHALL modify only the draft. Only an action that explicitly saves the draft SHALL persist it.
 
 #### Scenario: Abandon an edit or the entire draft
 
@@ -114,37 +131,43 @@ Intent SHALL default to enabled, auto and 48 Unicode code points; en and zh-CN a
 
 ### Requirement: Choose the transcript appearance
 
-Display settings SHALL offer Classic, Codex-like and Claude-like presets for message, group and individual tool call presentation. The existing `display.messageAppearance` values SHALL still be accepted; `"pi"` and absence select Classic. A separate Tool row style choice SHALL follow the preset when omitted or apply its explicit style regardless of the preset. Both choices SHALL use the existing draft and Save contract.
+Appearance SHALL offer Classic, Codex-like and Claude-like presets for messages, groups and individual tool calls. The existing display.messageAppearance values SHALL still be accepted; pi and absence select Classic. A separate Tool row style SHALL follow the preset when omitted or apply its explicit style regardless of preset. Appearance edits SHALL affect only the draft until saved.
 
 #### Scenario: The user saves an alternate appearance
 
 - **WHEN** the user selects and saves an alternate appearance
 - **THEN** it applies to the current messages, groups and tool calls that follow the preset, and is used when settings are loaded again
+- **AND** it does not replace other profile settings
 
 #### Scenario: The user overrides the individual tool style
 
 - **WHEN** the user selects a Tool row style and later saves a different preset
-- **THEN** individual tool calls retain the selected style until the user chooses Follow preset
+- **THEN** individual tool calls retain the selected style until the user chooses Preset
 - **AND** the changes do not reset disclosure
 
 ### Requirement: Choose failure emphasis independently of the tool row style
 
-Display settings SHALL offer Tool failure emphasis with Follow row style, Failure marker and text, and Whole failed summary. Omission SHALL use the default of the effective Tool row style. An explicit choice SHALL apply to any row style and survive a change of the preset or row style until the user chooses Follow row style. Saves SHALL use the existing draft contract and apply in place without resetting disclosure.
+Error highlight SHALL offer Style default or Custom selection of the icon, tool name, arguments and error text. Custom SHALL start with the currently effective selection. Explicit choices SHALL survive changes of preset or row style. Existing version-1 choices SHALL remain accepted. Saving only appearance SHALL apply in place without resetting disclosure.
 
 #### Scenario: Combine Classic rows and failure indicators
 
-- **WHEN** the effective Tool row style is Classic and the user saves Failure marker and text
+- **WHEN** the effective Tool row style is Classic and the user chooses only the icon and error text
 - **THEN** failed calls retain their Classic shape, while their names and arguments are not covered by the failure color
 
 #### Scenario: Keep an explicit selection across appearance changes
 
-- **WHEN** an explicit failure emphasis matches today's default and the user later saves a different Tool row style
-- **THEN** the explicit emphasis is retained
-- **AND** clearing it restores the currently effective row style's default
+- **WHEN** an explicit highlight selection matches today's default and the user later saves a different Tool row style
+- **THEN** the explicit selection is retained
+- **AND** Style default restores the currently effective row style's default
+
+#### Scenario: Restore the original legacy highlight in the draft
+
+- **WHEN** the user changes the checked parts of a legacy highlight and restores the same set before saving, without resetting to Style default
+- **THEN** the original highlight and its file-format compatibility are preserved, even after leaving and reopening Appearance
 
 ### Requirement: Apply changes only on successful Save
 
-Save SHALL validate and persist the draft before applying it immediately without reload. Failed saves before replacement SHALL keep running settings unchanged and report the failure. Save SHALL refuse a detected file change since the dialog opened without claiming a lock against simultaneous writers. Closing the main menu without Save SHALL discard the draft.
+Actions that save settings or change profile selection SHALL validate and persist before applying presentation without reload. A failed replacement SHALL keep running settings unchanged and report the failure. A detected change since opening SHALL refuse the write without claiming a lock against simultaneous writers. Cancel SHALL discard only the current draft.
 
 #### Scenario: Move between categories without saving
 
@@ -153,5 +176,86 @@ Save SHALL validate and persist the draft before applying it immediately without
 
 #### Scenario: Settings have changed on disk
 
-- **WHEN** Save detects a change since the editor was opened
+- **WHEN** a write detects a change since the editor was opened
 - **THEN** the editor does not overwrite it and directs the user to reopen the dialog
+
+#### Scenario: Replace the session during an accepted settings write
+
+- **WHEN** a session is replaced after a settings action starts saving but before its final file swap has begun
+- **THEN** the write is cancelled and a notice reports that outcome to the same window or dialog client
+
+#### Scenario: Replace the session after the final file swap begins
+
+- **WHEN** one or more replacement requests retire the same session during a settings file swap
+- **THEN** the swap settles before any replacement session loads settings
+- **AND** a single notice reports its actual result to the same window or dialog client
+
+### Requirement: Save independent complete profiles
+
+A profile SHALL hold all extension settings, including inactive rules and explicit overrides. Profiles SHALL have a distinct identity and a unique, nonblank single-line name of at most 64 Unicode code points after trimming. Rename SHALL NOT change identity. The settings file SHALL remember one selected profile. Profiles SHALL NOT hold Pi settings or session state.
+
+#### Scenario: Save a trial without overwriting the source
+
+- **WHEN** the user chooses Save as new profile with a modified draft
+- **THEN** the complete draft is saved under the new name and used in this window
+- **AND** the source profile stays as last saved
+
+#### Scenario: Start from extension defaults
+
+- **WHEN** the user creates a profile from defaults and chooses a starting appearance
+- **THEN** the new profile starts with extension defaults and that appearance and is used in this window
+
+#### Scenario: Rename or delete a profile
+
+- **WHEN** the user explicitly renames a profile or confirms deletion of an unused profile
+- **THEN** only that profile's name or membership changes
+- **AND** the editor does not offer removal of the last profile, the window's current profile or the file's selected profile
+
+### Requirement: Use a saved profile without a second Save
+
+Use SHALL persist the next-start choice and apply the saved profile in this window. If the current draft has edits, Use or creation from defaults SHALL allow saving those edits, discarding them, or continuing to edit. Saving the draft and switching SHALL be one file replacement.
+
+#### Scenario: Return to a previous setup
+
+- **WHEN** the user chooses Use on a saved profile after trying another one
+- **THEN** its full saved configuration applies without a separate Save
+- **AND** the other saved profile remains available
+
+#### Scenario: Preserve edits while switching
+
+- **WHEN** the user chooses to save edits before using another profile
+- **THEN** both the edits and the selection are saved together, or neither changes
+
+### Requirement: Keep window selection separate from file selection
+
+Other running Pi windows SHALL NOT change when the file's selection changes. On opening settings, the editor SHALL identify this window's profile separately from a different startup selection. Edits SHALL target the window's profile, not silently substitute another profile.
+
+#### Scenario: Another window selected a profile
+
+- **WHEN** a window opens settings after a different window used another profile
+- **THEN** it can edit its own profile, and a regular Save does not change the next-start choice
+
+#### Scenario: The window's profile was removed elsewhere
+
+- **WHEN** a running profile is no longer in the file
+- **THEN** the editor identifies it as unsaved and allows saving it under a new name, using a saved profile, or cancelling
+- **AND** Save does not overwrite a different profile
+
+### Requirement: Preview draft appearance inline
+
+The interactive terminal Appearance screen SHALL show an inline sample in the active Pi theme. It SHALL reflect the draft's effective preset, tool row style and failure highlight. Changing the draft SHALL update the sample without saving, changing the live transcript or executing a tool. The sample MAY be shortened to leave room for the focused setting in a small terminal.
+
+#### Scenario: Adjust only color in the sample
+
+- **WHEN** the user opens Custom and changes a failure highlight selection in Appearance
+- **THEN** the sample shows the selected error-colored parts without another menu or applying the draft
+
+#### Scenario: Compare group appearances
+
+- **WHEN** the group example fits in the preview
+- **THEN** it uses the transcript's group styling, member previews and configured row width for that preset
+
+#### Scenario: Use settings through a non-terminal dialog host
+
+- **WHEN** the host offers settings dialogs but no custom terminal component
+- **THEN** the editor provides the same settings and save choices without the inline sample

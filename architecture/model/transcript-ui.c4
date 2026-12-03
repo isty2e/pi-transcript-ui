@@ -7,7 +7,7 @@ model {
     description 'In-process Pi extension. Adds transcript presentation and optional intent without taking ownership of tools or session history.'
 
     integration = component 'Extension integration' {
-      description 'Registers Pi hooks, commands and shortcut; discovers the native interactive instance and owns session attachment, reconfiguration and teardown. Source: src/index.ts and src/native-mode.ts.'
+      description 'Registers Pi hooks, commands and shortcut; discovers the native interactive instance and owns attachment, reconfiguration and teardown. Gives the same TUI the outcome of a settings write interrupted by session replacement. Source: src/index.ts and src/native-mode.ts.'
     }
     rows = component 'Transcript rows and disclosure' {
       description 'Adapts mounted Pi components for compact rows, adjacency groups and navigation. Styles native messages and group headings, and combines row shape and status emphasis in individual tool summaries. Pi owns the theme and native tool bodies; Pi-Bolt retains ownership of memory compaction and instance replacement. Source: src/wiring.ts, src/message-appearance.ts, src/display.ts, src/bolt-message-render.ts and src/navigation.ts.'
@@ -16,7 +16,7 @@ model {
       description 'Resolves rules and fallback keys from normalized tool facts. Computes local runs from keys and boundary roles without owning mounted components, bodies or folds. Source: src/grouping-policy.ts and src/adjacent-runs.ts.'
     }
     summaries = component 'Summary interpretation' {
-      description 'Interprets request, phase and result evidence; determines operations, aggregates metrics and fits display text. Shared by direct tools and nested activity. Entry points: src/tool-summary.ts, src/group-summary.ts and src/display.ts. Capability and formatting helpers interpret patch requests, shell sessions, paths and command syntax.'
+      description 'Interprets request, phase and result evidence; determines operations, aggregates metrics and fits display text. Direct tools, nested activity and the appearance sample share summary projection and styling. Entry points: src/tool-summary.ts, src/group-summary.ts, src/display.ts and src/summary-style.ts.'
     }
     code = component 'Code invocation presentation' {
       description 'One presentation boundary for native codemode and compatible JavaScript exec. Source: src/codemode/.'
@@ -41,10 +41,10 @@ model {
       description 'Owns the instance source-render hooks and exact slot binding for checkpoints and ordinary notices. Checkpoints alone resolve explicit links and route diagnostics. Ordinary notices derive a heading from the source and keep the selected native component for disclosure. Source: src/compaction/ and src/notices/.'
     }
     intent = component 'Intent transport' {
-      description 'Separates optional model-supplied purpose from tool arguments and restores display metadata from the branch without requiring an attached tool view. Source: src/intent-transport.ts and src/intent.ts, with prompt hooks in src/index.ts.'
+      description 'Separates optional model-supplied purpose from tool arguments and restores branch-local display metadata. Integration captures the purpose policy for prompt composition and provider requests of a run. Source: src/intent-transport.ts and src/intent.ts, with hooks in src/index.ts.'
     }
-    settings = component 'Settings editor and file boundary' {
-      description 'Owns the settings draft, validation and persistence. Applies configuration through the integration coordinator. Source: src/settings-ui.ts and src/settings.ts.'
+    settings = component 'Settings profiles and editor' {
+      description 'Owns versioned profile reads and replacement, and one detached editor draft. Integration owns the settings applied in this window. Source: src/settings.ts, src/settings-ui.ts and src/appearance-settings-ui.ts.'
     }
 
     integration -[publicApi]-> pi.agent 'Registers session and request hooks'
@@ -53,7 +53,7 @@ model {
     integration -> rows 'Supplies grouping, display policy and intent; applies appearance-only changes to the live transcript'
     integration -> code.sources 'Owns the observation lifecycle and supplies the current Code layout choice'
     integration -> compaction 'Attaches native entry and message presentation to the discovered mode'
-    integration -> settings 'Loads policy and opens the settings command'
+    integration -> settings 'Loads the startup selection and opens a draft for the applied profile'
     integration -> intent 'Routes prompt, provider, message and session hooks'
 
     rows -[hostSeam]-> pi.tui 'Decorates mounted chat and tool components'
@@ -83,8 +83,9 @@ model {
     compaction -[hostSeam]-> pi.tui 'Binds checkpoints and notices at instance source-render seams, separate from tool decoration'
     intent -[publicApi]-> pi.agent 'Adapts supported provider requests and extracts extension-owned purpose'
     intent -[publicApi]-> pi.session 'Appends and restores presentation-only purpose entries'
-    settings -[publicApi]-> pi.tui 'Presents the interactive editor'
-    settings -> settingsFile 'Loads settings and replaces the file on Save'
+    settings -[publicApi]-> pi.tui 'Presents the editor and an inline appearance sample'
+    settings -> summaries 'Renders fixed preview examples through the shared summary projection'
+    settings -> settingsFile 'Reads a profile document and replaces it on an explicit save or selection'
   }
 
   operator -> transcript 'Reads summaries, discloses entries and edits settings in Pi'
