@@ -10,7 +10,7 @@ import { INTENT_ENTRY, IntentTransport } from "./intent-transport.js";
 import { groupingPolicy } from "./grouping-policy.js";
 import { selectedProfile, singleProfileSettings, SettingsFile, type Settings, type SettingsDocument } from "./settings.js";
 import { editSettings } from "./settings-ui.js";
-import { resolveAppearance } from "./transcript-appearance.js";
+import { resolveAppearance, resolveWorkingIndicator, WORKING_INDICATORS, type WorkingIndicator } from "./transcript-appearance.js";
 import { CodemodeRuntime } from "./codemode/pi.js";
 import { CodemodePresentation } from "./codemode/view.js";
 import { CompactionRuntime } from "./compaction/pi.js";
@@ -40,6 +40,16 @@ const settingsNotices = noticeScope[SETTINGS_NOTICE] ??= new WeakMap<TUI, Settin
 function notify(ctx: ExtensionContext, message: string, level: "info" | "warning" | "error"): void {
   if (ctx.hasUI) ctx.ui.notify(message, level);
   else process.stderr.write(`transcript-ui: ${message}\n`);
+}
+
+function applyWorkingIndicator(ctx: ExtensionContext, indicator: WorkingIndicator, previous: WorkingIndicator = "pi"): void {
+  if (indicator === previous || ctx.mode !== "tui" || typeof ctx.ui.setWorkingIndicator !== "function") return;
+  const options = WORKING_INDICATORS[indicator];
+  try {
+    ctx.ui.setWorkingIndicator(options && {...options, frames: [...options.frames]});
+  } catch (error) {
+    notify(ctx, `Could not change working indicator: ${String(error)}`, "warning");
+  }
 }
 
 export default function transcriptUi(pi: ExtensionAPI): void {
@@ -118,6 +128,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     intents.restore(ctx.sessionManager.getBranch());
     codemode.start(ctx);
     if (ctx.mode !== "tui") { stopNative(); return; }
+    applyWorkingIndicator(ctx, resolveWorkingIndicator(runningProfile.settings.display));
     if (nativeObservation?.error) reportNativeFailure(nativeObservation.error);
     else if (nativeFailure) reportNativeFailure(nativeFailure);
     live = true;
@@ -262,9 +273,10 @@ export default function transcriptUi(pi: ExtensionAPI): void {
           const profile = committed.profiles.find(profile => profile.id === change.applyProfileId)!;
           const previous = runningProfile.settings;
           const updated = profile.settings;
-          const withoutAppearance = ({display: {messageAppearance, toolRowStyle, toolFailureEmphasis, ...display}, ...other}: Settings) =>
+          const withoutAppearance = ({display: {messageAppearance, toolRowStyle, toolFailureEmphasis, workingIndicator, ...display}, ...other}: Settings) =>
             ({...other, display});
           runningProfile = profile;
+          applyWorkingIndicator(ctx, resolveWorkingIndicator(updated.display), resolveWorkingIndicator(previous.display));
           if (detach && isDeepStrictEqual(withoutAppearance(previous), withoutAppearance(updated))) {
             detach.setAppearance(resolveAppearance(updated.display));
           } else reconfigure?.();

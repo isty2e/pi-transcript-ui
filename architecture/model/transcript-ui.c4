@@ -48,7 +48,7 @@ model {
     }
 
     integration -[publicApi]-> pi.agent 'Registers session and request hooks'
-    integration -[publicApi]-> pi.tui 'Registers commands, shortcut and attachment widget'
+    integration -[publicApi]-> pi.tui 'Registers controls and applies the saved working indicator preference; Pi owns the working row and timer'
     integration -[hostSeam]-> pi.tui 'Discovers the interactive instance at source rendering'
     integration -> rows 'Supplies grouping, display policy and intent; applies appearance-only changes to the live transcript'
     integration -> code.sources 'Owns the observation lifecycle and supplies the current Code layout choice'
