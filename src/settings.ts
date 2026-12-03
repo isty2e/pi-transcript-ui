@@ -111,7 +111,7 @@ export function parseSettings(value: unknown): Settings {
   const display: TranscriptDisplaySettings = { ...DEFAULT_DISPLAY_LIMITS };
   if (Object.hasOwn(value, "display")) {
     const displayKeys = ["rowMaxWidth", "commandMaxWidth", "intentMaxWidth", "commandPreview", "toolDuration", "codemode",
-      "messageAppearance", "toolRowStyle", "toolFailureEmphasis", "workingIndicator"];
+      "showCodeSections", "messageAppearance", "toolRowStyle", "toolFailureEmphasis", "workingIndicator"];
     if (!isRecord(value.display) || Object.keys(value.display).some(key => !displayKeys.includes(key)))
       throw new Error("Invalid display settings or unknown display key");
 
@@ -146,6 +146,10 @@ export function parseSettings(value: unknown): Settings {
       if (value.display.codemode !== "items" && value.display.codemode !== "flat" && value.display.codemode !== "native")
         throw new Error("Codemode must be items, flat or native");
       display.codemode = value.display.codemode;
+    }
+    if (Object.hasOwn(value.display, "showCodeSections")) {
+      if (typeof value.display.showCodeSections !== "boolean") throw new Error("Show Code sections must be boolean");
+      if (!value.display.showCodeSections) display.showCodeSections = false;
     }
     if (Object.hasOwn(value.display, "commandPreview")) {
       const mode = value.display.commandPreview;

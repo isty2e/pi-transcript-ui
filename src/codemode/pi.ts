@@ -10,14 +10,14 @@ import { argumentPreview } from "./argument-preview.js";
 import type { SummaryRequest } from "../tool-summary.js";
 import { CodemodeOutputObserver } from "./output-observer.js";
 import { formattedOutput } from "./output-format.js";
-import { outputPartContent, type OutputBlock, type OutputPart, type OutputWitness } from "./output.js";
+import { outputPartContent, scriptOutput, type OutputBlock, type OutputPart, type OutputWitness } from "./output.js";
 import { recoverActivityBody, type ActivityBodyMount, type BodyAttempt, type CompletedInput } from "./activity-body.js";
 import { inlineNativeToolBody, type Appearance, type CompletedBody, type MountedBody } from "./native-body.js";
-import { codeRequest, hasSavedCodeResult, isExecCodeRequest, readSavedCodeInvocation, type SavedInvocationRead } from "./saved-invocation.js";
+import { codeRequest, hasSavedCodeResult, readSavedCodeInvocation, type SavedInvocationRead } from "./saved-invocation.js";
 import { summarizeActivity, type CodeInvocationSummary } from "./summary.js";
 import type { ToolPhase } from "../tool-phase.js";
 import { RETAINED_CHILD_BYTES, retainJson, type RetentionBudget } from "./retained-json.js";
-import { CodeActivityCapture, MAX_RECORDED_ACTIVITY, readCodeActivity, type CodeActivityRow } from "./activity.js";
+import { CodeActivityCapture, MAX_RECORDED_ACTIVITY, readCodeActivity, type CodeActivity, type CodeActivityRow, type CodeActivityScript } from "./activity.js";
 
 interface Host extends NativeToolComponent {
   setOutputPad(value: number): void;
@@ -54,14 +54,13 @@ interface Execution {
   owner?: CodemodeParent;
   readonly saved?: SavedExecution;
 }
-export interface CodeActivityPublication {
+export interface CodeActivityPublication extends CodeActivity {
   readonly entryId: string;
-  readonly rows: readonly CodeActivityRow[];
 }
 type TextBodyEvidence = ScriptOutput | OutputPart | SavedActivityPreview;
 type NativeBodySource =
   | { readonly kind: "tool"; readonly input: CompletedInput; readonly definition: ToolRenderers | undefined }
-  | { readonly kind: "text"; readonly input: TextBodyEvidence };
+  | { readonly kind: "text"; readonly result: CardResult };
 interface BodyControls {
   setExpanded(value: boolean): void;
   invalidate(): void;
@@ -336,7 +335,7 @@ export class CodemodeRuntime {
     return entry;
   }
 
-  readActivity(binding: CodemodeParent, source: ParentSource): readonly CodeActivityRow[] | undefined {
+  readActivity(binding: CodemodeParent, source: ParentSource): CodeActivity | undefined {
     const capture = this.activityCaptures.get(binding.facts);
     try { return readCodeActivity(binding.parent.toolCallId, binding.native, source.message, capture); }
     finally { this.revokeActivity(binding.facts); }
@@ -758,7 +757,7 @@ export class CodemodeParent {
   private liveOwner = false;
   private savedSource: SavedAssociation | undefined;
   private activityView?: {entry: ParentSource; delivery: TerminalDelivery; nested: unknown;
-    publication: CodeActivityPublication | undefined; members: ReadonlySet<CodeActivityRow>};
+    publication: CodeActivityPublication | undefined; members: ReadonlySet<CodeActivityRow | CodeActivityScript>};
   private summaryValue: { readonly phase: ToolPhase; readonly revision: number; readonly value: CodeInvocationSummary } | undefined;
   readonly native: boolean;
   constructor(readonly runtime: CodemodeRuntime, readonly parent: NativeToolComponent, public facts: CodemodeFacts) {
@@ -890,10 +889,10 @@ export class CodemodeParent {
   supported(): boolean {
     return Boolean(this.runtime.mode() && (!this.native || this.codeSchema) && codeRequest(this.parent.args) !== undefined && this.source());
   }
-  get codeBoundary(): boolean {
+  get isCodeInvocation(): boolean {
     const parent = this.parent;
-    return this.native || hasSavedCodeResult(parent.result) ||
-      ((!parent.result || parent.isPartial) && isExecCodeRequest(parent.toolName, parent.args));
+    return (this.native && this.codeSchema && codeRequest(parent.args) !== undefined) ||
+      (!parent.isPartial && hasSavedCodeResult(parent.result));
   }
 
   recheckActivity(branchChanged: boolean): void {
@@ -907,11 +906,11 @@ export class CodemodeParent {
     if (!source) { delete this.activityView; return undefined; }
     if (this.matchesActivitySource(source)) return this.activityView?.publication;
 
-    const rows = this.runtime.readActivity(this, source);
-    const publication = rows && {entryId: source.id, rows};
+    const activity = this.runtime.readActivity(this, source);
+    const publication = activity && {entryId: source.id, ...activity};
     const {content, details, isError, nestedCalls} = source.message;
     this.activityView = {entry: source, delivery: {content, details, isError: isError === true},
-      nested: nestedCalls, publication, members: new Set(rows)};
+      nested: nestedCalls, publication, members: new Set<CodeActivityRow | CodeActivityScript>(activity && [...activity.rows, ...activity.scripts])};
     return publication;
   }
 
@@ -922,8 +921,12 @@ export class CodemodeParent {
       current.message.nestedCalls === view.nested;
   }
 
-  private ownsActivity(row: CodeActivityRow): boolean {
+  private ownsActivity(row: CodeActivityRow | CodeActivityScript): boolean {
     return this.matchesActivitySource(this.runtime.activitySource(this)) && this.activityView?.members.has(row) === true;
+  }
+
+  ownsPublication(publication: CodeActivityPublication): boolean {
+    return this.activityView?.publication === publication && this.matchesActivitySource(this.runtime.activitySource(this));
   }
 
   activitySummarySource(row: CodeActivityRow): ActivitySummarySource {
@@ -944,7 +947,6 @@ export class CodemodeParent {
     const owned = () => owns(input);
     if (!owned())
       throw new Error("Completed display evidence unavailable");
-    const appearance = this.runtime.appearance();
     if ("request" in input || ("kind" in input && input.kind === "saved-preview")) {
       const matched = "request" in input ? input : undefined;
       const preview = "request" in input ? controls.preview : input;
@@ -952,20 +954,34 @@ export class CodemodeParent {
         owned, expanded, controls);
     }
 
+    return this.createTextBody(this.textBodyResult(input), owned, expanded, controls);
+  }
+
+  createActivityBody(row: CodeActivityRow | CodeActivityScript, expanded: boolean, controls: BodyControls & { status(): Component | undefined }): CompletedBody {
+    const mode = this.runtime.mode(), owned = () => this.ownsActivity(row);
+    if (!mode || !owned()) throw new Error("Code activity no longer available");
+    return this.recoverBody(mode, () => row.input, () => row.preview, owned, expanded, controls);
+  }
+
+  createActivityOutput(publication: CodeActivityPublication, expanded: boolean, controls: BodyControls): CompletedBody | undefined {
+    const owned = () => this.ownsPublication(publication);
+    if (!owned()) return undefined;
+    const output = publication.output ?? (this.native ? scriptOutput(this.activityView?.entry.message) : undefined);
+    if (!output) return undefined;
+    return this.createTextBody({content: formattedOutput(output)?.get(output) ?? output.content,
+      details: output.fullOutputPath === undefined ? {} : {fullOutputPath: output.fullOutputPath}, isError: false},
+      owned, expanded, controls);
+  }
+
+  private createTextBody(result: CardResult, owned: () => boolean, expanded: boolean, controls: BodyControls): CompletedBody {
     let active = true, suspended = false;
-    const body = this.mountBody({kind: "text", input}, {
-      active: () => active && !suspended && owned(), expanded, appearance, setExpanded: controls.setExpanded, invalidate: controls.invalidate,
+    const body = this.mountBody({kind: "text", result}, {...controls,
+      active: () => active && !suspended && owned(), expanded, appearance: this.runtime.appearance(),
     });
     return Object.assign(body, {
       suspend(value: boolean) { suspended = value; },
       dispose() { active = false; suspended = true; },
     });
-  }
-
-  createActivityBody(row: CodeActivityRow, expanded: boolean, controls: BodyControls & { status(): Component | undefined }): CompletedBody {
-    const mode = this.runtime.mode(), owned = () => this.ownsActivity(row);
-    if (!mode || !owned()) throw new Error("Code activity no longer available");
-    return this.recoverBody(mode, () => row.input, () => row.preview, owned, expanded, controls);
   }
 
   private recoverBody(mode: Mode, input: () => CompletedInput | undefined, preview: () => SavedActivityPreview | undefined,
@@ -989,7 +1005,7 @@ export class CodemodeParent {
       mounts.push(attempt => mountTool(attempt, undefined));
     }
     const saved = preview();
-    if (saved) mounts.push(attempt => preview() === saved ? this.mountBody({kind: "text", input: saved},
+    if (saved) mounts.push(attempt => preview() === saved ? this.mountBody({kind: "text", result: this.textBodyResult(saved)},
       {...attempt, active: () => attempt.active() && preview() === saved, setExpanded: controls.setExpanded}) : undefined);
 
     return recoverActivityBody({mounts, owned, expanded, appearance: this.runtime.appearance(), selectionFailed,
@@ -1030,7 +1046,7 @@ export class CodemodeParent {
       }
       notify();
     };
-    const result = source.kind === "tool" ? source.input.result : this.textBodyResult(source.input);
+    const result = source.kind === "tool" ? source.input.result : source.result;
     if (options.active()) host.updateResult(result, false);
     if (options.active()) nativeExpanded(options.expanded);
     host.setExpanded = value => { if (options.active()) options.setExpanded(value); };

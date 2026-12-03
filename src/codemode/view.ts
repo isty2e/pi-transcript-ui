@@ -12,7 +12,7 @@ import type { ActivityRecord, MatchedTerminal, SavedActivityPreview, ScriptOutpu
 import { outputPartPreview, type OutputPart } from "./output.js";
 import type { CompletedBody } from "./native-body.js";
 import type { CodemodeParent, CodemodeRuntime, ActivitySummarySource, CodeActivityPublication } from "./pi.js";
-import type { CodeActivityRow } from "./activity.js";
+import type { CodeActivityRow, CodeActivityScript } from "./activity.js";
 
 export interface ItemDescription {
   readonly groupingRole: ToolGroupingRole;
@@ -34,13 +34,14 @@ export interface ItemToolkit {
   row(read: (width: number | undefined, format: (parts: LineParts) => string) => string): Component & { readonly text: string; dispose(): void };
   getTheme(): RowTheme;
   readonly appearance: TranscriptAppearance;
+  readonly showScriptSections: boolean;
   describe(record: ActivityRecord, matched: MatchedTerminal | undefined, source: ActivitySummarySource | undefined,
     parentFinal: boolean, activity?: CodeActivityRow): ItemDescription;
   group(key: GroupingKey, members: () => readonly GroupMemberSummary[], parent: () => DisclosureTarget,
     indent: () => number): GroupRow;
   requestRender(): void;
   readOrder(): void;
-  activityChanged(): void;
+  activityChanged(scope: CodemodeScope): void;
 }
 export interface CodemodeProjection {
   readonly items: boolean;
@@ -69,39 +70,86 @@ function requestedPatchBody(request: PatchRequest, theme: RowTheme): Text {
   return new Text(lines.join("\n"), 0, 0);
 }
 
+interface ScriptSection {
+  readonly anchor: ItemRow;
+  readonly publication: CodeActivityPublication;
+  readonly script?: CodeActivityScript;
+}
+
 class SectionRow implements Component, DisclosureTarget {
   readonly kind = "item" as const;
   expanded: boolean;
   private headerValue: ReturnType<ItemToolkit["row"]>;
   private live = true;
-  private published: { width: number; children: Component[]; lines: string[] } | undefined;
+  private published: { width: number; children: Component[]; heights: number[]; lines: string[] } | undefined;
+  private body: CompletedBody | undefined;
 
-  constructor(private readonly scope: CodemodeScope, private readonly role: "source" | "output", expanded: boolean) {
+  constructor(private readonly scope: CodemodeScope, private role: "source" | "output" | ScriptSection, expanded: boolean) {
     this.expanded = expanded;
     this.headerValue = this.makeHeader();
   }
-  private makeHeader() {
-    return this.scope.toolkit.row((_width, format) => " ".repeat(this.scope.headingIndent) +
-      format({ marker: this.expanded ? "▾" : "▸", action: this.role === "source" ? "Call" : "Script output",
-        rest: this.role === "source" ? "" : ` (${this.scope.outputCount} ${this.scope.formattedOutput ? "sections" : "items"})` }));
+  private get flat(): ScriptSection | undefined { return typeof this.role === "object" ? this.role : undefined; }
+  get scriptId(): string { return this.flat?.script?.id ?? this.scope.original.toolCallId; }
+  rebindScript(section: ScriptSection): void {
+    this.role = section;
+    this.body?.dispose(); this.body = undefined;
+    this.published = undefined;
   }
-  reconfigure(): void { this.headerValue.dispose(); this.headerValue = this.makeHeader(); }
+  private makeHeader() {
+    return this.scope.toolkit.row((_width, format) => {
+      const flat = this.flat, indent = flat ? flat.anchor.group ? 2 : 0 : this.scope.headingIndent;
+      const action = flat ? "Script details" : this.role === "source" ? "Call" : "Script output";
+      const rest = this.role === "output" ? ` (${this.scope.outputCount} ${this.scope.formattedOutput ? "sections" : "items"})`
+        : flat?.script?.input ? ` — ${flat.script.input.name}` : "";
+      return " ".repeat(indent) + format({ marker: this.expanded ? "▾" : "▸", action, rest });
+    });
+  }
+  reconfigure(): void { this.headerValue.dispose(); this.headerValue = this.makeHeader(); this.body?.suspend(false); }
   get label(): string { return this.headerValue.text; }
-  get parent(): DisclosureTarget { return this.scope.parentTarget; }
+  get parent(): DisclosureTarget | undefined { return this.flat ? this.flat.anchor.group : this.scope.parentTarget; }
   setExpanded(value: boolean): void {
+    if (this.flat) this.scope.toolkit.readOrder();
     if (!this.live || !this.scope.isAttached) return;
-    this.expanded = value; this.scope.changed();
+    this.expanded = value; this.body?.setExpanded(value); this.scope.changed();
   }
   get children(): Component[] { return this.live ? this.published?.children ?? [this.headerValue] : []; }
+  private scriptBody(flat: ScriptSection): Component[] {
+    const {binding} = this.scope;
+    if (!binding.ownsPublication(flat.publication)) return [];
+    const controls = {setExpanded: (expanded: boolean) => this.setExpanded(expanded), invalidate: () => this.scope.changed()};
+    const unavailable = () => new Text("Script details unavailable", 0, 0);
+    this.body ??= flat.script
+      ? binding.createActivityBody(flat.script, true, {...controls, status: unavailable})
+      : binding.createActivityOutput(flat.publication, true, controls);
+    this.body?.appearance(binding.runtime.appearance());
+    if (flat.script) return this.body ? [this.body] : [unavailable()];
+    return this.body ? [this.scope.sourceBody, this.body] : [this.scope.sourceBody];
+  }
   prepare(width: number): string[] {
-    const children = [this.headerValue, ...(this.role === "source" && this.expanded ? [this.scope.sourceBody] : [])];
-    this.published = { width, children, lines: children.flatMap(child => child.render(width)) };
+    const flat = this.flat;
+    const children: Component[] = [this.headerValue];
+    let rendered: (readonly string[])[];
+    try {
+      if (this.expanded) {
+        if (flat) children.push(...this.scriptBody(flat));
+        else if (this.role === "source") children.push(this.scope.sourceBody);
+      }
+      rendered = children.map(child => child.render(width));
+    } catch (error) {
+      if (!flat) throw error;
+      this.body?.dispose();
+      this.body = undefined;
+      children.splice(1, children.length - 1, new Text("Script details unavailable", 0, 0));
+      rendered = children.map(child => child.render(width));
+    }
+    this.published = { width, children, heights: rendered.map(lines => lines.length), lines: rendered.flat() };
     return this.published.lines;
   }
   render(width: number): string[] { return !this.live ? [] : this.published?.width === width ? this.published.lines : this.prepare(width); }
   handleMouse(event: Parameters<NonNullable<Component["handleMouse"]>>[0]) {
+    if (this.flat) this.scope.toolkit.readOrder();
     if (!this.live || !this.scope.isAttached) return { handled: true };
-    if (!this.scope.current(event.width) || !this.scope.children.includes(this)) {
+    if (!this.scope.pointerCurrent(event.width) || !this.scope.children.includes(this)) {
       this.scope.toolkit.requestRender(); return { handled: true };
     }
     if (event.y === 0) {
@@ -109,11 +157,17 @@ class SectionRow implements Component, DisclosureTarget {
       if (event.button === "left" && event.type === "click") { this.setExpanded(!this.expanded); return { handled: true }; }
       return undefined;
     }
-    return this.published?.children[1]?.handleMouse?.({ ...event, y: event.y - 1, height: Math.max(0, event.height - 1) });
+    let offset = 1;
+    for (const [index, child] of (this.published?.children.slice(1) ?? []).entries()) {
+      const height = this.published!.heights[index + 1]!;
+      if (event.y < offset + height) return child.handleMouse?.({...event, y: event.y - offset, height});
+      offset += height;
+    }
+    return undefined;
   }
   invalidate(): void { if (this.live && this.scope.isAttached) this.scope.changed(); }
-  suspend(): void { this.published = undefined; }
-  dispose(): void { this.live = false; this.headerValue.dispose(); this.published = undefined; }
+  suspend(): void { this.body?.suspend(true); this.published = undefined; }
+  dispose(): void { this.live = false; this.headerValue.dispose(); this.body?.dispose(); this.body = undefined; this.published = undefined; }
 }
 
 class ItemRow implements PromotedToolRow {
@@ -298,6 +352,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
   private sourceBodyLines: { width: number; lines: readonly string[] } | undefined;
   private rows = new Map<number, ItemRow>();
   private promoted: ItemRow[] = [];
+  private scriptSections = new Map<ItemRow, SectionRow[]>();
   private activitySource: CodeActivityPublication | undefined;
   private prepareRetained = false;
   private readonly activitySpacer = new Spacer(1);
@@ -327,13 +382,13 @@ export class CodemodeScope implements Component, CodemodeProjection {
         try { this.sync(initialExpansion); }
         catch { this.fault = true; this.releaseRows(); }
       }
-      if (binding.runtime.requested() === "flat") this.toolkit.activityChanged();
+      this.toolkit.activityChanged(this);
       this.changed();
     };
     binding.onSettled = () => {
       if (binding.runtime.requested() === "flat") {
         this.prepareRetained = true;
-        this.toolkit.activityChanged();
+        this.toolkit.activityChanged(this);
       } else {
         this.prepareDetailBodies();
       }
@@ -354,6 +409,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
   }
   get original(): NativeToolComponent { return this.binding.parent; }
   get hasPromotedActivity(): boolean { return this.activitySource !== undefined; }
+  get hasNestedToolActivity(): boolean { return this.binding.facts.hasChildToolActivity && this.items; }
   get isAttached(): boolean { return this.attached; }
   get headingIndent(): number { return this.parentTarget.parent ? 4 : 2; }
   get outputCount(): number { return this.binding.facts.output?.parts?.length ?? 0; }
@@ -383,13 +439,16 @@ export class CodemodeScope implements Component, CodemodeProjection {
     }
     const available = this.binding.facts.available && supported;
     this.admitted ||= available;
-    return available;
+    return available && (this.toolkit.showScriptSections || this.binding.facts.hasChildToolActivity);
   }
   reattach(target: DisclosureTarget, toolkit: ItemToolkit, visible: () => boolean): void {
     this.parentTarget = target; this.toolkit = toolkit; this.parentVisible = visible; this.attached = true;
     if (this.binding.runtime.requested() === "native") this.wasNative = true;
     for (const row of this.rows.values()) { row.suspend(false); row.reconfigure(); }
     for (const row of this.promoted) { row.suspend(false); row.reconfigure(); }
+    if (this.toolkit.showScriptSections && !this.scriptSections.size && this.activitySource) this.addScriptSections(this.activitySource);
+    if (!this.toolkit.showScriptSections) this.releaseScriptSections();
+    for (const sections of this.scriptSections.values()) for (const section of sections) section.reconfigure();
     this.outputRow?.suspend(false); this.outputRow?.reconfigure();
     for (const row of this.outputRows) { row.suspend(false); row.reconfigure(); }
     this.outputSection?.reconfigure();
@@ -432,7 +491,8 @@ export class CodemodeScope implements Component, CodemodeProjection {
     }
     if (activity !== this.activitySource) {
       const prior = this.promoted;
-      const reusable = activity && activity.entryId === this.activitySource?.entryId
+      const sameEntry = activity !== undefined && activity.entryId === this.activitySource?.entryId;
+      const reusable = sameEntry
         ? new Map(prior.map(row => [row.activity!.record.id, row])) : undefined;
       this.promoted = [];
       this.activitySource = activity;
@@ -448,6 +508,8 @@ export class CodemodeScope implements Component, CodemodeProjection {
       } catch { this.releasePromoted(); }
       const survivors = new Set(this.promoted);
       for (const row of prior) if (!survivors.has(row)) row.dispose();
+      if (this.activitySource && this.toolkit.showScriptSections) this.addScriptSections(this.activitySource, sameEntry);
+      else this.releaseScriptSections();
       this.unpaint();
     }
     if (this.prepareRetained) {
@@ -458,22 +520,57 @@ export class CodemodeScope implements Component, CodemodeProjection {
   }
 
   private releasePromoted(): void {
+    this.releaseScriptSections();
     for (const row of this.promoted) row.dispose();
     this.promoted = [];
     this.activitySource = undefined;
   }
 
+  private addScriptSections(publication: CodeActivityPublication, sameEntry = false): void {
+    const reusable = new Map<string, SectionRow>();
+    if (sameEntry) {
+      for (const sections of this.scriptSections.values()) for (const section of sections) reusable.set(section.scriptId, section);
+      this.scriptSections.clear();
+    } else this.releaseScriptSections();
+
+    const anchors = new Map(this.promoted.map(row => [row.activity!.record.id, row]));
+    const append = (anchor: ItemRow, script?: CodeActivityScript) => {
+      const id = script?.id ?? this.original.toolCallId;
+      const source = {anchor, publication, ...(script ? {script} : {})};
+      const previous = reusable.get(id);
+      if (previous) { previous.rebindScript(source); reusable.delete(id); }
+      const section = previous ?? new SectionRow(this, source, this.original.expanded);
+      const existing = this.scriptSections.get(anchor);
+      if (existing) existing.push(section);
+      else this.scriptSections.set(anchor, [section]);
+    };
+    for (const script of publication.scripts) {
+      const anchor = anchors.get(script.after);
+      if (anchor) append(anchor, script);
+    }
+    const last = this.promoted.at(-1);
+    if (last) append(last);
+    for (const section of reusable.values()) section.dispose();
+  }
+
+  private releaseScriptSections(): void {
+    for (const sections of this.scriptSections.values()) for (const section of sections) section.dispose();
+    this.scriptSections.clear();
+  }
+
   private promotedChildren(): Component[] {
     return this.promoted.flatMap<Component>(row => {
-      if (!row.group) return [this.activitySpacer, row];
+      const content = [row, ...(this.scriptSections.get(row) ?? [])];
+      if (!row.group) return [this.activitySpacer, ...content];
       const heading: Component[] = row.firstInGroup ? [this.activitySpacer, row.group] : [];
-      return row.group.expanded ? [...heading, row] : heading;
+      return row.group.expanded ? [...heading, ...content] : heading;
     });
   }
 
   private detailChildren(): (ItemRow | SectionRow | GroupRow)[] {
     if (!this.parentVisible() || !this.parentTarget.expanded) return [];
-    const children: (ItemRow | SectionRow | GroupRow)[] = [this.sourceRow!], seen = new Set<GroupRow>();
+    const children: (ItemRow | SectionRow | GroupRow)[] = this.sourceRow ? [this.sourceRow] : [];
+    const seen = new Set<GroupRow>();
     for (const row of this.ordered) {
       if (row.group && !seen.has(row.group)) { children.push(row.group); seen.add(row.group); }
       if (!row.group || row.group.expanded) children.push(row);
@@ -489,7 +586,8 @@ export class CodemodeScope implements Component, CodemodeProjection {
   private sync(initialExpansion = this.binding.runtime.initiallyExpanded()): void {
     const facts = this.binding.facts;
     if (this.model !== facts) { this.releaseRows(); this.model = facts; this.dataRevision = -1; }
-    this.sourceRow ??= new SectionRow(this, "source", initialExpansion);
+    if (this.toolkit.showScriptSections) this.sourceRow ??= new SectionRow(this, "source", initialExpansion);
+    else { this.sourceRow?.dispose(); this.sourceRow = undefined; }
     if (this.dataRevision === facts.revision) return;
     this.dataRevision = facts.revision;
     const prior = this.rows, next = facts.final ? new Map<number, ItemRow>() : new Map(prior);
@@ -534,7 +632,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
         row.group = group;
       }
     }
-    if (facts.output) {
+    if (facts.output && this.toolkit.showScriptSections) {
       const output = facts.output;
       if (output.parts && output.parts.length > 1) {
         this.outputRow?.dispose(); this.outputRow = undefined;
@@ -569,7 +667,10 @@ export class CodemodeScope implements Component, CodemodeProjection {
 
   prepare(width: number): boolean {
     if (this.activitySource) {
-      if (!this.current(width)) this.paint(width, this.promotedChildren());
+      if (!this.current(width)) {
+        this.sourceBodyLines = undefined; this.sourceSlot = undefined;
+        this.paint(width, this.promotedChildren());
+      }
       return true;
     }
     if (!this.items) return false;
@@ -629,6 +730,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
   }
   expandActivity(value: boolean): void {
     for (const row of this.promoted) row.setExpanded(value);
+    for (const sections of this.scriptSections.values()) for (const section of sections) section.setExpanded(value);
   }
   setOutputPad(value: number): void {
     if (!this.attached) return;
@@ -667,6 +769,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
     this.sourceRow?.suspend();
     for (const row of this.rows.values()) row.suspend(true);
     for (const row of this.promoted) { row.suspend(true); row.setGroup(undefined, false); }
+    for (const sections of this.scriptSections.values()) for (const section of sections) section.suspend();
     this.outputRow?.suspend(true);
     this.outputSection?.suspend();
     for (const row of this.outputRows) row.suspend(true);

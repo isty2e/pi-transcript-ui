@@ -53,17 +53,18 @@ afterEach(async () => {
 export async function compactionFixture(options: { product?: boolean; code?: boolean;
   renderer?: (entry: { data?: unknown }, theme: Theme, expanded: boolean) => Component | undefined;
   beforeProduct?: ExtensionFactory[]; afterProduct?: ExtensionFactory[]; originalCode?: boolean; extraTools?: string[];
-  codeLayout?: DisplayLimits["codemode"]; groupingStyle?: GroupingStyle;
+  codeLayout?: DisplayLimits["codemode"]; groupingStyle?: GroupingStyle; showCodeSections?: boolean;
   rejectToolAttachment?: boolean } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "transcript-compaction-"));
   vi.stubEnv("PI_CODING_AGENT_DIR", directory);
   const settingsPath = join(directory, "transcript-settings.json");
   vi.stubEnv("PI_TRANSCRIPT_UI_SETTINGS", settingsPath);
-  if (options.originalCode || options.codeLayout || options.groupingStyle) {
+  if (options.originalCode || options.codeLayout || options.groupingStyle || options.showCodeSections !== undefined) {
     const settings = defaultSettings();
     if (options.codeLayout) settings.display.codemode = options.codeLayout;
     else if (options.originalCode) settings.display.codemode = "native";
     if (options.groupingStyle) settings.grouping.style = options.groupingStyle;
+    if (options.showCodeSections === false) settings.display.showCodeSections = false;
     await writeFile(settingsPath, JSON.stringify({version: 1, ...settings}));
   }
   let requests = 0, starts = 0, writes = 0;

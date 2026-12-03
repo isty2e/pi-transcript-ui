@@ -23,6 +23,7 @@ import { toolPhase, type ToolPhase } from "./tool-phase.js";
 import { addMessageGutter, messageGutter, type MessageRole } from "./message-appearance.js";
 import { failureEmphasisKey, resolveAppearance, type AppearancePreset, type ToolRowAppearance, type TranscriptAppearance } from "./transcript-appearance.js";
 import { boltMessageRendering, type BoltLiveLines } from "./bolt-message-render.js";
+import { shellSessionSummary } from "./shell-session-summary.js";
 
 /** Structural boundary for the actual Pi instance, not a locally imported class. */
 export interface NativeToolComponent extends Component {
@@ -738,9 +739,12 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     row: read => createSummaryRow(read, options.getTheme, options.displayLimits?.rowMaxWidth),
     getTheme: () => options.getTheme(),
     get appearance() { return appearance; },
+    showScriptSections: options.displayLimits?.showCodeSections !== false,
     requestRender: options.requestRender,
     readOrder: () => readPendingOrder(),
-    activityChanged: () => { activityDirty = true; },
+    activityChanged(scope) {
+      if (showsActivity() || scope.hasNestedToolActivity !== retainedCode.has(scope.original)) activityDirty = true;
+    },
     describe(record, matched, source, parentFinal, activity) {
       const input = activity?.input ?? (matched ? options.codemode?.runtime.input(matched) : undefined);
       const historical = !input && source?.kind === "history";
@@ -762,7 +766,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
         readBase: input && (read || record.name === "read") ? liveReadBase(input.cwd) : undefined,
         lifecycle: {kind: "activity", status: record.status, parentFinal}, preview: record.preview,
         declaredAction: mutation?.action ?? (read ? "Read" : patchParser ? "Patch" : undefined)});
-      const groupingRole = selectGroup(record.name, summary.knownOperation);
+      const groupingRole = selectGroup(record.name, activity?.code?.identified === false ? undefined : summary.knownOperation);
       return { groupingRole, member: summary, patchRequest: patch, line(width, expanded) {
         const layout = { limits: options.displayLimits ?? DEFAULT_DISPLAY_LIMITS, toolRow: { ...appearance.toolRows, expanded },
           ...(width === undefined ? {} : { width }) };
@@ -893,7 +897,13 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     } catch {
       // Opaque definitions retain native fallback.
     }
-    const readGroupingRole = () => selectGroup(child.toolName, recognizedToolOperation(child.toolName, capability));
+    let codeBinding: CodemodeParent | undefined;
+    const readGroupingRole = () => {
+      const operation = recognizedToolOperation(child.toolName, capability);
+      const shellLaunch = operation === undefined && child.toolName === "exec_command" &&
+        shellSessionSummary({toolName: child.toolName, parameters: parameters.get(child), args: child.args, isPartial: true})?.action === "Run";
+      return selectGroup(child.toolName, operation ?? (codeBinding?.isCodeInvocation ? "script" : shellLaunch ? "run" : undefined));
+    };
     const refresh = () => {
       const previous = groupingRoles.get(child);
       if (!active || previous === undefined) return;
@@ -902,18 +912,19 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       groupingRoles.set(child, next);
       reconcile();
     };
-    const groupingRole = readGroupingRole();
     const name = child.toolName;
     let decorated: ToolDecoration | undefined;
     const attachCodeScope = () => {
       if (!decorated || !options.codemode) return;
       const binding = decorated, parent = options.codemode.runtime.bind(child);
       if (!parent) return;
+      codeBinding = parent;
       binding.setCode(parent);
       if (!canWrapDraw || scopes.has(child)) return;
       const scope = options.codemode.attach(parent, binding.target, toolkit,
         () => !binding.group || binding.group.members.length < 2 || binding.group.expanded);
       scopes.set(child, scope); sources.set(scope, child); binding.setProjection(scope);
+      activityDirty = true;
     };
     const failed = (error: unknown, cleanup: CleanupOutcome) => {
       declined.add(child);
@@ -929,8 +940,8 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     let attempt: DecorationAttempt;
     try {
       attempt = decorateTool(child, readPendingOrder, options, capability, () => appearance.toolRows, () => {
-        if (parsePatch) refresh();
         attachCodeScope();
+        if (parsePatch || codeBinding || name === "exec_command") refresh();
       }, failed, parameters.get(child));
     }
     catch (error) {
@@ -947,8 +958,8 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     decorated = binding;
     try {
       decorations.set(child, binding);
-      groupingRoles.set(child, groupingRole);
       attachCodeScope();
+      groupingRoles.set(child, readGroupingRole());
       releases.set(child, () => {
         parsePatch = undefined;
         return combineCleanup([binding.release(), unpublishTool(child, binding)]);
@@ -965,12 +976,17 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       else reportCleanup({ kind: "attachment" }, cleanup);
     }
   };
+  const presentedRole = (child: NativeToolComponent): ToolGroupingRole => {
+    const role = groupingRoles.get(child) ?? GROUP_BARRIER;
+    const execution = role === "execution" || typeof role === "string" && role.startsWith("operation:execution:");
+    return retainedCode.has(child) && (showsActivity() || execution) ? GROUP_BARRIER : role;
+  };
   const appendGroup = (child: Component) => {
     if (!isTool(child)) { advanceGroup(readAssistantRole(child)); return; }
     const binding = decorations.get(child);
     if (!binding) { advanceGroup(GROUP_BARRIER); return; }
 
-    const group = advanceGroup(retainedCode.has(child) ? GROUP_BARRIER : groupingRoles.get(child) ?? GROUP_BARRIER);
+    const group = advanceGroup(presentedRole(child));
     binding.setGroup(group);
     if (group) {
       group.addMember(binding);
@@ -1026,7 +1042,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
         binding.setGroup(null);
         for (const row of contribution) promotedGroups.set(row, include(row, row.groupingRole));
       } else {
-        binding.setGroup(include(binding, retainedCode.has(child) ? GROUP_BARRIER : groupingRoles.get(child) ?? GROUP_BARRIER));
+        binding.setGroup(include(binding, presentedRole(child)));
       }
     }
     for (const [row, group] of promotedGroups) {
@@ -1064,9 +1080,8 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     return suffix;
   };
   let reconciling = false;
-  const activityPending = () => showsActivity()
-    ? activityDirty || publishedActivityRevision !== options.codemode?.runtime.activityRevision
-    : promotedSlots.size > 0 || retainedCode.size > 0;
+  const activityPending = () => options.codemode !== undefined && (activityDirty ||
+    (showsActivity() ? publishedActivityRevision !== options.codemode.runtime.activityRevision : promotedSlots.size > 0));
   const readPendingOrder = (): void => {
     // A direct child read or disclosure action can precede the next chat draw.
     if (!drawing && (orderPending || structureDirty || activityPending())) project();
@@ -1083,7 +1098,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
         if (rows) promotedSlots.set(child, rows);
         else promotedSlots.delete(child);
       }
-      const boundary = admitted && rows === undefined && scope.binding.codeBoundary;
+      const boundary = rows === undefined && scope.hasNestedToolActivity;
       if (boundary !== retainedCode.has(child)) {
         changed = true;
         if (boundary) retainedCode.add(child);

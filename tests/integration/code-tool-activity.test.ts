@@ -4,15 +4,16 @@ import { pathToFileURL } from "node:url";
 import { findPackageJSON } from "node:module";
 import { readFile, writeFile } from "node:fs/promises";
 import { getPackageDir, ToolExecutionComponent, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { Text, stripTerminalSequences } from "@earendil-works/pi-tui";
+import { Container, MouseRegion, Text, stripTerminalSequences } from "@earendil-works/pi-tui";
 import { compactionFixture, usage } from "./fixtures/compaction.js";
 import type { DisplayLimits } from "../../src/display.js";
 import { parseSettingsDocument, selectedProfile } from "../../src/settings.js";
 
 const text = (value: string) => ({type: "text" as const, text: value});
 const call = (id: string, name: string, args: Record<string, string>) => ({type: "toolCall" as const, id, name, arguments: args});
+type TestHost = Awaited<ReturnType<typeof compactionFixture>>;
 
-function click(host: Awaited<ReturnType<typeof compactionFixture>>, rows: readonly string[], pattern: RegExp) {
+function click(host: TestHost, rows: readonly string[], pattern: RegExp) {
   const y = rows.findIndex(line => pattern.test(line));
   expect(y).toBeGreaterThanOrEqual(0);
   return host.mode.chatContainer.handleMouse({type: "click", button: "left", x: 0, y, width: 100, height: rows.length,
@@ -20,24 +21,43 @@ function click(host: Awaited<ReturnType<typeof compactionFixture>>, rows: readon
 }
 
 async function runNestedActivity(failed: boolean, codeLayout: DisplayLimits["codemode"] = "items",
-  {outerExec = false, oversized = false, redact = false, yielded = false, omitFirst = false, onlyRead = false, noGrouping = false}:
+  {outerExec = false, oversized = false, redact = false, yielded = false, omitFirst = false, onlyRead = false, noGrouping = false,
+    showCodeSections, commandsAround = false, printOnly = false, inspectWhileReading}:
   {outerExec?: boolean; oversized?: boolean; redact?: boolean; yielded?: boolean; omitFirst?: boolean; onlyRead?: boolean;
-    noGrouping?: boolean} = {}) {
+    noGrouping?: boolean; showCodeSections?: boolean; commandsAround?: boolean; printOnly?: boolean;
+    inspectWhileReading?(host: TestHost): void} = {}) {
   const starts: {id: string; parent: string | undefined; name: string}[] = [];
   const ends: {id: string; parent: string | undefined; error: boolean; result: unknown}[] = [];
   let started!: () => void;
   const sibling = new Promise<void>(resolve => { started = resolve; });
+  let startedRead!: () => void, resumeRead!: () => void;
+  const reading = new Promise<void>(resolve => { startedRead = resolve; });
+  const resume = new Promise<void>(resolve => { resumeRead = resolve; });
   const register: ExtensionFactory = pi => {
-    pi.on("tool_execution_start", event => {
+    pi.on("tool_execution_start", async event => {
       starts.push({id: event.toolCallId, parent: event.parentToolCallId, name: event.toolName});
       if (event.toolName === "read" && event.args.path === "c.txt") started();
+      if (inspectWhileReading && event.parentToolCallId === "code" && event.toolName === "read" && event.args.path === "b.txt") {
+        startedRead();
+        await resume;
+      }
     });
     pi.on("tool_execution_end", event => {
       ends.push({id: event.toolCallId, parent: event.parentToolCallId, error: event.isError, result: event.result});
     });
     pi.registerTool({name: "exec", label: "Code", description: "JavaScript computation/tool calls; source ONLY, NO JSON/fences",
       parameters: {type: "object", properties: {code: {type: "string"}}, required: ["code"]},
-      renderCall: () => new Text("INNER CALL", 0, 0),
+      renderCall: (args, _theme, ctx) => {
+        const call = new Container();
+        call.addChild(new MouseRegion(new Text("Show source", 0, 0), event => {
+          if (event.type !== "click") return undefined;
+          ctx.state.visible = !ctx.state.visible;
+          ctx.invalidate();
+          return {handled: true};
+        }));
+        if (ctx.state.visible) call.addChild(new Text(`SOURCE: ${args.code}`, 0, 0));
+        return call;
+      },
       renderResult: result => new Text(result.content.map(part => part.type === "text" ? part.text : "").join("\n"), 0, 0),
       execute: async (_id, args, _signal, _update, ctx) => {
         const trace = (id: string, name: string, result: object) =>
@@ -62,7 +82,8 @@ async function runNestedActivity(failed: boolean, codeLayout: DisplayLimits["cod
         }};
       }});
   };
-  const host = await compactionFixture({code: true, codeLayout, extraTools: ["exec"], beforeProduct: [register],
+  const host = await compactionFixture({code: true, codeLayout, extraTools: commandsAround ? ["exec", "bash"] : ["exec"], beforeProduct: [register],
+    ...(showCodeSections === undefined ? {} : {showCodeSections}),
     ...(noGrouping ? {groupingStyle: "none"} : {})});
   for (const name of ["a", "b", "c", "d", "e"]) await writeFile(join(host.directory, name + ".txt"), "FILE " + name + "\n");
 
@@ -73,12 +94,13 @@ async function runNestedActivity(failed: boolean, codeLayout: DisplayLimits["cod
   const {createAssistantMessageEventStream} = await import(pathToFileURL(join(dirname(aiManifest), "dist/index.js")).href) as {
     createAssistantMessageEventStream(): Stream;
   };
-  const script = onlyRead ? 'await tools.read({path: "b.txt"}); text("OUTER PRINT ONLY");'
+  const script = printOnly ? 'text("PRINTED WITHOUT CALLS");'
+    : onlyRead ? 'await tools.read({path: "b.txt"}); text("OUTER PRINT ONLY");'
     : 'await tools.read({path: "b.txt"}); await Promise.all([tools.exec({code: "fixture"}), tools.read({path: "c.txt"})]); text("OUTER PRINT ONLY");';
   const replies = [
-    [...(omitFirst ? [] : [call("first", "read", {path: "a.txt"})]),
+    [...(omitFirst ? [] : [commandsAround ? call("first", "bash", {command: "printf before"}) : call("first", "read", {path: "a.txt"})]),
       call("code", outerExec ? "exec" : "codemode", {code: outerExec ? "outer" : script}),
-      call("last", "read", {path: "e.txt"})],
+      commandsAround ? call("last", "bash", {command: "printf after"}) : call("last", "read", {path: "e.txt"})],
     [text("Done")],
   ];
   vi.spyOn(host.modelRuntime, "hasConfiguredAuth").mockReturnValue(true);
@@ -94,7 +116,16 @@ async function runNestedActivity(failed: boolean, codeLayout: DisplayLimits["cod
   };
   host.draw();
   host.mode.subscribeToAgent();
-  await session.prompt("Run the fixture code invocation.");
+  const prompting = session.prompt("Run the fixture code invocation.");
+  try {
+    if (inspectWhileReading) {
+      await Promise.race([reading, prompting.then(() => {throw new Error("Read never started");})]);
+      inspectWhileReading(host);
+    }
+  } finally {
+    resumeRead();
+    await prompting;
+  }
   const result = host.manager.getBranch().flatMap(entry => entry.type === "message" &&
     entry.message.role === "toolResult" && entry.message.toolCallId === "code" ? [entry.message] : [])[0]!;
   return {host, result, starts, ends};
@@ -116,7 +147,7 @@ it.each([false, true])("observes a mixed nested Code script and interleaved sibl
 });
 
 it("groups promoted reads in Pi's start order and uses their own output controls", async () => {
-  const {host} = await runNestedActivity(false, "flat");
+  const {host} = await runNestedActivity(false, "flat", {showCodeSections: false});
   expect(host.render()).toContain("Read 5 files");
   expect(host.render()).not.toMatch(/Call|Script output|OUTER PRINT ONLY/);
 
@@ -135,10 +166,75 @@ it("groups promoted reads in Pi's start order and uses their own output controls
 });
 
 it("flattens a saved layout independently of grouping", async () => {
-  const {host} = await runNestedActivity(false, "flat", {noGrouping: true});
+  const {host} = await runNestedActivity(false, "flat", {noGrouping: true, showCodeSections: false});
   const rows = host.lines();
   expect(rows.flatMap(row => /Read .*?([a-e])\.txt/.exec(row)?.[1] ?? [])).toEqual(["a", "b", "c", "d", "e"]);
   expect(rows.join("\n")).not.toMatch(/Read 5 files|Ran code|Script output/);
+});
+
+it("lets flat script details open independently inside the same group", async () => {
+  const {host} = await runNestedActivity(false, "flat");
+  expect(host.render()).toContain("Read 5 files");
+  expect(click(host, host.lines(), /Read 5 files/)?.handled).toBe(true);
+  const grouped = host.lines();
+  expect(grouped.filter(line => line.includes("Script details"))).toHaveLength(2);
+  expect(grouped.join("\n")).not.toMatch(/OUTER PRINT ONLY|INNER OUTPUT ONLY|FILE [a-e]/);
+
+  expect(click(host, grouped, /Script details — exec/)?.handled).toBe(true);
+  const innerOpen = host.lines();
+  expect(innerOpen.join("\n")).toContain("INNER OUTPUT ONLY");
+  expect(innerOpen.join("\n")).not.toContain("OUTER PRINT ONLY");
+  expect(click(host, innerOpen, /Script details$/)?.handled).toBe(true);
+  const outerOpen = host.lines();
+  expect(outerOpen.join("\n")).toContain("OUTER PRINT ONLY");
+  expect(outerOpen.filter(line => /Read .*?[a-e]\.txt/.test(line))).toHaveLength(5);
+  expect(outerOpen.join("\n")).not.toMatch(/FILE [a-e]/);
+});
+
+it("refreshes the selected source component when its control changes", async () => {
+  const {host} = await runNestedActivity(false, "flat", {outerExec: true});
+  expect(click(host, host.lines(), /Read 5 files/)?.handled).toBe(true);
+  expect(click(host, host.lines(), /Script details$/)?.handled).toBe(true);
+  const collapsedSource = host.lines();
+  expect(collapsedSource.join("\n")).not.toContain("SOURCE: outer");
+  expect(click(host, collapsedSource, /Show source/)?.handled).toBe(true);
+  expect(host.render()).toContain("SOURCE: outer");
+});
+
+it.each([{layout: "native", printOnly: false}, {layout: "items", printOnly: true}, {layout: "flat", printOnly: true}] as const)(
+  "groups a single Code row with adjacent shell launches in $layout",
+  async ({layout, printOnly}) => {
+    const {host} = await runNestedActivity(false, layout, {commandsAround: true, printOnly, showCodeSections: false});
+    const folded = host.lines();
+    expect(folded.join("\n")).toContain("Ran 3 calls");
+    expect(click(host, folded, /Ran 3 calls/)?.handled).toBe(true);
+    const expanded = host.lines();
+    expect(expanded.filter(line => /Ran (?:printf|code)/.test(line))).toHaveLength(3);
+    expect(click(host, expanded, /Ran code/)?.handled).toBe(true);
+    const body = host.render();
+    expect(body).toContain(printOnly ? "PRINTED WITHOUT CALLS" : "OUTER PRINT ONLY");
+    expect(body).not.toMatch(/▸ Call|▸ Script output|▸ Script details/);
+  },
+);
+
+it("keeps identified child calls inspectable when nested script sections are hidden", async () => {
+  const {host} = await runNestedActivity(false, "items", {showCodeSections: false, commandsAround: true});
+  const folded = host.lines();
+  expect(folded.join("\n")).not.toContain("Ran 3 calls");
+  expect(click(host, folded, /Ran code/)?.handled).toBe(true);
+  const expanded = host.render();
+  expect(expanded).toContain("Read b.txt");
+  expect(expanded).not.toMatch(/OUTER PRINT ONLY|▸ Call|▸ Script output/);
+});
+
+it("does not group Code as an atomic execution while its first child is running", async () => {
+  await runNestedActivity(false, "items", {onlyRead: true, commandsAround: true, showCodeSections: false,
+    inspectWhileReading(host) {
+      const rows = host.lines();
+      expect(rows.join("\n")).not.toMatch(/\b(?:Run|Running|Ran) \d+ calls/);
+      expect(click(host, rows, /Running code/)?.handled).toBe(true);
+      expect(host.lines().some(line => /Reading.*b\.txt/.test(line))).toBe(true);
+    }});
 });
 
 it("retains the enclosing card when a failed inner script and its sibling overlap", async () => {
@@ -151,7 +247,7 @@ it("retains the enclosing card when a failed inner script and its sibling overla
 });
 
 it("keeps a yielded inner cell as a boundary even though its recorded child succeeded", async () => {
-  const {host, result} = await runNestedActivity(false, "flat", {outerExec: true, yielded: true});
+  const {host, result} = await runNestedActivity(false, "flat", {outerExec: true, yielded: true, showCodeSections: false});
   expect(host.render()).toContain("cell yielded");
   expect(host.render()).not.toContain("Read 5");
   host.mode.setToolsExpanded(true);
@@ -192,7 +288,7 @@ it("hosts a group at a promoted singleton when a native call is appended", async
 });
 
 it.each([{outerExec: true, redact: true}, {oversized: true}])("groups witnessed activity without widening unavailable bodies (%j)", async options => {
-  const {host} = await runNestedActivity(false, "flat", options);
+  const {host} = await runNestedActivity(false, "flat", {...options, showCodeSections: false});
   expect(host.render()).toContain("Read 5 calls");
   host.mode.setToolsExpanded(true);
   const rendered = host.render();
@@ -223,7 +319,7 @@ it("uses one group starting at a promoted row for keyboard and pointer, then wit
     expect(navigation()).toContain("1/1");
     navigator.handleInput!("\r");
     const expanded = navigation();
-    expect(expanded).toContain("1/5");
+    expect(expanded).toContain("1/7");
     expect(expanded.match(/Read 4 files/g)).toHaveLength(1);
     expect(expanded.indexOf("c.txt")).toBeLessThan(expanded.indexOf("d.txt"));
 
@@ -236,9 +332,9 @@ it("uses one group starting at a promoted row for keyboard and pointer, then wit
     const entry = host.manager.getBranch().find(candidate => candidate.type === "message" && candidate.message === result)!;
     host.manager.branch(entry.parentId!);
     await runner.emit({type: "session_tree", oldLeafId, newLeafId: entry.parentId!});
-    expect(navigation()).not.toMatch(/Read 4 files|d\.txt/);
-    expect(click(host, oldFrame, /Read.*d\.txt/)?.handled).toBe(true);
-    expect(host.render()).not.toMatch(/FILE d|Read 4 files/);
+    expect(navigation()).not.toMatch(/Read 4 files|d\.txt|Script details/);
+    expect(click(host, oldFrame, /Script details — exec/)?.handled).toBe(true);
+    expect(host.render()).not.toMatch(/FILE d|Read 4 files|INNER OUTPUT ONLY/);
   } finally {
     navigator.handleInput!("\x1b");
     await opened;
@@ -260,23 +356,29 @@ it("keeps the flat layout a profile choice and switches layouts without changing
   };
 
   const initial = await readFile(settings, "utf8");
-  const choose = ["Tools & groups", "Code results: Separate (nested)", "Separate (flat)", "Back"];
+  const choose = ["Tools & groups", "Call & script output: Show", "Hide",
+    "Tool calls in Codemode: Separate (nested)", "Separate (flat)", "Back"];
   await edit(...choose, "Cancel");
   expect(await readFile(settings, "utf8")).toBe(initial);
   await edit(...choose, "Save");
   const savedJson = async () => JSON.parse(await readFile(settings, "utf8")) as unknown;
   const readProfile = async () => selectedProfile(parseSettingsDocument(await savedJson()));
-  expect(await savedJson()).toMatchObject({version: 1, display: {codemode: "flat"}});
+  expect(await savedJson()).toMatchObject({version: 1, display: {codemode: "flat", showCodeSections: false}});
   expect(host.render()).not.toContain("Read 5 files"); // Rich live observation was not enabled by the old profile.
 
-  await edit("Tools & groups", "Code results: Separate (flat)", "Original", "Back", "Save as new profile…");
+  await edit("Tools & groups", "Tool calls in Codemode: Separate (flat)", "Original", "Back", "Save as new profile…");
   expect(await savedJson()).toMatchObject({version: 2});
-  expect((await readProfile()).settings.display.codemode).toBe("native");
+  expect((await readProfile()).settings.display).toMatchObject({codemode: "native", showCodeSections: false});
+  select.mockClear();
+  await edit("Tools & groups", "Back", "Cancel");
+  const originalOptions = select.mock.calls.find(([, choices]) => choices.includes("Tool calls in Codemode: Original"))?.[1];
+  expect(originalOptions).toBeDefined();
+  expect(originalOptions?.some(choice => choice.startsWith("Call & script output:"))).toBe(false);
   host.mode.setToolsExpanded(true);
   expect(host.render()).toContain("OUTER PRINT ONLY");
   await edit("Profile: Original Code…", "Use Default");
   await edit("Appearance", "Transcript appearance: Classic", "Codex-like", "Back", "Save");
-  expect((await readProfile()).settings.display).toMatchObject({codemode: "flat", messageAppearance: "codex"});
+  expect((await readProfile()).settings.display).toMatchObject({codemode: "flat", messageAppearance: "codex", showCodeSections: false});
   expect(result).toEqual(original);
 });
 
@@ -286,16 +388,20 @@ it("rechecks a saved result whose eligibility changed without a new message or c
   expect(host.render()).toMatch(/Read 3 (?:calls|files)/);
   expect(click(host, host.lines(), /Read 3 (?:calls|files)/)?.handled).toBe(true);
   expect(click(host, host.lines(), /Read.*b\.txt/)?.handled).toBe(true);
+  expect(click(host, host.lines(), /Script details$/)?.handled).toBe(true);
   expect(host.render()).toContain("Detailed result unavailable");
+  expect(host.render()).toContain("OUTER PRINT ONLY");
 
   const leaf = host.manager.getLeafId()!, runner = host.owner.session.extensionRunner;
   await runner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
   expect(host.render()).toContain("Detailed result unavailable");
+  expect(host.render()).toContain("OUTER PRINT ONLY");
 
   expect(result.details).toBeTypeOf("object");
   Object.assign(result.details as object, {deliveryPending: true});
   await runner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
   const rendered = host.render();
   expect(rendered).not.toMatch(/Read 3 (?:calls|files)/);
+  expect(rendered).not.toMatch(/Script details|OUTER PRINT ONLY/);
   expect(rendered).toMatch(/Code|codemode/i);
 });

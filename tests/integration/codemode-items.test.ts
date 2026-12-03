@@ -171,7 +171,7 @@ const assistantCall = (id: string): Extract<Parameters<SessionManager["appendMes
 
 it("reattaches a saved live code view and withdraws it while the same Pi invocation has a second mounted row", () => {
   const history = SessionManager.inMemory("/tmp");
-  const h = fixture({history});
+  const h = fixture({history, grouping: groupingPolicy({...defaultSettings().grouping, style: "none"})});
   const invocation = "saved-exec", code = "return 1";
   const definition = h.definitions.get("codemode")!;
   h.definitions.set("exec", {...definition, name: "exec"});

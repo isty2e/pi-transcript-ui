@@ -38,8 +38,9 @@ function fixture(name: "bash" | "read", count: number, limits: Partial<DisplayLi
 describe("revision-driven summary work", () => {
   it("reuses settled summaries across unchanged frames and navigator labels", () => {
     const h = fixture("bash", 40), summarize = vi.spyOn(display, "settledLine");
+    h.targets().find(target => target.kind === "group")!.setExpanded(true);
     const first = h.render();
-    const label = () => h.targets()[0]!.label;
+    const label = () => h.targets().find(target => target.kind === "item")!.label;
     const fullLabel = label();
     summarize.mockClear();
     for (let i = 0; i < 4; i++) { expect(h.render()).toEqual(first); expect(label()).toBe(fullLabel); }

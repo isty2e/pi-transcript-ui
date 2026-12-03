@@ -12,13 +12,13 @@ describe("related grouping", () => {
 
   it("does not admit invalid tool names even with mutation evidence", () => {
     for (const toolName of [undefined, null, 42, "", "x".repeat(513), {}, []] as const) {
-      expect(relatedGroupingRole({ toolName, hasFileMutationEvidence: true })).toBe(GROUP_BARRIER);
+      expect(relatedGroupingRole({ toolName, operation: "write" })).toBe(GROUP_BARRIER);
     }
   });
 
   it("lets exact-name preferences supersede both default evidence sources", () => {
     const rules = { "my-tool": "read", read: "standalone", bash: "mutation" } as const;
-    expect(relatedGroupingRole({ toolName: "my-tool", hasFileMutationEvidence: true }, rules)).toBe("exploration");
+    expect(relatedGroupingRole({ toolName: "my-tool", operation: "write" }, rules)).toBe("exploration");
     expect(relatedGroupingRole({ toolName: "read" }, rules)).toBe(GROUP_BARRIER);
     expect(relatedGroupingRole({ toolName: "bash" }, rules)).toBe("mutation");
     expect(relatedGroupingRole({ toolName: "ls" }, rules)).toBe("exploration");

@@ -97,7 +97,7 @@ views {
     operator -> transcript.rows 'Draw or navigate the transcript'
     transcript.rows -> transcript.code.facts 'Read the evidence for the current native slots'
     transcript.rows -> transcript.grouping 'Group the resulting row order with its retained boundaries'
-    transcript.rows -> transcript.code.items 'Host promoted row handles through their original slots'
+    transcript.rows -> transcript.code.items 'Host promoted calls and optional script disclosures without adding group members'
     operator -> transcript.rows 'Expand a tool in the mixed group'
     transcript.rows -> transcript.code.items 'Route disclosure to the current child'
     transcript.code.items -> transcript.code.bodies 'Use only the current admitted renderer or preview'

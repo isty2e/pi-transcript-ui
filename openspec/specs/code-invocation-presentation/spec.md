@@ -8,7 +8,7 @@ Present activity and output from supported code invocations consistently while p
 
 ### Requirement: Project verified Code scopes as tool activity
 
-In Separate (flat), a supported Code scope SHALL contribute its actual tool activity in place of its card when it has a confirmed successful end and a nonempty, verifiably ordered activity sequence. Call and Script output for that scope SHALL be omitted. A Code scope that cannot be replaced SHALL remain an inspectable boundary.
+In Separate (flat), a supported Code scope SHALL contribute its actual tool activity in place of its card when it has a confirmed successful end and a nonempty, verifiably ordered activity sequence. A Code scope that cannot be replaced SHALL remain inspectable. The placement choice SHALL NOT determine whether separate script details are offered.
 
 #### Scenario: Show known nested activity
 
@@ -31,6 +31,24 @@ In Separate (flat), a supported Code scope SHALL contribute its actual tool acti
 
 - **WHEN** the user switches from Separate (flat) to Separate (nested) or Original
 - **THEN** the selected layout shows the available Code details without executing the call again
+
+#### Scenario: Open script details in a flat group
+
+- **WHEN** Call & script output is Show and the current publication supplies details for a replaced scope
+- **THEN** the details are available under a separate disclosure, once at the scope's last member, inside its group if applicable
+- **AND** showing or expanding the details does not add a call or change membership
+
+#### Scenario: Hide script sections when child calls cannot be identified
+
+- **WHEN** Call & script output is Hide and the separate layout has no identified child calls to show for an invocation
+- **THEN** the invocation stays one tool row with the selected renderer available on expansion
+- **AND** missing call evidence is not presented as proof of zero calls
+
+#### Scenario: A child tool is running before Pi supplies its final identity
+
+- **WHEN** an admitted Code scope reports a running child tool but cannot yet identify its completed call
+- **THEN** the scope retains the available nested activity rather than joining the atomic execution group
+- **AND** the pending child is not promoted as a verified call
 
 ### Requirement: Use available evidence when flattening Code
 
@@ -55,7 +73,7 @@ Separate (flat) SHALL use only the current, linked evidence for each scope. When
 
 ### Requirement: Give supported code invocations one layout
 
-Separate (nested) SHALL present supported native codemode and JavaScript exec as a parent summary, Call, recorded activity and Script output. Separate (flat) SHALL use the same detail presentation for a retained Code card where available. Each section SHALL have its own disclosure when available, and closing the parent SHALL preserve its children's choices. Call SHALL preserve the selected renderer's full call component and controls, including its code visibility policy.
+Separate (nested) and retained flat scopes SHALL keep identified calls inside the Code card where supported. Show SHALL provide separate Call and Script output sections where available; Hide SHALL omit them without moving calls. Each section SHALL have its own disclosure, and closing the parent SHALL preserve its children's choices. Call SHALL preserve the full selected call component, its controls and its code visibility policy.
 
 #### Scenario: Change the heading layout
 

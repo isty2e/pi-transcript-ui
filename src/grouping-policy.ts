@@ -1,5 +1,5 @@
 import { GROUP_BARRIER } from "./adjacent-runs.js";
-import { operationKind, relatedGroupingRole, validGroupingName,
+import { relatedGroupingRole, validGroupingName,
   type KnownToolOperation, type ToolFamily, type ToolGroupingRules } from "./classify.js";
 
 const selectorOperations = {
@@ -47,8 +47,7 @@ export interface GroupingPolicy {
 const ruleKey = (index: number): GroupingKey => `rule:${index}`;
 
 export function relatedGroupingPolicy(rules?: ToolGroupingRules) {
-  return { select: (toolName: string, operation: KnownToolOperation | undefined) =>
-    relatedGroupingRole({toolName, hasFileMutationEvidence: operationKind(operation) === "mutate"}, rules) };
+  return { select: (toolName: string, operation: KnownToolOperation | undefined) => relatedGroupingRole({toolName, operation}, rules) };
 }
 
 /** Resolve configured rules before the legacy family policy. */

@@ -120,7 +120,7 @@ model {
     output -> bodyAdapter 'Supplies separate text and media'
     bodyAdapter -> items 'Realizes bodies during scope preparation'
     activitySlots = projection 'Flattened Code slot contribution' {
-      description 'In Separate (flat), a native slot retains one Code boundary or contributes verified child tool rows in observed order. Retained scopes keep their inspection and are not also counted through their descendants. The transcript attachment owns grouping and disclosure across slots.'
+      description 'In Separate (flat), a native slot retains the Code row or contributes verified tool rows in observed order. A replaced scope can supply a separate script disclosure at its last member without contributing to grouping. The attachment owns cross-slot grouping; Code owns each scoped renderer or preview.'
     }
   }
   codeDomain.invocation -> codeDomain.activitySlots 'Supplies current scope bindings'

@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { ToolExecutionComponent, initTheme } from "@earendil-works/pi-coding-agent";
+import { ToolExecutionComponent, createBashToolDefinition, initTheme } from "@earendil-works/pi-coding-agent";
 import { Container, Text, stripTerminalSequences } from "@earendil-works/pi-tui";
 import { attachTranscriptPresentation, type NativeToolComponent } from "../../src/wiring.js";
 import { theme } from "../fixtures/pi-theme.js";
@@ -38,4 +38,37 @@ it.each(["exec_command", "write_stdin"])("preserves the selected host %s compone
   } finally { dispose(); }
   expect(component.render(80)).toEqual(original.get(80));
   expect(definition.execute).not.toHaveBeenCalled();
+});
+
+it("groups supported shell launches but stops at a shell-session output check", () => {
+  initTheme("dark", false);
+  const root = new Container(), chat = new Container();
+  root.addChild(chat);
+  const add = (name: string, args: object, parameters: object) => {
+    const result = {content: [{type: "text" as const, text: "output"}], isError: false};
+    const tool = new ToolExecutionComponent(name, String(chat.children.length), args, {},
+      {name, parameters} as never, {requestRender() {}} as never, "/tmp");
+    tool.updateResult(result);
+    chat.addChild(tool);
+  };
+  const bash = createBashToolDefinition("/tmp").parameters;
+  add("bash", {command: "printf first"}, bash);
+  add("exec_command", {cmd: "printf second"}, {
+    type: "object", properties: {cmd: {type: "string"}}, required: ["cmd"],
+  });
+  add("write_stdin", {session_id: 73}, {
+    type: "object", properties: {session_id: {type: "number"}, chars: {type: "string"}}, required: ["session_id"],
+  });
+  add("bash", {command: "printf third"}, bash);
+  const detach = attachTranscriptPresentation(root, {getTheme: () => theme, requestRender() {}});
+  try {
+    const targets = detach.targets();
+    expect(targets.map(target => stripTerminalSequences(target.label))).toEqual([
+      expect.stringContaining("Ran 2 calls"), expect.stringContaining("Checked output"), expect.stringContaining("Ran printf third"),
+    ]);
+    targets[0]!.setExpanded(true);
+    expect(detach.targets().filter(target => target.parent === targets[0]).map(target => stripTerminalSequences(target.label))).toEqual([
+      expect.stringContaining("Ran printf first"), expect.stringContaining("Ran printf second"),
+    ]);
+  } finally { detach(); }
 });

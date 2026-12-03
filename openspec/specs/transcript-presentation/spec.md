@@ -26,7 +26,7 @@ Transcript UI SHALL work without any optional renderer extension and SHALL NOT i
 
 ### Requirement: Group adjacent eligible calls
 
-Grouping SHALL join adjacent calls assigned the same grouping key within the transcript or among the siblings of one Code invocation. Separate (flat) SHALL determine adjacency after projection; retained Code boundaries end a run. The same policy SHALL apply to equivalent call evidence in all layouts. Counts SHALL count calls, not operations inside a call. Mixed groups SHALL NOT label every member as the same operation.
+Adjacent calls with the same key SHALL group within the transcript or among siblings of one Code scope. Separate (flat) SHALL use projected order; a retained scope with identified calls ends a run. Script details SHALL NOT count or split a run. Equivalent call evidence SHALL use the same policy in all layouts. Counts SHALL count calls, not operations inside a call. Mixed groups SHALL NOT label every member as the same operation.
 
 #### Scenario: A standalone writer separates two mutations
 
@@ -57,8 +57,14 @@ Grouping SHALL join adjacent calls assigned the same grouping key within the tra
 
 #### Scenario: A retained Code boundary separates eligible calls
 
-- **WHEN** an ineligible Code scope remains between calls in Separate (flat)
+- **WHEN** a retained Code scope with identified child activity remains between calls in Separate (flat)
 - **THEN** those calls are not joined across the retained scope, even if they share a grouping key
+
+#### Scenario: Shell launches and Code executions have adjacent single rows
+
+- **WHEN** Related activities applies to adjacent shell launches and supported Code invocations represented as one call
+- **THEN** they may group as execution calls, with the original row and its own renderer available for each member
+- **AND** a shell session's output check or input submission is not a launch; Same operation distinguishes shell launches from Code execution
 
 ### Requirement: Give each eligible call one grouping key
 
@@ -76,7 +82,7 @@ Style none SHALL leave every call separate. Otherwise standalone SHALL veto grou
 
 ### Requirement: Use the selected fallback grouping style
 
-Related SHALL preserve legacy exact-name preferences and exploration or mutation families. Same-operation SHALL narrow those eligible fallback runs to identical recognized operations. Rules-only SHALL leave unmatched calls separate. An unavailable operation SHALL NOT be treated as a known operation in rules or same-operation.
+Related SHALL keep the exploration and mutation families and group adjacent shell launches and single-row Code executions. Code scopes with separate child activity SHALL NOT join the fallback execution group. Same-operation SHALL narrow fallback groups to identical recognized operations. Rules-only SHALL leave unmatched calls separate. Rules and same-operation SHALL NOT infer an unavailable operation.
 
 #### Scenario: Adjacent operations differ
 

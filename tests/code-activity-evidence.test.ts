@@ -17,7 +17,7 @@ it("does not lend an observed result to a replacement delivery or a reused call 
   capture.finish(source, false);
   capture.publish(source);
 
-  const read = (result: typeof source) => readCodeActivity("code", true, result, capture);
+  const read = (result: typeof source) => readCodeActivity("code", true, result, capture)?.rows;
   expect(read(source)?.[0]?.input?.result.content).toEqual([chunk("old result")]);
   const replaced = {...source, nestedCalls: {...source.nestedCalls}};
   expect(read(replaced)?.[0]?.record.name).toBe("read");
@@ -33,7 +33,7 @@ it("requires known membership and keeps recorded order when only arguments were 
   const source = delivery([call("code/1", "first.txt"), call("code/2", "second.txt")]);
   const incomplete = {...source,
     nestedCalls: {complete: false, calls: [{id: "code/1", name: "read", status: "ok", argumentsBytes: 9000}, source.nestedCalls.calls[1]]}};
-  expect(readCodeActivity("code", true, incomplete, undefined)?.map(row => row.record.id)).toEqual(["code/1", "code/2"]);
+  expect(readCodeActivity("code", true, incomplete, undefined)?.rows.map(row => row.record.id)).toEqual(["code/1", "code/2"]);
 
   expect(readCodeActivity("code", true, {...incomplete, nestedCalls: {...incomplete.nestedCalls, calls: incomplete.nestedCalls.calls.slice(0, 1)}},
     undefined)).toBeUndefined();
@@ -45,8 +45,8 @@ it("does not assume that a saved ordinary call accepting code was an exec cell",
     {...call("code/1", "first.txt"), name: "python", arguments: {path: "first.txt", code: "print(1)"}},
     {...call("code/2", "second.txt"), name: "exec", arguments: {path: "second.txt", code: "text(1)"}},
   ]);
-  expect(readCodeActivity("code", true, source, undefined)).toMatchObject([
+  expect(readCodeActivity("code", true, source, undefined)?.rows).toMatchObject([
     {record: {name: "python", status: "ok"}, groupingBoundary: false},
-    {record: {name: "exec", status: "running"}, groupingBoundary: true},
+    {record: {name: "exec", status: "running"}, groupingBoundary: false},
   ]);
 });

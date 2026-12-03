@@ -74,7 +74,8 @@ it.each([
     tool.updateResult({ content: [{ type: 'text', text: 'a\nb\nc' }], isError: i === 1 });
     chat.addChild(tool); return tool;
   });
-  const detach = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), ...(grouped ? { grouping: relatedGroupingPolicy({ [name]: 'explore' }) } : {}) });
+  const detach = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(),
+    grouping: relatedGroupingPolicy({ [name]: grouped ? 'explore' : 'standalone' }) });
   try {
     for (const tool of tools) {
       const summary = stripTerminalSequences(tool.render(120).slice(0, grouped && tool === tools[0] ? 3 : 2).join('\n'));

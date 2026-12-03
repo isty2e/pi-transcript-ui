@@ -5,6 +5,7 @@ import { retainJson, RETAINED_CHILD_BYTES } from "./retained-json.js";
 import { codeRequest, hasSavedCodeResult, isExecCodeRequest, readExecDelivery, readRecordedActivity, type RecordedActivity } from "./saved-invocation.js";
 import { summarizeActivity, type CodeInvocationSummary } from "./summary.js";
 import type { CompletedInput } from "./activity-body.js";
+import type { ScriptOutput } from "./output.js";
 
 // Pi's nested-call recorder drops entries beyond this limit.
 export const MAX_RECORDED_ACTIVITY = 256;
@@ -47,7 +48,8 @@ export class CodeActivityCapture {
         const native = name === "codemode";
         const proof = receipt(native, {...result, isError}, call.children);
         // Keep the terminal scope proof even when its renderer input exceeds the payload budget.
-        call.scope = {proof: proof && {...proof, previews: undefined, deliveries: native ? undefined : new Map()}};
+        call.scope = {proof: proof && {outcome: proof.outcome, records: proof.records,
+          previews: undefined, deliveries: native ? undefined : new Map()}};
       }
     } catch { /* Unreadable scope evidence must not affect the tool. */ }
     const retained = retainJson(result, this.budget);
@@ -100,7 +102,20 @@ export interface CodeActivityRow extends RecordedActivity {
   readonly groupingBoundary: boolean;
   readonly input: CompletedInput | undefined;
   readonly preview: SavedActivityPreview | undefined;
-  readonly code: CodeInvocationSummary | undefined;
+  readonly code: (CodeInvocationSummary & {readonly identified: boolean}) | undefined;
+}
+
+export interface CodeActivityScript {
+  readonly id: string;
+  readonly after: string;
+  readonly input: CompletedInput | undefined;
+  readonly preview: SavedActivityPreview | undefined;
+}
+
+export interface CodeActivity {
+  readonly rows: readonly CodeActivityRow[];
+  readonly scripts: readonly CodeActivityScript[];
+  readonly output: ScriptOutput | undefined;
 }
 
 interface Node extends RecordedActivity {
@@ -115,6 +130,7 @@ interface Receipt {
   readonly previews: ReadonlyMap<ActivityRecord, SavedActivityPreview> | undefined;
   /** Undefined only for a native scope, whose renderer can use matched live events. */
   readonly deliveries: ReadonlyMap<ActivityRecord, {readonly args: unknown; readonly result: unknown}> | undefined;
+  readonly output?: ScriptOutput;
 }
 
 function receipt(native: boolean, source: Record<string, unknown>, direct: readonly RecordedActivity[]): Receipt | undefined {
@@ -124,7 +140,7 @@ function receipt(native: boolean, source: Record<string, unknown>, direct: reado
     if (!delivered) return undefined;
     const {snapshot} = delivered;
     return {outcome: snapshot.outcome, records: direct.map(node => node.record),
-      previews: snapshot.previews, deliveries: delivered.deliveredChildren};
+      previews: snapshot.previews, deliveries: delivered.deliveredChildren, ...(snapshot.output ? {output: snapshot.output} : {})};
   }
 
   const details = source.details;
@@ -197,34 +213,39 @@ function rendererInput(node: Node, proof: Receipt): CompletedInput | undefined {
 }
 
 interface PlacedRow {readonly row: CodeActivityRow; readonly last: number}
+interface PlacedActivity {readonly rows: PlacedRow[]; readonly scripts: CodeActivityScript[]}
 
-function projectScope(proof: Receipt, children: readonly Node[], bodies: boolean): PlacedRow[] | undefined {
+function projectScope(proof: Receipt, children: readonly Node[], bodies: boolean): PlacedActivity | undefined {
   if (proof.outcome.isError || proof.outcome.cell || children.length === 0) return undefined;
-  const rows: PlacedRow[] = [];
+  const rows: PlacedRow[] = [], scripts: CodeActivityScript[] = [];
   for (const node of children) {
     const {record, args, observed} = node;
     const terminal = observed?.terminal, result = terminal?.result;
     const input = bodies ? rendererInput(node, proof) : undefined;
     const native = record.name === "codemode";
     const request = args ?? observed?.args;
-    const script = native || observed?.scope !== undefined || hasSavedCodeResult(result) ||
+    const identified = native || observed?.scope !== undefined || hasSavedCodeResult(result);
+    const possibleScript = identified ||
       (!result && (isExecCodeRequest(record.name, request) || node.children.length > 0 && codeRequest(request) !== undefined));
-    const known = script && result ? receipt(native, {...result, isError: terminal?.isError}, node.children)
+    const known = identified && result ? receipt(native, {...result, isError: terminal?.isError}, node.children)
       : confirmedScope(observed?.scope?.proof, node.children);
+    const preview = bodies ? proof.previews?.get(record) : undefined;
     const descendants = known && projectScope(known, node.children, input !== undefined);
     if (descendants) {
-      rows.push(...descendants);
+      rows.push(...descendants.rows);
+      scripts.push(...descendants.scripts);
+      if (input || preview) scripts.push({id: record.id, after: descendants.rows.at(-1)!.row.record.id, input, preview});
       continue;
     }
 
     const status = known?.outcome.isError ? "error" :
-      script && !known && record.status === "ok" ? "running" : record.status;
-    const availableCode = script ? {activity: {...summarizeActivity(known?.records, "settled"), cell: known?.outcome.cell},
-      outcome: known?.outcome} : undefined;
+      possibleScript && !known && record.status === "ok" ? "running" : record.status;
+    const availableCode = possibleScript ? {activity: {...summarizeActivity(known?.records, "settled"), cell: known?.outcome.cell},
+      outcome: known?.outcome, identified} : undefined;
     rows.push({last: node.last, row: {
       record: status === record.status ? record : {...record, status},
-      args, input, preview: bodies ? proof.previews?.get(record) : undefined,
-      groupingBoundary: script || !result && node.children.length > 0,
+      args, input, preview,
+      groupingBoundary: (possibleScript || !result) && node.children.length > 0,
       code: availableCode,
     }});
   }
@@ -234,11 +255,11 @@ function projectScope(proof: Receipt, children: readonly Node[], bodies: boolean
   for (let index = 1; index < rows.length; index++) {
     if (rows[index - 1]!.last >= rows[index]!.row.record.ordinal) return undefined;
   }
-  return rows;
+  return {rows, scripts};
 }
 
 export function readCodeActivity(id: string, native: boolean, source: Record<string, unknown>,
-  capture: CodeActivityCapture | undefined): readonly CodeActivityRow[] | undefined {
+  capture: CodeActivityCapture | undefined): CodeActivity | undefined {
   const inventory = source.nestedCalls;
   if (!isRecord(inventory) || !Array.isArray(inventory.calls) || inventory.calls.length > MAX_RECORDED_ACTIVITY ||
       typeof inventory.complete !== "boolean") return undefined;
@@ -253,5 +274,8 @@ export function readCodeActivity(id: string, native: boolean, source: Record<str
 
   const children = makeInventory(id, recorded, live);
   const proof = children && receipt(native, source, children);
-  return proof && projectScope(proof, children, true)?.map(({row}) => row);
+  const activity = proof && projectScope(proof, children, true);
+  if (!activity) return undefined;
+  return {rows: activity.rows.map(({row}) => row), scripts: activity.scripts,
+    output: proof?.output};
 }

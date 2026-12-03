@@ -116,7 +116,8 @@ export function interpretToolSummary(input: SummaryInput, observedRead?: ReadObs
     : shellSessionSummary({toolName, parameters, args, result, isPartial: phase !== "settled", completeRequest: request?.complete ?? false});
   if (shell) display = shellSessionDisplay(shell);
 
-  const knownOperation = code || shell ? undefined : recognizedToolOperation(toolName, capabilities);
+  const knownOperation = code ? "script" : shell ? shell.action === "Run" ? "run" : undefined
+    : recognizedToolOperation(toolName, capabilities);
   const operation = code ? "code" : shell ? "execute"
     : knownOperation === undefined ? builtInToolOperation(toolName) : operationKind(knownOperation);
   const metrics = summaryMetrics({operation, args, result, isPartial: phase !== "settled", capabilities}, observedRead);
