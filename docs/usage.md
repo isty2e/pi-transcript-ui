@@ -195,7 +195,15 @@ Complete JSON objects and arrays in Script output can be formatted with two-spac
 
 Use **Tools & groups → Code results → Separate items (flat)** to remove the extra heading indentation, or **Original** to open the whole selected renderer instead. If the invocation cannot be shown as separate items, it opens the whole renderer automatically. A recognized invocation keeps the same compact Code summary in either case. A yielded row describes how that invocation returned. `wait` and unsupported compound calls keep their ordinary display.
 
-`×2` counts calls with the same name, `so far` refers to the latest activity during execution, and a child error does not necessarily mean the parent failed. `0 calls` means the recording is empty; a missing total means the activity count was unavailable. A top-level group counts the Code invocation once. See the [Codemode setting](settings.md#codemode) and the [code invocation specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/code-invocation-presentation/spec.md).
+`×2` counts calls with the same name, `so far` refers to the latest activity during execution, and a child error does not necessarily mean the parent failed. `0 calls` means the recording is empty; a missing total means the activity count was unavailable.
+
+#### Tool activity
+
+Choose **Tools & groups → Code results → Tool activity** to see what the script called alongside ordinary tools. For example, a Read, a successful Code invocation with two Reads, and another Read can form one four-call group. Expand individual rows as usual. This also works with verified calls inside a nested script.
+
+When a Code row is replaced by its calls, its **Call** and **Script output** sections are omitted. Switch to **Separate items** or **Original** to inspect the script and its output. A scope stays separate if it is still running, failed, yielded, or does not have enough information to put its calls in order. When Pi rebuilds the transcript, for example after reopening a session, switching branches, or compacting history, a nested script may stay separate because Pi did not save its outcome. An individual call can still appear even if only a preview or status is available.
+
+See the [Codemode setting](settings.md#codemode) and the [code invocation specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/code-invocation-presentation/spec.md).
 
 ### Failures and unavailable counts
 

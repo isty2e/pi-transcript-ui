@@ -14,7 +14,7 @@ import { fileReadFor } from "./read-body.js";
 import { fileMutationFor } from "./file-mutation.js";
 import { createPatchRequestParser, type PatchRequest } from "./patch-request.js";
 import type { GroupMemberSummary } from "./group-summary.js";
-import type { CodemodePresentation, CodemodeScope, GroupRow, ItemToolkit, CodemodeProjection } from "./codemode/view.js";
+import type { CodemodePresentation, CodemodeScope, GroupRow, ItemToolkit, CodemodeProjection, PromotedToolRow } from "./codemode/view.js";
 import { createCommandColorizer } from "./shell-colors.js";
 import { codemodeSummary, type CodeInvocationSummary } from "./codemode/summary.js";
 import { recordMountedParent, type CodemodeParent } from "./codemode/pi.js";
@@ -141,13 +141,18 @@ function createSummaryRow(read: Parameters<ItemToolkit["row"]>[0], getTheme: () 
 
 class DisclosureGroup extends SummaryLines implements GroupRow {
   readonly kind = "group" as const;
+  revision = 0;
   get label(): string { return this.text; }
   protected open = false;
   constructor(read: (width: number) => readonly string[],
     private readonly redraw: () => void, maxWidth?: number, private readonly getParent?: () => DisclosureTarget) { super(read, maxWidth); }
   get parent(): DisclosureTarget | undefined { return this.getParent?.(); }
   get expanded(): boolean { return this.open; }
-  setExpanded(value: boolean): void { this.open = value; this.redraw(); }
+  setExpanded(value: boolean): void {
+    if (this.open !== value) this.revision++;
+    this.open = value; this.redraw();
+  }
+  override invalidate(): void { super.invalidate(); this.revision++; }
   inheritExpansion(other: GroupRow): void { if (other instanceof DisclosureGroup) this.open ||= other.open; }
   handleMouse(event: Parameters<NonNullable<Component["handleMouse"]>>[0]) {
     if (event.button !== "left") return undefined;
@@ -157,11 +162,12 @@ class DisclosureGroup extends SummaryLines implements GroupRow {
   }
 }
 
+type GroupMember = ToolDecoration | PromotedToolRow;
 class ToolGroup extends DisclosureGroup {
-  readonly members: NativeToolComponent[] = [];
+  readonly members: GroupMember[] = [];
   // Removal can shrink the list before the next order reconciliation.
   hadHeader = false;
-  addMember(tool: NativeToolComponent): void {
+  addMember(tool: GroupMember): void {
     this.members.push(tool);
     if (this.members.length > 1) this.hadHeader = true;
     this.invalidate();
@@ -170,13 +176,13 @@ class ToolGroup extends DisclosureGroup {
     if (this.members.length > 1) this.open = true;
   }
   resetMembers(): void { this.members.length = 0; this.hadHeader = false; this.invalidate(); }
-  removeMember(tool: NativeToolComponent): void {
+  removeMember(tool: GroupMember): void {
     const index = this.members.indexOf(tool);
     if (index >= 0) this.members.splice(index, 1);
     this.invalidate();
   }
   constructor(readonly key: GroupingKey,
-    read: (members: readonly NativeToolComponent[], expanded: boolean, width: number) => readonly string[],
+    read: (members: readonly GroupMember[], expanded: boolean, width: number) => readonly string[],
     requestRender: () => void, maxWidth: number | undefined, readOrder: () => void) {
     super(width => { readOrder(); return read(this.members, this.expanded, width); }, requestRender, maxWidth);
   }
@@ -384,6 +390,7 @@ function captureNativeChildren(tool: NativeToolComponent): NativeChildrenAccess 
 }
 
 type ToolDecoration = {
+  readonly expanded: boolean;
   readonly toolName: string;
   target: DisclosureTarget;
   readonly group: ToolGroup | null;
@@ -402,6 +409,7 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
   onUpdate: (() => void) | undefined,
   onFailure: (error: unknown, cleanup: CleanupOutcome) => void, parameters?: unknown): DecorationAttempt {
   let group: ToolGroup | null = null;
+  let binding: ToolDecoration | undefined;
   const toolName = tool.toolName;
   const children = captureNativeChildren(tool);
   const methodKeys = ["render", "invalidate", "updateDisplay", "updateArgs", "updateResult", "handleMouse", "setExpanded", "addChild", "removeChild", "clear"] as const;
@@ -503,7 +511,7 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
   const projectedChildren = (): Component[] => {
     const current = group;
     const grouped = current !== null && current.members.length > 1;
-    const first = !grouped || current.members[0] === tool;
+    const first = !grouped || current.members[0] === binding;
     const header: Component[] = first ? [spacer, ...(grouped ? [current] : [])] : [];
     if (grouped && !current.expanded) return header;
     return [...header, row, ...(!projection?.items && tool.expanded ? [body] : [])];
@@ -513,7 +521,10 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     get label() { return row.text; },
     get expanded() { return tool.expanded; },
     get parent() { return group && group.members.length > 1 ? group : undefined; },
-    setExpanded(expanded) { if (active) tool.setExpanded(expanded); },
+    setExpanded(expanded) {
+      readOrder();
+      if (active && !projection?.hasPromotedActivity) tool.setExpanded(expanded);
+    },
   };
   const childrenGet = () => nativeDepth > 0 || !active ? children.read()
     : projection?.items ? projection.parentChildren(projectedChildren) : projectedChildren();
@@ -573,6 +584,7 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     try {
       if (nativeDepth === 0) readOrder();
       projection?.changed();
+      projection?.expandActivity(expanded);
       if (expanded && group && group.members.length > 1) group.setExpanded(true);
     } catch (error) { onFailure(error, release()); }
   };
@@ -604,7 +616,8 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     const cleanup = release();
     return cleanup.kind === "complete" ? { kind: "native", error } : { kind: "cleanup-incomplete", error, cleanup };
   }
-  return { kind: "decorated", binding: { toolName, target, get group() { return group; }, setGroup(next) { group = next; dirtySummary(); },
+  binding = { get expanded() { return tool.expanded; }, groupMember: currentSummary,
+    toolName, target, get group() { return group; }, setGroup(next) { group = next; dirtySummary(); },
     setCode(next) {
       if (codeParent === next) return;
       if (codeParent?.onSummaryChange === codeChanged) codeParent.onSummaryChange = () => {};
@@ -613,8 +626,8 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
       dirtySummary();
     },
     setProjection(next) { projection = next; dirtySummary(); },
-    groupMember: currentSummary,
-    release } };
+    release };
+  return { kind: "decorated", binding };
 }
 
 export class UnsupportedTranscriptContainerError extends Error {
@@ -670,6 +683,13 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   let appearance = options.appearance ?? resolveAppearance();
   const parameters = new Map<NativeToolComponent, unknown>();
   const scopes = new Map<NativeToolComponent, CodemodeScope>();
+  const promotedSlots = new Map<NativeToolComponent, readonly PromotedToolRow[]>();
+  const promotedGroups = new Map<PromotedToolRow, ToolGroup | null>();
+  const retainedCode = new Set<NativeToolComponent>();
+  const wantsActivity = () => canWrapDraw && options.codemode?.runtime.requested() === "activity";
+  const showsActivity = () => wantsActivity() && publishesOnDraw();
+  let activityFrame = 0, paintedActivityFrame = -1;
+  const changedFrame = () => { if (showsActivity()) activityFrame++; };
   const sources = new Map<Component, NativeToolComponent>();
   const childParameters = new Map<string, unknown>();
   const {select: selectGroup, headings}: GroupingPolicy = options.grouping ?? relatedGroupingPolicy();
@@ -684,7 +704,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
 
   let run: ToolGroup | null = null;
   const newGroup = (key: GroupingKey) => new ToolGroup(key,
-    (members, expanded, width) => renderGroup(key, members.map(tool => decorations.get(tool)!.groupMember()), expanded, width),
+    (members, expanded, width) => renderGroup(key, members.map(member => member.groupMember()), expanded, width),
     options.requestRender, options.displayLimits?.rowMaxWidth, readPendingOrder);
   const advanceGroup = (role: GroupingRole<GroupingKey>, start = newGroup): ToolGroup | null => {
     const step = stepAdjacentRun(run?.key, role);
@@ -702,24 +722,35 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   let active = true;
   let structureDirty = true;
   let orderPending = false;
+  let activityDirty = true;
+  let publishedActivityRevision: number | undefined;
   let drawing = false;
   let observedChildren: Component[] = [];
   const originalAdd = container.addChild;
   const originalRemove = container.removeChild;
   const originalClear = container.clear;
   const originalRender = container.render;
-  const originalDescriptors = new Map(["addChild", "removeChild", "clear", "render"].map((key) => [key, Object.getOwnPropertyDescriptor(container, key)]));
+  const originalMouse = container.handleMouse;
+  const mouseDescriptor = propertyDescriptor(container, "handleMouse");
+  const originalDescriptors = new Map(["addChild", "removeChild", "clear", "render", "handleMouse"].map((key) =>
+    [key, Object.getOwnPropertyDescriptor(container, key)]));
   const toolkit: ItemToolkit = {
     row: read => createSummaryRow(read, options.getTheme, options.displayLimits?.rowMaxWidth),
     getTheme: () => options.getTheme(),
     get appearance() { return appearance; },
     requestRender: options.requestRender,
-    describe(record, matched, source, parentFinal) {
-      const input = matched ? options.codemode?.runtime.input(matched) : undefined;
-      if (source?.kind !== "history" && !childParameters.has(record.name)) childParameters.set(record.name, options.resolveParameters?.(record.name));
-      const schema = source?.kind === "history" ? source.parameters : childParameters.get(record.name);
+    readOrder: () => readPendingOrder(),
+    activityChanged: () => { activityDirty = true; },
+    describe(record, matched, source, parentFinal, activity) {
+      const input = activity?.input ?? (matched ? options.codemode?.runtime.input(matched) : undefined);
+      const historical = !input && source?.kind === "history";
+      if (!historical && !childParameters.has(record.name)) childParameters.set(record.name, options.resolveParameters?.(record.name));
+      const schema = historical ? source.parameters : childParameters.get(record.name);
       const request = input ? {args: input.args, complete: true, source: "live" as const} : source?.request;
-      const args = request?.args, result = input?.result;
+      const args = request?.args;
+      const result = activity?.code
+        ? input && record.status !== "running" ? {...input.result, isError: record.status === "error"} : undefined
+        : input?.result;
       const mutation = fileMutationFor(schema), read = fileReadFor(schema);
       const patchParser = !mutation && !read ? createPatchRequestParser(schema) : undefined;
       const patch = request?.complete ? patchParser?.(args) : undefined;
@@ -727,7 +758,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       const nativeCode = !mutation && !read && !patch ? codemodeSummary({toolName: record.name, args, result,
         phase: record.status === "running" && !parentFinal && !result ? "running" : "settled"}) : undefined;
       const summary = interpretToolSummary({toolName: record.name, request, result, parameters: schema, capabilities: caps,
-        code: nativeCode ? {activity: nativeCode, outcome: undefined} : undefined, recordedDurationMs: record.durationMs,
+        code: activity?.code ?? (nativeCode ? {activity: nativeCode, outcome: undefined} : undefined), recordedDurationMs: record.durationMs,
         readBase: input && (read || record.name === "read") ? liveReadBase(input.cwd) : undefined,
         lifecycle: {kind: "activity", status: record.status, parentFinal}, preview: record.preview,
         declaredAction: mutation?.action ?? (read ? "Read" : patchParser ? "Patch" : undefined)});
@@ -775,7 +806,9 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     decorations.delete(child);
     groupingRoles.delete(child);
     parameters.delete(child);
-    return attemptCleanup("group membership", () => binding.group?.removeMember(child));
+    if (promotedSlots.delete(child)) scopes.get(child)?.suspend();
+    retainedCode.delete(child);
+    return attemptCleanup("group membership", () => binding.group?.removeMember(binding));
   };
   const releaseChild = (child: Component): CleanupOutcome => {
     const appearance = releaseMessageAppearance(child);
@@ -937,17 +970,29 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     const binding = decorations.get(child);
     if (!binding) { advanceGroup(GROUP_BARRIER); return; }
 
-    const group = advanceGroup(groupingRoles.get(child) ?? GROUP_BARRIER);
+    const group = advanceGroup(retainedCode.has(child) ? GROUP_BARRIER : groupingRoles.get(child) ?? GROUP_BARRIER);
     binding.setGroup(group);
     if (group) {
-      group.addMember(child);
-      if (group.members.length === 2 && group.members.some(member => member.expanded)) group.inheritMemberExpansion();
+      group.addMember(binding);
+      if (group.members.length === 2) {
+        const first = group.members[0]!;
+        if ("groupingRole" in first) first.setGroup(group, true);
+        if (group.members.some(member => member.expanded)) group.inheritMemberExpansion();
+      }
     }
   };
   const reconcileGroups = (current = sourceChildren(), published = new Set(observedChildren.map(sourceOf))) => {
-    const visibleExpanded = new Set([...decorations].filter(([tool, { group }]) =>
-      published.has(tool) && tool.expanded && (!group?.hadHeader || group.expanded)).map(([tool]) => tool));
-    const previous = new Map([...decorations].map(([tool, binding]) => [tool, binding.group]));
+    const available = new Set<GroupMember>();
+    const previous = new Map<GroupMember, ToolGroup | null>();
+    for (const [tool, binding] of decorations) {
+      previous.set(binding, binding.group);
+      if (published.has(tool)) available.add(binding);
+    }
+    for (const [row, group] of promotedGroups) { previous.set(row, group); available.add(row); }
+    const visibleExpanded = new Set([...available].filter(member => {
+      const group = previous.get(member);
+      return member.expanded && (!group?.hadHeader || group.expanded);
+    }));
     const oldGroups = new Set(previous.values());
     const oldFolded = new Set([...oldGroups].filter(group => group?.hadHeader && !group.expanded));
     for (const group of oldGroups) group?.resetMembers();
@@ -956,29 +1001,41 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     const inheritedFold = new Set<ToolGroup>();
     const expandedNewMembers = new Set<ToolGroup>();
     run = null;
-    for (const child of current) {
-      const binding = isTool(child) ? decorations.get(child) : undefined;
-      if (!binding || !isTool(child)) {
-        advanceGroup(readAssistantRole(child));
-        continue;
-      }
-      const old = previous.get(child);
-      const group = advanceGroup(groupingRoles.get(child) ?? GROUP_BARRIER, key => {
+    const include = (member: GroupMember, role: ToolGroupingRole): ToolGroup | null => {
+      const old = previous.get(member);
+      const group = advanceGroup(role, key => {
         const next = old && !used.has(old) && old.key === key ? old : newGroup(key);
         used.add(next);
         return next;
       });
       if (group && old) group.inheritExpansion(old);
-      binding.setGroup(group);
       if (group) {
-        group.addMember(child);
-        if (visibleExpanded.has(child)) visibleMemberGroups.add(group);
+        group.addMember(member);
+        if (visibleExpanded.has(member)) visibleMemberGroups.add(group);
         if (old && oldFolded.has(old)) inheritedFold.add(group);
-        if (!published.has(child) && child.expanded) expandedNewMembers.add(group);
+        if (!available.has(member) && member.expanded) expandedNewMembers.add(group);
       }
+      return group;
+    };
+    promotedGroups.clear();
+    for (const child of current) {
+      const binding = isTool(child) ? decorations.get(child) : undefined;
+      if (!binding || !isTool(child)) { advanceGroup(readAssistantRole(child)); continue; }
+      const contribution = promotedSlots.get(child);
+      if (contribution) {
+        binding.setGroup(null);
+        for (const row of contribution) promotedGroups.set(row, include(row, row.groupingRole));
+      } else {
+        binding.setGroup(include(binding, retainedCode.has(child) ? GROUP_BARRIER : groupingRoles.get(child) ?? GROUP_BARRIER));
+      }
+    }
+    for (const [row, group] of promotedGroups) {
+      const visibleGroup = group && group.members.length > 1 ? group : undefined;
+      row.setGroup(visibleGroup, visibleGroup?.members[0] === row);
     }
     for (const group of expandedNewMembers) if (!inheritedFold.has(group)) group.inheritMemberExpansion();
     for (const group of visibleMemberGroups) group.inheritMemberExpansion();
+    changedFrame();
   };
   const reconcile = () => {
     structureDirty = true;
@@ -1007,9 +1064,33 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     return suffix;
   };
   let reconciling = false;
+  const activityPending = () => showsActivity()
+    ? activityDirty || publishedActivityRevision !== options.codemode?.runtime.activityRevision
+    : promotedSlots.size > 0 || retainedCode.size > 0;
   const readPendingOrder = (): void => {
     // A direct child read or disclosure action can precede the next chat draw.
-    if (!drawing && (orderPending || structureDirty)) project();
+    if (!drawing && (orderPending || structureDirty || activityPending())) project();
+  };
+  const publishActivity = () => {
+    activityDirty = false;
+    publishedActivityRevision = options.codemode?.runtime.activityRevision;
+    let changed = false;
+    const admitted = showsActivity();
+    for (const [child, scope] of scopes) {
+      const rows = scope.publishActivity(admitted);
+      if (rows !== promotedSlots.get(child)) {
+        changed = true;
+        if (rows) promotedSlots.set(child, rows);
+        else promotedSlots.delete(child);
+      }
+      const boundary = admitted && rows === undefined && scope.binding.codeBoundary;
+      if (boundary !== retainedCode.has(child)) {
+        changed = true;
+        if (boundary) retainedCode.add(child);
+        else retainedCode.delete(child);
+      }
+    }
+    return changed;
   };
   const project = () => {
     if (!active || reconciling) return;
@@ -1020,17 +1101,23 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     orderPending = false;
     try {
       if (suffix) {
-        if (!suffix.length) { code?.runtime.publishPendingSaved(); return; }
-
         const mounted: NativeToolComponent[] = [];
         for (const slot of suffix) {
           const child = sourceOf(slot);
           observeSafely(child);
-          appendGroup(child);
           if (code && isTool(child)) mounted.push(child);
           observedChildren.push(slot);
         }
-        code?.runtime.appendMounts(mounted);
+        if (mounted.length) code?.runtime.appendMounts(mounted);
+        else code?.runtime.publishPendingSaved();
+        const activityChanged = activityPending() && publishActivity();
+        if (activityChanged) {
+          const previouslyMounted = new Set(observedChildren.slice(0, observedChildren.length - suffix.length).map(sourceOf));
+          reconcileGroups(sourceChildren(), previouslyMounted);
+        } else {
+          for (const slot of suffix) appendGroup(sourceOf(slot));
+          if (suffix.length) changedFrame();
+        }
         return;
       }
 
@@ -1045,12 +1132,15 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
         const index = container.children.indexOf(scope);
         if (index >= 0) replaceScopeSlot(index, scope, parent);
         scopes.delete(parent); sources.delete(scope);
+        promotedSlots.delete(parent);
+        retainedCode.delete(parent);
       }
       if (code) {
         const mounted = current.filter(isTool);
         code.prune(new Set(mounted.filter(parent => decorations.has(parent))));
         code.runtime.observeMounts(mounted);
       }
+      if (showsActivity() || activityPending()) publishActivity();
       reconcileGroups(current, published);
     } catch (error) {
       structureDirty = true;
@@ -1107,12 +1197,22 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       if (active && scopes.size) for (let index = 0; index < this.children.length; index++) {
         const value = this.children[index]!, source = sources.get(value) ?? value as NativeToolComponent;
         const scope = scopes.get(source);
-        if (scope) replaceScopeSlot(index, value, scope.items && scope.prepare(width) ? scope : source);
+        if (scope) replaceScopeSlot(index, value, scope.prepare(width) ? scope : source);
       }
-      return originalRender.call(this, width);
+      const frame = activityFrame;
+      const lines = originalRender.call(this, width);
+      paintedActivityFrame = frame;
+      return lines;
     } finally {
       drawing = wasDrawing;
     }
+  };
+  const mouse: NonNullable<ChatContainer["handleMouse"]> = function (this: ChatContainer, event) {
+    if (active && showsActivity()) {
+      project();
+      if (paintedActivityFrame !== activityFrame) { options.requestRender(); return {handled: true}; }
+    }
+    return originalMouse?.call(this, event);
   };
   const installedChat = new Map<string, PropertyDescriptor>();
   const restoreChatMethods = () => {
@@ -1134,7 +1234,10 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       }
       return mounted;
     }, () => reconciling || publishesOnDraw());
-    for (const [key, replacement] of [["addChild", add], ["removeChild", remove], ["clear", clear], ...(canWrapDraw ? [["render", render] as const] : [])] as const) {
+    const mouseHook = wantsActivity() && mouseDescriptor && "value" in mouseDescriptor && mouseDescriptor.writable &&
+      typeof originalMouse === "function" ? [["handleMouse", mouse] as const] : [];
+    for (const [key, replacement] of [["addChild", add], ["removeChild", remove], ["clear", clear],
+      ...(canWrapDraw ? [["render", render] as const] : []), ...mouseHook] as const) {
       const expected = { ...(originalDescriptors.get(key) ?? { configurable: true, enumerable: true, writable: true }), value: replacement };
       installedChat.set(key, expected);
       Object.defineProperty(container, key, expected);
@@ -1153,6 +1256,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     active = false;
     releaseMountReader?.();
     observedChildren = [];
+    promotedSlots.clear(); promotedGroups.clear(); retainedCode.clear();
     unproject(); options.codemode?.suspend();
     const cleanup = combineCleanup([clearDecorations(), restoreChatMethods()]);
     reportCleanup({ kind: "attachment" }, cleanup);
@@ -1187,6 +1291,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
           }
         }
       }
+      changedFrame();
       options.requestRender();
     },
     targets: (): readonly DisclosureTarget[] => {
@@ -1194,11 +1299,22 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       const visible: DisclosureTarget[] = [];
       const groups = new Set<DisclosureTarget>();
       for (const child of sourceChildren()) {
+        const scope = isTool(child) ? scopes.get(child) : undefined;
+        if (scope?.hasPromotedActivity) {
+          for (const target of scope.targets()) {
+            if (target.kind === "group") {
+              if (groups.has(target)) continue;
+              groups.add(target);
+            }
+            visible.push(target);
+          }
+          continue;
+        }
         const target = isTool(child) ? decorations.get(child)?.target : undefined;
         if (!target) continue;
         const parent = target.parent;
         if (parent && !groups.has(parent)) { groups.add(parent); visible.push(parent); }
-        if (!parent || parent.expanded) { visible.push(target); visible.push(...(isTool(child) ? scopes.get(child)?.targets() ?? [] : [])); }
+        if (!parent || parent.expanded) { visible.push(target); visible.push(...scope?.targets() ?? []); }
       }
       return visible;
     },

@@ -26,7 +26,7 @@ Transcript UI SHALL work without any optional renderer extension and SHALL NOT i
 
 ### Requirement: Group adjacent eligible calls
 
-Grouping SHALL join adjacent calls assigned the same grouping key within the transcript or among the siblings of one Code invocation. The same policy SHALL apply to equivalent call evidence in both locations. Counts SHALL count calls, not operations inside a call. Mixed groups SHALL NOT label every member as the same operation.
+Grouping SHALL join adjacent calls assigned the same grouping key within the transcript or among the siblings of one Code invocation. Tool activity SHALL determine adjacency after projection; retained Code boundaries end a run. The same policy SHALL apply to equivalent call evidence in all layouts. Counts SHALL count calls, not operations inside a call. Mixed groups SHALL NOT label every member as the same operation.
 
 #### Scenario: A standalone writer separates two mutations
 
@@ -48,6 +48,17 @@ Grouping SHALL join adjacent calls assigned the same grouping key within the tra
 - **WHEN** Pi mounts several cards or inserts, removes, or replaces a card in the middle of the transcript
 - **THEN** the next draw or opening of transcript navigation reflects the current order and adjacent groups, even if no intervening frame was drawn
 - **AND** surviving groups and members keep their independent disclosure choices under the existing inheritance rules
+
+#### Scenario: A Code card is replaced by tool activity
+
+- **WHEN** adjacent verified calls, including promoted Code activities, have the same grouping key in Tool activity
+- **THEN** they can form one group across replaced Code cards, in the presented order
+- **AND** promoted members use the same independent disclosure and native bulk output controls as ordinary tools
+
+#### Scenario: A retained Code boundary separates eligible calls
+
+- **WHEN** an ineligible Code scope remains between calls in Tool activity
+- **THEN** those calls are not joined across the retained scope, even if they share a grouping key
 
 ### Requirement: Give each eligible call one grouping key
 

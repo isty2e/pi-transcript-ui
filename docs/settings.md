@@ -173,11 +173,11 @@ To restore the default appearance, select **Classic**, **Preset** for tool rows 
 
 | Menu option | JSON key | Default | Values |
 | --- | --- | --- | --- |
-| Code results | `display.codemode` | Separate items (indented) (`"items"`) | Separate items (indented) (`"items"`) / Separate items (flat) (`"flat"`) / Original (`"native"`) |
+| Code results | `display.codemode` | Separate items (indented) (`"items"`) | Separate items (indented) (`"items"`) / Separate items (flat) (`"flat"`) / Tool activity (`"activity"`) / Original (`"native"`) |
 
-In **Tools & groups**, choose **Separate items** to browse Call, activity and Script output separately, with or without indentation. Choose **Original** to open the whole selected renderer. This setting also works with **No grouping**. See [browsing Codemode and exec](usage.md#codemode) for fallback behavior.
+In **Tools & groups**, choose **Separate items** to browse Call, activity and Script output separately, with or without indentation. **Tool activity** brings verified calls into the transcript, where they can join neighboring tool groups. **Original** opens the whole selected renderer. The layout is saved per profile and works with any grouping or appearance setting. See [browsing Codemode and exec](usage.md#codemode).
 
-Save applies the chosen layout immediately. To go back to a release without this setting, remove the key; if the older release supports only items and native, choose one of those before reverting.
+Save applies the chosen layout immediately. Before downgrading to a release without **Tool activity**, choose a supported layout in every profile that uses it. Remove the key if the older release does not support Code results at all.
 
 ## Settings file
 

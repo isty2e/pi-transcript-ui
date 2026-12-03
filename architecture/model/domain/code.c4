@@ -119,5 +119,12 @@ model {
     savedPreview -> bodyAdapter 'Supplies the delivered preview without a tool renderer'
     output -> bodyAdapter 'Supplies separate text and media'
     bodyAdapter -> items 'Realizes bodies during scope preparation'
+    activitySlots = projection 'Tool activity slot contribution' {
+      description 'A native slot retains one Code boundary or contributes verified child tool rows in observed order. Retained scopes keep their inspection and are not also counted through their descendants. The transcript attachment owns grouping and disclosure across slots.'
+    }
   }
+  codeDomain.invocation -> codeDomain.activitySlots 'Supplies current scope bindings'
+  codeDomain.activity -> codeDomain.activitySlots 'Supplies verified tool order'
+  codeDomain.outcome -> codeDomain.activitySlots 'Keeps unconfirmed or unsuccessful scopes visible'
+  codeDomain.activitySlots -> toolsDomain.ordering 'Supplies promoted members and retained boundaries'
 }

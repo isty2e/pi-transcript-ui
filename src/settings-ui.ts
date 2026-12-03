@@ -14,6 +14,7 @@ type SettingsCategory = typeof CATEGORIES[number];
 const CODEMODE_CHOICES = [
   { value: "items", label: "Separate items (indented)" },
   { value: "flat", label: "Separate items (flat)" },
+  { value: "activity", label: "Tool activity" },
   { value: "native", label: "Original" },
 ] as const;
 

@@ -11,15 +11,14 @@ import type { SummaryRequest } from "../tool-summary.js";
 import { CodemodeOutputObserver } from "./output-observer.js";
 import { formattedOutput } from "./output-format.js";
 import { outputPartContent, type OutputBlock, type OutputPart, type OutputWitness } from "./output.js";
-import { recoverActivityBody, type ActivityBodyMount, type BodyAttempt } from "./activity-body.js";
+import { recoverActivityBody, type ActivityBodyMount, type BodyAttempt, type CompletedInput } from "./activity-body.js";
 import { inlineNativeToolBody, type Appearance, type CompletedBody, type MountedBody } from "./native-body.js";
-import { codeRequest, hasSavedCodeResult, readSavedCodeInvocation, type SavedInvocationRead } from "./saved-invocation.js";
+import { codeRequest, hasSavedCodeResult, isExecCodeRequest, readSavedCodeInvocation, type SavedInvocationRead } from "./saved-invocation.js";
 import { summarizeActivity, type CodeInvocationSummary } from "./summary.js";
 import type { ToolPhase } from "../tool-phase.js";
 import { RETAINED_CHILD_BYTES, retainJson, type RetentionBudget } from "./retained-json.js";
+import { CodeActivityCapture, MAX_RECORDED_ACTIVITY, readCodeActivity, type CodeActivityRow } from "./activity.js";
 
-// The saved source can correlate at most the Pi recorder's bounded child list.
-const MAX_PENDING_SAVED_CHILDREN = 256;
 interface Host extends NativeToolComponent {
   setOutputPad(value: number): void;
   setShowImages(value: boolean): void;
@@ -55,12 +54,9 @@ interface Execution {
   owner?: CodemodeParent;
   readonly saved?: SavedExecution;
 }
-export interface CompletedInput {
-  readonly name: string;
-  readonly id: string;
-  readonly args: unknown;
-  readonly cwd: string | undefined;
-  readonly result: { content?: unknown; details?: unknown; isError: boolean; durationMs: number | undefined };
+export interface CodeActivityPublication {
+  readonly entryId: string;
+  readonly rows: readonly CodeActivityRow[];
 }
 type TextBodyEvidence = ScriptOutput | OutputPart | SavedActivityPreview;
 type NativeBodySource =
@@ -158,6 +154,10 @@ export class CodemodeRuntime {
   private readonly completed = new Set<string>();
   private indexed = false;
   private readonly executions = new Map<string, Execution>();
+  private readonly activityCaptures = new WeakMap<CodemodeFacts, CodeActivityCapture>();
+  private readonly activityCalls = new Map<string, CodeActivityCapture>();
+  private readonly awaitingActivity = new Map<string, CodemodeParent>();
+  activityRevision = 0;
   private readonly bindings = new Map<NativeToolComponent, CodemodeParent>();
   private readonly dirtyParents = new Set<string>();
   private readonly pendingSaved = new Map<CodemodeParent, boolean | undefined>();
@@ -174,12 +174,12 @@ export class CodemodeRuntime {
     pi.on("tool_execution_start", (event, context) => {
       if (!this.active) return;
       if (event.parentToolCallId) {
+        this.startActivityChild(event.parentToolCallId, event.toolCallId, event.toolName, event.args, context.cwd);
         const execution = this.executions.get(event.parentToolCallId);
         if (!execution || !execution.eligible || execution.closed ||
           (this.requested() === "native" && !execution.admitted)) return;
-        if (execution.saved && ++execution.saved.seen > MAX_PENDING_SAVED_CHILDREN) {
-          execution.eligible = false;
-          execution.facts.discardExecutionEvidence(); this.prune(execution.facts);
+        if (execution.saved && ++execution.saved.seen > MAX_RECORDED_ACTIVITY) {
+          this.discardCapture(execution);
           return;
         }
         const handle = evidenceHandle();
@@ -193,8 +193,8 @@ export class CodemodeRuntime {
       }
       const prior = this.executions.get(event.toolCallId);
       if (prior) {
-        disqualifyExecution(prior);
-        prior.facts.discardExecutionEvidence(); this.changed(prior.facts);
+        this.discardCapture(prior);
+        this.changed(prior.facts);
         return;
       }
       const native = event.toolName === "codemode", code = codeRequest(event.args);
@@ -203,11 +203,19 @@ export class CodemodeRuntime {
         eligible: this.indexed && !this.completed.has(event.toolCallId),
         ...(!native && code !== undefined ? {saved: {name: event.toolName, code, seen: 0, budget: {bytes: RETAINED_CHILD_BYTES}}} : {}) };
       this.executions.set(event.toolCallId, execution);
+      if (execution.eligible && this.requested() === "activity") {
+        this.claimActivityCall(event.toolCallId, new CodeActivityCapture(event.toolCallId), execution.facts);
+      }
       this.bindMountedExecution(event.toolCallId, execution);
     });
     pi.on("tool_execution_end", event => {
       if (!this.active) return;
       if (event.parentToolCallId) {
+        const activity = this.activityCalls.get(event.toolCallId);
+        if (activity) {
+          activity.end(event.parentToolCallId, event.toolCallId, event.toolName, event.result, event.isError);
+          this.activityCalls.delete(event.toolCallId);
+        }
         const execution = this.executions.get(event.parentToolCallId);
         if (!execution || !execution.eligible || execution.closed) return;
         if (execution.saved) {
@@ -227,7 +235,13 @@ export class CodemodeRuntime {
       this.completed.add(event.toolCallId);
       const execution = this.executions.get(event.toolCallId);
       if (execution) {
-        if (execution.closed) { disqualifyExecution(execution); return; }
+        if (execution.closed) { this.discardCapture(execution); return; }
+        const activity = this.activityCaptures.get(execution.facts);
+        if (activity) {
+          activity.finish(event.result, event.isError);
+          this.releaseActivityCalls(activity);
+          if (execution.owner) this.awaitingActivity.set(event.toolCallId, execution.owner);
+        }
         execution.closed = true; execution.facts.closeCapture();
         if (execution.saved) {
           if (event.toolName === execution.saved.name && isRecord(event.result)) {
@@ -237,12 +251,25 @@ export class CodemodeRuntime {
           return;
         }
         this.executions.delete(event.toolCallId);
-        if (![...this.bindings.values()].some(binding => binding.facts === execution.facts)) { execution.facts.dispose(); this.prune(execution.facts); }
+        if (![...this.bindings.values()].some(binding => binding.facts === execution.facts)) {
+          this.revokeActivity(execution.facts); execution.facts.dispose(); this.prune(execution.facts);
+        }
       }
     });
     pi.on("message_start", ({message}) => {
       if (!this.active || message.role !== "toolResult") return;
-      const execution = this.executions.get(message.toolCallId);
+      const id = message.toolCallId;
+      const activityOwner = this.awaitingActivity.get(id);
+      if (activityOwner) {
+        this.awaitingActivity.delete(id);
+        const capture = this.activityCaptures.get(activityOwner.facts);
+        const card = activityOwner.parent;
+        const mounted = this.readMounted(new Set([id]));
+        if (capture && mounted?.get(id) === card && card.toolName === message.toolName && !card.isPartial &&
+            isRecord(message) && card.result && sharesDelivery(message, card.result)) capture.publish(message);
+        else this.revokeActivity(activityOwner.facts);
+      }
+      const execution = this.executions.get(id);
       const saved = execution?.saved, finished = saved?.finished;
       const parent = execution?.owner?.parent, cardResult = parent?.result;
       if (!execution || !saved || !finished || !parent || parent.isPartial || !cardResult ||
@@ -254,7 +281,7 @@ export class CodemodeRuntime {
       if (!mounted || !this.matchesMount(parent, mounted)) return;
 
       // Pi saves this message object after applying any message_end replacement.
-      if (saved.publication && saved.publication.message !== message) disqualifyExecution(execution);
+      if (saved.publication && saved.publication.message !== message) this.discardCapture(execution);
       else saved.publication = {message, cardResult};
     });
     pi.on("message_end", event => {
@@ -268,6 +295,53 @@ export class CodemodeRuntime {
     pi.on("session_compact", () => { this.releaseSavedCaptures(); this.reconcile(true); });
   }
 
+  private claimActivityCall(id: string, capture: CodeActivityCapture, facts?: CodemodeFacts): void {
+    const previous = this.activityCalls.get(id);
+    if (previous) {
+      previous.revoke(); this.releaseActivityCalls(previous);
+      if (capture !== previous) { capture.revoke(); this.releaseActivityCalls(capture); }
+      return;
+    }
+    this.activityCalls.set(id, capture);
+    if (facts) this.activityCaptures.set(facts, capture);
+  }
+
+  private startActivityChild(parent: string, id: string, name: string, args: unknown, cwd: string): void {
+    const activity = this.activityCalls.get(parent);
+    if (!activity) return;
+    if (activity.start(parent, id, name, args, cwd)) this.claimActivityCall(id, activity);
+    else this.releaseActivityCalls(activity);
+  }
+
+  private releaseActivityCalls(capture: CodeActivityCapture): void {
+    for (const [id, activity] of this.activityCalls) if (activity === capture) this.activityCalls.delete(id);
+  }
+
+  revokeActivity(facts: CodemodeFacts): void {
+    if (this.awaitingActivity.get(facts.parentId)?.facts === facts) this.awaitingActivity.delete(facts.parentId);
+    const capture = this.activityCaptures.get(facts);
+    if (!capture) return;
+    this.activityCaptures.delete(facts);
+    capture.revoke();
+    this.releaseActivityCalls(capture);
+  }
+
+  activitySource(binding: CodemodeParent): ParentSource | undefined {
+    const {parent} = binding, id = parent.toolCallId, result = parent.result;
+    if (this.requested() !== "activity" || this.bindings.get(parent) !== binding || !result || parent.isPartial ||
+        this.mountedParents.get(id) !== parent) return undefined;
+    const entry = this.parentSources()?.get(id);
+    if (!entry || entry.code !== codeRequest(parent.args) || entry.message.toolName !== parent.toolName ||
+        !sharesDelivery(entry.message, result)) return undefined;
+    return entry;
+  }
+
+  readActivity(binding: CodemodeParent, source: ParentSource): readonly CodeActivityRow[] | undefined {
+    const capture = this.activityCaptures.get(binding.facts);
+    try { return readCodeActivity(binding.parent.toolCallId, binding.native, source.message, capture); }
+    finally { this.revokeActivity(binding.facts); }
+  }
+
   observeCurrentMounts(read: ReadMountedCodeParents, deferToPublication: () => boolean): () => void {
     const source = {read, deferToPublication};
     this.mountSource = source;
@@ -279,6 +353,7 @@ export class CodemodeRuntime {
   }
 
   private discardCapture(execution: Execution): void {
+    this.revokeActivity(execution.facts);
     if (!execution.eligible && !execution.owner && !execution.saved?.publication) return;
     disqualifyExecution(execution);
     this.outputs.delete(execution.facts);
@@ -400,6 +475,7 @@ export class CodemodeRuntime {
 
   private reconcile(reobserve = false, settling = false): void {
     this.branchSources = undefined;
+    if (this.requested() === "activity") this.activityRevision++;
     if (reobserve) this.history = undefined;
     if (!this.active || !this.context || this.bindings.size === 0) return;
     const sources = this.parentSources();
@@ -413,6 +489,7 @@ export class CodemodeRuntime {
       const id = binding.parent.toolCallId;
       const updated = reobserve || this.dirtyParents.has(id);
       const prepare = settling && this.dirtyParents.has(id);
+      if (updated && this.requested() === "activity") binding.recheckActivity(reobserve);
       if (!binding.native) {
         const expanded = this.pendingSaved.get(binding);
         this.pendingSaved.delete(binding);
@@ -580,16 +657,28 @@ export class CodemodeRuntime {
     binding.replaceFacts(execution.facts, true);
   }
 
-  adoptSaved(binding: CodemodeParent, source: SavedAssociation, saved: SavedInvocationRead): CodemodeFacts {
+  private matchingSavedCapture(binding: CodemodeParent, source: SavedAssociation): Execution | undefined {
     const id = binding.parent.toolCallId;
     const execution = this.executions.get(id), capture = execution?.saved, finished = capture?.finished;
-    const matchedParent = execution?.owner === binding && execution.eligible && execution.closed && capture &&
+    return execution?.owner === binding && execution.eligible && execution.closed && capture &&
       execution.facts === binding.facts && finished && source.entry.code === capture.code &&
-      (capture.publication ? matchesPublication(capture.publication, source) : sharesDelivery(source.entry.message, finished));
-    const facts = matchedParent ? execution.facts : new CodemodeFacts(id);
+      (capture.publication ? matchesPublication(capture.publication, source) : sharesDelivery(source.entry.message, finished)) ? execution : undefined;
+  }
+
+  adoptSaved(binding: CodemodeParent, source: SavedAssociation, saved: SavedInvocationRead | undefined): CodemodeFacts {
+    const matched = this.matchingSavedCapture(binding, source);
+    const facts = saved && matched ? matched.facts : new CodemodeFacts(binding.parent.toolCallId);
+    if (matched && facts !== matched.facts) {
+      const activity = this.activityCaptures.get(matched.facts);
+      if (activity) {
+        this.activityCaptures.delete(matched.facts);
+        this.activityCaptures.set(facts, activity);
+      }
+    }
+    if (!saved) return facts;
     const budget = {bytes: RETAINED_CHILD_BYTES};
     facts.sealSaved(saved.snapshot, (record, invocation) => {
-      if (!matchedParent) return false;
+      if (!matched) return false;
       const delivery = saved.deliveredChildren.get(record);
       const start = this.payloads.get(invocation.request), end = this.payloads.get(invocation.terminal);
       if (!delivery || start?.owner !== facts || end?.owner !== facts ||
@@ -641,7 +730,7 @@ export class CodemodeRuntime {
     binding.clearPresentation(); binding.facts.dispose(); this.prune(binding.facts);
     const execution = this.executions.get(parent.toolCallId);
     if (execution && (execution.facts === binding.facts || execution.owner === binding)) {
-      disqualifyExecution(execution); execution.facts.closeCapture();
+      this.discardCapture(execution); execution.facts.closeCapture();
     }
   }
   stop(): void {
@@ -649,6 +738,7 @@ export class CodemodeRuntime {
     this.outputObserver?.dispose(); this.outputObserver = undefined; this.outputs = new WeakMap(); this.history = undefined;
     for (const binding of this.bindings.values()) { binding.clearPresentation(); binding.facts.dispose(); }
     this.bindings.clear(); this.executions.clear(); this.payloads.clear(); this.completed.clear(); this.dirtyParents.clear();
+    this.activityCalls.clear(); this.awaitingActivity.clear();
     this.pendingSaved.clear(); this.mountSource = undefined;
     this.branchSources = undefined; this.mountedParents = new Map();
     this.context = undefined; this.root = undefined; this.indexed = false;
@@ -667,6 +757,8 @@ export class CodemodeParent {
   private sourceEntry: string | undefined;
   private liveOwner = false;
   private savedSource: SavedAssociation | undefined;
+  private activityView?: {entry: ParentSource; delivery: TerminalDelivery; nested: unknown;
+    publication: CodeActivityPublication | undefined; members: ReadonlySet<CodeActivityRow>};
   private summaryValue: { readonly phase: ToolPhase; readonly revision: number; readonly value: CodeInvocationSummary } | undefined;
   readonly native: boolean;
   constructor(readonly runtime: CodemodeRuntime, readonly parent: NativeToolComponent, public facts: CodemodeFacts) {
@@ -679,6 +771,8 @@ export class CodemodeParent {
     this.displayOutput = undefined; this.historyRequests = undefined; this.observedSource = undefined;
     this.sourceEntry = undefined; this.savedSource = undefined;
     this.summaryValue = undefined;
+    delete this.activityView;
+    this.runtime.revokeActivity(this.facts);
   }
   changed(initialExpansion?: boolean): void {
     if (this.displayOutput?.source !== this.facts.output) this.displayOutput = undefined;
@@ -704,7 +798,7 @@ export class CodemodeParent {
     let saved;
     try { saved = source && readSavedCodeInvocation(source.entry.message); }
     catch { /* An unreadable result keeps its original renderer. */ }
-    const facts = saved && source ? this.runtime.adoptSaved(this, source, saved) : new CodemodeFacts(this.parent.toolCallId);
+    const facts = source ? this.runtime.adoptSaved(this, source, saved) : new CodemodeFacts(this.parent.toolCallId);
     if (facts === this.facts) {
       this.savedSource = source; this.observedSource = source?.entry.message; this.changed(initialExpansion);
     } else this.replaceFacts(facts, false, source, initialExpansion);
@@ -796,6 +890,47 @@ export class CodemodeParent {
   supported(): boolean {
     return Boolean(this.runtime.mode() && (!this.native || this.codeSchema) && codeRequest(this.parent.args) !== undefined && this.source());
   }
+  get codeBoundary(): boolean {
+    const parent = this.parent;
+    return this.native || hasSavedCodeResult(parent.result) ||
+      ((!parent.result || parent.isPartial) && isExecCodeRequest(parent.toolName, parent.args));
+  }
+
+  recheckActivity(branchChanged: boolean): void {
+    // Pi may edit the current message in place at a branch or compaction boundary.
+    delete this.activityView;
+    if (branchChanged) this.runtime.revokeActivity(this.facts);
+  }
+
+  activityPublication(): CodeActivityPublication | undefined {
+    const source = this.supported() && !this.facts.faulted ? this.runtime.activitySource(this) : undefined;
+    if (!source) { delete this.activityView; return undefined; }
+    if (this.matchesActivitySource(source)) return this.activityView?.publication;
+
+    const rows = this.runtime.readActivity(this, source);
+    const publication = rows && {entryId: source.id, rows};
+    const {content, details, isError, nestedCalls} = source.message;
+    this.activityView = {entry: source, delivery: {content, details, isError: isError === true},
+      nested: nestedCalls, publication, members: new Set(rows)};
+    return publication;
+  }
+
+  private matchesActivitySource(current: ParentSource | undefined): boolean {
+    const view = this.activityView;
+    return current !== undefined && view !== undefined && current.id === view.entry.id &&
+      current.message === view.entry.message && sharesDelivery(current.message, view.delivery) &&
+      current.message.nestedCalls === view.nested;
+  }
+
+  private ownsActivity(row: CodeActivityRow): boolean {
+    return this.matchesActivitySource(this.runtime.activitySource(this)) && this.activityView?.members.has(row) === true;
+  }
+
+  activitySummarySource(row: CodeActivityRow): ActivitySummarySource {
+    const source = this.activityView?.entry.message;
+    const parameters = source && this.runtime.historicalParameters(this.parent, source).get(row.record.name);
+    return {kind: "history", request: recordedRequest(row.args), parameters};
+  }
 
   createBody(input: MatchedTerminal | TextBodyEvidence, expanded: boolean, controls: BodyControls & {
     readonly preview: SavedActivityPreview | undefined;
@@ -813,26 +948,8 @@ export class CodemodeParent {
     if ("request" in input || ("kind" in input && input.kind === "saved-preview")) {
       const matched = "request" in input ? input : undefined;
       const preview = "request" in input ? controls.preview : input;
-      const mounts: ActivityBodyMount[] = [];
-      let selectionFailed = false;
-      if (matched && this.runtime.input(matched)) {
-        const mountTool = (attempt: BodyAttempt, definition: ToolRenderers | undefined) => {
-          const original = this.runtime.input(matched);
-          if (original) return this.mountBody({kind: "tool", input: original, definition}, {...attempt, setExpanded: controls.setExpanded});
-          return undefined;
-        };
-        let selected: ToolRenderers | undefined;
-        try { selected = mode.getRegisteredToolDefinition(matched.name); }
-        catch { selectionFailed = true; }
-        if (selected) {
-          const definition = selected;
-          mounts.push(attempt => mountTool(attempt, observedRenderers(definition, attempt)));
-        }
-        mounts.push(attempt => mountTool(attempt, undefined));
-      }
-      if (preview) mounts.push(attempt => owns(preview) ? this.mountBody({kind: "text", input: preview},
-        {...attempt, active: () => attempt.active() && owns(preview), setExpanded: controls.setExpanded}) : undefined);
-      return recoverActivityBody({mounts, owned, expanded, appearance, selectionFailed, status: controls.status, invalidate: controls.invalidate});
+      return this.recoverBody(mode, () => matched && this.runtime.input(matched), () => preview && owns(preview) ? preview : undefined,
+        owned, expanded, controls);
     }
 
     let active = true, suspended = false;
@@ -843,6 +960,40 @@ export class CodemodeParent {
       suspend(value: boolean) { suspended = value; },
       dispose() { active = false; suspended = true; },
     });
+  }
+
+  createActivityBody(row: CodeActivityRow, expanded: boolean, controls: BodyControls & { status(): Component | undefined }): CompletedBody {
+    const mode = this.runtime.mode(), owned = () => this.ownsActivity(row);
+    if (!mode || !owned()) throw new Error("Code activity no longer available");
+    return this.recoverBody(mode, () => row.input, () => row.preview, owned, expanded, controls);
+  }
+
+  private recoverBody(mode: Mode, input: () => CompletedInput | undefined, preview: () => SavedActivityPreview | undefined,
+    owned: () => boolean, expanded: boolean, controls: BodyControls & { status(): Component | undefined }): CompletedBody {
+    const mounts: ActivityBodyMount[] = [];
+    let selectionFailed = false;
+    const tool = input();
+    if (tool) {
+      const mountTool = (attempt: BodyAttempt, definition: ToolRenderers | undefined) => {
+        const current = input();
+        if (current) return this.mountBody({kind: "tool", input: current, definition}, {...attempt, setExpanded: controls.setExpanded});
+        return undefined;
+      };
+      let selected: ToolRenderers | undefined;
+      try { selected = mode.getRegisteredToolDefinition(tool.name); }
+      catch { selectionFailed = true; }
+      if (selected) {
+        const definition = selected;
+        mounts.push(attempt => mountTool(attempt, observedRenderers(definition, attempt)));
+      }
+      mounts.push(attempt => mountTool(attempt, undefined));
+    }
+    const saved = preview();
+    if (saved) mounts.push(attempt => preview() === saved ? this.mountBody({kind: "text", input: saved},
+      {...attempt, active: () => attempt.active() && preview() === saved, setExpanded: controls.setExpanded}) : undefined);
+
+    return recoverActivityBody({mounts, owned, expanded, appearance: this.runtime.appearance(), selectionFailed,
+      status: controls.status, invalidate: controls.invalidate});
   }
 
   private mountBody(source: NativeBodySource, options: BodyMountOptions): MountedBody {

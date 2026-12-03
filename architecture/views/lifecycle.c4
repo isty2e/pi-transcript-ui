@@ -85,4 +85,21 @@ views {
     pi.agent -> transcript.integration 'Compose a later request'
     transcript.integration -> transcript.intent 'Prepare compatible purpose fields when enabled'
   }
+
+  dynamic view publish-code-tool-activity {
+    variant sequence
+    title 'Publish and group Code tool activity'
+    description 'Tool activity uses live evidence or linked saved evidence. A scope rebuilt from saved evidence may retain its card.'
+
+    pi.agent -> transcript.code.sources 'Observe nested activity and the result for each current scope'
+    transcript.code.sources -> pi.session 'Read the linked record when the invocation is saved'
+    transcript.code.sources -> transcript.code.facts 'Publish current scoped facts; revoke withdrawn evidence'
+    operator -> transcript.rows 'Draw or navigate the transcript'
+    transcript.rows -> transcript.code.facts 'Read the evidence for the current native slots'
+    transcript.rows -> transcript.grouping 'Group the resulting row order with its retained boundaries'
+    transcript.rows -> transcript.code.items 'Host promoted row handles through their original slots'
+    operator -> transcript.rows 'Expand a tool in the mixed group'
+    transcript.rows -> transcript.code.items 'Route disclosure to the current child'
+    transcript.code.items -> transcript.code.bodies 'Use only the current admitted renderer or preview'
+  }
 }

@@ -122,12 +122,18 @@ A rule MAY include heading with inProgress and completed overrides. Each supplie
 
 ### Requirement: Use the supported display and intent options
 
-Intent SHALL default to enabled, auto and 48 Unicode code points; en and zh-CN are also supported. Generation length SHALL accept integers and clamp to 16–256. The row, command and intent widths SHALL be 1–4,096 terminal columns with defaults of 120, 120 and 48. Duration SHALL default on. Command preview SHALL support compact (default) and raw. Codemode SHALL support items (default), flat and native (Original).
+Intent SHALL default to enabled, auto and 48 Unicode code points; en and zh-CN are also supported. Generation length SHALL accept integers and clamp to 16–256. The row, command and intent widths SHALL be 1–4,096 terminal columns with defaults of 120, 120 and 48. Duration SHALL default on. Command preview SHALL support compact (default) and raw. Code results SHALL support items (default), flat, native and activity.
 
 #### Scenario: An option exceeds its upper bound
 
 - **WHEN** the generation length exceeds 256
 - **THEN** guidance uses 256, whereas an out-of-range summary width is rejected
+
+#### Scenario: Choose Tool activity for one profile
+
+- **WHEN** the user saves Tool activity under Tools & groups → Code results
+- **THEN** the profile stores `display.codemode` as `activity` in either supported settings version and applies it through the usual Save or Use flow
+- **AND** changing appearance or selecting a different profile does not change that saved choice, and existing profiles keep their previous layout
 
 ### Requirement: Choose the transcript appearance
 
