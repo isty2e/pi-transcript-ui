@@ -65,8 +65,8 @@ class SectionRow implements Component, DisclosureTarget {
   private live = true;
   private published: { width: number; children: Component[]; lines: string[] } | undefined;
 
-  constructor(private readonly scope: CodemodeScope, private readonly role: "source" | "output") {
-    this.expanded = scope.binding.runtime.initiallyExpanded();
+  constructor(private readonly scope: CodemodeScope, private readonly role: "source" | "output", expanded: boolean) {
+    this.expanded = expanded;
     this.headerValue = this.makeHeader();
   }
   private makeHeader() {
@@ -123,8 +123,8 @@ class ItemRow implements Component, DisclosureTarget {
   private live = true;
   private published: { width: number; children: Component[]; lines: string[] } | undefined;
 
-  constructor(readonly scope: CodemodeScope, readonly serial: number) {
-    this.expanded = scope.binding.runtime.initiallyExpanded();
+  constructor(readonly scope: CodemodeScope, readonly serial: number, expanded: boolean) {
+    this.expanded = expanded;
     this.headerValue = this.makeHeader();
   }
   private makeHeader(): ReturnType<ItemToolkit["row"]> {
@@ -273,12 +273,12 @@ export class CodemodeScope implements Component, CodemodeProjection {
   constructor(readonly binding: CodemodeParent, public parentTarget: DisclosureTarget, public toolkit: ItemToolkit,
     private parentVisible: () => boolean) {
     this.model = binding.facts;
-    binding.onChange = () => {
+    binding.onChange = (initialExpansion) => {
       this.frame = undefined; this.parentFrame = undefined; this.parentNodes = undefined;
       this.sourceBodyLines = undefined; this.sourceSlot = undefined; this.dataRevision = -1;
       if (binding.facts.faulted) this.releaseRows();
       else if (this.items) {
-        try { this.sync(); }
+        try { this.sync(initialExpansion); }
         catch { this.fault = true; this.releaseRows(); }
       }
       this.changed();
@@ -356,10 +356,10 @@ export class CodemodeScope implements Component, CodemodeProjection {
   parentChildren(read: () => Component[]): Component[] { return this.parentNodes ??= read(); }
   current(width: number): boolean { return this.frame?.width === width && this.frame.revision === this.revision && this.frame.state === this.layoutState(); }
 
-  private sync(): void {
+  private sync(initialExpansion = this.binding.runtime.initiallyExpanded()): void {
     const facts = this.binding.facts;
     if (this.model !== facts) { this.releaseRows(); this.model = facts; this.dataRevision = -1; }
-    this.sourceRow ??= new SectionRow(this, "source");
+    this.sourceRow ??= new SectionRow(this, "source", initialExpansion);
     if (this.dataRevision === facts.revision) return;
     this.dataRevision = facts.revision;
     const prior = this.rows, next = facts.final ? new Map<number, ItemRow>() : new Map(prior);
@@ -373,7 +373,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
       let row = preferred.get(record.ordinal);
       const existing = prior.get(record.ordinal);
       if (!row && existing && !reserved.has(existing)) row = existing;
-      row ??= new ItemRow(this, this.rowSerial++);
+      row ??= new ItemRow(this, this.rowSerial++, initialExpansion);
       next.set(record.ordinal, row);
       row.update(record, facts.matched(record));
       return row;
@@ -408,11 +408,11 @@ export class CodemodeScope implements Component, CodemodeProjection {
       const output = facts.output;
       if (output.parts && output.parts.length > 1) {
         this.outputRow?.dispose(); this.outputRow = undefined;
-        this.outputSection ??= new SectionRow(this, "output");
+        this.outputSection ??= new SectionRow(this, "output", initialExpansion);
         let texts = 0, images = 0;
         for (const row of this.outputRows.slice(output.parts.length)) row.dispose();
         this.outputRows = output.parts.map(part => {
-          const row = this.outputRows[part.ordinal] ?? new ItemRow(this, this.rowSerial++);
+          const row = this.outputRows[part.ordinal] ?? new ItemRow(this, this.rowSerial++, initialExpansion);
           if (part.kind === "text") texts++;
           if (part.kind === "image") images++;
           const captions = { text: `Text ${texts}`, return: "Return value", console: "Console output",
@@ -426,7 +426,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
         this.outputSection?.dispose(); this.outputSection = undefined;
         for (const row of this.outputRows) row.dispose();
         this.outputRows = [];
-        this.outputRow ??= new ItemRow(this, this.rowSerial++);
+        this.outputRow ??= new ItemRow(this, this.rowSerial++, initialExpansion);
         this.outputRow.updateOutput(output.parts?.[0] ?? output);
       }
     } else {

@@ -43,6 +43,12 @@ Grouping SHALL join adjacent calls assigned the same grouping key within the tra
 - **WHEN** a transcript item has no recognized role in grouping
 - **THEN** it stays in place with its original rendering and ends the run, even if it draws no rows
 
+#### Scenario: Native chat changes before the next presentation read
+
+- **WHEN** Pi mounts several cards or inserts, removes, or replaces a card in the middle of the transcript
+- **THEN** the next draw or opening of transcript navigation reflects the current order and adjacent groups, even if no intervening frame was drawn
+- **AND** surviving groups and members keep their independent disclosure choices under the existing inheritance rules
+
 ### Requirement: Give each eligible call one grouping key
 
 Style none SHALL leave every call separate. Otherwise standalone SHALL veto grouping. An eligible call SHALL use its first matching rule, or the selected style for unmatched calls. Different explicit rules SHALL have distinct keys, separate from fallback keys.

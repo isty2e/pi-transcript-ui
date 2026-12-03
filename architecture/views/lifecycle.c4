@@ -4,12 +4,17 @@ views {
     description 'Example of a same-session saved exec with a bound parent and a settled notification. Native Codemode also uses matched evidence without the exec delivery cross-check. Insufficient evidence or Original mode can decline projection.'
     variant sequence
 
+    pi.agent -> transcript.code.sources 'Start the Code invocation'
+    transcript.code.sources -> transcript.rows 'Find the unique currently mounted native parent'
     pi.agent -> transcript.code.sources 'Child start and end: record provisional arguments and result under the parent'
     pi.agent -> transcript.code.sources 'Parent ends: close capture; retain provisional delivery evidence'
+    pi.agent -> transcript.code.sources 'message_start on the parent result: observe the delivery before recording'
+    transcript.code.sources -> transcript.rows 'Verify the same native card is still uniquely mounted'
     pi.agent -> transcript.code.sources 'message_end on the parent result: mark the bound source dirty'
     pi.agent -> pi.session 'Append the finalized tool result and nested records'
     pi.agent -> transcript.code.sources 'turn_end or agent_end: settle against the saved source'
-    transcript.code.sources -> pi.session 'Read the active branch; confirm the mounted parent and delivered child trace'
+    transcript.code.sources -> transcript.rows 'Observe the affected native mount identities in one read'
+    transcript.code.sources -> pi.session 'Read the saved parent result and corroborating child trace'
     transcript.code.sources -> transcript.code.facts 'Publish normalized records; keep only corroborated child handles'
     transcript.code.sources -> transcript.code.items 'Notify the settled Code scope'
     transcript.code.items -> transcript.code.bodies 'Prepare the matched child while its row can still be folded'
