@@ -143,23 +143,23 @@ it.each(["data", "accessor"])("%s children: live settings, reload and session na
 
     const path = join(dir, "settings.json");
     const saved = JSON.parse(await readFile(path, "utf8"));
-    const rules = [{matchAny: {tools: ["bash"]}}, {matchAny: {operations: ["file-change"]}}];
+    const rules = [{matchAny: {tools: ["bash"]}, heading: {completed: "Checked"}}, {matchAny: {operations: ["file-change"]}}];
     saved.grouping.rules = rules;
     await writeFile(path, JSON.stringify(saved));
     const anotherBash = new ToolExecutionComponent("bash", "b2", {command: "printf second"}, {}, undefined,
       {requestRender: vi.fn()} as never, dir);
     anotherBash.updateResult({content: [], isError: false});
     chat.addChild(anotherBash);
-    expect(stripTerminalSequences(chat.render(80).join("\n"))).not.toContain("Ran 2 calls");
-    await handlers.get("session_start")!({reason: "reload"}, ctx);
     expect(stripTerminalSequences(chat.render(80).join("\n"))).toContain("Ran 2 calls");
+    await handlers.get("session_start")!({reason: "reload"}, ctx);
+    expect(stripTerminalSequences(chat.render(80).join("\n"))).toContain("Checked 2 calls");
 
     ui.select.mockResolvedValueOnce("Tool purpose").mockResolvedValueOnce("Generate purpose: on").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
     await commands.get("transcript-ui")!.handler("settings", ctx);
     const afterIntent = JSON.parse(await readFile(path, "utf8"));
     expect(afterIntent.intent.enabled).toBe(false);
     expect(afterIntent.grouping.rules).toEqual(rules);
-    expect(stripTerminalSequences(chat.render(80).join("\n"))).toContain("Ran 2 calls");
+    expect(stripTerminalSequences(chat.render(80).join("\n"))).toContain("Checked 2 calls");
     expect(ui.notify.mock.calls.filter((call) => call[1] === "error")).toEqual([]);
   } finally {
     handlers.get("session_shutdown")?.({}, ctx);

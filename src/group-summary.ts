@@ -38,7 +38,7 @@ function selectSummary(input: GroupSummaryInput) {
   const kind = (member: GroupMemberSummary) => legacy ? member.operation : operationKind(member.knownOperation);
   const first = members[0] && kind(members[0]);
   const specific = first === "read" || first === "search" || first === "list" || first === "mutate" || (!legacy && first === "execute");
-  const verb = specific && members.every(member => kind(member) === first) ? verbs[first]
+  const verb = key === "execution" ? verbs.execute : specific && members.every(member => kind(member) === first) ? verbs[first]
     : key === "mutation" ? verbs.change : key === "exploration" ? verbs.explore : verbs.call;
   return { phase, verb };
 }

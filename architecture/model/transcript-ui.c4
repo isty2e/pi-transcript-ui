@@ -90,4 +90,5 @@ model {
   }
 
   operator -> transcript 'Reads summaries, discloses entries and edits settings in Pi'
+  transcript.rows -> transcript.code.facts 'Reads admitted activity and outcome before grouping'
 }

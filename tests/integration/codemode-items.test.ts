@@ -171,7 +171,7 @@ const assistantCall = (id: string): Extract<Parameters<SessionManager["appendMes
 
 it("reattaches a saved live code view and withdraws it while the same Pi invocation has a second mounted row", () => {
   const history = SessionManager.inMemory("/tmp");
-  const h = fixture({history});
+  const h = fixture({history, grouping: groupingPolicy({...defaultSettings().grouping, style: "none"})});
   const invocation = "saved-exec", code = "return 1";
   const definition = h.definitions.get("codemode")!;
   h.definitions.set("exec", {...definition, name: "exec"});
@@ -191,7 +191,7 @@ it("reattaches a saved live code view and withdraws it while the same Pi invocat
   expect(h.render()).toContain("PRESERVED OUTPUT");
 
   h.layout("flat");
-  expect(h.render()).toMatch(/^▾ Script output$/m);
+  expect(h.render()).toMatch(/^  ▾ Script output$/m);
   expect(h.render()).toContain("PRESERVED OUTPUT");
   const duplicate = h.tool("exec", invocation, {code});
   duplicate.updateResult(saved);
@@ -202,9 +202,9 @@ it("reattaches a saved live code view and withdraws it while the same Pi invocat
   expect(h.render()).toContain("ORIGINAL-AGGREGATE");
 
   h.chat.removeChild(duplicate);
-  expect(h.render()).toMatch(/^▸ Script output$/m);
+  expect(h.render()).toMatch(/^  ▸ Script output$/m);
   target.setExpanded(true);
-  expect(h.render()).toMatch(/^▸ Script output$/m);
+  expect(h.render()).toMatch(/^  ▸ Script output$/m);
 });
 
 it.each(["items", "native", "no Call", "no render hook", "protected delivery"] as const)
@@ -1014,10 +1014,10 @@ describe("independent native codemode items", () => {
     const h = fixture({layout: "flat"});
     h.parent.updateResult(result([], "==> text 1/2 <==\nA\n==> text 2/2 <==\nB"), false); h.render();
     const section = h.targets().at(-1)!;
-    expect(section.label).toBe("▸ Script output (2 sections)");
+    expect(section.label).toBe("  ▸ Script output (2 sections)");
     section.setExpanded(true); h.render();
     const members = h.targets().filter(target => target.parent === section);
-    expect(members.map(target => target.label)).toEqual(["  ▸ Output 1/2 — A", "  ▸ Output 2/2 — B"]);
+    expect(members.map(target => target.label)).toEqual(["    ▸ Output 1/2 — A", "    ▸ Output 2/2 — B"]);
     members[1]!.setExpanded(true);
     expect(h.render().split("\n").map(line => line.trim())).toContain("B");
     expect(h.render().split("\n").map(line => line.trim())).not.toContain("A");
@@ -1376,24 +1376,23 @@ describe("independent native codemode items", () => {
     expect(lines[0]!.replace(/^  /, "")).toBe(lines[1]);
   });
 
-  it.each(["items", "flat"] as const)("lays out %s headings while preserving the existing local group level", layout => {
-    const h = fixture({ layout });
+  it("keeps the nested headings and local fold when flat cannot replace the Code card", () => {
+    const h = fixture({ layout: "items" });
     h.parent.updateResult(result([{ ...call("p/1"), args: '{"path":"한글/👩‍💻.ts"}' }, call("p/2")], "SCRIPT RESULT"));
     h.render();
     const group = h.targets().find(target => target.kind === "group")!;
-    const depth = layout === "items" ? 2 : 0;
-    expect(group.label.match(/^ */)![0]).toHaveLength(depth);
+    expect(group.label).toMatch(/^  \S/);
     group.setExpanded(true); h.render();
     const members = h.targets().filter(target => target.parent === group);
     expect(members).toHaveLength(2);
-    for (const member of members) expect(member.label.match(/^ */)![0]).toHaveLength(depth + 2);
-    expect(h.targets().at(-1)!.label.match(/^ */)![0]).toHaveLength(depth);
+    for (const member of members) expect(member.label).toMatch(/^    \S/);
+    expect(h.targets().at(-1)!.label).toMatch(/^  \S/);
     expect(h.targets()[0]!.label).toMatch(/^▾ Ran code/);
 
-    h.layout(layout === "items" ? "flat" : "items", false); h.render();
-    expect(group.label.match(/^ */)![0]).toHaveLength(depth === 2 ? 0 : 2);
-    expect(members[0]!.label.match(/^ */)![0]).toHaveLength(depth === 2 ? 2 : 4);
-    expect(group.expanded).toBe(true);
+    const before = h.targets().map(target => target.label);
+    h.layout("flat"); h.render();
+    expect(h.targets().map(target => target.label)).toEqual(before);
+    expect(h.targets().find(target => target.kind === "group")?.expanded).toBe(true);
     for (const width of [1, 2, 3, 12, 40]) expect(h.chat.render(width).every(line => visibleWidth(line) <= width)).toBe(true);
   });
 
@@ -1407,11 +1406,9 @@ describe("independent native codemode items", () => {
     const member = h.targets().find(target => target.parent === source)!;
     expect(source.label.match(/^ */)![0]).toHaveLength(2);
     expect(member.label.match(/^ */)![0]).toHaveLength(4);
-    h.layout("flat", false); h.render();
-    expect(member.label.match(/^ */)![0]).toHaveLength(2);
   });
 
-  it("keeps completed bodies, source code and horizontal mouse coordinates identical in both item layouts", () => {
+  it("keeps retained bodies, source code and horizontal mouse coordinates identical in flat and nested views", () => {
     const clicked = vi.fn((_event: Parameters<NonNullable<Component["handleMouse"]>>[0]) => ({ handled: true }));
     const widths: number[] = [];
     const h = fixture({ layout: "flat", child: { renderShell: "self", renderCall: () => new Text("CALL", 0, 0),

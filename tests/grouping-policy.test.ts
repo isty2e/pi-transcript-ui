@@ -43,11 +43,27 @@ it("narrows only the known operations within eligible legacy families", () => {
     ["read", "read"], ["read", "read"], ["grep", "content-search"], ["grep", "content-search"],
     ["find", "path-search"], ["ls", "list"], ["write", undefined], ["bash", "run"],
   ];
-  expect([...adjacentRuns(calls, ([n, op]) => related(n, op))].map(run => run.members.length)).toEqual([6, 1]);
-  expect([...adjacentRuns(calls, ([n, op]) => same(n, op))].map(run => run.members.length)).toEqual([2, 2, 1, 1]);
+  expect([...adjacentRuns(calls, ([n, op]) => related(n, op))].map(run => run.members.length)).toEqual([6, 1, 1]);
+  expect([...adjacentRuns(calls, ([n, op]) => same(n, op))].map(run => run.members.length)).toEqual([2, 2, 1, 1, 1]);
 
   const names = {matchAny: {tools: ["bash"]}};
   const {select: rulesOnly} = groupingPolicy({...grouping, style: "rules-only", rules: [names]});
   expect(rulesOnly("bash", "run")).not.toBe(GROUP_BARRIER);
   expect(rulesOnly("read", "read")).toBe(GROUP_BARRIER);
+});
+
+it("groups verified launches together only under the related default, with the usual overrides", () => {
+  const {grouping} = defaultSettings();
+  const related = groupingPolicy(grouping);
+  expect(related.select("bash", "run")).toBe(related.select("codemode", "script"));
+  expect(related.select("exec", undefined)).toBe(GROUP_BARRIER);
+  expect(related.select("write_stdin", undefined)).toBe(GROUP_BARRIER);
+
+  const same = groupingPolicy({...grouping, style: "same-operation"});
+  expect(same.select("bash", "run")).not.toBe(same.select("codemode", "script"));
+  const named = [{matchAny: {tools: ["codemode", "bash"]}}];
+  const excluded = groupingPolicy({...grouping, standalone: ["codemode"], rules: named});
+  expect(excluded.select("codemode", "script")).toBe(GROUP_BARRIER);
+  expect(excluded.select("bash", "run")).not.toBe(related.select("bash", "run"));
+  expect(groupingPolicy({...grouping, style: "none", rules: named}).select("bash", "run")).toBe(GROUP_BARRIER);
 });

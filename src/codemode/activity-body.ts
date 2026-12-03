@@ -1,6 +1,14 @@
 import type { Component } from "@earendil-works/pi-tui";
 import type { Appearance, CompletedBody, MountedBody } from "./native-body.js";
 
+export interface CompletedInput {
+  readonly name: string;
+  readonly id: string;
+  readonly args: unknown;
+  readonly cwd: string | undefined;
+  readonly result: {content?: unknown; details?: unknown; isError: boolean; durationMs: number | undefined};
+}
+
 export interface BodyAttempt {
   readonly expanded: boolean;
   readonly appearance: Appearance;

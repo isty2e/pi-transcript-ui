@@ -4,7 +4,7 @@ import type { PatchRequest } from "./patch-request.js";
 import type { FileRead } from "./read-body.js";
 
 export type OperationKind = "read" | "search" | "list" | "mutate" | "execute" | "unknown";
-export type KnownToolOperation = "read" | "content-search" | "path-search" | "list" | "write" | "edit" | "patch" | "run";
+export type KnownToolOperation = "read" | "content-search" | "path-search" | "list" | "write" | "edit" | "patch" | "run" | "script";
 
 export interface FileCapabilities {
   readonly mutation: FileMutation | undefined;
@@ -12,11 +12,11 @@ export interface FileCapabilities {
   readonly patch?: PatchRequest | undefined;
 }
 
-export type ToolFamily = "exploration" | "mutation";
+export type ToolFamily = "exploration" | "mutation" | "execution";
 
 interface GroupingFacts {
   readonly toolName: unknown;
-  readonly hasFileMutationEvidence?: boolean;
+  readonly operation?: KnownToolOperation | undefined;
 }
 
 /** Exact tool-name rules; unknown names fall through to the built-ins. */
@@ -31,7 +31,7 @@ export function validGroupingName(toolName: unknown): toolName is string {
 }
 
 /** The related-activity policy consumes request evidence, not summary labels. */
-export function relatedGroupingRole({ toolName, hasFileMutationEvidence }: GroupingFacts,
+export function relatedGroupingRole({ toolName, operation }: GroupingFacts,
   rules?: ToolGroupingRules | null): ToolFamily | typeof GROUP_BARRIER {
   if (!validGroupingName(toolName)) return GROUP_BARRIER;
 
@@ -56,9 +56,11 @@ export function relatedGroupingRole({ toolName, hasFileMutationEvidence }: Group
       return GROUP_BARRIER;
   }
 
-  if (hasFileMutationEvidence) return "mutation";
-  const operation = builtInToolOperation(toolName);
-  return operation === "read" || operation === "search" || operation === "list" ? "exploration" : GROUP_BARRIER;
+  const kind = operationKind(operation);
+  if (kind === "mutate") return "mutation";
+  if (kind === "execute") return "execution";
+  const builtIn = builtInToolOperation(toolName);
+  return builtIn === "read" || builtIn === "search" || builtIn === "list" ? "exploration" : GROUP_BARRIER;
 }
 
 function namedOperation(toolName: string): KnownToolOperation | undefined {
@@ -94,6 +96,7 @@ export function operationKind(operation: KnownToolOperation | undefined): Operat
     case "patch":
       return "mutate";
     case "run":
+    case "script":
       return "execute";
     default:
       return operation ?? "unknown";

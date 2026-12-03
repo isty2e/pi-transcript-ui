@@ -110,6 +110,18 @@ export class CodemodeFacts {
   }
 
   get records(): readonly ActivityRecord[] | undefined { return this.current; }
+  get hasChildToolActivity(): boolean {
+    return this.current?.some(record => {
+      // Pi uses this placeholder only for child tools. It does not establish an execution ID.
+      if (record.id === `${this.parentId}/?`) return true;
+      const id = this.realId(record);
+      if (!id) return false;
+      // Saved exec membership is checked against traces. Pi's native model operations have a named path segment.
+      if (this.saved || this.invocations.get(id)?.name === record.name) return true;
+      const prefix = this.parentId + "/";
+      return id.startsWith(prefix) && /^[1-9]\d*$/.test(id.slice(prefix.length));
+    }) ?? false;
+  }
   get output(): ScriptOutput | undefined { return this.outputValue; }
   get outcome(): ParentOutcome | undefined { return this.outcomeValue; }
   get available(): boolean { return this.saved !== undefined || this.current !== undefined; }

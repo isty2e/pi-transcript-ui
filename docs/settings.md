@@ -5,7 +5,7 @@
 Run `/transcript-ui settings` inside Pi. The first row shows the profile this window is using. Each profile holds all of this extension's settings, including its grouping rules, widths, and tool purpose options.
 
 - **Appearance** — Transcript appearance, individual tool row style and error highlight.
-- **Tools & groups** — Grouping rules, tool lists and how to open Code results.
+- **Tools & groups** — Grouping rules, tool lists and how to show Codemode calls and script details.
 - **Summary details** — Display widths, command previews and tool duration.
 - **Tool purpose** — Purpose generation, language and length.
 
@@ -55,8 +55,8 @@ When editing the [settings file](#settings-file), use the following values in th
 
 | `grouping.style` | What happens to calls without a matching rule |
 | --- | --- |
-| `"related"` (default) | Group related work, such as neighboring reads and searches. |
-| `"same-operation"` | Within an automatic group, keep different operations separate, such as content search and path search. Calls without a recognized operation stay separate. |
+| `"related"` (default) | Group related work, such as neighboring reads and searches, or shell launches and single-row Codemode calls. |
+| `"same-operation"` | Within an automatic group, keep different operations separate, such as shell launches and Codemode calls. Calls without a recognized operation stay separate. |
 | `"rules-only"` | Keep unmatched calls separate. No rules means no groups. |
 | `"none"` | Keep all calls separate, including calls that would match a rule. |
 
@@ -173,11 +173,12 @@ To restore the default appearance, select **Classic**, **Preset** for tool rows 
 
 | Menu option | JSON key | Default | Values |
 | --- | --- | --- | --- |
-| Code results | `display.codemode` | Separate items (indented) (`"items"`) | Separate items (indented) (`"items"`) / Separate items (flat) (`"flat"`) / Original (`"native"`) |
+| Tool calls in Codemode | `display.codemode` | Separate (nested) (`"items"`) | Separate (nested) (`"items"`) / Separate (flat) (`"flat"`) / Original (`"native"`) |
+| Call & script output | `display.showCodeSections` | Show (key omitted) | Show (`true`) / Hide (`false`) |
 
-In **Tools & groups**, choose **Separate items** to browse Call, activity and Script output separately, with or without indentation. Choose **Original** to open the whole selected renderer. This setting also works with **No grouping**. See [browsing Codemode and exec](usage.md#codemode) for fallback behavior.
+In **Tools & groups**, **Separate (nested)** keeps tool calls inside the Code card. **Separate (flat)** replaces an eligible card with its verified calls, which can join neighboring tool groups. **Call & script output** controls separate script details in either layout. **Original** opens the whole renderer Pi selects and leaves the saved Show/Hide choice in place. Both settings are per profile. They apply to Pi Codemode and compatible JavaScript `exec` calls. See [browsing Codemode and exec](usage.md#codemode).
 
-Save applies the chosen layout immediately. To go back to a release without this setting, remove the key; if the older release supports only items and native, choose one of those before reverting.
+An existing `"flat"` setting now brings verified calls into the transcript instead of just removing indentation. To keep them inside the Code card, choose **Separate (nested)**. Before downgrading to a release without **Call & script output**, remove `display.showCodeSections` wherever it is present.
 
 ## Settings file
 

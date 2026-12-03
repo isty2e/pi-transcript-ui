@@ -6,14 +6,79 @@ Present activity and output from supported code invocations consistently while p
 
 ## Requirements
 
+### Requirement: Project verified Code scopes as tool activity
+
+In Separate (flat), a supported Code scope SHALL contribute its actual tool activity in place of its card when it has a confirmed successful end and a nonempty, verifiably ordered activity sequence. A Code scope that cannot be replaced SHALL remain inspectable. The placement choice SHALL NOT determine whether separate script details are offered.
+
+#### Scenario: Show known nested activity
+
+- **WHEN** an eligible Code scope contains another eligible Code scope
+- **THEN** each verified descendant tool is presented once in the evidenced order, without duplicating either replaced parent as a call
+- **AND** an unavailable child result does not by itself suppress a verified call
+
+#### Scenario: Keep an unresolved scope visible
+
+- **WHEN** a scope is pending, yielded, terminated, failed, empty, opaque, protected, or its sequence or own outcome cannot be established
+- **THEN** it remains a separate row with the available outcome and inspection; its unpromoted descendants do not also appear as peer rows
+- **AND** a failed script remains visible even when its tools succeeded
+
+#### Scenario: A retained scope cannot be placed without losing order
+
+- **WHEN** a retained nested scope overlaps sibling activity and a single retained row would conceal an intervening call
+- **THEN** the enclosing scope stays intact rather than reordering calls or joining across the hidden activity
+
+#### Scenario: Change back to a detail layout
+
+- **WHEN** the user switches from Separate (flat) to Separate (nested) or Original
+- **THEN** the selected layout shows the available Code details without executing the call again
+
+#### Scenario: Open script details in a flat group
+
+- **WHEN** Call & script output is Show and the current publication supplies details for a replaced scope
+- **THEN** the details are available under a separate disclosure, once at the scope's last member, inside its group if applicable
+- **AND** showing or expanding the details does not add a call or change membership
+
+#### Scenario: Hide script sections when child calls cannot be identified
+
+- **WHEN** Call & script output is Hide and the separate layout has no identified child calls to show for an invocation
+- **THEN** the invocation stays one tool row with the selected renderer available on expansion
+- **AND** missing call evidence is not presented as proof of zero calls
+
+#### Scenario: A child tool is running before Pi supplies its final identity
+
+- **WHEN** an admitted Code scope reports a running child tool but cannot yet identify its completed call
+- **THEN** the scope retains the available nested activity rather than joining the atomic execution group
+- **AND** the pending child is not promoted as a verified call
+
+### Requirement: Use available evidence when flattening Code
+
+Separate (flat) SHALL use only the current, linked evidence for each scope. When Pi rebuilds the transcript from saved evidence, including on reopening, branch changes or compaction, it MAY show fewer promoted calls or different groups than before. Missing script outcomes SHALL NOT be inferred from successful child calls or a generic recorded tool status. Missing bodies SHALL use existing preview or status behavior.
+
+#### Scenario: A saved nested scope lacks its own script outcome
+
+- **WHEN** a rebuilt invocation has a nested exec record but does not establish the exec cell's own outcome
+- **THEN** that scope is retained and the adjacent group does not cross it
+- **AND** its recorded descendants are not promoted a second time
+
+#### Scenario: A saved tool call lacks a renderer result
+
+- **WHEN** a saved delivery establishes the scope and a child's place in it but not the child's renderer result
+- **THEN** the call can participate in grouping using its available facts, and inspection uses supported recorded content or status
+
+#### Scenario: Linked evidence changes
+
+- **WHEN** an admitted record is replaced, withdrawn, or no longer uniquely bound to the current invocation
+- **THEN** its contribution and group membership reflect the current evidence before the next draw or navigation read
+- **AND** a withdrawn result does not reappear through a stale body or control
+
 ### Requirement: Give supported code invocations one layout
 
-Independent items SHALL present supported native codemode and JavaScript exec as a parent summary, Call, recorded activity and Script output. Each section SHALL have its own disclosure when available, and closing the parent SHALL preserve its children's choices. Call SHALL preserve the selected renderer's full call component and controls, including its code visibility policy.
+Separate (nested) and retained flat scopes SHALL keep identified calls inside the Code card where supported. Show SHALL provide separate Call and Script output sections where available; Hide SHALL omit them without moving calls. Each section SHALL have its own disclosure, and closing the parent SHALL preserve its children's choices. Call SHALL preserve the full selected call component, its controls and its code visibility policy.
 
 #### Scenario: Change the heading layout
 
-- **WHEN** the user switches from indented items to flat items
-- **THEN** only the added hierarchy inset on generated headings disappears; group and output-member indentation, renderer padding and source indentation remain
+- **WHEN** the user switches to Separate (flat) and an invocation stays inside its Code card with separate sections
+- **THEN** the section headings retain the nested inset, in addition to any group or output-member indentation, without adding indentation to the expanded bodies
 
 #### Scenario: Use Pi's bulk output control
 
@@ -23,7 +88,7 @@ Independent items SHALL present supported native codemode and JavaScript exec as
 #### Scenario: The selected Call component includes result content
 
 - **WHEN** the selected renderer includes result content in its Call component
-- **THEN** Independent items keeps that component intact and derives Script output separately; Original can show the whole selected renderer as one card
+- **THEN** the nested detail layout keeps that component intact and derives Script output separately; Original can show the whole selected renderer as one card
 
 ### Requirement: Admit only supported invocations
 
@@ -81,7 +146,7 @@ Independent items for an unambiguously identified exec invocation SHALL follow t
 
 ### Requirement: Count only recorded activity
 
-Activity SHALL follow its parent's recorded order. Counts SHALL distinguish empty, missing and incomplete activity, reflect current observations, and survive name clipping. Child and parent status SHALL remain separate. Recognized Code facts SHALL drive the parent summary and group in every layout, including fallback. Code summaries and groups containing them SHALL omit output-line totals.
+Activity SHALL follow its parent's recorded order. Counts SHALL distinguish empty, missing and incomplete activity, reflect current observations, and survive name clipping. Child and parent status SHALL remain separate. Recognized Code facts SHALL drive any retained parent row and its group, including fallback. Code summaries and groups containing a Code parent SHALL omit output-line totals.
 
 #### Scenario: A script handles a child error
 
@@ -91,7 +156,8 @@ Activity SHALL follow its parent's recorded order. Counts SHALL distinguish empt
 #### Scenario: Count parents and children separately
 
 - **WHEN** recorded children qualify for grouping within a code invocation
-- **THEN** they may group there, while a top-level group counts the parent invocation once; neither predicts activity from source or decomposes arbitrary batch tools
+- **THEN** they may group there, while a top-level group counts any retained parent invocation once; a parent replaced in Separate (flat) is not also counted
+- **AND** neither layout predicts calls from script source or decomposes arbitrary batch tools
 
 #### Scenario: A saved source becomes available or is withdrawn
 
@@ -150,7 +216,7 @@ Without a verified body, the row SHALL use recorded status, retained previews or
 
 ### Requirement: Preserve final Script output independently of tool bodies
 
-Script output SHALL follow activity and display the final supplied content, including errors and truncation notices. It SHALL NOT infer print order or attribution, deduplicate against children, restore hidden content or read spill files. Exec SHALL retain delivered text, media and informational blocks together. Native Codemode MAY omit a separate leading block only when identified as producer framing under its supported format.
+Where the selected layout displays Script output, it SHALL follow activity and show the final supplied content, including errors and truncation notices. It SHALL NOT infer print order or attribution, deduplicate against children, restore hidden content or read spill files. Exec SHALL retain delivered text, media and informational blocks together. Native Codemode MAY omit a separate leading block only when identified as producer framing under its supported format.
 
 #### Scenario: Native codemode has verified output items
 

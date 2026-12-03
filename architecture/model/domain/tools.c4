@@ -9,7 +9,7 @@ model {
       description 'Result content, details, error and final time are separate from request inputs. Direct tool observations supply pending / running / settled phase; activity supplies recorded status and whether its parent is final.'
     }
     operation = fact 'Recognized operation' {
-      description 'File declarations and supported patch requests establish operation kinds independently of results. Search, list and shell use existing Pi name conventions. A configured membership choice does not establish an operation.'
+      description 'File declarations and supported patch requests establish operation kinds. Search and list use Pi name conventions. Shell launches and Code executions are separate operations; a Code scope with separately browsable calls is not an atomic execution member.'
     }
     classification = fact 'Grouping admission' {
       description 'The attached policy uses the exact tool name, recognized operation and settings. An exclusion, first matching rule or fallback chooses a key or a barrier.'

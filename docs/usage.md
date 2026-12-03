@@ -187,15 +187,27 @@ A **Saved preview** shows retained content rather than the original renderer res
 
 **Script output** shows what the invocation supplied, separately from its child renderers. Native Codemode can show verified output items, sections from complete printed numbering, or combined output. Only the recognized native header at the start of the result can be omitted as framing. Compatible saved `exec` calls display their delivered text and images together, including status and informational blocks. To inspect output that Pi spilled to a file, use the path in its notice.
 
-If another extension changes a compatible `exec` result before Pi saves it, **Separate items** shows the saved output once the record is matched to that call. **Original** leaves the native card as Pi displays it.
+If another extension changes a compatible `exec` result before Pi saves it, **Separate (nested)** shows the saved output once the record is matched to that call.
 
 Script output uses Pi's text and media rendering without a tool-card background or extra vertical padding. Inline child bodies omit only the identified Pi leading separator, preserving renderer spacing and horizontal output padding.
 
 Complete JSON objects and arrays in Script output can be formatted with two-space indentation and inline arrays of scalars. Status and other identified informational blocks keep their text. Formatting is limited to 50 KiB and 2,000 logical lines across the result, both before and after formatting. If either version exceeds a limit or formatting fails, the text stays as supplied; these limits do not truncate output.
 
-Use **Tools & groups → Code results → Separate items (flat)** to remove the extra heading indentation, or **Original** to open the whole selected renderer instead. If the invocation cannot be shown as separate items, it opens the whole renderer automatically. A recognized invocation keeps the same compact Code summary in either case. A yielded row describes how that invocation returned. `wait` and unsupported compound calls keep their ordinary display.
+Choose **Tools & groups → Tool calls in Codemode → Original** to open the whole selected renderer. If **Call & script output** is set to **Hide** and there are no identifiable child calls, the Code row also opens the selected renderer, so print-only output stays available. A yielded row describes how that invocation returned. `wait` and unsupported compound calls keep their ordinary display.
 
-`×2` counts calls with the same name, `so far` refers to the latest activity during execution, and a child error does not necessarily mean the parent failed. `0 calls` means the recording is empty; a missing total means the activity count was unavailable. A top-level group counts the Code invocation once. See the [Codemode setting](settings.md#codemode) and the [code invocation specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/code-invocation-presentation/spec.md).
+With **Related activities**, adjacent Bash or PowerShell launches, compatible shell-session launches, and single-row Code calls can form one group, for example **Ran 3 calls**. Each member opens independently. Checking output or sending input to a running shell session is not a launch.
+
+`×2` counts calls with the same name, `so far` refers to the latest activity during execution, and a child error does not necessarily mean the parent failed. `0 calls` means the recording is empty; a missing total means the activity count was unavailable.
+
+#### Flat layout
+
+Choose **Tools & groups → Tool calls in Codemode → Separate (flat)** to see verified calls from the script alongside ordinary tools. A Read, a successful Code invocation with two Reads, and another Read can form one four-call group. With **No grouping**, they appear as four separate rows. Expand individual rows as usual.
+
+With **Call & script output** set to **Show**, open **Script details** after the script's calls; if those calls are grouped, expand the group first. The details do not change the group or its call count. With **Hide**, a replaced script has no detail row.
+
+A running, failed, yielded or unverified scope keeps an inspectable row. When Pi rebuilds the transcript, for example after reopening a session, switching branches, or compacting history, a nested script may stay separate because Pi did not save its outcome. An individual call can still appear even if only a preview or status is available.
+
+See the [Codemode setting](settings.md#codemode) and the [code invocation specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/code-invocation-presentation/spec.md).
 
 ### Failures and unavailable counts
 

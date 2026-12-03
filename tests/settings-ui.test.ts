@@ -35,8 +35,9 @@ const cases: readonly {
   { category: "Tools & groups", label: "Standalone tools (0)", editor: "external", change: s => { s.grouping.standalone = ["external"]; } },
   { category: "Summary details", label: "Command preview: Compact", submenu: "Raw", change: s => { s.display.commandPreview = "raw"; } },
   { category: "Summary details", label: "Tool duration: on", change: s => { s.display.toolDuration = false; } },
-  { category: "Tools & groups", label: "Code results: Separate items (indented)", submenu: "Original", change: s => { s.display.codemode = "native"; } },
-  { category: "Tools & groups", label: "Code results: Separate items (indented)", submenu: "Separate items (flat)", change: s => { s.display.codemode = "flat"; } },
+  { category: "Tools & groups", label: "Tool calls in Codemode: Separate (nested)", submenu: "Original", change: s => { s.display.codemode = "native"; } },
+  { category: "Tools & groups", label: "Tool calls in Codemode: Separate (nested)", submenu: "Separate (flat)", change: s => { s.display.codemode = "flat"; } },
+  { category: "Tools & groups", label: "Call & script output: Show", submenu: "Hide", change: s => { s.display.showCodeSections = false; } },
 ];
 
 it.each(cases)("edits only the selected setting through $label, saving only on Save", async entry => {
@@ -68,11 +69,11 @@ it.each(cases)("edits only the selected setting through $label, saving only on S
   expect(ui.notify).not.toHaveBeenCalled();
 });
 
-it.each(["flat", "native"] as const)("returns from saved codemode %s to the default indented layout", async initial => {
+it.each(["flat", "native"] as const)("returns from saved codemode %s to the default nested layout", async initial => {
   const file = await store(), settings = defaultSettings();
   settings.display.codemode = initial; await saveSingleSettings(file, settings, undefined);
-  const choices = ["Tools & groups", `Code results: ${initial === "flat" ? "Separate items (flat)" : "Original"}`,
-    "Separate items (indented)", "Back", "Save"];
+  const choices = ["Tools & groups", `Tool calls in Codemode: ${initial === "flat" ? "Separate (flat)" : "Original"}`,
+    "Separate (nested)", "Back", "Save"];
   const ui = { custom: vi.fn(), select: vi.fn(async (_title: string, options: string[]) => {
     const choice = choices.shift()!; expect(options).toContain(choice); return choice;
   }), input: vi.fn(), editor: vi.fn(), notify: vi.fn() };

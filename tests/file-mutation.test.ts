@@ -16,12 +16,13 @@ it("recognizes actual native schemas independent of names, never read by its edi
     const capability = fileMutationFor(definition.parameters);
     expect(capability?.action).toBe(definition.name === "edit" ? "Edit" : "Write");
     for (const toolName of [definition.name, "anything", "mcp__files__replace", "read"]) {
-      expect(relatedGroupingRole({ toolName, hasFileMutationEvidence: capability !== undefined })).toBe("mutation");
+      const operation = recognizedToolOperation(toolName, {mutation: capability, read: undefined});
+      expect(relatedGroupingRole({ toolName, operation })).toBe("mutation");
     }
   }
   const read = fileMutationFor(createReadToolDefinition("/tmp").parameters);
   expect(read).toBeUndefined();
-  expect(relatedGroupingRole({ toolName: "edit", hasFileMutationEvidence: read !== undefined })).toBe(GROUP_BARRIER);
+  expect(relatedGroupingRole({ toolName: "edit" })).toBe(GROUP_BARRIER);
   expect(displayFor("edit", { path: "file", edits: [] }, read)).toBeNull();
   expect(displayFor("write", { path: "file", content: "new" })).toBeNull();
 });

@@ -12,10 +12,12 @@ type SettingsUI = Pick<ExtensionContext["ui"], "select" | "editor" | "input" | "
 const CATEGORIES = ["Tools & groups", "Summary details", "Tool purpose"] as const;
 type SettingsCategory = typeof CATEGORIES[number];
 const CODEMODE_CHOICES = [
-  { value: "items", label: "Separate items (indented)" },
-  { value: "flat", label: "Separate items (flat)" },
+  { value: "items", label: "Separate (nested)" },
+  { value: "flat", label: "Separate (flat)" },
   { value: "native", label: "Original" },
 ] as const;
+const CODEMODE_LABEL = "Tool calls in Codemode";
+const CODE_SECTIONS_LABEL = "Call & script output";
 
 export interface SettingsEdit {
   readonly document: SettingsDocument;
@@ -139,7 +141,10 @@ export async function editSettings(ui: SettingsUI, document: SettingsDocument, c
       { category: "Tools & groups", id: "exploration", label: `Exploration tools (${draft.grouping.exploration.length})${inactiveLists}` },
       { category: "Tools & groups", id: "mutation", label: `Mutation tools (${draft.grouping.mutation.length})${inactiveLists}` },
       { category: "Tools & groups", id: "standalone", label: `Standalone tools (${draft.grouping.standalone?.length ?? 0})${inactiveRules}` },
-      { category: "Tools & groups", id: "codemode", label: `Code results: ${CODEMODE_CHOICES.find(choice => choice.value === draft.display.codemode)!.label}` },
+      { category: "Tools & groups", id: "codemode", label: `${CODEMODE_LABEL}: ${CODEMODE_CHOICES.find(choice => choice.value === draft.display.codemode)!.label}` },
+      ...(draft.display.codemode === "native" ? [] : [{
+        category: "Tools & groups", id: "code-sections", label: `${CODE_SECTIONS_LABEL}: ${draft.display.showCodeSections === false ? "Hide" : "Show"}`,
+      }] as const),
       { category: "Tool purpose", id: "intent-enabled", label: `Generate purpose: ${draft.intent.enabled ? "on" : "off"}` },
       { category: "Tool purpose", id: "intent-language", label: `Language: ${draft.intent.language}` },
       { category: "Tool purpose", id: "intent-length", label: `Generation length: ${draft.intent.maxLength}` },
@@ -221,10 +226,17 @@ export async function editSettings(ui: SettingsUI, document: SettingsDocument, c
         break;
       }
       case "codemode": {
-        const mode = await ui.select("Code results", CODEMODE_CHOICES.map(choice => choice.label));
+        const mode = await ui.select(CODEMODE_LABEL, CODEMODE_CHOICES.map(choice => choice.label));
         const choice = CODEMODE_CHOICES.find(choice => choice.label === mode);
         if (!choice) continue;
         candidate.display.codemode = choice.value;
+        break;
+      }
+      case "code-sections": {
+        const choice = await ui.select(CODE_SECTIONS_LABEL, ["Show", "Hide"]);
+        if (choice === "Show") delete candidate.display.showCodeSections;
+        else if (choice === "Hide") candidate.display.showCodeSections = false;
+        else continue;
         break;
       }
       default:

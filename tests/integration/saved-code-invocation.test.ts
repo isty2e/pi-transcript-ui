@@ -257,7 +257,7 @@ it("keeps missing, empty and incomplete activity distinct, including after a lat
     content: [text("The cell yielded before completion.")],
     details: {codeMode: true, cellId: "cell", status: "yielded", statusPrefix: true}});
   h.draw(); h.mode.setToolsExpanded(true);
-  const codeSummaries = () => h.lines().filter(line => line.includes("Ran code"));
+  const codeSummaries = () => h.lines().filter(line => line.includes("Ran code")).map(line => line.trimStart());
   const before = codeSummaries();
   expect(before).toEqual([
     "▾ Ran code",

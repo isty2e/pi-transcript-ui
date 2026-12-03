@@ -11,9 +11,17 @@ export interface SavedInvocationRead {
   readonly snapshot: SavedCodeInvocation;
   readonly deliveredChildren: ReadonlyMap<ActivityRecord, DeliveredChild>;
 }
+export interface RecordedActivity {
+  readonly record: ActivityRecord & {readonly id: string};
+  readonly args: Record<string, unknown> | undefined;
+}
 
 export function codeRequest(args: unknown): string | undefined {
   return isRecord(args) && typeof args.code === "string" ? args.code : undefined;
+}
+
+export function isExecCodeRequest(name: string, args: unknown): boolean {
+  return name === "exec" && codeRequest(args) !== undefined;
 }
 
 export function hasSavedCodeResult(result: unknown): boolean {
@@ -75,8 +83,36 @@ function imageReferences(value: unknown, savedCount: number, outputImageCount: n
   return value.length;
 }
 
+export function readRecordedActivity(rows: readonly unknown[]): readonly RecordedActivity[] | undefined {
+  const activities: RecordedActivity[] = [], ids = new Set<string>();
+  for (const row of rows) {
+    if (!isRecord(row) || typeof row.id !== "string" || !row.id || ids.has(row.id) ||
+        typeof row.name !== "string" || !row.name ||
+        (row.status !== "ok" && row.status !== "error" && row.status !== "unfinished") ||
+        (row.arguments !== undefined && !isRecord(row.arguments))) return undefined;
+    const record = Object.freeze({
+      ordinal: activities.length, name: row.name, id: row.id,
+      status: row.status === "unfinished" ? "running" : row.status,
+      durationMs: row.status === "unfinished" ? undefined : toolDurationMs(row, false),
+      preview: undefined, error: typeof row.error === "string" ? row.error : undefined, cost: undefined,
+    } satisfies ActivityRecord);
+    activities.push({record, args: row.arguments});
+    ids.add(row.id);
+  }
+  return activities;
+}
+
 /** Read a delivered result format, not a tool name or a provider identity. */
 export function readSavedCodeInvocation(source: Record<string, unknown>): SavedInvocationRead | undefined {
+  const nested = source.nestedCalls;
+  if (nested !== undefined && (!isRecord(nested) || typeof nested.complete !== "boolean" || !Array.isArray(nested.calls))) return undefined;
+  const rows = nested && readRecordedActivity(nested.calls as unknown[]);
+  if (nested && !rows) return undefined;
+  return readExecDelivery(source, rows, nested?.complete === false);
+}
+
+export function readExecDelivery(source: Record<string, unknown>, direct: readonly RecordedActivity[] | undefined,
+  incomplete = false, limit = Infinity): SavedInvocationRead | undefined {
   const details = source.details;
   if (!isRecord(details) || details.codeMode !== true || details.calls !== undefined ||
       (details.status !== "result" && details.status !== "yielded" && details.status !== "terminated") ||
@@ -87,33 +123,12 @@ export function readSavedCodeInvocation(source: Record<string, unknown>): SavedI
   const leadingInformationBlocks = leadingInformation(details, content);
   if (leadingInformationBlocks === undefined) return undefined;
 
-  const nested = source.nestedCalls;
-  if (nested !== undefined && (!isRecord(nested) || typeof nested.complete !== "boolean" || !Array.isArray(nested.calls))) return undefined;
-  const rows = nested?.calls as unknown[] | undefined;
-  const records: ActivityRecord[] = [], byId = new Map<string, ActivityRecord>();
-  const requests = new Map<ActivityRecord, Record<string, unknown>>();
-  for (const row of rows ?? []) {
-    if (!isRecord(row) || typeof row.id !== "string" || !row.id || byId.has(row.id) ||
-        typeof row.name !== "string" || !row.name ||
-        (row.status !== "ok" && row.status !== "error" && row.status !== "unfinished")) return undefined;
-    const record: ActivityRecord = Object.freeze({
-      ordinal: records.length, name: row.name, id: row.id,
-      status: row.status === "unfinished" ? "running" : row.status,
-      durationMs: row.status === "unfinished" ? undefined : toolDurationMs(row, false),
-      preview: undefined, error: typeof row.error === "string" ? row.error : undefined, cost: undefined,
-    });
-    records.push(record);
-    byId.set(row.id, record);
-    if (row.arguments !== undefined) {
-      if (!isRecord(row.arguments)) return undefined;
-      requests.set(record, row.arguments);
-    }
-  }
+  const byId = new Map((direct ?? []).map(row => [row.record.id, row]));
 
   const previews = new Map<ActivityRecord, SavedActivityPreview>();
   const deliveredChildren = new Map<ActivityRecord, DeliveredChild>();
   const traces: unknown = details.traces;
-  if (traces !== undefined && !Array.isArray(traces)) return undefined;
+  if (traces !== undefined && (!Array.isArray(traces) || traces.length > limit)) return undefined;
   const seenTraceIds = new Set<string>(), claimedImages = new Set<number>();
   const outputImageCount = content.filter(block => block.type === "image").length;
   for (const trace of traces ?? []) {
@@ -121,8 +136,10 @@ export function readSavedCodeInvocation(source: Record<string, unknown>): SavedI
         typeof trace.name !== "string" || !trace.name || !Array.isArray(trace.nativeCallIds) ||
         trace.nativeCallIds.length !== 1 || typeof trace.nativeCallIds[0] !== "string") return undefined;
     seenTraceIds.add(trace.id);
-    const record = byId.get(trace.nativeCallIds[0]);
-    if (!record || previews.has(record) ||
+    const row = byId.get(trace.nativeCallIds[0]);
+    if (!row) return undefined;
+    const {record, args} = row;
+    if (previews.has(record) ||
         !((trace.status === "done" && record.status === "ok") || (trace.status === "error" && record.status === "error"))) return undefined;
 
     const delivered = trace.result === undefined ? [] : isRecord(trace.result) ? deliveredBlocks(trace.result.content) : undefined;
@@ -132,7 +149,7 @@ export function readSavedCodeInvocation(source: Record<string, unknown>): SavedI
     if (referenceCount === undefined) return undefined;
     const preview: OutputBlock[] = [{type: "text", text: "Saved preview"}];
     if (trace.name !== record.name) preview.push({type: "text", text: "Reported as: " + trace.name});
-    if (!requests.has(record) && trace.input !== undefined) {
+    if (args === undefined && trace.input !== undefined) {
       const serialized = JSON.stringify(trace.input);
       if (serialized === undefined || serialized.length > 128 * 1024) return undefined;
       preview.push({type: "text", text: "Reported input: " + serialized});
@@ -147,16 +164,15 @@ export function readSavedCodeInvocation(source: Record<string, unknown>): SavedI
     // The renderer must not widen delivery or replace text that exists only in the saved preview.
     if (trace.result !== undefined && referenceCount === 0 &&
         (error === undefined || delivered.some(block => block.type === "text" && block.text === error))) {
-      deliveredChildren.set(record, {args: requests.get(record), result: trace.result});
+      deliveredChildren.set(record, {args, result: trace.result});
     }
   }
 
-  // Pi records all descendants; only a trace proves membership in the script's activity list.
-  if (previews.size !== records.length) return undefined;
+  if (previews.size !== byId.size) return undefined;
 
   return {deliveredChildren, snapshot: Object.freeze({
-    records: nested === undefined ? undefined : Object.freeze(records),
-    previews, incomplete: nested?.complete === false,
+    records: direct && Object.freeze(direct.map(row => row.record)),
+    previews, incomplete,
     output: Object.freeze({content, fullOutputPath: undefined, leadingInformationBlocks}),
     outcome: Object.freeze({isError: source.isError === true || details.scriptError !== undefined,
       durationMs: toolDurationMs(source, false),
