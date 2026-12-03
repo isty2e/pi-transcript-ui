@@ -241,9 +241,31 @@ Other running Pi windows SHALL NOT change when the file's selection changes. On 
 - **THEN** the editor identifies it as unsaved and allows saving it under a new name, using a saved profile, or cancelling
 - **AND** Save does not overwrite a different profile
 
+### Requirement: Choose the working indicator independently of transcript rows
+
+Appearance SHALL offer Preset, Pi default and Static. Omission of `display.workingIndicator` SHALL follow the transcript preset; explicit `pi` and `static` override it in either settings version. Pi SHALL keep ownership of working text, visibility and lifecycle. Static SHALL show a fixed marker without animation ticks. On a host without the working indicator API, the choice SHALL remain saved and the indicator SHALL stay unchanged.
+
+#### Scenario: Work with the default for the transcript preset
+
+- **WHEN** Pi shows its working status and the profile follows Preset
+- **THEN** Codex-like alternates `•` and `◦` at 600 ms
+- **AND** Classic and Claude-like leave the indicator to Pi
+
+#### Scenario: Keep one working indicator while trying another appearance
+
+- **WHEN** the user saves Pi default or Static and later changes the transcript preset or tool row style
+- **THEN** the explicit working indicator survives
+- **AND** choosing Preset again restores the selected transcript preset's indicator
+
+#### Scenario: Apply a saved indicator during work
+
+- **WHEN** Save or Use changes the effective indicator on a capable interactive host
+- **THEN** Pi uses the new indicator in that window without a reload, including if the working row is already visible
+- **AND** a move from a custom indicator to Pi default restores Pi's standard indicator
+
 ### Requirement: Preview draft appearance inline
 
-The interactive terminal Appearance screen SHALL show an inline sample in the active Pi theme. It SHALL reflect the draft's effective preset, tool row style and failure highlight. Changing the draft SHALL update the sample without saving, changing the live transcript or executing a tool. The sample MAY be shortened to leave room for the focused setting in a small terminal.
+The interactive terminal Appearance screen SHALL show an inline sample in the active Pi theme. It SHALL reflect the draft's effective preset, tool row style, failure highlight and working indicator. Changing the draft SHALL update the sample without saving, changing the live transcript or executing a tool. The sample MAY be shortened to leave room for the focused setting in a small terminal.
 
 #### Scenario: Adjust only color in the sample
 
@@ -259,3 +281,9 @@ The interactive terminal Appearance screen SHALL show an inline sample in the ac
 
 - **WHEN** the host offers settings dialogs but no custom terminal component
 - **THEN** the editor provides the same settings and save choices without the inline sample
+
+#### Scenario: Try a working indicator in Appearance
+
+- **WHEN** the Working indicator setting is focused
+- **THEN** the inline preview shows a representative frame of the draft indicator
+- **AND** the sample does not start a working row or an animation

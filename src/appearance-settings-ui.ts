@@ -7,6 +7,7 @@ import { styleGroup, styleLine, type RowTheme } from "./summary-style.js";
 import { interpretToolSummary, toolSummaryLine } from "./tool-summary.js";
 import {
   APPEARANCE_PRESETS, FAILURE_HIGHLIGHT_PARTS, failureHighlightParts, resolveAppearance,
+  resolveWorkingIndicator, WORKING_INDICATOR_OVERRIDES, WORKING_INDICATORS,
   type AppearancePreset, type FailureHighlightPart, type LegacyFailureEmphasis,
 } from "./transcript-appearance.js";
 
@@ -27,6 +28,7 @@ type AppearanceUI = Pick<ExtensionContext["ui"], "select" | "custom">;
 
 interface FieldChoice {
   label: string;
+  kind?: "checkbox" | "working-indicator";
   values: readonly string[];
   selected: number;
   set(index: number): void;
@@ -43,6 +45,7 @@ function fields(draft: AppearanceDraft): FieldChoice[] {
   const styles = Object.values(APPEARANCE_LABELS);
   const highlight = display.toolFailureEmphasis;
   const parts = highlight === undefined ? undefined : failureHighlightParts(highlight);
+  const presetIndicator = resolveWorkingIndicator({messageAppearance: look}) === "pi" ? "Pi default" : APPEARANCE_LABELS[look];
   return [
     {label: "Transcript appearance", values: styles,
       selected: APPEARANCE_PRESETS.indexOf(look),
@@ -69,7 +72,7 @@ function fields(draft: AppearanceDraft): FieldChoice[] {
         }
       }},
     ...(parts === undefined ? [] : FAILURE_HIGHLIGHT_PARTS.map((part): FieldChoice => {
-      return {label: PART_LABELS[part], values: ["Off", "On"], selected: parts.includes(part) ? 1 : 0,
+      return {label: PART_LABELS[part], kind: "checkbox", values: ["Off", "On"], selected: parts.includes(part) ? 1 : 0,
         set(i) {
           const selected = FAILURE_HIGHLIGHT_PARTS.filter(key => key === part ? i === 1 : parts.includes(key));
           const legacy = draft.legacyHighlight;
@@ -78,6 +81,13 @@ function fields(draft: AppearanceDraft): FieldChoice[] {
             original.every(key => selected.includes(key)) ? legacy : selected;
         }};
     })),
+    {label: "Working indicator", kind: "working-indicator", values: [`Preset (${presetIndicator})`, "Pi default", "Static"],
+      selected: display.workingIndicator === undefined ? 0 : WORKING_INDICATOR_OVERRIDES.indexOf(display.workingIndicator) + 1,
+      set(i) {
+        const indicator = WORKING_INDICATOR_OVERRIDES[i - 1];
+        if (indicator) display.workingIndicator = indicator;
+        else delete display.workingIndicator;
+      }},
   ];
 }
 
@@ -88,7 +98,7 @@ function fitAppearance(fields: readonly string[], sample: readonly string[][], f
   const full = [heading, "", ...fields, "", preview, ...sample.flat(), "", help];
   if (full.length <= room) return full;
 
-  // Leave room for Pi's footer. In a split pane, keep the current field and failed example visible.
+  // Leave room for Pi's footer and prefer the last example when space is tight.
   if (room < 5) return [fields[focus]!, preview, ...sample.at(-1)!, help].slice(0, room);
   const count = Math.min(fields.length, room - 4);
   const start = Math.max(0, Math.min(focus - Math.floor(count / 2), fields.length - count));
@@ -142,16 +152,21 @@ export async function editAppearance(ui: AppearanceUI, current: AppearanceDraft,
       const colors = createCommandColorizer();
       return {
         render(width) {
-          const rows = fields(draft).map((field, i) => {
-            const label = i >= 3 ? "  " + field.label : field.label;
+          const options = fields(draft);
+          const rows = options.map((field, i) => {
+            const checkbox = field.kind === "checkbox";
+            const label = checkbox ? "  " + field.label : field.label;
             const selected = field.values[field.selected];
-            const value = i >= 3 ? (field.selected ? "[x]" : "[ ]") : `‹ ${selected} ›`;
+            const value = checkbox ? (field.selected ? "[x]" : "[ ]") : `‹ ${selected} ›`;
             const labelWidth = Math.max(0, Math.min(23, width - visibleWidth(value) - 3));
             const caption = truncateToWidth(label, labelWidth, "…", true);
             const line = `${i === focus ? "→" : " "} ${caption} ${value}`;
             return i === focus ? theme.fg("accent", line) : line;
           });
-          const sample = appearanceSample(draft.display, width, theme, colors);
+          const indicator = WORKING_INDICATORS[resolveWorkingIndicator(draft.display)];
+          const sample = options[focus]?.kind === "working-indicator"
+            ? [[`${indicator?.frames[0] ?? "⠋"} ${theme.fg("muted", "Working")}`]]
+            : appearanceSample(draft.display, width, theme, colors);
           return fitAppearance(rows, sample, focus, theme.bold(heading), theme.bold("Preview"), tui.terminal.rows)
             .map(line => truncateToWidth(line, width, "…"));
         },

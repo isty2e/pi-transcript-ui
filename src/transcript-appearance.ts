@@ -7,6 +7,14 @@ export const FAILURE_HIGHLIGHT_PARTS = ["icon", "name", "arguments", "error-text
 export type FailureHighlightPart = typeof FAILURE_HIGHLIGHT_PARTS[number];
 export type ToolFailureEmphasis = LegacyFailureEmphasis | readonly FailureHighlightPart[];
 
+export const WORKING_INDICATOR_OVERRIDES = ["pi", "static"] as const;
+export const WORKING_INDICATORS = {
+  pi: undefined,
+  codex: {frames: ["•", "◦"], intervalMs: 600},
+  static: {frames: ["●"]},
+} as const;
+export type WorkingIndicator = keyof typeof WORKING_INDICATORS;
+
 export function failureHighlightParts(value: ToolFailureEmphasis): readonly FailureHighlightPart[] {
   if (value === "whole-summary") return FAILURE_HIGHLIGHT_PARTS;
   if (value === "marker-and-text") return ["icon", "error-text"];
@@ -21,6 +29,7 @@ export interface AppearanceSettings {
   messageAppearance?: AppearancePreset;
   toolRowStyle?: AppearancePreset;
   toolFailureEmphasis?: ToolFailureEmphasis;
+  workingIndicator?: typeof WORKING_INDICATOR_OVERRIDES[number];
 }
 
 export interface ToolRowAppearance {
@@ -41,6 +50,10 @@ const TOOL_ROW_DEFAULTS = {
 
 export function usesSuccessMarker(style: AppearancePreset): boolean {
   return TOOL_ROW_DEFAULTS[style].successMarker;
+}
+
+export function resolveWorkingIndicator(settings: AppearanceSettings): WorkingIndicator {
+  return settings.workingIndicator ?? (settings.messageAppearance === "codex" ? "codex" : "pi");
 }
 
 export function resolveAppearance({

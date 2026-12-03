@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { INTENT_MAX_LENGTH, clampIntentLength, isRecord, type IntentPolicy } from "./intent.js";
 import { isOperationSelector, type GroupingRule, type GroupingSettings, type RuleHeading } from "./grouping-policy.js";
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits } from "./display.js";
-import { APPEARANCE_PRESETS, FAILURE_HIGHLIGHT_PARTS, TOOL_FAILURE_EMPHASES, type AppearanceSettings } from "./transcript-appearance.js";
+import { APPEARANCE_PRESETS, FAILURE_HIGHLIGHT_PARTS, TOOL_FAILURE_EMPHASES, WORKING_INDICATOR_OVERRIDES,
+  type AppearanceSettings } from "./transcript-appearance.js";
 
 export type TranscriptDisplaySettings = DisplayLimits & AppearanceSettings;
 
@@ -110,7 +111,7 @@ export function parseSettings(value: unknown): Settings {
   const display: TranscriptDisplaySettings = { ...DEFAULT_DISPLAY_LIMITS };
   if (Object.hasOwn(value, "display")) {
     const displayKeys = ["rowMaxWidth", "commandMaxWidth", "intentMaxWidth", "commandPreview", "toolDuration", "codemode",
-      "messageAppearance", "toolRowStyle", "toolFailureEmphasis"];
+      "messageAppearance", "toolRowStyle", "toolFailureEmphasis", "workingIndicator"];
     if (!isRecord(value.display) || Object.keys(value.display).some(key => !displayKeys.includes(key)))
       throw new Error("Invalid display settings or unknown display key");
 
@@ -125,6 +126,12 @@ export function parseSettings(value: unknown): Settings {
       const style = APPEARANCE_PRESETS.find(option => option === toolRowStyle);
       if (!style) throw new Error("Tool row style must be pi, codex or claude");
       display.toolRowStyle = style;
+    }
+    if (Object.hasOwn(value.display, "workingIndicator")) {
+      const workingIndicator = value.display.workingIndicator;
+      const choice = WORKING_INDICATOR_OVERRIDES.find(option => option === workingIndicator);
+      if (!choice) throw new Error("Working indicator must be pi or static");
+      display.workingIndicator = choice;
     }
     if (Object.hasOwn(value.display, "toolFailureEmphasis")) {
       const emphasis = value.display.toolFailureEmphasis;
