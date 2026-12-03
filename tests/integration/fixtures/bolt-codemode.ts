@@ -167,7 +167,7 @@ export default function codemodeFixture(pi: ExtensionAPI) {
         const indentedBodies = bodies(), sourceLines = currentSource().render(100);
         assert.equal(detach.targets()[1]!.label.match(/^ */)![0].length, 2);
         detach(); layout = "flat"; detach = attach(); render();
-        assert.equal(detach.targets()[1]!.label.match(/^ */)![0].length, 0);
+        assert.equal(detach.targets()[1]!.label.match(/^ */)![0].length, 2, "Unverified scopes retain nested headings");
         assert.deepEqual(bodies(), indentedBodies); assert.deepEqual(currentSource().render(100), sourceLines);
         detach(); layout = "items"; detach = attach(); render();
         assert.deepEqual(bodies(), indentedBodies);

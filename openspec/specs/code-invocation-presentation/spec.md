@@ -8,7 +8,7 @@ Present activity and output from supported code invocations consistently while p
 
 ### Requirement: Project verified Code scopes as tool activity
 
-In Tool activity, a supported Code scope SHALL contribute its actual tool activity in place of its card when it has a confirmed successful end and a nonempty, verifiably ordered activity sequence. Call and Script output for that scope SHALL be omitted from this view. No other layout SHALL change. A Code scope that cannot be replaced SHALL remain an inspectable boundary.
+In Separate (flat), a supported Code scope SHALL contribute its actual tool activity in place of its card when it has a confirmed successful end and a nonempty, verifiably ordered activity sequence. Call and Script output for that scope SHALL be omitted. A Code scope that cannot be replaced SHALL remain an inspectable boundary.
 
 #### Scenario: Show known nested activity
 
@@ -29,12 +29,12 @@ In Tool activity, a supported Code scope SHALL contribute its actual tool activi
 
 #### Scenario: Change back to a detail layout
 
-- **WHEN** the user switches from Tool activity to Separate items or Original
+- **WHEN** the user switches from Separate (flat) to Separate (nested) or Original
 - **THEN** the selected layout shows the available Code details without executing the call again
 
-### Requirement: Use available evidence when reopening Tool activity
+### Requirement: Use available evidence when flattening Code
 
-Tool activity SHALL use only the current, linked evidence for each scope. When Pi rebuilds the transcript from saved evidence, including on reopening, branch changes or compaction, it MAY show fewer promoted calls or different groups than before. Missing script outcomes SHALL NOT be inferred from successful child calls or a generic recorded tool status. Missing bodies SHALL use existing preview or status behavior.
+Separate (flat) SHALL use only the current, linked evidence for each scope. When Pi rebuilds the transcript from saved evidence, including on reopening, branch changes or compaction, it MAY show fewer promoted calls or different groups than before. Missing script outcomes SHALL NOT be inferred from successful child calls or a generic recorded tool status. Missing bodies SHALL use existing preview or status behavior.
 
 #### Scenario: A saved nested scope lacks its own script outcome
 
@@ -55,12 +55,12 @@ Tool activity SHALL use only the current, linked evidence for each scope. When P
 
 ### Requirement: Give supported code invocations one layout
 
-Independent items SHALL present supported native codemode and JavaScript exec as a parent summary, Call, recorded activity and Script output. Each section SHALL have its own disclosure when available, and closing the parent SHALL preserve its children's choices. Call SHALL preserve the selected renderer's full call component and controls, including its code visibility policy.
+Separate (nested) SHALL present supported native codemode and JavaScript exec as a parent summary, Call, recorded activity and Script output. Separate (flat) SHALL use the same detail presentation for a retained Code card where available. Each section SHALL have its own disclosure when available, and closing the parent SHALL preserve its children's choices. Call SHALL preserve the selected renderer's full call component and controls, including its code visibility policy.
 
 #### Scenario: Change the heading layout
 
-- **WHEN** the user switches from indented items to flat items
-- **THEN** only the added hierarchy inset on generated headings disappears; group and output-member indentation, renderer padding and source indentation remain
+- **WHEN** the user switches to Separate (flat) and an invocation stays inside its Code card with separate sections
+- **THEN** the section headings retain the nested inset, in addition to any group or output-member indentation, without adding indentation to the expanded bodies
 
 #### Scenario: Use Pi's bulk output control
 
@@ -70,7 +70,7 @@ Independent items SHALL present supported native codemode and JavaScript exec as
 #### Scenario: The selected Call component includes result content
 
 - **WHEN** the selected renderer includes result content in its Call component
-- **THEN** Independent items keeps that component intact and derives Script output separately; Original can show the whole selected renderer as one card
+- **THEN** the nested detail layout keeps that component intact and derives Script output separately; Original can show the whole selected renderer as one card
 
 ### Requirement: Admit only supported invocations
 
@@ -138,7 +138,7 @@ Activity SHALL follow its parent's recorded order. Counts SHALL distinguish empt
 #### Scenario: Count parents and children separately
 
 - **WHEN** recorded children qualify for grouping within a code invocation
-- **THEN** they may group there, while a top-level group counts any retained parent invocation once; a parent replaced in Tool activity is not also counted
+- **THEN** they may group there, while a top-level group counts any retained parent invocation once; a parent replaced in Separate (flat) is not also counted
 - **AND** neither layout predicts calls from script source or decomposes arbitrary batch tools
 
 #### Scenario: A saved source becomes available or is withdrawn

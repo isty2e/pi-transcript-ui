@@ -203,7 +203,7 @@ export class CodemodeRuntime {
         eligible: this.indexed && !this.completed.has(event.toolCallId),
         ...(!native && code !== undefined ? {saved: {name: event.toolName, code, seen: 0, budget: {bytes: RETAINED_CHILD_BYTES}}} : {}) };
       this.executions.set(event.toolCallId, execution);
-      if (execution.eligible && this.requested() === "activity") {
+      if (execution.eligible && this.requested() === "flat") {
         this.claimActivityCall(event.toolCallId, new CodeActivityCapture(event.toolCallId), execution.facts);
       }
       this.bindMountedExecution(event.toolCallId, execution);
@@ -328,7 +328,7 @@ export class CodemodeRuntime {
 
   activitySource(binding: CodemodeParent): ParentSource | undefined {
     const {parent} = binding, id = parent.toolCallId, result = parent.result;
-    if (this.requested() !== "activity" || this.bindings.get(parent) !== binding || !result || parent.isPartial ||
+    if (this.requested() !== "flat" || this.bindings.get(parent) !== binding || !result || parent.isPartial ||
         this.mountedParents.get(id) !== parent) return undefined;
     const entry = this.parentSources()?.get(id);
     if (!entry || entry.code !== codeRequest(parent.args) || entry.message.toolName !== parent.toolName ||
@@ -475,7 +475,7 @@ export class CodemodeRuntime {
 
   private reconcile(reobserve = false, settling = false): void {
     this.branchSources = undefined;
-    if (this.requested() === "activity") this.activityRevision++;
+    if (this.requested() === "flat") this.activityRevision++;
     if (reobserve) this.history = undefined;
     if (!this.active || !this.context || this.bindings.size === 0) return;
     const sources = this.parentSources();
@@ -489,7 +489,7 @@ export class CodemodeRuntime {
       const id = binding.parent.toolCallId;
       const updated = reobserve || this.dirtyParents.has(id);
       const prepare = settling && this.dirtyParents.has(id);
-      if (updated && this.requested() === "activity") binding.recheckActivity(reobserve);
+      if (updated && this.requested() === "flat") binding.recheckActivity(reobserve);
       if (!binding.native) {
         const expanded = this.pendingSaved.get(binding);
         this.pendingSaved.delete(binding);

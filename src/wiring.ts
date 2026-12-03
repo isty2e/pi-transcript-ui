@@ -686,7 +686,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const promotedSlots = new Map<NativeToolComponent, readonly PromotedToolRow[]>();
   const promotedGroups = new Map<PromotedToolRow, ToolGroup | null>();
   const retainedCode = new Set<NativeToolComponent>();
-  const wantsActivity = () => canWrapDraw && options.codemode?.runtime.requested() === "activity";
+  const wantsActivity = () => canWrapDraw && options.codemode?.runtime.requested() === "flat";
   const showsActivity = () => wantsActivity() && publishesOnDraw();
   let activityFrame = 0, paintedActivityFrame = -1;
   const changedFrame = () => { if (showsActivity()) activityFrame++; };

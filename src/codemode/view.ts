@@ -327,11 +327,11 @@ export class CodemodeScope implements Component, CodemodeProjection {
         try { this.sync(initialExpansion); }
         catch { this.fault = true; this.releaseRows(); }
       }
-      if (binding.runtime.requested() === "activity") this.toolkit.activityChanged();
+      if (binding.runtime.requested() === "flat") this.toolkit.activityChanged();
       this.changed();
     };
     binding.onSettled = () => {
-      if (binding.runtime.requested() === "activity") {
+      if (binding.runtime.requested() === "flat") {
         this.prepareRetained = true;
         this.toolkit.activityChanged();
       } else {
@@ -355,7 +355,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
   get original(): NativeToolComponent { return this.binding.parent; }
   get hasPromotedActivity(): boolean { return this.activitySource !== undefined; }
   get isAttached(): boolean { return this.attached; }
-  get headingIndent(): number { return (this.parentTarget.parent ? 2 : 0) + (this.binding.runtime.requested() === "flat" ? 0 : 2); }
+  get headingIndent(): number { return this.parentTarget.parent ? 4 : 2; }
   get outputCount(): number { return this.binding.facts.output?.parts?.length ?? 0; }
   get formattedOutput(): boolean { return this.binding.facts.output?.partition === "formatted"; }
   private layoutState(): string {
@@ -598,7 +598,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
   get children(): Component[] { return this.frame?.children ?? [this.original]; }
   render(width: number): readonly string[] {
     if (!this.attached) return [];
-    if (this.binding.runtime.requested() === "activity") {
+    if (this.binding.runtime.requested() === "flat") {
       this.toolkit.readOrder();
       if (!this.current(width) && !this.prepare(width)) return this.original.render(width);
     } else if (!this.frame || this.frame.width !== width) this.prepare(width);
@@ -607,7 +607,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
   targets(): readonly DisclosureTarget[] {
     if (this.activitySource) return this.promotedChildren().flatMap<DisclosureTarget>(child =>
       child === this.activitySpacer ? [] : [child as DisclosureTarget & Component]);
-    if (this.binding.runtime.requested() === "activity" && this.items) {
+    if (this.binding.runtime.requested() === "flat" && this.items) {
       try { this.sync(); return this.detailChildren(); }
       catch { this.fault = true; this.releaseRows(); }
     }
@@ -642,7 +642,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
   }
   handleMouse(event: Parameters<NonNullable<Component["handleMouse"]>>[0]) {
     if (!this.attached) return { handled: true };
-    if (this.binding.runtime.requested() === "activity") this.toolkit.readOrder();
+    if (this.binding.runtime.requested() === "flat") this.toolkit.readOrder();
     if (!this.pointerCurrent(event.width)) { this.toolkit.requestRender(); return { handled: true }; }
     let offset = 0;
     for (const [index, child] of this.frame!.children.entries()) {

@@ -8,7 +8,7 @@ model {
         Native Codemode consumes snapshots from its component. Compatible exec starts with a code request matched to one parent result on the active Pi branch.
         To link a result changed before its first save, CodemodeRuntime ties the mounted terminal result to Pi’s tool-result message before replacement. The binding follows the same raw saved entry while that association holds.
         This link selects the delivery. It neither changes the native card nor authorizes a captured child body.
-        The source publishes the parent summary independently of the layout. Independent items require a compatible host and a usable separate Call component.
+        The source publishes the parent summary independently of the layout. Nested detail requires a compatible host and a usable separate Call component.
         Producer-specific records cross this boundary; the view does not parse the script or choose an execution provider.
       '''
     }
@@ -119,8 +119,8 @@ model {
     savedPreview -> bodyAdapter 'Supplies the delivered preview without a tool renderer'
     output -> bodyAdapter 'Supplies separate text and media'
     bodyAdapter -> items 'Realizes bodies during scope preparation'
-    activitySlots = projection 'Tool activity slot contribution' {
-      description 'A native slot retains one Code boundary or contributes verified child tool rows in observed order. Retained scopes keep their inspection and are not also counted through their descendants. The transcript attachment owns grouping and disclosure across slots.'
+    activitySlots = projection 'Flattened Code slot contribution' {
+      description 'In Separate (flat), a native slot retains one Code boundary or contributes verified child tool rows in observed order. Retained scopes keep their inspection and are not also counted through their descendants. The transcript attachment owns grouping and disclosure across slots.'
     }
   }
   codeDomain.invocation -> codeDomain.activitySlots 'Supplies current scope bindings'

@@ -26,7 +26,7 @@ Transcript UI SHALL work without any optional renderer extension and SHALL NOT i
 
 ### Requirement: Group adjacent eligible calls
 
-Grouping SHALL join adjacent calls assigned the same grouping key within the transcript or among the siblings of one Code invocation. Tool activity SHALL determine adjacency after projection; retained Code boundaries end a run. The same policy SHALL apply to equivalent call evidence in all layouts. Counts SHALL count calls, not operations inside a call. Mixed groups SHALL NOT label every member as the same operation.
+Grouping SHALL join adjacent calls assigned the same grouping key within the transcript or among the siblings of one Code invocation. Separate (flat) SHALL determine adjacency after projection; retained Code boundaries end a run. The same policy SHALL apply to equivalent call evidence in all layouts. Counts SHALL count calls, not operations inside a call. Mixed groups SHALL NOT label every member as the same operation.
 
 #### Scenario: A standalone writer separates two mutations
 
@@ -51,13 +51,13 @@ Grouping SHALL join adjacent calls assigned the same grouping key within the tra
 
 #### Scenario: A Code card is replaced by tool activity
 
-- **WHEN** adjacent verified calls, including promoted Code activities, have the same grouping key in Tool activity
+- **WHEN** adjacent verified calls, including promoted Code activities, have the same grouping key in Separate (flat)
 - **THEN** they can form one group across replaced Code cards, in the presented order
 - **AND** promoted members use the same independent disclosure and native bulk output controls as ordinary tools
 
 #### Scenario: A retained Code boundary separates eligible calls
 
-- **WHEN** an ineligible Code scope remains between calls in Tool activity
+- **WHEN** an ineligible Code scope remains between calls in Separate (flat)
 - **THEN** those calls are not joined across the retained scope, even if they share a grouping key
 
 ### Requirement: Give each eligible call one grouping key

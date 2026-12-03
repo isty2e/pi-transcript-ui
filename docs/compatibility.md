@@ -18,7 +18,7 @@ The SDK-based suites use matching versions of their Pi runtime dependencies, inc
 
 Test admission follows release capabilities: structured prompt sections from 0.86.0, native codemode from 0.99.0, recorded tool duration from 1.1.0 and trigger-object prompt hooks from 1.2.0. Only the representative hosts listed above are exercised. These tests do not establish complete interactive terminal sessions or compatibility with every release in those ranges.
 
-[Codemode coverage](usage.md#codemode) includes real sandbox execution, partial updates, saved results and native expanded-body rendering. Separate items additionally use the primary host's native components and renderer dispatch, with terminal-only body association, original-parent fallback and native fullscreen disclosure. The extension does not add codemode to older hosts.
+[Codemode coverage](usage.md#codemode) includes real sandbox execution, partial updates, saved results and native expanded-body rendering. Separate layouts additionally use the primary host's native components and renderer dispatch, with terminal-only body association, original-parent fallback and native fullscreen disclosure. The extension does not add codemode to older hosts.
 
 [Shell-session summaries](usage.md#shell-sessions) use provider-shaped requests and receipts with real native tool components. These tests do not execute the external providers or run the presentation extension through Pi's extension loader.
 
@@ -49,7 +49,7 @@ Mouse behavior can also depend on the terminal. These modes do not establish sup
 
 Built-in, custom and MCP tools can receive compact summaries. A matching name does not guarantee a specialized summary. See [using summaries](usage.md#counts-and-status) for examples, [tool summaries](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/tool-summaries/spec.md) for recognized requests and result measurements, and [code invocation presentation](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/code-invocation-presentation/spec.md) for rules on nested tool rendering.
 
-Pi Transcript UI and renderer extensions such as Tool Views can be used separately. Expanding a verified tool call keeps the body and controls of the renderer Pi selects. If a Code renderer includes results in its Call component, **Separate items** keeps that component and derives Script output separately, so some content can appear in both. Choose **Tools & groups → Code results → Original** to see the whole renderer as one card. A saved preview and Script output do not use tool-specific renderers.
+Pi Transcript UI and renderer extensions such as Tool Views can be used separately. Expanding a verified tool call keeps the body and controls of the renderer Pi selects. If a Code renderer includes results in its Call component, **Separate (nested)** keeps that component and derives Script output separately, so some content can appear in both. Choose **Tools & groups → Code results → Original** to see the whole renderer as one card. A saved preview and Script output do not use tool-specific renderers.
 
 A component whose structure cannot be safely adapted stays native; other compatible rows still work. This is separate from Pi selecting a renderer for a tool body. Transcript UI does not monitor arbitrary overrides of the live transcript structure or repair later replacements.
 

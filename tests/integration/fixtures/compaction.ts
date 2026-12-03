@@ -11,6 +11,7 @@ import transcriptUi from "../../../src/index.js";
 import { COMPACTION_DISPLAY_TYPE } from "../../../src/compaction/producer.js";
 import { defaultSettings } from "../../../src/settings.js";
 import type { DisplayLimits } from "../../../src/display.js";
+import type { GroupingStyle } from "../../../src/grouping-policy.js";
 
 export const checkpointDetails = { strategy: "openai-responses-compaction-v2", provider: "openai-codex", api: "openai-codex-responses",
   model: "fixture", baseUrl: "https://fixture.invalid/v1", createdAt: "2026-10-30T00:00:00Z",
@@ -52,15 +53,17 @@ afterEach(async () => {
 export async function compactionFixture(options: { product?: boolean; code?: boolean;
   renderer?: (entry: { data?: unknown }, theme: Theme, expanded: boolean) => Component | undefined;
   beforeProduct?: ExtensionFactory[]; afterProduct?: ExtensionFactory[]; originalCode?: boolean; extraTools?: string[];
-  codeLayout?: DisplayLimits["codemode"];
+  codeLayout?: DisplayLimits["codemode"]; groupingStyle?: GroupingStyle;
   rejectToolAttachment?: boolean } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "transcript-compaction-"));
   vi.stubEnv("PI_CODING_AGENT_DIR", directory);
   const settingsPath = join(directory, "transcript-settings.json");
   vi.stubEnv("PI_TRANSCRIPT_UI_SETTINGS", settingsPath);
-  if (options.originalCode || options.codeLayout) {
+  if (options.originalCode || options.codeLayout || options.groupingStyle) {
     const settings = defaultSettings();
-    settings.display = {...settings.display, codemode: options.codeLayout ?? "native"};
+    if (options.codeLayout) settings.display.codemode = options.codeLayout;
+    else if (options.originalCode) settings.display.codemode = "native";
+    if (options.groupingStyle) settings.grouping.style = options.groupingStyle;
     await writeFile(settingsPath, JSON.stringify({version: 1, ...settings}));
   }
   let requests = 0, starts = 0, writes = 0;

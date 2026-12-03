@@ -88,8 +88,8 @@ views {
 
   dynamic view publish-code-tool-activity {
     variant sequence
-    title 'Publish and group Code tool activity'
-    description 'Tool activity uses live evidence or linked saved evidence. A scope rebuilt from saved evidence may retain its card.'
+    title 'Publish and group flattened Code tool calls'
+    description 'Separate (flat) uses live evidence or linked saved evidence. A scope rebuilt from saved evidence may retain its card.'
 
     pi.agent -> transcript.code.sources 'Observe nested activity and the result for each current scope'
     transcript.code.sources -> pi.session 'Read the linked record when the invocation is saved'

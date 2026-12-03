@@ -143,8 +143,8 @@ export function parseSettings(value: unknown): Settings {
       } else throw new Error("Tool failure emphasis must be marker-and-text, whole-summary or an array of highlight parts");
     }
     if (Object.hasOwn(value.display, "codemode")) {
-      if (value.display.codemode !== "items" && value.display.codemode !== "flat" && value.display.codemode !== "native" &&
-          value.display.codemode !== "activity") throw new Error("Codemode must be items, flat, native or activity");
+      if (value.display.codemode !== "items" && value.display.codemode !== "flat" && value.display.codemode !== "native")
+        throw new Error("Codemode must be items, flat or native");
       display.codemode = value.display.codemode;
     }
     if (Object.hasOwn(value.display, "commandPreview")) {

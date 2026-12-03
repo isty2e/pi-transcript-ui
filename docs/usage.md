@@ -187,21 +187,21 @@ A **Saved preview** shows retained content rather than the original renderer res
 
 **Script output** shows what the invocation supplied, separately from its child renderers. Native Codemode can show verified output items, sections from complete printed numbering, or combined output. Only the recognized native header at the start of the result can be omitted as framing. Compatible saved `exec` calls display their delivered text and images together, including status and informational blocks. To inspect output that Pi spilled to a file, use the path in its notice.
 
-If another extension changes a compatible `exec` result before Pi saves it, **Separate items** shows the saved output once the record is matched to that call. **Original** leaves the native card as Pi displays it.
+If another extension changes a compatible `exec` result before Pi saves it, **Separate (nested)** shows the saved output once the record is matched to that call.
 
 Script output uses Pi's text and media rendering without a tool-card background or extra vertical padding. Inline child bodies omit only the identified Pi leading separator, preserving renderer spacing and horizontal output padding.
 
 Complete JSON objects and arrays in Script output can be formatted with two-space indentation and inline arrays of scalars. Status and other identified informational blocks keep their text. Formatting is limited to 50 KiB and 2,000 logical lines across the result, both before and after formatting. If either version exceeds a limit or formatting fails, the text stays as supplied; these limits do not truncate output.
 
-Use **Tools & groups → Code results → Separate items (flat)** to remove the extra heading indentation, or **Original** to open the whole selected renderer instead. If the invocation cannot be shown as separate items, it opens the whole renderer automatically. A recognized invocation keeps the same compact Code summary in either case. A yielded row describes how that invocation returned. `wait` and unsupported compound calls keep their ordinary display.
+Choose **Tools & groups → Code results → Original** to open the whole selected renderer. **Separate (nested)** also falls back to that renderer when it cannot show separate sections. In either case a recognized invocation keeps the compact Code summary. A yielded row describes how that invocation returned. `wait` and unsupported compound calls keep their ordinary display.
 
 `×2` counts calls with the same name, `so far` refers to the latest activity during execution, and a child error does not necessarily mean the parent failed. `0 calls` means the recording is empty; a missing total means the activity count was unavailable.
 
-#### Tool activity
+#### Flat layout
 
-Choose **Tools & groups → Code results → Tool activity** to see what the script called alongside ordinary tools. For example, a Read, a successful Code invocation with two Reads, and another Read can form one four-call group. Expand individual rows as usual. This also works with verified calls inside a nested script.
+Choose **Tools & groups → Code results → Separate (flat)** to see verified calls from the script alongside ordinary tools. A Read, a successful Code invocation with two Reads, and another Read can form one four-call group. With **No grouping**, they appear as four separate rows. Expand individual rows as usual.
 
-When a Code row is replaced by its calls, its **Call** and **Script output** sections are omitted. Switch to **Separate items** or **Original** to inspect the script and its output. A scope stays separate if it is still running, failed, yielded, or does not have enough information to put its calls in order. When Pi rebuilds the transcript, for example after reopening a session, switching branches, or compacting history, a nested script may stay separate because Pi did not save its outcome. An individual call can still appear even if only a preview or status is available.
+When a Code row is replaced by its calls, its **Call** and **Script output** sections are omitted. Switch to **Separate (nested)** or **Original** to inspect the script and its output. A running, failed, yielded or unverified scope keeps an inspectable row. When Pi rebuilds the transcript, for example after reopening a session, switching branches, or compacting history, a nested script may stay separate because Pi did not save its outcome. An individual call can still appear even if only a preview or status is available.
 
 See the [Codemode setting](settings.md#codemode) and the [code invocation specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/code-invocation-presentation/spec.md).
 

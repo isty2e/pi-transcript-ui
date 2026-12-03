@@ -12,9 +12,8 @@ type SettingsUI = Pick<ExtensionContext["ui"], "select" | "editor" | "input" | "
 const CATEGORIES = ["Tools & groups", "Summary details", "Tool purpose"] as const;
 type SettingsCategory = typeof CATEGORIES[number];
 const CODEMODE_CHOICES = [
-  { value: "items", label: "Separate items (indented)" },
-  { value: "flat", label: "Separate items (flat)" },
-  { value: "activity", label: "Tool activity" },
+  { value: "items", label: "Separate (nested)" },
+  { value: "flat", label: "Separate (flat)" },
   { value: "native", label: "Original" },
 ] as const;
 

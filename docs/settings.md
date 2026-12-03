@@ -173,11 +173,11 @@ To restore the default appearance, select **Classic**, **Preset** for tool rows 
 
 | Menu option | JSON key | Default | Values |
 | --- | --- | --- | --- |
-| Code results | `display.codemode` | Separate items (indented) (`"items"`) | Separate items (indented) (`"items"`) / Separate items (flat) (`"flat"`) / Tool activity (`"activity"`) / Original (`"native"`) |
+| Code results | `display.codemode` | Separate (nested) (`"items"`) | Separate (nested) (`"items"`) / Separate (flat) (`"flat"`) / Original (`"native"`) |
 
-In **Tools & groups**, choose **Separate items** to browse Call, activity and Script output separately, with or without indentation. **Tool activity** brings verified calls into the transcript, where they can join neighboring tool groups. **Original** opens the whole selected renderer. The layout is saved per profile and works with any grouping or appearance setting. See [browsing Codemode and exec](usage.md#codemode).
+In **Tools & groups**, **Separate (nested)** keeps Call, tool calls and Script output inside the Code card. **Separate (flat)** replaces an eligible Code card with its verified calls, which can join neighboring tool groups. **Original** opens the whole renderer Pi selects. The layout is saved per profile, independent of grouping and appearance. See [browsing Codemode and exec](usage.md#codemode).
 
-Save applies the chosen layout immediately. Before downgrading to a release without **Tool activity**, choose a supported layout in every profile that uses it. Remove the key if the older release does not support Code results at all.
+An existing `"flat"` setting now brings verified calls into the transcript instead of just removing indentation. To keep them inside the Code card, choose **Separate (nested)**. Save applies the chosen layout immediately. If downgrading to a release without Code results, remove the key.
 
 ## Settings file
 

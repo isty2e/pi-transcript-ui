@@ -20,8 +20,9 @@ function click(host: Awaited<ReturnType<typeof compactionFixture>>, rows: readon
 }
 
 async function runNestedActivity(failed: boolean, codeLayout: DisplayLimits["codemode"] = "items",
-  {outerExec = false, oversized = false, redact = false, yielded = false, omitFirst = false, onlyRead = false}:
-  {outerExec?: boolean; oversized?: boolean; redact?: boolean; yielded?: boolean; omitFirst?: boolean; onlyRead?: boolean} = {}) {
+  {outerExec = false, oversized = false, redact = false, yielded = false, omitFirst = false, onlyRead = false, noGrouping = false}:
+  {outerExec?: boolean; oversized?: boolean; redact?: boolean; yielded?: boolean; omitFirst?: boolean; onlyRead?: boolean;
+    noGrouping?: boolean} = {}) {
   const starts: {id: string; parent: string | undefined; name: string}[] = [];
   const ends: {id: string; parent: string | undefined; error: boolean; result: unknown}[] = [];
   let started!: () => void;
@@ -61,7 +62,8 @@ async function runNestedActivity(failed: boolean, codeLayout: DisplayLimits["cod
         }};
       }});
   };
-  const host = await compactionFixture({code: true, codeLayout, extraTools: ["exec"], beforeProduct: [register]});
+  const host = await compactionFixture({code: true, codeLayout, extraTools: ["exec"], beforeProduct: [register],
+    ...(noGrouping ? {groupingStyle: "none"} : {})});
   for (const name of ["a", "b", "c", "d", "e"]) await writeFile(join(host.directory, name + ".txt"), "FILE " + name + "\n");
 
   const {session} = host.owner;
@@ -114,7 +116,7 @@ it.each([false, true])("observes a mixed nested Code script and interleaved sibl
 });
 
 it("groups promoted reads in Pi's start order and uses their own output controls", async () => {
-  const {host} = await runNestedActivity(false, "activity");
+  const {host} = await runNestedActivity(false, "flat");
   expect(host.render()).toContain("Read 5 files");
   expect(host.render()).not.toMatch(/Call|Script output|OUTER PRINT ONLY/);
 
@@ -132,8 +134,15 @@ it("groups promoted reads in Pi's start order and uses their own output controls
   expect(host.render()).toMatch(/Code|codemode/i);
 });
 
+it("flattens a saved layout independently of grouping", async () => {
+  const {host} = await runNestedActivity(false, "flat", {noGrouping: true});
+  const rows = host.lines();
+  expect(rows.flatMap(row => /Read .*?([a-e])\.txt/.exec(row)?.[1] ?? [])).toEqual(["a", "b", "c", "d", "e"]);
+  expect(rows.join("\n")).not.toMatch(/Read 5 files|Ran code|Script output/);
+});
+
 it("retains the enclosing card when a failed inner script and its sibling overlap", async () => {
-  const {host} = await runNestedActivity(true, "activity");
+  const {host} = await runNestedActivity(true, "flat");
   expect(host.render()).not.toContain("Read 5 files");
   host.mode.setToolsExpanded(true);
   expect(host.render()).toContain("OUTER PRINT ONLY");
@@ -142,7 +151,7 @@ it("retains the enclosing card when a failed inner script and its sibling overla
 });
 
 it("keeps a yielded inner cell as a boundary even though its recorded child succeeded", async () => {
-  const {host, result} = await runNestedActivity(false, "activity", {outerExec: true, yielded: true});
+  const {host, result} = await runNestedActivity(false, "flat", {outerExec: true, yielded: true});
   expect(host.render()).toContain("cell yielded");
   expect(host.render()).not.toContain("Read 5");
   host.mode.setToolsExpanded(true);
@@ -152,7 +161,7 @@ it("keeps a yielded inner cell as a boundary even though its recorded child succ
 });
 
 it("keeps the painted group clickable during an unrelated partial result update", async () => {
-  const {host} = await runNestedActivity(false, "activity", {omitFirst: true});
+  const {host} = await runNestedActivity(false, "flat", {omitFirst: true});
   const painted = host.lines();
   const last = host.mode.chatContainer.children.find(child =>
     child instanceof ToolExecutionComponent && Reflect.get(child, "toolCallId") === "last") as ToolExecutionComponent;
@@ -163,7 +172,7 @@ it("keeps the painted group clickable during an unrelated partial result update"
 });
 
 it("hosts a group at a promoted singleton when a native call is appended", async () => {
-  const {host} = await runNestedActivity(false, "activity", {onlyRead: true, omitFirst: true});
+  const {host} = await runNestedActivity(false, "flat", {onlyRead: true, omitFirst: true});
   const chat = host.mode.chatContainer;
   const last = chat.children.find(child =>
     child instanceof ToolExecutionComponent && Reflect.get(child, "toolCallId") === "last")!;
@@ -183,7 +192,7 @@ it("hosts a group at a promoted singleton when a native call is appended", async
 });
 
 it.each([{outerExec: true, redact: true}, {oversized: true}])("groups witnessed activity without widening unavailable bodies (%j)", async options => {
-  const {host} = await runNestedActivity(false, "activity", options);
+  const {host} = await runNestedActivity(false, "flat", options);
   expect(host.render()).toContain("Read 5 calls");
   host.mode.setToolsExpanded(true);
   const rendered = host.render();
@@ -201,7 +210,7 @@ it.each([{outerExec: true, redact: true}, {oversized: true}])("groups witnessed 
 });
 
 it("uses one group starting at a promoted row for keyboard and pointer, then withdraws it before paint", async () => {
-  const {host, result} = await runNestedActivity(false, "activity", {omitFirst: true});
+  const {host, result} = await runNestedActivity(false, "flat", {omitFirst: true});
   const runner = host.owner.session.extensionRunner;
   const opened = runner.getCommand("transcript-ui")!.handler("tools", runner.createCommandContext());
   const navigator = await vi.waitFor(() => {
@@ -236,7 +245,7 @@ it("uses one group starting at a promoted row for keyboard and pointer, then wit
   }
 });
 
-it("keeps Tool activity a profile choice and switches layouts without changing Pi's invocations", async () => {
+it("keeps the flat layout a profile choice and switches layouts without changing Pi's invocations", async () => {
   const {host, result} = await runNestedActivity(false);
   const original = structuredClone(result);
   const runner = host.owner.session.extensionRunner, context = runner.createCommandContext();
@@ -251,28 +260,28 @@ it("keeps Tool activity a profile choice and switches layouts without changing P
   };
 
   const initial = await readFile(settings, "utf8");
-  const choose = ["Tools & groups", "Code results: Separate items (indented)", "Tool activity", "Back"];
+  const choose = ["Tools & groups", "Code results: Separate (nested)", "Separate (flat)", "Back"];
   await edit(...choose, "Cancel");
   expect(await readFile(settings, "utf8")).toBe(initial);
   await edit(...choose, "Save");
   const savedJson = async () => JSON.parse(await readFile(settings, "utf8")) as unknown;
   const readProfile = async () => selectedProfile(parseSettingsDocument(await savedJson()));
-  expect(await savedJson()).toMatchObject({version: 1, display: {codemode: "activity"}});
+  expect(await savedJson()).toMatchObject({version: 1, display: {codemode: "flat"}});
   expect(host.render()).not.toContain("Read 5 files"); // Rich live observation was not enabled by the old profile.
 
-  await edit("Tools & groups", "Code results: Tool activity", "Original", "Back", "Save as new profile…");
+  await edit("Tools & groups", "Code results: Separate (flat)", "Original", "Back", "Save as new profile…");
   expect(await savedJson()).toMatchObject({version: 2});
   expect((await readProfile()).settings.display.codemode).toBe("native");
   host.mode.setToolsExpanded(true);
   expect(host.render()).toContain("OUTER PRINT ONLY");
   await edit("Profile: Original Code…", "Use Default");
   await edit("Appearance", "Transcript appearance: Classic", "Codex-like", "Back", "Save");
-  expect((await readProfile()).settings.display).toMatchObject({codemode: "activity", messageAppearance: "codex"});
+  expect((await readProfile()).settings.display).toMatchObject({codemode: "flat", messageAppearance: "codex"});
   expect(result).toEqual(original);
 });
 
 it("rechecks a saved result whose eligibility changed without a new message or card", async () => {
-  const {host, result} = await runNestedActivity(false, "activity", {onlyRead: true});
+  const {host, result} = await runNestedActivity(false, "flat", {onlyRead: true});
   host.draw();
   expect(host.render()).toMatch(/Read 3 (?:calls|files)/);
   expect(click(host, host.lines(), /Read 3 (?:calls|files)/)?.handled).toBe(true);
