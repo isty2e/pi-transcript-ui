@@ -73,6 +73,12 @@ Independent items for an unambiguously identified exec invocation SHALL follow t
 - **WHEN** an observed reconciliation finds a change to the same active-branch record, or its association is no longer unique
 - **THEN** the row and group use the current supported record or withdraw its facts; no child body is restored from withdrawn execution evidence
 
+#### Scenario: The mounted parent changes before the first frame
+
+- **WHEN** an exec result is observed or settled before drawing and the original card has been replaced or the mounted ID is ambiguous
+- **THEN** the extension does not claim that delivery for the original card or prepare a child renderer from the unverified execution evidence
+- **AND** a subsequent unique card can show an independently matched saved result without borrowing the discarded execution evidence
+
 ### Requirement: Count only recorded activity
 
 Activity SHALL follow its parent's recorded order. Counts SHALL distinguish empty, missing and incomplete activity, reflect current observations, and survive name clipping. Child and parent status SHALL remain separate. Recognized Code facts SHALL drive the parent summary and group in every layout, including fallback. Code summaries and groups containing them SHALL omit output-line totals.

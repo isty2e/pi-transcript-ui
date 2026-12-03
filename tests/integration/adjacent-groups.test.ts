@@ -238,3 +238,44 @@ it.each(["aborted", "unfinished"])("does not assume the viewer's directory for %
     expect(rendered).toContain("partial 1/2: 1 line");
   } finally { detach(); }
 });
+
+it("keeps the folded run during a rebuild, and reads a native middle insertion before drawing", () => {
+  const {chat, attach} = fixture();
+  const banner = new Text("Old banner", 0, 0), a = tool("a"), b = tool("b"), c = tool("c");
+  a.setExpanded(true);
+  b.setExpanded(true);
+  for (const child of [banner, a, b]) chat.addChild(child);
+  const detach = attach();
+  try {
+    const group = detach.targets()[0]!;
+    expect(group.kind).toBe("group");
+    group.setExpanded(false);
+
+    chat.children[0] = new Text("Updated banner", 0, 0);
+    c.setExpanded(true);
+    chat.addChild(c);
+    expect(detach.targets()).toEqual([group]);
+    expect(group.expanded).toBe(false);
+    expect(render(chat)).toContain("Read 3 files");
+
+    chat.children.splice(chat.children.indexOf(b), 0, new Text("Native middle entry", 0, 0));
+    const [first, remainder] = detach.targets();
+    expect(first?.kind).toBe("item");
+    expect(first?.label).toContain("Read a");
+    expect(remainder?.kind).toBe("group");
+    expect(remainder?.expanded).toBe(false);
+    remainder!.setExpanded(true);
+    const members = detach.targets().filter(target => target.parent === remainder);
+    expect(members.map(member => member.label)).toEqual([expect.stringContaining("Read b"), expect.stringContaining("Read c")]);
+    expect(members.every(member => member.expanded)).toBe(true);
+    expect(render(chat)).toContain("Native middle entry");
+
+    remainder!.setExpanded(false);
+    const d = tool("d");
+    d.setExpanded(true);
+    chat.addChild(d);
+    chat.removeChild(b);
+    expect(detach.targets()).toEqual([first, remainder]);
+    expect(remainder?.expanded).toBe(false);
+  } finally { detach(); }
+});

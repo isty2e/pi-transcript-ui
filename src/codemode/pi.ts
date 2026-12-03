@@ -44,7 +44,6 @@ interface SavedExecution {
   readonly code: string;
   readonly budget: RetentionBudget;
   seen: number;
-  owner?: CodemodeParent;
   finished?: TerminalDelivery;
   publication?: Readonly<{message: object; cardResult: CardResult}>;
 }
@@ -53,6 +52,7 @@ interface Execution {
   eligible: boolean;
   closed: boolean;
   admitted: boolean;
+  owner?: CodemodeParent;
   readonly saved?: SavedExecution;
 }
 export interface CompletedInput {
@@ -103,6 +103,18 @@ interface HistoryRequests {
 }
 interface HistoricalDeclaration { readonly id: string; readonly name: string; readonly parameters: ReadonlyMap<string, unknown> }
 interface ParentSource { readonly id: string; readonly message: Record<string, unknown>; readonly code: string | undefined }
+type MountedCodeParents = ReadonlyMap<string, NativeToolComponent | null>;
+type ReadMountedCodeParents = (ids: ReadonlySet<string>, accepts?: (parent: NativeToolComponent) => boolean) => MountedCodeParents;
+
+function nativeLiveCandidate(parent: NativeToolComponent): boolean {
+  return parent.toolName === "codemode" && parent.isPartial;
+}
+
+export function recordMountedParent(parents: Map<string, NativeToolComponent | null>, parent: NativeToolComponent): void {
+  const id = parent.toolCallId;
+  parents.set(id, parents.has(id) ? null : parent);
+}
+
 interface SavedAssociation {
   readonly entry: ParentSource;
   readonly cardResult: CardResult;
@@ -119,10 +131,8 @@ function matchesPublication(publication: NonNullable<SavedExecution["publication
 
 function disqualifyExecution(execution: Execution): void {
   execution.eligible = false;
-  if (execution.saved) {
-    delete execution.saved.owner;
-    delete execution.saved.publication;
-  }
+  delete execution.owner;
+  if (execution.saved) delete execution.saved.publication;
 }
 
 function recordedRequest(args: unknown): SummaryRequest | undefined {
@@ -150,7 +160,9 @@ export class CodemodeRuntime {
   private readonly executions = new Map<string, Execution>();
   private readonly bindings = new Map<NativeToolComponent, CodemodeParent>();
   private readonly dirtyParents = new Set<string>();
-  private mountedParents: ReadonlyMap<string, number> = new Map();
+  private readonly pendingSaved = new Map<CodemodeParent, boolean | undefined>();
+  private mountedParents = new Map<string, NativeToolComponent | null>();
+  private mountSource: {read: ReadMountedCodeParents; deferToPublication: () => boolean} | undefined;
   private branchSources: ReadonlyMap<string, ParentSource> | undefined;
   private readonly payloads = new Map<EvidenceHandle, { owner: CodemodeFacts; payload: Payload }>();
   private outputs = new WeakMap<CodemodeFacts, {execution: Execution; witness: OutputWitness}>();
@@ -191,8 +203,7 @@ export class CodemodeRuntime {
         eligible: this.indexed && !this.completed.has(event.toolCallId),
         ...(!native && code !== undefined ? {saved: {name: event.toolName, code, seen: 0, budget: {bytes: RETAINED_CHILD_BYTES}}} : {}) };
       this.executions.set(event.toolCallId, execution);
-      const [binding] = this.resolveParentBindings(event.toolCallId);
-      if (binding) this.bindExecution(binding, execution);
+      this.bindMountedExecution(event.toolCallId, execution);
     });
     pi.on("tool_execution_end", event => {
       if (!this.active) return;
@@ -233,12 +244,14 @@ export class CodemodeRuntime {
       if (!this.active || message.role !== "toolResult") return;
       const execution = this.executions.get(message.toolCallId);
       const saved = execution?.saved, finished = saved?.finished;
-      const parent = saved?.owner?.parent, cardResult = parent?.result;
+      const parent = execution?.owner?.parent, cardResult = parent?.result;
       if (!execution || !saved || !finished || !parent || parent.isPartial || !cardResult ||
           parent.toolCallId !== message.toolCallId || parent.toolName !== saved.name ||
           message.toolName !== saved.name || codeRequest(parent.args) !== saved.code ||
-          this.mountedParents.get(message.toolCallId) !== 1 ||
           !sharesDelivery(message, finished) || !sharesDelivery(cardResult, finished)) return;
+
+      const mounted = this.readMounted(new Set([message.toolCallId]));
+      if (!mounted || !this.matchesMount(parent, mounted)) return;
 
       // Pi saves this message object after applying any message_end replacement.
       if (saved.publication && saved.publication.message !== message) disqualifyExecution(execution);
@@ -253,6 +266,55 @@ export class CodemodeRuntime {
     pi.on("agent_end", () => this.settleCaptures());
     pi.on("session_tree", () => { this.releaseSavedCaptures(); this.reconcile(true); });
     pi.on("session_compact", () => { this.releaseSavedCaptures(); this.reconcile(true); });
+  }
+
+  observeCurrentMounts(read: ReadMountedCodeParents, deferToPublication: () => boolean): () => void {
+    const source = {read, deferToPublication};
+    this.mountSource = source;
+    return () => { if (this.mountSource === source) this.mountSource = undefined; };
+  }
+
+  private readMounted(ids: ReadonlySet<string>, accepts?: (parent: NativeToolComponent) => boolean): MountedCodeParents | undefined {
+    return this.mountSource?.read(ids, accepts);
+  }
+
+  private discardCapture(execution: Execution): void {
+    if (!execution.eligible && !execution.owner && !execution.saved?.publication) return;
+    disqualifyExecution(execution);
+    this.outputs.delete(execution.facts);
+    execution.facts.discardExecutionEvidence();
+    this.prune(execution.facts);
+  }
+
+  private matchesMount(parent: NativeToolComponent, mounted: MountedCodeParents): boolean {
+    const card = mounted.get(parent.toolCallId);
+    if (card === parent) return true;
+    const execution = this.executions.get(parent.toolCallId);
+    if (execution?.saved && (card === null || execution.owner?.parent === parent)) this.discardCapture(execution);
+    return false;
+  }
+
+  hasCurrentNativeMount(parent: NativeToolComponent): boolean {
+    const mounted = this.readMounted(new Set([parent.toolCallId]), card => card === parent || nativeLiveCandidate(card));
+    return mounted?.get(parent.toolCallId) === parent;
+  }
+
+  refreshSavedOnPublication(binding: CodemodeParent): void {
+    const id = binding.parent.toolCallId;
+    const initialExpansion = !binding.parent.isPartial && !this.executions.get(id)?.saved ? this.initiallyExpanded() : undefined;
+    // Restoring a result precedes a possible bulk toggle of the still-native card.
+    if (this.mountSource && !this.mountSource.deferToPublication()) {
+      binding.observeSaved(this.mountSource.read(new Set([id])), false, initialExpansion);
+      return;
+    }
+    this.pendingSaved.set(binding, initialExpansion);
+  }
+
+  publishPendingSaved(): void {
+    if (!this.pendingSaved.size) return;
+    const pending = [...this.pendingSaved];
+    this.pendingSaved.clear();
+    for (const [binding, expanded] of pending) binding.observeSaved(this.mountedParents, false, expanded);
   }
 
   private parentSources(): ReadonlyMap<string, ParentSource> | undefined {
@@ -282,33 +344,44 @@ export class CodemodeRuntime {
     return this.branchSources = sources;
   }
 
-  savedSource(binding: CodemodeParent, previous: SavedAssociation | undefined): SavedAssociation | undefined {
+  savedSource(binding: CodemodeParent, previous: SavedAssociation | undefined, mounted: MountedCodeParents): SavedAssociation | undefined {
     const {parent} = binding, id = parent.toolCallId, cardResult = parent.result;
-    if (parent.isPartial || !cardResult || this.mountedParents.get(id) !== 1) return undefined;
+    if (parent.isPartial || !cardResult || !this.matchesMount(parent, mounted)) return undefined;
     const entry = this.parentSources()?.get(id);
     if (!entry || entry.code === undefined || entry.code !== codeRequest(parent.args) ||
         entry.message.toolName !== parent.toolName) return undefined;
 
     const source = {entry, cardResult};
     if (previous?.cardResult === cardResult) return previous.entry.id === entry.id ? source : undefined;
-    const saved = this.executions.get(id)?.saved;
-    if (saved?.owner === binding && saved.publication) return matchesPublication(saved.publication, source) ? source : undefined;
+    const execution = this.executions.get(id), publication = execution?.saved?.publication;
+    if (execution?.owner === binding && publication) return matchesPublication(publication, source) ? source : undefined;
     return sharesDelivery(entry.message, cardResult) ? source : undefined;
   }
 
   observeMounts(parents: readonly NativeToolComponent[]): void {
-    const next = new Map<string, number>();
-    for (const parent of parents) next.set(parent.toolCallId, (next.get(parent.toolCallId) ?? 0) + 1);
+    const next = new Map<string, NativeToolComponent | null>();
+    for (const parent of parents) recordMountedParent(next, parent);
     const previous = this.mountedParents;
     this.mountedParents = next;
-    for (const [id, execution] of this.executions) if (execution.saved && (next.get(id) ?? 0) > 1) {
-      disqualifyExecution(execution);
-      execution.facts.discardExecutionEvidence(); this.prune(execution.facts);
-    }
+    for (const [id, execution] of this.executions) if (execution.saved && next.get(id) === null) this.discardCapture(execution);
     for (const binding of this.bindings.values()) {
       const id = binding.parent.toolCallId;
-      if (!binding.native && previous.get(id) !== next.get(id)) binding.observe();
+      if (!binding.native && previous.get(id) !== next.get(id) && !this.pendingSaved.has(binding)) this.pendingSaved.set(binding, undefined);
     }
+    this.publishPendingSaved();
+  }
+
+  appendMounts(parents: readonly NativeToolComponent[]): void {
+    for (const parent of parents) {
+      const id = parent.toolCallId, previous = this.mountedParents.get(id);
+      recordMountedParent(this.mountedParents, parent);
+      if (!previous) continue;
+
+      const binding = this.bindings.get(previous), execution = this.executions.get(id);
+      if (binding && !binding.native && !this.pendingSaved.has(binding)) this.pendingSaved.set(binding, undefined);
+      if (execution?.saved) this.discardCapture(execution);
+    }
+    this.publishPendingSaved();
   }
 
   private releaseSavedCaptures(): void {
@@ -330,26 +403,32 @@ export class CodemodeRuntime {
     if (reobserve) this.history = undefined;
     if (!this.active || !this.context || this.bindings.size === 0) return;
     const sources = this.parentSources();
-    const parents = new Map<string, CodemodeParent[]>();
+    const ids = new Set<string>();
+    for (const binding of this.bindings.values()) ids.add(binding.parent.toolCallId);
+    const mounted = this.readMounted(ids);
+    if (!mounted) return;
+
+    const settled: CodemodeParent[] = [];
     for (const binding of this.bindings.values()) {
       const id = binding.parent.toolCallId;
+      const updated = reobserve || this.dirtyParents.has(id);
+      const prepare = settling && this.dirtyParents.has(id);
       if (!binding.native) {
-        const source = binding.observe(reobserve || this.dirtyParents.has(id));
-        if (source && settling && this.dirtyParents.has(id)) binding.onSettled();
+        const expanded = this.pendingSaved.get(binding);
+        this.pendingSaved.delete(binding);
+        const source = binding.observeSaved(mounted, updated, expanded);
+        if (source && prepare) settled.push(binding);
         continue;
       }
-      const group = parents.get(id) ?? [];
-      group.push(binding); parents.set(id, group);
-    }
-    if (sources) for (const [id, group] of parents) {
+
+      if (!sources) continue;
       const result = sources.get(id);
-      const source = group.length === 1 && result?.message.toolName === "codemode" ? result : undefined;
-      for (const binding of group) {
-        binding.reconcile(source, reobserve || this.dirtyParents.has(id));
-        if (source && settling && this.dirtyParents.has(id)) binding.onSettled();
-      }
+      const source = mounted.get(id) === binding.parent && result?.message.toolName === "codemode" ? result : undefined;
+      binding.reconcile(source, updated);
+      if (source && prepare) settled.push(binding);
     }
     this.dirtyParents.clear();
+    for (const binding of settled) binding.onSettled();
   }
 
   captureMode(mode: unknown): void { this.captured = mode; this.watchOutput(); }
@@ -475,43 +554,36 @@ export class CodemodeRuntime {
       binding = new CodemodeParent(this, parent, new CodemodeFacts(parent.toolCallId));
       this.bindings.set(parent, binding);
 
-      if ((native || execution) && parent.isPartial) {
-        const [candidate] = this.resolveParentBindings(parent.toolCallId);
-        if (execution && candidate === binding) this.bindExecution(binding, execution);
-      }
+      if (execution && parent.isPartial) this.bindMountedExecution(parent.toolCallId, execution);
       binding.observe();
     }
     return binding;
   }
-  private bindExecution(binding: CodemodeParent, execution: Execution): void {
+  private bindMountedExecution(id: string, execution: Execution): void {
+    const observed = this.readMounted(new Set([id]), execution.saved ? undefined : nativeLiveCandidate);
+    if (!observed) return;
+    const parent = observed.get(id);
+    if (parent === null || execution.owner && execution.owner.parent !== parent) {
+      this.discardCapture(execution);
+      if (!execution.saved) this.changed(execution.facts);
+      return;
+    }
+    const binding = parent && this.bindings.get(parent);
+    if (!binding || !binding.parent.isPartial || execution.owner || !execution.eligible) return;
+
     const saved = execution.saved;
     if (saved) {
-      if (saved.owner || !execution.eligible || binding.native || binding.parent.toolName !== saved.name ||
-          codeRequest(binding.parent.args) !== saved.code || (this.mountedParents.get(binding.parent.toolCallId) ?? 0) > 1) return;
-      saved.owner = binding;
+      if (binding.native || binding.parent.toolName !== saved.name ||
+          codeRequest(binding.parent.args) !== saved.code) return;
     } else if (!binding.native) return;
-    binding.replaceFacts(execution.facts, execution.eligible);
-  }
-
-  private resolveParentBindings(id: string): readonly CodemodeParent[] {
-    const execution = this.executions.get(id);
-    const candidates = [...this.bindings.values()].filter(binding =>
-      binding.native === (execution?.saved === undefined) && binding.parent.toolCallId === id && binding.parent.isPartial);
-    if (candidates.length < 2) return candidates;
-
-    if (execution) disqualifyExecution(execution);
-    const facts = new Set(candidates.map(binding => binding.facts));
-    if (execution) facts.add(execution.facts);
-    for (const value of facts) { this.outputs.delete(value); value.discardExecutionEvidence(); }
-
-    for (const value of facts) this.changed(value);
-    return [];
+    execution.owner = binding;
+    binding.replaceFacts(execution.facts, true);
   }
 
   adoptSaved(binding: CodemodeParent, source: SavedAssociation, saved: SavedInvocationRead): CodemodeFacts {
     const id = binding.parent.toolCallId;
     const execution = this.executions.get(id), capture = execution?.saved, finished = capture?.finished;
-    const matchedParent = capture?.owner === binding && execution?.eligible && execution.closed &&
+    const matchedParent = execution?.owner === binding && execution.eligible && execution.closed && capture &&
       execution.facts === binding.facts && finished && source.entry.code === capture.code &&
       (capture.publication ? matchesPublication(capture.publication, source) : sharesDelivery(source.entry.message, finished));
     const facts = matchedParent ? execution.facts : new CodemodeFacts(id);
@@ -564,10 +636,11 @@ export class CodemodeRuntime {
     const binding = this.bindings.get(parent);
     if (!binding) return;
     this.bindings.delete(parent);
+    this.pendingSaved.delete(binding);
     this.outputs.delete(binding.facts);
     binding.clearPresentation(); binding.facts.dispose(); this.prune(binding.facts);
     const execution = this.executions.get(parent.toolCallId);
-    if (execution && (execution.facts === binding.facts || execution.saved?.owner === binding)) {
+    if (execution && (execution.facts === binding.facts || execution.owner === binding)) {
       disqualifyExecution(execution); execution.facts.closeCapture();
     }
   }
@@ -576,6 +649,7 @@ export class CodemodeRuntime {
     this.outputObserver?.dispose(); this.outputObserver = undefined; this.outputs = new WeakMap(); this.history = undefined;
     for (const binding of this.bindings.values()) { binding.clearPresentation(); binding.facts.dispose(); }
     this.bindings.clear(); this.executions.clear(); this.payloads.clear(); this.completed.clear(); this.dirtyParents.clear();
+    this.pendingSaved.clear(); this.mountSource = undefined;
     this.branchSources = undefined; this.mountedParents = new Map();
     this.context = undefined; this.root = undefined; this.indexed = false;
   }
@@ -583,7 +657,7 @@ export class CodemodeRuntime {
 }
 
 export class CodemodeParent {
-  onChange: () => void = () => {};
+  onChange: (initialExpansion?: boolean) => void = () => {};
   onSummaryChange: () => void = () => {};
   onSettled: () => void = () => {};
   private readonly codeSchema: boolean;
@@ -606,44 +680,53 @@ export class CodemodeParent {
     this.sourceEntry = undefined; this.savedSource = undefined;
     this.summaryValue = undefined;
   }
-  changed(): void {
+  changed(initialExpansion?: boolean): void {
     if (this.displayOutput?.source !== this.facts.output) this.displayOutput = undefined;
     if (this.historyRequests?.source !== this.observedSource) this.historyRequests = undefined;
     this.summaryValue = undefined;
     this.onSummaryChange();
-    this.onChange();
+    this.onChange(initialExpansion);
   }
-  replaceFacts(facts: CodemodeFacts, liveOwner = false, savedSource?: SavedAssociation): void {
+  replaceFacts(facts: CodemodeFacts, liveOwner = false, savedSource?: SavedAssociation, initialExpansion?: boolean): void {
     if (this.facts === facts) return;
 
     this.clearPresentation(); this.facts.dispose(); this.runtime.prune(this.facts);
 
     this.facts = facts; this.liveOwner = liveOwner; this.savedSource = savedSource;
     this.observedSource = savedSource?.entry.message;
-    this.changed();
+    this.changed(initialExpansion);
   }
-  observe(reobserve = false): SavedAssociation | undefined {
-    if (!this.native) {
-      const source = this.runtime.savedSource(this, this.savedSource);
-      if (!reobserve && source?.entry.id === this.savedSource?.entry.id && source?.entry.message === this.savedSource?.entry.message &&
-          source?.cardResult === this.savedSource?.cardResult) return source;
-      if (!source && !this.savedSource) return undefined;
-      let saved;
-      try { saved = source && readSavedCodeInvocation(source.entry.message); }
-      catch { /* An unreadable result keeps its original renderer. */ }
-      const facts = saved && source ? this.runtime.adoptSaved(this, source, saved) : new CodemodeFacts(this.parent.toolCallId);
-      if (facts === this.facts) {
-        this.savedSource = source; this.observedSource = source?.entry.message; this.changed();
-      } else this.replaceFacts(facts, false, source);
-      return source;
-    }
-    if (!this.facts.final || !this.parent.isPartial) {
+  observeSaved(mounted: MountedCodeParents, reobserve = false, initialExpansion?: boolean): SavedAssociation | undefined {
+    const source = this.runtime.savedSource(this, this.savedSource, mounted);
+    if (!reobserve && source?.entry.id === this.savedSource?.entry.id && source?.entry.message === this.savedSource?.entry.message &&
+        source?.cardResult === this.savedSource?.cardResult) return source;
+    if (!source && !this.savedSource) return undefined;
+    let saved;
+    try { saved = source && readSavedCodeInvocation(source.entry.message); }
+    catch { /* An unreadable result keeps its original renderer. */ }
+    const facts = saved && source ? this.runtime.adoptSaved(this, source, saved) : new CodemodeFacts(this.parent.toolCallId);
+    if (facts === this.facts) {
+      this.savedSource = source; this.observedSource = source?.entry.message; this.changed(initialExpansion);
+    } else this.replaceFacts(facts, false, source, initialExpansion);
+    return source;
+  }
+
+  observe(): void {
+    if (!this.native) { this.runtime.refreshSavedOnPublication(this); return; }
+
+    const partial = this.parent.isPartial;
+    if (!this.facts.final || !partial) {
       this.observedSource = this.parent.result; this.historyRequests = undefined;
     }
+    const output = partial ? undefined : this.runtime.takeOutput(this.facts);
+    if (!partial && this.liveOwner && !this.runtime.hasCurrentNativeMount(this.parent)) {
+      this.liveOwner = false;
+      this.facts.discardExecutionEvidence();
+    }
+
     if (hasSavedCodeResult(this.parent.result)) this.facts.dispose();
-    else this.facts.observe(this.parent.result, this.parent.isPartial, this.parent.isPartial ? undefined : this.runtime.takeOutput(this.facts));
+    else this.facts.observe(this.parent.result, partial, this.liveOwner ? output : undefined);
     this.runtime.prune(this.facts); this.changed();
-    return undefined;
   }
   reconcile(source: {id: string; message: unknown} | undefined, reobserve: boolean): void {
     if (!source || (this.sourceEntry !== undefined && this.sourceEntry !== source.id)) {

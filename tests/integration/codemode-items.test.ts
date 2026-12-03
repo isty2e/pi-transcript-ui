@@ -2132,3 +2132,61 @@ it("routes independent Code disclosure and source controls through Pi native ful
     screen.stop();
   }
 });
+
+it("pre-paint Code mount currency: admits the remaining recorded-only card after a silent removal", () => {
+  const history = SessionManager.inMemory("/tmp"), h = fixture({history});
+  const id = "saved-exec", code = "return 1";
+  h.chat.clear();
+  h.definitions.set("exec", {...h.definitions.get("codemode")!, name: "exec"});
+  history.appendMessage({...assistantCall(id), content: [{type: "toolCall", id, name: "exec", arguments: {code}}]});
+  const saved = {
+    role: "toolResult" as const, toolName: "exec", toolCallId: id, timestamp: 3, isError: false,
+    content: [{type: "text" as const, text: "SAVED AFTER REMOVAL"}],
+    details: {codeMode: true, status: "result", cellId: "cell", statusPrefix: false},
+  };
+  const a = h.tool("exec", id, {code}), b = h.tool("exec", id, {code});
+  for (const parent of [a,b]) { parent.updateResult(saved); h.chat.addChild(parent); }
+  history.appendMessage(saved);
+  const binding = h.runtime.bind(a as unknown as NativeToolComponent);
+  expect(binding).toBeDefined();
+  const duplicate = h.chat.children.indexOf(b);
+  expect(duplicate).toBeGreaterThanOrEqual(0);
+  expect(binding?.facts.available).toBe(false);
+  h.chat.children.splice(duplicate, 1);
+
+  const render = vi.spyOn(h.chat,"render");
+  h.emit("message_end", {message: saved});
+  h.emit("turn_end", {});
+  expect(render).not.toHaveBeenCalled();
+  render.mockRestore();
+  expect(binding?.facts.available).toBe(true);
+  expect(binding?.facts.records).toBeUndefined();
+});
+
+it("binds live Code to the remaining mounted partial card before the next draw", () => {
+  const h = fixture({expanded: true, child: {renderResult: () => new Text("CURRENT CHILD", 0, 0)}});
+  const old = h.chat.children.indexOf(h.parent);
+  expect(old).toBeGreaterThanOrEqual(0);
+  h.chat.children.splice(old, 1);
+  h.start();
+  const replacement = h.tool("codemode", "p", {code: "USER-CODE"});
+  replacement.setExpanded(true);
+  h.chat.addChild(replacement);
+  h.nestedStart("p/1"); h.nestedEnd("p/1");
+  replacement.updateResult(result([call("p/1")]), false);
+  expect(h.render()).toContain("CURRENT CHILD");
+});
+
+it("does not transfer captured native Code child evidence to a replacement with the same ID", () => {
+  const h = fixture({expanded: true, child: {renderResult: () => new Text("PREVIOUS CHILD", 0, 0)}});
+  h.start();
+  h.nestedStart("p/1"); h.nestedEnd("p/1");
+  h.chat.children.splice(h.chat.children.indexOf(h.parent), 1);
+  const replacement = h.tool("codemode", "p", {code: "USER-CODE"});
+  replacement.setExpanded(true);
+  h.chat.addChild(replacement);
+  replacement.updateResult(result([call("p/1")], "INDEPENDENT PARENT OUTPUT"), false);
+  const visible = h.render();
+  expect(visible).toContain("Script output");
+  expect(visible).not.toContain("PREVIOUS CHILD");
+});

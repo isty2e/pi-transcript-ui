@@ -593,3 +593,80 @@ it.skipIf(!toolViews).each([true, false])("keeps actual Tool Views slots and avo
   expect(resolved).toContain("exec");
   expect(new Set(resolved)).toEqual(new Set(["exec"]));
 });
+
+type CodeMountCase = "unique" | "duplicate at message_start" | "different card at message_start" | "duplicate at turn_end";
+
+it.each<CodeMountCase>(["unique", "duplicate at message_start", "different card at message_start", "duplicate at turn_end"])
+("pre-paint Code mount currency: %s", async scenario => {
+  let h: HostFixture;
+  let undo: (() => void) | undefined;
+  let seenAtRead: {slots: number; expectedPresent: boolean}|undefined;
+  const events: string[] = [];
+  const duringSettlement: string[] = [];
+  let inTurnEnd = false;
+  const lookup = (card: Component) => card instanceof ToolExecutionComponent && Reflect.get(card, "toolCallId") === "call";
+  const mounted = (phase: "message_start" | "turn_end") => {
+    const children = h.mode.chatContainer.children;
+    const expected = children.find(lookup);
+    if (!expected) throw new Error("Pi did not mount the result before "+phase);
+    const replace = scenario === "different card at message_start";
+    const slot = replace ? children.indexOf(expected) : children.findIndex(child => child !== expected && !lookup(child));
+    if (slot < 0) throw new Error("Missing fixture slot");
+    const old = children[slot]!;
+    const other = new ToolExecutionComponent("exec", "call", {code}, {outputPad: 0}, undefined,
+      {requestRender() {}} as never, h.directory);
+    children[slot] = other;
+    seenAtRead = { slots: children.filter(lookup).length, expectedPresent: children.includes(expected) };
+    undo = () => { children[slot] = old; undo = undefined; };
+  };
+  const before: ExtensionFactory = pi => {
+    pi.registerToolRenderer((name, next) => {
+      if (inTurnEnd && (name === "fixture_kept" || name === "fixture_changed")) duringSettlement.push(name);
+      return next();
+    });
+    pi.on("message_start", ({message}) => {
+      if (message.role !== "toolResult" || message.toolName !== "exec") return;
+      events.push("result");
+      if (scenario === "duplicate at message_start" || scenario === "different card at message_start") mounted("message_start");
+    });
+    pi.on("turn_end", ({toolResults}) => {
+      if (!toolResults.some(message => message.role === "toolResult" && message.toolName === "exec")) return;
+      events.push("settle");
+      inTurnEnd = true;
+      if (scenario === "duplicate at turn_end") mounted("turn_end");
+    });
+  };
+  const after: ExtensionFactory = pi => {
+    pi.on("message_start", ({message}) => {
+      if (message.role === "toolResult" && message.toolName === "exec") undo?.();
+    });
+    pi.on("message_end", ({message}): MessageEndEventResult | undefined => {
+      if (message.role === "toolResult" && message.toolName === "exec")
+        return {message: {...message, content: [text("CHANGED BEFORE SAVE")]}};
+    });
+    pi.on("turn_end", () => { inTurnEnd = false; undo?.(); });
+  };
+  h = await compactionFixture({extraTools: ["exec", "fixture_kept", "fixture_changed"],
+    beforeProduct: [replaceBeforeSaveTool, before], afterProduct: [after]});
+  const paint = vi.spyOn(h.mode.chatContainer, "render");
+  await runCode(h, declaration("call"), true);
+  expect(paint).not.toHaveBeenCalled();
+  paint.mockRestore();
+  expect(events).toEqual(["result", "settle"]);
+  expect(h.manager.getBranch().some(entry => entry.type === "message" && entry.message.role === "toolResult" &&
+    entry.message.content.some(block => block.type === "text" && block.text === "CHANGED BEFORE SAVE"))).toBe(true);
+  if (scenario !== "unique") expect(seenAtRead).toEqual(scenario === "different card at message_start"
+    ? {slots: 1, expectedPresent: false} : {slots: 2, expectedPresent: true});
+
+  if (scenario === "unique") {
+    expect(duringSettlement).toContain("fixture_kept");
+    openItems(h, "▸ Ran code", "▸ Script output", "▸ fixture_kept");
+    const frame = h.render();
+    expect(frame).toContain("CHANGED BEFORE SAVE");
+    expect(frame).toContain("SELECTED RESULT fixture_kept");
+  } else {
+    expect(duringSettlement, "must not offer retained child renderers when the original parent is unproved").toEqual([]);
+    const frame = h.render();
+    expect(frame).not.toMatch(/Ran code|Script output|CHANGED BEFORE SAVE/);
+  }
+});
