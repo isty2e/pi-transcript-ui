@@ -10,9 +10,8 @@ import { attachTranscriptPresentation, type NativeToolComponent } from "../../sr
 import { CodemodeRuntime } from "../../src/codemode/pi.js";
 import { CodemodePresentation } from "../../src/codemode/view.js";
 import { groupingPolicy, relatedGroupingPolicy, type GroupingPolicy } from "../../src/grouping-policy.js";
-import { defaultSettings } from "../../src/settings.js";
+import { defaultSettings, type CodeLayout } from "../../src/settings.js";
 import { resolveAppearance, type AppearanceSettings } from "../../src/transcript-appearance.js";
-import type { DisplayLimits } from "../../src/display.js";
 import type { ToolGroupingRules } from "../../src/classify.js";
 import { ToolNavigation } from "../../src/navigation.js";
 import { fullscreenInput } from "../fixtures/native-fullscreen.js";
@@ -26,7 +25,7 @@ const call = (id: string, name = "read", status = "ok") => ({ id, name, status, 
 const result = (calls: unknown[], text?: string) => ({ content: [header, ...(text === undefined ? [] : [{ type: "text" as const, text }])], details: { calls }, isError: false });
 
 function fixture(options: { expanded?: boolean; containerExpanded?: boolean; colored?: boolean; oldId?: string; child?: ToolRenderers; accessorChildren?: boolean; codemodeRegistered?: boolean;
-  layout?: DisplayLimits["codemode"]; groupCodemode?: boolean; nativeCode?: boolean; output?: ToolRenderers; noOutputResolver?: boolean;
+  layout?: CodeLayout; groupCodemode?: boolean; nativeCode?: boolean; output?: ToolRenderers; noOutputResolver?: boolean;
   rules?: ToolGroupingRules; grouping?: GroupingPolicy; fixedChatRender?: boolean;
   renderer?: ToolRendererResolver; history?: SessionManager; resolveIntent?: (id: string, args: unknown) => string | undefined;
   install?: (api: ExtensionAPI) => void; installFirst?: boolean; cwd?: string } = {}) {
@@ -69,7 +68,7 @@ function fixture(options: { expanded?: boolean; containerExpanded?: boolean; col
     ["bash", { name: "bash", parameters: createBashTool("/tmp").parameters }],
   ]);
   if (options.codemodeRegistered === false) definitions.delete("codemode");
-  let layout: DisplayLimits["codemode"] = options.layout ?? "items", pad = 0, showImages = true;
+  let layout: CodeLayout = options.layout ?? "items", pad = 0, showImages = true;
   const sessionManager = options.history ?? { getEntries: () => options.oldId ? [{ type: "message", message: { role: "toolResult", toolCallId: options.oldId } }] : [] };
   const context = {mode: "tui", hasUI: false, ui: {}, cwd: options.cwd ?? "/tmp", sessionManager} as unknown as ExtensionContext;
   let installedRenderer: ToolRendererResolver | undefined;
@@ -114,7 +113,7 @@ function fixture(options: { expanded?: boolean; containerExpanded?: boolean; col
   const presentation = new CodemodePresentation(runtime);
   const attach = () => attachTranscriptPresentation(root, {
     getTheme: () => options.colored ? theme : ({ bold: (s: string) => s, fg: (_kind, s: string) => s }), requestRender: requests,
-    displayLimits: { ...defaultSettings().display, codemode: layout }, codemode: presentation,
+    codemode: presentation, showCodeSections: true,
     grouping: options.grouping ?? relatedGroupingPolicy(options.rules ?? (options.groupCodemode ? {codemode: "read"} : undefined)),
     ...(options.resolveIntent ? {resolveIntent: options.resolveIntent} : {}),
     resolveParameters: name => definitions.get(name)?.parameters,
@@ -152,7 +151,7 @@ function fixture(options: { expanded?: boolean; containerExpanded?: boolean; col
     },
     targets: () => detach.targets(),
     appearance: (settings: AppearanceSettings) => detach.setAppearance(resolveAppearance(settings)),
-    layout(value: DisplayLimits["codemode"], reattach = true) { layout = value; if (reattach) { detach(); detach = attach(); } },
+    layout(value: CodeLayout, reattach = true) { layout = value; if (reattach) { detach(); detach = attach(); } },
     showImages(value: boolean) { showImages = value; },
     padding(value: number) { pad = value; for (const child of chat.children) if ("setOutputPad" in child) (child as { setOutputPad(value: number): void }).setOutputPad(value); },
   };

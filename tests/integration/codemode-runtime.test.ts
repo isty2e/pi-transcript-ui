@@ -109,7 +109,7 @@ it("summarizes actual host execution, progress and persisted results without rep
     const itemsDefinition = mode.getRegisteredToolDefinition("codemode");
     itemsPresentation = new CodemodePresentation(itemsRuntime!);
     itemsDetach = attachTranscriptPresentation(itemsRoot, { getTheme: () => theme, requestRender: vi.fn(), codemode: itemsPresentation,
-      resolveParameters: name => itemsRuntime!.parameters(name) });
+      showCodeSections: true, resolveParameters: name => itemsRuntime!.parameters(name) });
     const definition = session.getToolDefinition("codemode")!;
     const execute = definition.execute;
     session.subscribe(event => {

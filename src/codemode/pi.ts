@@ -3,7 +3,7 @@ import type { ExtensionAPI, ExtensionContext, ToolRenderers } from "@earendil-wo
 import { Box, Text, type Component } from "@earendil-works/pi-tui";
 import { isDeepStrictEqual } from "node:util";
 import { isRecord } from "../intent.js";
-import type { DisplayLimits } from "../display.js";
+import type { CodeLayout } from "../settings.js";
 import type { NativeToolComponent } from "../wiring.js";
 import { CodemodeFacts, evidenceHandle, type ActivityRecord, type EvidenceHandle, type MatchedTerminal, type SavedActivityPreview, type ScriptOutput } from "./model.js";
 import { argumentPreview } from "./argument-preview.js";
@@ -169,7 +169,7 @@ export class CodemodeRuntime {
   private history: {manager: ExtensionContext["sessionManager"]; session: string; leaf: string | null;
     sources: WeakMap<object, HistoricalDeclaration>} | undefined;
 
-  constructor(private readonly pi: ExtensionAPI, readonly requested: () => DisplayLimits["codemode"]) {
+  constructor(private readonly pi: ExtensionAPI, readonly requested: () => CodeLayout) {
     pi.on("tool_execution_start", (event, context) => {
       if (!this.active) return;
       if (event.parentToolCallId) {

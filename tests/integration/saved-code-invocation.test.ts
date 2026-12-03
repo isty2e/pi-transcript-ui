@@ -8,6 +8,10 @@ import { getPackageDir, ToolExecutionComponent, type ExtensionFactory, type Mess
 import { MouseRegion, Text, getCapabilities, setCapabilities, stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
 import { compactionFixture, usage } from "./fixtures/compaction.js";
 
+function savedCodeFixture(options: Parameters<typeof compactionFixture>[0]) {
+  return compactionFixture({codeLayout: "items", showCodeSections: true, ...options});
+}
+
 const code = 'text("USER SOURCE");';
 const text = (value: string) => ({type: "text" as const, text: value});
 const image = {type: "image" as const, mimeType: "image/png",
@@ -102,7 +106,7 @@ async function runCode(h: HostFixture, call: ReturnType<typeof declaration>, fol
 
 it("promotes a mounted settled result into the same independent sections as native Codemode", async () => {
   const callbacks = {call: vi.fn(), result: vi.fn()};
-  const h = await compactionFixture({extraTools: ["script_bridge"], beforeProduct: [fixtureTool("script_bridge", callbacks)]});
+  const h = await savedCodeFixture({extraTools: ["script_bridge"], beforeProduct: [fixtureTool("script_bridge", callbacks)]});
   const assistant = declaration("call", "script_bridge"), saved = receipt("call", "script_bridge");
   const messageEntryId = h.manager.appendMessage(assistant);
   h.draw();
@@ -161,7 +165,7 @@ it("preserves image occurrences and does not mistake a printed native framing li
   const caps = getCapabilities();
   setCapabilities({...caps, images: "kitty"});
   try {
-    const h = await compactionFixture({extraTools: ["exec"], beforeProduct: [fixtureTool()]});
+    const h = await savedCodeFixture({extraTools: ["exec"], beforeProduct: [fixtureTool()]});
     const saved = receipt(), [one, two] = saved.details.traces;
     h.manager.appendMessage(declaration("call"));
     h.manager.appendMessage({...saved, content: [text("Script completed\nWall time 0.1 seconds\nOutput:\n"), image],
@@ -176,7 +180,7 @@ it("preserves image occurrences and does not mistake a printed native framing li
 });
 
 it.each(["retained request", "unknown schema", "omitted arguments"] as const)("requires retained arguments and their schema for a requested diff: %s", async source => {
-  const h = await compactionFixture({extraTools: ["exec"], beforeProduct: [fixtureTool()]});
+  const h = await savedCodeFixture({extraTools: ["exec"], beforeProduct: [fixtureTool()]});
   const input = "*** Begin Patch\n*** Update File: example.txt\n@@\n-old line\n+new \x1b[31mline\x1b[0m\n*** End Patch";
   const saved = receipt();
   if (source !== "unknown schema") h.manager.appendMessage({role: "system", content: "", timestamp: 0,
@@ -207,7 +211,7 @@ it.each(["retained request", "unknown schema", "omitted arguments"] as const)("r
 });
 
 it("uses the selected whole renderer in Original", async () => {
-  const h = await compactionFixture({originalCode: true, extraTools: ["exec"], beforeProduct: [fixtureTool()]});
+  const h = await savedCodeFixture({codeLayout: "native", extraTools: ["exec"], beforeProduct: [fixtureTool()]});
   h.manager.appendMessage(declaration("call"));
   h.manager.appendMessage(receipt());
   h.draw(); h.mode.setToolsExpanded(true);
@@ -216,7 +220,7 @@ it("uses the selected whole renderer in Original", async () => {
 });
 
 it("keeps ordinary compound tools, continuations and ambiguous/uncovered results in their own renderer", async () => {
-  const h = await compactionFixture({extraTools: ["exec", "wait", "batch"],
+  const h = await savedCodeFixture({extraTools: ["exec", "wait", "batch"],
     beforeProduct: [fixtureTool(), fixtureTool("wait"), fixtureTool("batch")]});
   const ordinary = receipt("ordinary", "batch"), wait = receipt("continued", "wait");
   const duplicate = receipt("ambiguous"), opaque = receipt("protected"), nonPi = receipt("non-pi"), conflict = receipt("conflict");
@@ -238,7 +242,7 @@ it("keeps ordinary compound tools, continuations and ambiguous/uncovered results
 });
 
 it("keeps missing, empty and incomplete activity distinct, including after a later wait", async () => {
-  const h = await compactionFixture({extraTools: ["exec", "wait"], beforeProduct: [fixtureTool(), fixtureTool("wait")]});
+  const h = await savedCodeFixture({extraTools: ["exec", "wait"], beforeProduct: [fixtureTool(), fixtureTool("wait")]});
   const saved = receipt();
   h.manager.appendMessage(declaration("print"));
   h.manager.appendMessage({role: "toolResult", toolCallId: "print", toolName: "exec", isError: false, timestamp: 3,
@@ -274,7 +278,7 @@ it("keeps missing, empty and incomplete activity distinct, including after a lat
 });
 
 it("displays leading information unchanged while formatting eligible saved Script output", async () => {
-  const h = await compactionFixture({extraTools: ["exec"], beforeProduct: [fixtureTool()]});
+  const h = await savedCodeFixture({extraTools: ["exec"], beforeProduct: [fixtureTool()]});
   const status = '{"state":"stopped"}', information = '{"notes":["failure was handled"]}';
   const saved = {...receipt(), content: [text(status), text(information), text('{"payload":[1,2]}'), text("  payload indent")],
     details: {...receipt().details, status: "terminated", statusPrefix: true, nestedFailureSummary: true}};
@@ -312,7 +316,7 @@ it.each([false, true])("uses real recorded IDs and refuses undeclared descendant
         }};
       }});
   };
-  const h = await compactionFixture({extraTools: ["exec", "fixture_nested", "fixture_delegate"], beforeProduct: [register]});
+  const h = await savedCodeFixture({extraTools: ["exec", "fixture_nested", "fixture_delegate"], beforeProduct: [register]});
   await runCode(h, declaration("call"));
   const saved = h.manager.getBranch().flatMap(entry => entry.type === "message" && entry.message.role === "toolResult"
     ? [entry.message] : []);
@@ -372,7 +376,7 @@ it.each(["items", "Original", "changed invocation ID"] as const)("reconciles Pi'
         ...(mode === "changed invocation ID" ? {toolCallId: "another-invocation"} : {})}};
     });
   };
-  const h = await compactionFixture({originalCode: mode === "Original", extraTools: ["exec", "fixture_kept", "fixture_changed"],
+  const h = await savedCodeFixture({codeLayout: mode === "Original" ? "native" : "items", extraTools: ["exec", "fixture_kept", "fixture_changed"],
     beforeProduct: [replaceBeforeSaveTool], afterProduct: [replace]});
   await runCode(h, declaration("call"));
   const entry = h.manager.getBranch().find(row => row.type === "message" && row.message.role === "toolResult" &&
@@ -437,7 +441,7 @@ it("keeps parallel exec deliveries and verified children separate when only one 
       }
     });
   };
-  const h = await compactionFixture({extraTools: ["exec", "fixture_kept", "fixture_changed"],
+  const h = await savedCodeFixture({extraTools: ["exec", "fixture_kept", "fixture_changed"],
     beforeProduct: [replaceBeforeSaveTool], afterProduct: [replaceOne]});
   h.owner.session.agent.toolExecution = "parallel";
   const request = declaration(rewritten, "exec", {code: rewrittenCode});
@@ -500,7 +504,7 @@ const patchCall = (encoding: "exact" | "redacted" | "oversized-sibling"): Extens
 };
 
 async function patchFixture(beforeProduct: ExtensionFactory[], afterProduct: ExtensionFactory[] = [], code = false, extraTools: string[] = []) {
-  const h = await compactionFixture({code, extraTools: [...(code ? [] : ["exec"]), "apply_patch", ...extraTools], beforeProduct, afterProduct});
+  const h = await savedCodeFixture({code, extraTools: [...(code ? [] : ["exec"]), "apply_patch", ...extraTools], beforeProduct, afterProduct});
   await writeFile(join(h.directory, "example.txt"), "OBSERVED BEFORE\nold value\nOBSERVED AFTER\n");
   return h;
 }
@@ -579,7 +583,7 @@ it.skipIf(!toolViews).each([true, false])("keeps actual Tool Views slots and avo
   const external: ExtensionFactory = pi => install({...pi, registerToolRenderer(resolve: ToolRendererResolver) {
     pi.registerToolRenderer((name, next) => { resolved.push(name); return resolve(name, next); });
   }});
-  const h = await compactionFixture({extraTools: ["exec"], beforeProduct: [fixtureTool(), ...(installFirst ? [external] : [])],
+  const h = await savedCodeFixture({extraTools: ["exec"], beforeProduct: [fixtureTool(), ...(installFirst ? [external] : [])],
     afterProduct: installFirst ? [] : [external]});
   h.manager.appendMessage(declaration("call"));
   h.manager.appendMessage(receipt());
@@ -646,7 +650,7 @@ it.each<CodeMountCase>(["unique", "duplicate at message_start", "different card 
     });
     pi.on("turn_end", () => { inTurnEnd = false; undo?.(); });
   };
-  h = await compactionFixture({extraTools: ["exec", "fixture_kept", "fixture_changed"],
+  h = await savedCodeFixture({extraTools: ["exec", "fixture_kept", "fixture_changed"],
     beforeProduct: [replaceBeforeSaveTool, before], afterProduct: [after]});
   const paint = vi.spyOn(h.mode.chatContainer, "render");
   await runCode(h, declaration("call"), true);

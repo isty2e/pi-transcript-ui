@@ -6,8 +6,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { getPackageDir, ToolExecutionComponent, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Container, MouseRegion, Text, stripTerminalSequences } from "@earendil-works/pi-tui";
 import { compactionFixture, usage } from "./fixtures/compaction.js";
-import type { DisplayLimits } from "../../src/display.js";
-import { parseSettingsDocument, selectedProfile } from "../../src/settings.js";
+import { parseSettingsDocument, selectedProfile, type CodeLayout } from "../../src/settings.js";
 
 const text = (value: string) => ({type: "text" as const, text: value});
 const call = (id: string, name: string, args: Record<string, string>) => ({type: "toolCall" as const, id, name, arguments: args});
@@ -20,7 +19,7 @@ function click(host: TestHost, rows: readonly string[], pattern: RegExp) {
     screenX: 0, screenY: y, shift: false, alt: false, ctrl: false});
 }
 
-async function runNestedActivity(failed: boolean, codeLayout: DisplayLimits["codemode"] = "items",
+async function runNestedActivity(failed: boolean, codeLayout?: CodeLayout,
   {outerExec = false, oversized = false, redact = false, yielded = false, omitFirst = false, onlyRead = false, noGrouping = false,
     showCodeSections, commandsAround = false, printOnly = false, inspectWhileReading}:
   {outerExec?: boolean; oversized?: boolean; redact?: boolean; yielded?: boolean; omitFirst?: boolean; onlyRead?: boolean;
@@ -82,7 +81,8 @@ async function runNestedActivity(failed: boolean, codeLayout: DisplayLimits["cod
         }};
       }});
   };
-  const host = await compactionFixture({code: true, codeLayout, extraTools: commandsAround ? ["exec", "bash"] : ["exec"], beforeProduct: [register],
+  const host = await compactionFixture({code: true, ...(codeLayout === undefined ? {} : {codeLayout}),
+    extraTools: commandsAround ? ["exec", "bash"] : ["exec"], beforeProduct: [register],
     ...(showCodeSections === undefined ? {} : {showCodeSections}),
     ...(noGrouping ? {groupingStyle: "none"} : {})});
   for (const name of ["a", "b", "c", "d", "e"]) await writeFile(join(host.directory, name + ".txt"), "FILE " + name + "\n");
@@ -146,17 +146,17 @@ it.each([false, true])("observes a mixed nested Code script and interleaved sibl
     nestedCalls: {complete: true, calls: [{id: "code/1"}, {id: "code/2", status: "ok"}, {id: "code/3"}, {id: "code/2/1"}]}});
 });
 
-it("groups promoted reads in Pi's start order and uses their own output controls", async () => {
-  const {host} = await runNestedActivity(false, "flat", {showCodeSections: false});
+it("flattens and groups verified reads in start order with a fresh Default profile", async () => {
+  const {host} = await runNestedActivity(false);
   expect(host.render()).toContain("Read 5 files");
-  expect(host.render()).not.toMatch(/Call|Script output|OUTER PRINT ONLY/);
+  expect(host.render()).not.toMatch(/Call|Script (?:output|details)|OUTER PRINT ONLY/);
 
   host.mode.setToolsExpanded(true);
   const lines = host.lines();
   expect(lines.filter(line => /FILE [a-e]/.test(line)).map(line => line.trim())).toEqual([
     "FILE a", "FILE b", "FILE c", "FILE d", "FILE e",
   ]);
-  expect(lines.join("\n")).not.toMatch(/INNER OUTPUT ONLY|OUTER PRINT ONLY/);
+  expect(lines.join("\n")).not.toMatch(/Script details|INNER OUTPUT ONLY|OUTER PRINT ONLY/);
 
   host.mode.setToolsExpanded(false);
   expect(host.render()).not.toMatch(/FILE [a-e]/);
@@ -173,7 +173,7 @@ it("flattens a saved layout independently of grouping", async () => {
 });
 
 it("lets flat script details open independently inside the same group", async () => {
-  const {host} = await runNestedActivity(false, "flat");
+  const {host} = await runNestedActivity(false, "flat", {showCodeSections: true});
   expect(host.render()).toContain("Read 5 files");
   expect(click(host, host.lines(), /Read 5 files/)?.handled).toBe(true);
   const grouped = host.lines();
@@ -192,7 +192,7 @@ it("lets flat script details open independently inside the same group", async ()
 });
 
 it("refreshes the selected source component when its control changes", async () => {
-  const {host} = await runNestedActivity(false, "flat", {outerExec: true});
+  const {host} = await runNestedActivity(false, "flat", {outerExec: true, showCodeSections: true});
   expect(click(host, host.lines(), /Read 5 files/)?.handled).toBe(true);
   expect(click(host, host.lines(), /Script details$/)?.handled).toBe(true);
   const collapsedSource = host.lines();
@@ -238,7 +238,7 @@ it("does not group Code as an atomic execution while its first child is running"
 });
 
 it("retains the enclosing card when a failed inner script and its sibling overlap", async () => {
-  const {host} = await runNestedActivity(true, "flat");
+  const {host} = await runNestedActivity(true, "flat", {showCodeSections: true});
   expect(host.render()).not.toContain("Read 5 files");
   host.mode.setToolsExpanded(true);
   expect(host.render()).toContain("OUTER PRINT ONLY");
@@ -306,7 +306,7 @@ it.each([{outerExec: true, redact: true}, {oversized: true}])("groups witnessed 
 });
 
 it("uses one group starting at a promoted row for keyboard and pointer, then withdraws it before paint", async () => {
-  const {host, result} = await runNestedActivity(false, "flat", {omitFirst: true});
+  const {host, result} = await runNestedActivity(false, "flat", {omitFirst: true, showCodeSections: true});
   const runner = host.owner.session.extensionRunner;
   const opened = runner.getCommand("transcript-ui")!.handler("tools", runner.createCommandContext());
   const navigator = await vi.waitFor(() => {
@@ -342,7 +342,7 @@ it("uses one group starting at a promoted row for keyboard and pointer, then wit
 });
 
 it("keeps the flat layout a profile choice and switches layouts without changing Pi's invocations", async () => {
-  const {host, result} = await runNestedActivity(false);
+  const {host, result} = await runNestedActivity(false, "items", {showCodeSections: true});
   const original = structuredClone(result);
   const runner = host.owner.session.extensionRunner, context = runner.createCommandContext();
   const command = runner.getCommand("transcript-ui")!;
@@ -383,7 +383,7 @@ it("keeps the flat layout a profile choice and switches layouts without changing
 });
 
 it("rechecks a saved result whose eligibility changed without a new message or card", async () => {
-  const {host, result} = await runNestedActivity(false, "flat", {onlyRead: true});
+  const {host, result} = await runNestedActivity(false, "flat", {onlyRead: true, showCodeSections: true});
   host.draw();
   expect(host.render()).toMatch(/Read 3 (?:calls|files)/);
   expect(click(host, host.lines(), /Read 3 (?:calls|files)/)?.handled).toBe(true);

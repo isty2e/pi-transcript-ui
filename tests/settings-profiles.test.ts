@@ -66,14 +66,28 @@ it("copies a complete unsaved draft and switches back to the unchanged saved set
   expect(restored.profiles.find(profile => profile.id === trial.id)).toEqual(trial);
 });
 
-it("creates a clean named trial without changing the current profile", async () => {
-  const document = singleProfileSettings({ ...defaultSettings(), intent: {enabled: false, language: "en", maxLength: 91} });
-  const edit = await editSettings(dialog(["Profile: Default…", "New from defaults…", "Claude-like"], "Claude Trial"),
+it.each([
+  ["Classic", undefined], ["Codex-like", "codex"], ["Claude-like", "claude"],
+] as const)("creates a %s profile with the new layout, independent of the saved profile", async (appearance, preset) => {
+  const file = await store();
+  const {display} = defaultSettings();
+  const saved = { ...defaultSettings(), intent: {enabled: false, language: "en", maxLength: 91},
+    display: {...display, codemode: "items", showCodeSections: true} };
+  const bytes = JSON.stringify({version: 2, activeProfile: "default", profiles: [{id: "default", name: "Default", settings: saved}]});
+  await writeFile(file.path, bytes);
+  const {document, original} = await file.load();
+  expect(selectedProfile(document).settings.display).toMatchObject({codemode: "items", showCodeSections: true});
+
+  const edit = await editSettings(dialog(["Profile: Default…", "New from defaults…", appearance], "Trial"),
     document, selectedProfile(document));
-  const trial = selectedProfile(edit!.document);
+  expect(await readFile(file.path, "utf8")).toBe(bytes);
+  await file.save(edit!.document, original);
+  const reloaded = (await file.load()).document, trial = selectedProfile(reloaded);
   expect(edit!.applyProfileId).toBe(trial.id);
-  expect(trial.settings).toEqual({...defaultSettings(), display: {...defaultSettings().display, messageAppearance: "claude"}});
-  expect(edit!.document.profiles[0]).toEqual(document.profiles[0]);
+  expect(trial.settings.display).toMatchObject({codemode: "flat", showCodeSections: false});
+  expect(trial.settings.display.messageAppearance).toBe(preset);
+  expect(trial.settings.intent.enabled).toBe(true);
+  expect(reloaded.profiles.find(profile => profile.id === "default")).toEqual(selectedProfile(document));
 });
 
 it.each(["save", "discard", "stay"] as const)("handles a dirty draft on Use: %s", async action => {

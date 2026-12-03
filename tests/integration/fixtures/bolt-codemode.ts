@@ -8,7 +8,7 @@ import { Container, MouseRegion, Text, stripTerminalSequences, type Component, t
 import { attachTranscriptPresentation, type NativeToolComponent } from "../../../src/wiring.js";
 import { CodemodeRuntime } from "../../../src/codemode/pi.js";
 import { CodemodePresentation } from "../../../src/codemode/view.js";
-import type { DisplayLimits } from "../../../src/display.js";
+import type { CodeLayout } from "../../../src/settings.js";
 import { observeNativeMode, type NativeModeObservation } from "../../../src/native-mode.js";
 
 interface ModeFixtureAccess {
@@ -31,7 +31,7 @@ export default function codemodeFixture(pi: ExtensionAPI) {
     let runtime: CodemodeRuntime | undefined, presentation: CodemodePresentation | undefined;
     let observation: NativeModeObservation | undefined;
     let mode: InteractiveMode | undefined, detach: ReturnType<typeof attachTranscriptPresentation> | undefined;
-    let layout: DisplayLimits["codemode"] = "items", ownSource = false, executed = 0, requests = 0;
+    let layout: CodeLayout = "items", ownSource = false, executed = 0, requests = 0;
     let terminalStarts = 0, terminalWrites = 0, invalidateChild: (() => void) | undefined;
     let fixtureContext: ExtensionContext | undefined, vmExecutions = 0;
 
@@ -96,7 +96,7 @@ export default function codemodeFixture(pi: ExtensionAPI) {
       presentation = new CodemodePresentation(runtime!);
       const attach = () => attachTranscriptPresentation(access.ui, {
         getTheme: () => ({ bold: text => text, fg: (_style, text) => text }), requestRender() { requests++; },
-        codemode: presentation!, displayLimits: { codemode: layout }, resolveParameters: name => runtime!.parameters(name),
+        codemode: presentation!, showCodeSections: true, resolveParameters: name => runtime!.parameters(name),
       });
       detach = attach();
       const render = () => access.chatContainer.render(100).map(stripTerminalSequences).join("\n");

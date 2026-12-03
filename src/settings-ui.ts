@@ -112,9 +112,7 @@ export async function editSettings(ui: SettingsUI, document: SettingsDocument, c
           const look = await ui.select("Starting appearance", Object.values(APPEARANCE_LABELS));
           const preset = APPEARANCE_PRESETS.find(preset => APPEARANCE_LABELS[preset] === look);
           if (!preset) continue;
-          const settings = defaultSettings();
-          if (preset !== "pi") settings.display.messageAppearance = preset;
-          change = await use({id: randomUUID(), name: newName, settings}, true);
+          change = await use({id: randomUUID(), name: newName, settings: defaultSettings(preset)}, true);
         } else if (action === "Manage profiles…") {
           if (!isDeepStrictEqual(draft, initial)) ui.notify("Save or discard your edits before managing profiles", "info");
           else change = await manageProfiles(ui, document, current.id);
@@ -143,7 +141,7 @@ export async function editSettings(ui: SettingsUI, document: SettingsDocument, c
       { category: "Tools & groups", id: "standalone", label: `Standalone tools (${draft.grouping.standalone?.length ?? 0})${inactiveRules}` },
       { category: "Tools & groups", id: "codemode", label: `${CODEMODE_LABEL}: ${CODEMODE_CHOICES.find(choice => choice.value === draft.display.codemode)!.label}` },
       ...(draft.display.codemode === "native" ? [] : [{
-        category: "Tools & groups", id: "code-sections", label: `${CODE_SECTIONS_LABEL}: ${draft.display.showCodeSections === false ? "Hide" : "Show"}`,
+        category: "Tools & groups", id: "code-sections", label: `${CODE_SECTIONS_LABEL}: ${draft.display.showCodeSections ? "Show" : "Hide"}`,
       }] as const),
       { category: "Tool purpose", id: "intent-enabled", label: `Generate purpose: ${draft.intent.enabled ? "on" : "off"}` },
       { category: "Tool purpose", id: "intent-language", label: `Language: ${draft.intent.language}` },
@@ -234,9 +232,8 @@ export async function editSettings(ui: SettingsUI, document: SettingsDocument, c
       }
       case "code-sections": {
         const choice = await ui.select(CODE_SECTIONS_LABEL, ["Show", "Hide"]);
-        if (choice === "Show") delete candidate.display.showCodeSections;
-        else if (choice === "Hide") candidate.display.showCodeSections = false;
-        else continue;
+        if (choice !== "Show" && choice !== "Hide") continue;
+        candidate.display.showCodeSections = choice === "Show";
         break;
       }
       default:
