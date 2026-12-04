@@ -1,14 +1,16 @@
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { addMessageGutter, messageGutter } from "./message-appearance.js";
+import { fitNoticeTitle, paintNoticeTitle } from "./notices/title.js";
 import type { TranscriptDisplaySettings } from "./settings.js";
 import { createCommandColorizer } from "./shell-colors.js";
 import { styleGroup, styleLine, type RowTheme } from "./summary-style.js";
 import { interpretToolSummary, toolSummaryLine } from "./tool-summary.js";
 import {
-  APPEARANCE_PRESETS, FAILURE_HIGHLIGHT_PARTS, failureHighlightParts, resolveAppearance,
+  APPEARANCE_PRESETS, DEFAULT_NOTICE_TITLE_COLOR, FAILURE_HIGHLIGHT_PARTS, NOTICE_TITLE_COLORS,
+  failureHighlightParts, resolveAppearance, resolveNoticeTitleColors,
   resolveWorkingIndicator, WORKING_INDICATOR_OVERRIDES, WORKING_INDICATORS,
-  type AppearancePreset, type FailureHighlightPart, type LegacyFailureEmphasis,
+  type AppearancePreset, type FailureHighlightPart, type LegacyFailureEmphasis, type NoticeTitleColor,
 } from "./transcript-appearance.js";
 
 export const APPEARANCE_LABELS = {
@@ -24,11 +26,17 @@ const PART_LABELS = {
   "error-text": "Error text",
 } satisfies Record<FailureHighlightPart, string>;
 
+const NOTICE_TITLE_LABELS = {
+  terminal: "Terminal default",
+  text: "Theme text",
+  muted: "Muted",
+} satisfies Record<NoticeTitleColor, string>;
+
 type AppearanceUI = Pick<ExtensionContext["ui"], "select" | "custom">;
 
 interface FieldChoice {
   label: string;
-  kind?: "checkbox" | "working-indicator";
+  kind?: "checkbox" | "working-indicator" | "notice-title-color";
   values: readonly string[];
   selected: number;
   set(index: number): void;
@@ -39,6 +47,20 @@ interface AppearanceDraft {
   legacyHighlight: LegacyFailureEmphasis | undefined;
 }
 
+function noticeTitleField(display: TranscriptDisplaySettings, key: "noticeTitleColor" | "compactionTitleColor",
+  label: string, inherited: string): FieldChoice {
+  const color = display[key];
+  return {
+    label, kind: "notice-title-color", values: [inherited, ...NOTICE_TITLE_COLORS.map(value => NOTICE_TITLE_LABELS[value])],
+    selected: color === undefined ? 0 : NOTICE_TITLE_COLORS.indexOf(color) + 1,
+    set(i) {
+      const choice = NOTICE_TITLE_COLORS[i - 1];
+      if (choice === undefined) delete display[key];
+      else display[key] = choice;
+    },
+  };
+}
+
 function fields(draft: AppearanceDraft): FieldChoice[] {
   const {display} = draft;
   const look = display.messageAppearance ?? "pi";
@@ -46,6 +68,8 @@ function fields(draft: AppearanceDraft): FieldChoice[] {
   const highlight = display.toolFailureEmphasis;
   const parts = highlight === undefined ? undefined : failureHighlightParts(highlight);
   const presetIndicator = resolveWorkingIndicator({messageAppearance: look}) === "pi" ? "Pi default" : APPEARANCE_LABELS[look];
+  const noticeDefault = NOTICE_TITLE_LABELS[DEFAULT_NOTICE_TITLE_COLOR];
+  const inheritedCheckpointColor = NOTICE_TITLE_LABELS[resolveNoticeTitleColors(display).notice];
   return [
     {label: "Transcript appearance", values: styles,
       selected: APPEARANCE_PRESETS.indexOf(look),
@@ -81,6 +105,8 @@ function fields(draft: AppearanceDraft): FieldChoice[] {
             original.every(key => selected.includes(key)) ? legacy : selected;
         }};
     })),
+    noticeTitleField(display, "noticeTitleColor", "Notice title color", `Preset (${noticeDefault})`),
+    noticeTitleField(display, "compactionTitleColor", "Compaction title color", `Follow Notice (${inheritedCheckpointColor})`),
     {label: "Working indicator", kind: "working-indicator", values: [`Preset (${presetIndicator})`, "Pi default", "Static"],
       selected: display.workingIndicator === undefined ? 0 : WORKING_INDICATOR_OVERRIDES.indexOf(display.workingIndicator) + 1,
       set(i) {
@@ -123,6 +149,13 @@ const sampleGroup = [
 ];
 const sampleCalls = [sample("bash", {command: "git status --short"}), sample("bash", {command: "npm test"}, true)];
 
+function noticeTitleSample(display: TranscriptDisplaySettings, width: number, theme: Pick<Theme, "fg">): string[][] {
+  const {notice, compaction} = resolveNoticeTitleColors(display);
+  return [[fitNoticeTitle({prefix: "▸ ", title: "Background shell completion · 1 session"}, width,
+    title => paintNoticeTitle(theme, notice, title))], [fitNoticeTitle({prefix: "▸ ", title: "Compacted from 12,000 tokens"}, width,
+    title => paintNoticeTitle(theme, compaction, title))]];
+}
+
 function appearanceSample(draft: TranscriptDisplaySettings, width: number, theme: RowTheme, colors: ReturnType<typeof createCommandColorizer>): string[][] {
   const {preset, toolRows} = resolveAppearance(draft);
   const user = "Check the worktree and run tests.";
@@ -164,9 +197,11 @@ export async function editAppearance(ui: AppearanceUI, current: AppearanceDraft,
             return i === focus ? theme.fg("accent", line) : line;
           });
           const indicator = WORKING_INDICATORS[resolveWorkingIndicator(draft.display)];
-          const sample = options[focus]?.kind === "working-indicator"
+          const kind = options[focus]?.kind;
+          const sample = kind === "working-indicator"
             ? [[`${indicator?.frames[0] ?? "⠋"} ${theme.fg("muted", "Working")}`]]
-            : appearanceSample(draft.display, width, theme, colors);
+            : kind === "notice-title-color" ? noticeTitleSample(draft.display, width, theme)
+              : appearanceSample(draft.display, width, theme, colors);
           return fitAppearance(rows, sample, focus, theme.bold(heading), theme.bold("Preview"), tui.terminal.rows)
             .map(line => truncateToWidth(line, width, "…"));
         },

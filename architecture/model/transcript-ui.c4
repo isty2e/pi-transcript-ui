@@ -52,7 +52,7 @@ model {
     integration -[hostSeam]-> pi.tui 'Discovers the interactive instance at source rendering'
     integration -> rows 'Supplies grouping, display policy and intent; applies appearance-only changes to the live transcript'
     integration -> code.sources 'Owns the observation lifecycle and supplies the current Code layout choice'
-    integration -> compaction 'Attaches native entry and message presentation to the discovered mode'
+    integration -> compaction 'Attaches native entry presentation and supplies the running profile’s title colors'
     integration -> settings 'Loads the startup selection and opens a draft for the applied profile'
     integration -> intent 'Routes prompt, provider, message and session hooks'
 
@@ -86,6 +86,7 @@ model {
     intent -[publicApi]-> pi.session 'Appends and restores presentation-only purpose entries'
     settings -[publicApi]-> pi.tui 'Presents the editor and an inline appearance sample'
     settings -> summaries 'Renders fixed preview examples through the shared summary projection'
+    settings -> compaction 'Previews notice and checkpoint titles through the shared title formatter'
     settings -> settingsFile 'Reads a profile document and replaces it on an explicit save or selection'
   }
 
