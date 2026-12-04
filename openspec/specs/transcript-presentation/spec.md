@@ -276,6 +276,27 @@ Optional appearances SHALL mark compatible native user and assistant messages, a
 - **THEN** the user card omits its bottom padding and the expanded tool omits its native leading separator
 - **AND** message and renderer content, shell integration markers, and native controls remain available
 
+### Requirement: Separate prose from following thinking within a reply
+
+Across transcript appearances, a visible thinking block following prose within one compatible native reply SHALL be separated from the prose by a blank row. The extension SHALL add a row only when Pi has not already separated the blocks. The spacing SHALL preserve native disclosure and leave message data unchanged.
+
+#### Scenario: Prose is followed by visible thinking
+
+- **WHEN** a rendered prose block is immediately followed by a visible collapsed thinking label or expanded thinking block in the same reply
+- **THEN** a blank row separates the blocks, and selecting the thinking block still uses Pi's native disclosure
+- **AND** clicking the added blank row does not toggle thinking
+
+#### Scenario: Pi already separates the blocks or renders no thinking
+
+- **WHEN** Pi already provides a blank row, thinking is absent, or thinking precedes prose
+- **THEN** the extension does not add a blank row at that boundary
+
+#### Scenario: Pi-Bolt compacts an observed reply
+
+- **WHEN** Pi-Bolt compacts or replaces a compatible reply with the rendered layout the extension observed
+- **THEN** the spacing is preserved without reopening the reply
+- **AND** the reply can still be restored by its native interaction
+
 ### Requirement: Apply transcript appearances to tool groups
 
 The Classic appearance SHALL leave the existing group presentation unchanged. Alternate appearances SHALL style existing groups in the transcript and among Code siblings without changing group membership, renderer-owned bodies, or disclosure targets. The presentation SHALL retain evidenced counts, metrics, user headings and status when they fit, without inferring missing targets or outcomes.

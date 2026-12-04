@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { AssistantMessageComponent, UserMessageComponent, initTheme } from "@earendil-works/pi-coding-agent";
-import { Container, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { Container, Spacer, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
 import { resolveAppearance } from "../../src/transcript-appearance.js";
 import { fullscreenInput } from "../fixtures/native-fullscreen.js";
@@ -158,9 +158,78 @@ it("fits native streaming messages and routes the thinking control after padding
       screenX: 5, screenY: y, shift: false, alt: false, ctrl: false })?.handled).toBe(true);
     expect(visible(chat.render(width))).toContainEqual(expect.stringContaining("Native details"));
 
+    live.updateContent(assistant([paragraph]), false);
     const nativeNarrow = AssistantMessageComponent.prototype.render.call(live, 3);
     expect(live.render(3)).toEqual(nativeNarrow);
   } finally { look(); }
+});
+
+it("separates prose from the next thinking block in every appearance and preserves disclosure", () => {
+  initTheme("dark", false);
+  const { root, chat } = nativeTranscript();
+  const content = [text("Before reasoning"), { type: "thinking" as const, thinking: "Native reasoning" }, text("After reasoning")];
+  const reply = new AssistantMessageComponent(undefined, true);
+  chat.addChild(reply);
+  const look = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender() {} });
+  const width = 72;
+  const plain = (lines: readonly string[]) => lines.map(line => stripTerminalSequences(line).trimEnd());
+  const rows = () => plain(chat.render(width));
+  const gap = (lines: readonly string[], before: string, after: string) => {
+    const start = lines.findIndex(line => line.includes(before)), end = lines.findIndex(line => line.includes(after));
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    return lines.slice(start + 1, end);
+  };
+  const click = (lines: readonly string[], y: number) => chat.handleMouse({
+    type: "click", button: "left", x: 5, y, width, height: lines.length,
+    screenX: 5, screenY: y, shift: false, alt: false, ctrl: false,
+  });
+  try {
+    for (const preset of ["pi", "codex", "claude", "pi"] as const) {
+      look.setAppearance(resolveAppearance({ messageAppearance: preset }));
+      for (const streaming of [true, false]) {
+        reply.updateContent(assistant(content), streaming);
+        const collapsed = rows();
+        expect(gap(collapsed, "Before reasoning", "Thinking...")).toEqual([""]);
+        expect(gap(collapsed, "Thinking...", "After reasoning")).toEqual([""]);
+      }
+    }
+
+    const collapsed = rows();
+    const label = collapsed.findIndex(line => line.includes("Thinking..."));
+    expect(click(collapsed, label - 1)?.handled).not.toBe(true);
+    expect(rows()).toEqual(collapsed);
+    expect(click(collapsed, label)?.handled).toBe(true);
+    const expanded = rows();
+    expect(gap(expanded, "Before reasoning", "Native reasoning")).toEqual([""]);
+    expect(gap(expanded, "Native reasoning", "After reasoning")).toEqual([""]);
+
+    look();
+    expect(gap(rows(), "Before reasoning", "Native reasoning")).toEqual([]);
+  } finally { look(); }
+});
+
+it("does not add rows for a native separator, an invisible label, or a separate reply", () => {
+  initTheme("dark", false);
+  const { root, chat } = nativeTranscript();
+  const thought = { type: "thinking" as const, thinking: "Native reasoning" };
+  const reply = new AssistantMessageComponent(assistant([text("Before reasoning"), thought]), true);
+  chat.addChild(reply);
+  const attachedRows = () => {
+    const look = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender() {} });
+    try { return chat.render(72); } finally { look(); }
+  };
+
+  const content = Reflect.get(reply, "contentContainer") as Container;
+  content.children.splice(content.children.length - 1, 0, new Spacer(1));
+  expect(attachedRows()).toEqual(chat.render(72));
+
+  reply.setHiddenThinkingLabel("");
+  expect(attachedRows()).toEqual(chat.render(72));
+
+  reply.updateContent(assistant([text("Before reasoning")]), false);
+  chat.addChild(new AssistantMessageComponent(assistant([thought]), true));
+  expect(attachedRows()).toEqual(chat.render(72));
 });
 
 it("keeps foreign and later replaced message renderers native", () => {

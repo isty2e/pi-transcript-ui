@@ -163,7 +163,7 @@ Version 2 stores the parts as an array, such as `["icon", "name"]` or `[]` for n
 
 Codex-like and Claude-like use the theme's success color on the marker when a tool reports successful completion. For `exec_command` and `write_stdin`, they also need a confirmed zero exit; a nonzero exit alone is not a tool failure. Code's aggregate header stays neutral unless the invocation itself fails.
 
-Both alternate presets align wrapped message text and use the terminal background for user messages. Messages the extension cannot adapt keep their native appearance. In Pi fullscreen, copying a selection includes any role marker it covers.
+All three appearances leave a blank line between prose and a visible thinking block that follows it in the same reply. Both alternate presets align wrapped message text and use the terminal background for user messages. Messages the extension cannot adapt keep their native appearance. In Pi fullscreen, copying a selection includes any role marker it covers.
 
 To mute checkpoints without changing other notices, leave **Notice title color** at **Preset** and choose **Muted** for **Compaction title color**. **Follow Notice** uses the effective Notice title color. All current presets use the terminal default foreground; **Theme text** and **Muted** use the active Pi theme. Disclosure markers, status, warnings, and expanded content keep their existing appearance.
 
