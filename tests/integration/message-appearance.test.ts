@@ -5,6 +5,7 @@ import { attachTranscriptPresentation } from "../../src/wiring.js";
 import { resolveAppearance } from "../../src/transcript-appearance.js";
 import { fullscreenInput } from "../fixtures/native-fullscreen.js";
 import { compactionFixture, usage } from "./fixtures/compaction.js";
+import { nativeTool, nativeTranscript } from "./fixtures/native-components.js";
 
 type AssistantMessage = Parameters<AssistantMessageComponent["updateContent"]>[0];
 const assistant = (content: AssistantMessage["content"], stopReason: AssistantMessage["stopReason"] = "stop"): AssistantMessage =>
@@ -30,6 +31,14 @@ it("styles restored messages without changing individual tool rows or disclosure
   const user = chat.children.find(child => child instanceof UserMessageComponent)!;
   const source = [...chat.children];
   const userBefore = user.render(width);
+  const gapBeforeReply = () => {
+    const lines = chat.render(width).map(stripTerminalSequences);
+    const reply = lines.findIndex(line => line.includes("The first response."));
+    let firstBlank = reply;
+    while (firstBlank > 0 && !lines[firstBlank - 1]!.trim()) firstBlank--;
+    return reply - firstBlank;
+  };
+  const classicGap = gapBeforeReply();
   const getTheme = () => f.owner.session.extensionRunner.getUIContext().theme;
   const appearance = attachTranscriptPresentation(f.mode.ui, { getTheme, requestRender() {},
     appearance: resolveAppearance({messageAppearance: "codex", toolRowStyle: "pi"}) });
@@ -55,6 +64,7 @@ it("styles restored messages without changing individual tool rows or disclosure
       .toEqual(userBefore.flatMap(line => line.match(/\x1b\]133;[ABC]\x07/g) ?? []));
 
     const userLines = visible(user.render(width));
+    expect(gapBeforeReply()).toBe(classicGap - 1);
     expect(userLines[0]).toMatch(/^› A wide prompt/);
     expect(userLines.slice(1).every(line => /^ {2}\S/.test(line))).toBe(true);
     expect(visible(chat.render(width)).filter(line => line.startsWith("• ") && !isGroupHeading(line))).toEqual(["• The first response."]);
@@ -62,6 +72,7 @@ it("styles restored messages without changing individual tool rows or disclosure
     expect(chat.children).toEqual(source);
 
     appearance.setAppearance(resolveAppearance({messageAppearance: "claude", toolRowStyle: "pi"}));
+    expect(gapBeforeReply()).toBe(classicGap);
     expect(visible(user.render(width))[0]).toMatch(/^❯ A wide prompt/);
     expect(visible(chat.render(width))).toContain("⏺ The first response.");
     const claude = toolRows();
@@ -78,6 +89,41 @@ it("styles restored messages without changing individual tool rows or disclosure
     expect(group.expanded).toBe(true);
     expect(JSON.stringify(f.manager.getEntries())).toBe(original);
   } finally { appearance(); }
+});
+
+it("uses compact outer spacing in Codex-like without removing renderer blank lines or controls", () => {
+  initTheme("dark");
+  const { root, chat } = nativeTranscript();
+  const tool = nativeTool({
+    name: "fixture", id: "1", args: {},
+    definition: { renderCall: () => new Text("CALL", 0, 0),
+      renderResult: () => new Text("FIRST\n\nLAST", 0, 0) },
+  });
+  const width = 72;
+  tool.updateResult({ content: [{type: "text", text: "receipt"}], isError: false }, false);
+  tool.setExpanded(true);
+  chat.addChild(tool);
+  const nativeBody = tool.render(width);
+  const look = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender() {},
+    appearance: resolveAppearance({messageAppearance: "codex"}) });
+  const rows = () => chat.render(width);
+  const click = (lines: readonly string[], y: number, x: number) => chat.handleMouse({
+    type: "click", button: "left", x, y, width, height: lines.length,
+    screenX: x, screenY: y, shift: false, alt: false, ctrl: false,
+  });
+  try {
+    const expanded = rows();
+    expect(stripTerminalSequences(expanded[1]!)).toMatch(/^• fixture\b/);
+    expect(expanded.slice(2)).toEqual(nativeBody.slice(1));
+    const output = expanded.findIndex(line => stripTerminalSequences(line).includes("LAST"));
+    expect(output).toBeGreaterThan(1);
+    click(expanded, output, stripTerminalSequences(expanded[output]!).indexOf("LAST"));
+    const folded = rows();
+    expect(folded).toEqual(expanded.slice(0, 2));
+    click(folded, 1, 0);
+    look.setAppearance(resolveAppearance({messageAppearance: "claude", toolRowStyle: "codex"}));
+    expect(rows().slice(2)).toEqual(nativeBody);
+  } finally { look(); }
 });
 
 it("fits native streaming messages and routes the thinking control after padding changes", async () => {

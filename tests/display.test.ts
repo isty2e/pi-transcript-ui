@@ -96,7 +96,7 @@ describe("row lines", () => {
 
     expect(summary("pi")).toBe("▸ Ran git status --short — error (1.2s) — Check for local changes");
     expect(summary("codex")).toBe("• Ran git status --short — error (1.2s) — Check for local changes");
-    expect(summary("codex", true)).toBe("▾ Ran git status --short — error (1.2s) — Check for local changes");
+    expect(summary("codex", true)).toBe(summary("codex"));
     expect(summary("claude")).toBe("⏺ Bash(git status --short) — error (1.2s) — Check for local changes");
   });
 

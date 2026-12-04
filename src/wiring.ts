@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import * as Pi from "@earendil-works/pi-coding-agent";
 import { isRecord } from "./intent.js";
-import { Container, Spacer, stripTerminalSequences, truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import { Box, Container, Markdown, Spacer, stripTerminalSequences, truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import { GROUP_BARRIER, GROUP_BRIDGE, stepAdjacentRun, type GroupingRole } from "./adjacent-runs.js";
 import { recognizedToolOperation, type FileCapabilities } from "./classify.js";
 import { relatedGroupingPolicy, type GroupingKey, type GroupingPolicy, type ToolGroupingRole } from "./grouping-policy.js";
@@ -20,8 +20,9 @@ import { codemodeSummary, type CodeInvocationSummary } from "./codemode/summary.
 import { recordMountedParent, type CodemodeParent } from "./codemode/pi.js";
 import { toolDurationMs } from "./tool-duration.js";
 import { toolPhase, type ToolPhase } from "./tool-phase.js";
-import { addMessageGutter, messageGutter, type MessageRole } from "./message-appearance.js";
-import { failureEmphasisKey, resolveAppearance, type AppearancePreset, type ToolRowAppearance, type TranscriptAppearance } from "./transcript-appearance.js";
+import { addMessageGutter, messageGutter, omitUserBottomPadding, type MessageRole } from "./message-appearance.js";
+import { inlineNativeToolBody } from "./native-tool-body.js";
+import { failureEmphasisKey, resolveAppearance, type AppearancePreset, type TranscriptAppearance } from "./transcript-appearance.js";
 import { boltMessageRendering, type BoltLiveLines } from "./bolt-message-render.js";
 import { shellSessionSummary } from "./shell-session-summary.js";
 
@@ -86,6 +87,9 @@ const assistantMouse = assistantPrototype?.handleMouse;
 const userRender = userPrototype?.render;
 const containerRender = Container.prototype.render;
 const containerMouse = Container.prototype.handleMouse;
+const markdownRender = Markdown.prototype.render;
+const boxRender = Box.prototype.render;
+const spacerRender = Spacer.prototype.render;
 
 function isAssistant(component: Component): component is NativeAssistantComponent {
   if (!assistantPrototype || Reflect.getPrototypeOf(component) !== assistantPrototype) return false;
@@ -269,6 +273,14 @@ interface MessageAppearanceBinding {
   release(): CleanupOutcome;
 }
 
+function hasNativeUserBottomPadding(component: Component): boolean {
+  if (!(component instanceof Container) || component.children.length !== 1) return false;
+  const child = component.children[0]!;
+  const prototype = Reflect.getPrototypeOf(child);
+  return (prototype === Markdown.prototype && child.render === markdownRender ||
+    prototype === Box.prototype && child.render === boxRender) && Reflect.get(child, "paddingY") === 1;
+}
+
 function bindMessageAppearance(component: Component, role: MessageRole, appearance: () => AppearancePreset,
     getTheme: PresentationOptions["getTheme"], onFailure: (failure: CleanupOutcome) => void): MessageAppearanceBinding | undefined {
   const prototype = role === "user" ? userPrototype : assistantPrototype;
@@ -319,7 +331,10 @@ function bindMessageAppearance(component: Component, role: MessageRole, appearan
     const layout = compatible() ? gutter(width) : undefined;
     if (!layout) return Reflect.apply(active ? prototype.render : render, this, [width]);
     const background = role === "user" ? getTheme().getBgAnsi?.("userMessageBg") : undefined;
-    return addMessageGutter(Reflect.apply(render, this, [width - layout.columns]), layout, background);
+    const lines = Reflect.apply(render, this, [width - layout.columns]);
+    const styled = addMessageGutter(lines, layout, background);
+    return role === "user" && appearance() === "codex" && hasNativeUserBottomPadding(component)
+      ? omitUserBottomPadding(styled) : styled;
   };
   const handleMouse: typeof containerMouse = function (this: Component, event) {
     const layout = compatible() ? gutter(event.width) : undefined;
@@ -407,7 +422,7 @@ type DecorationAttempt = { kind: "decorated"; binding: ToolDecoration } |
 
 /** Scoped native-tree access leaves Pi's state, definition, shell and lifecycle authoritative. */
 function decorateTool(tool: NativeToolComponent, readOrder: () => void, options: PresentationOptions, capabilities: FileCapabilities,
-  toolRowAppearance: () => ToolRowAppearance,
+  appearance: () => TranscriptAppearance,
   onUpdate: (() => void) | undefined,
   onFailure: (error: unknown, cleanup: CleanupOutcome) => void, parameters?: unknown): DecorationAttempt {
   let group: ToolGroup | null = null;
@@ -475,7 +490,7 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     const indent = group && group.members.length > 1 ? "  " : "";
     const contentWidth = width === undefined ? undefined : Math.max(0, width - indent.length);
     const limits = options.displayLimits ?? DEFAULT_DISPLAY_LIMITS;
-    const toolRow = { ...toolRowAppearance(), expanded: tool.expanded };
+    const toolRow = { ...appearance().toolRows, expanded: tool.expanded };
     const limitsKey = `${limits.rowMaxWidth}:${limits.commandMaxWidth}:${limits.intentMaxWidth}:${limits.commandPreview}:${limits.toolDuration}:${toolRow.style}:${failureEmphasisKey(toolRow.failureEmphasis)}:${toolRow.expanded}`;
     const home = process.env["HOME"];
     const intent = options.resolveIntent ? options.resolveIntent(tool.toolCallId, tool.args) : intentFromArgs(tool.args);
@@ -508,7 +523,9 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     get children() { return children.read(); },
     render: (width) => native(() => originalRender.call(tool, width)),
     invalidate: () => native(() => originalInvalidate.call(tool)),
+    handleMouse: (event) => native(() => originalMouse?.call(tool, event)),
   };
+  const inlineBody = body.children[0]?.render === spacerRender ? inlineNativeToolBody(tool, body) : body;
   const spacer = new Spacer(1);
   const projectedChildren = (): Component[] => {
     const current = group;
@@ -516,7 +533,8 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     const first = !grouped || current.members[0] === binding;
     const header: Component[] = first ? [spacer, ...(grouped ? [current] : [])] : [];
     if (grouped && !current.expanded) return header;
-    return [...header, row, ...(!projection?.items && tool.expanded ? [body] : [])];
+    if (projection?.items || !tool.expanded) return [...header, row];
+    return [...header, row, appearance().preset === "codex" ? inlineBody : body];
   };
   const target: DisclosureTarget = {
     kind: "item",
@@ -566,7 +584,7 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     for (const child of children) {
       const height = child.render(event.width).length;
       if (event.y >= offset && event.y < offset + height) {
-        if (child === body) return native(() => originalMouse?.call(tool, { ...event, y: event.y - offset, height }));
+        if (child === body || child === inlineBody) return child.handleMouse?.({ ...event, y: event.y - offset, height });
         if (child === spacer) return undefined;
         if (event.type === "press" && event.button === "left") return { handled: true };
         if (event.type === "click" && event.button === "left") {
@@ -940,7 +958,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     };
     let attempt: DecorationAttempt;
     try {
-      attempt = decorateTool(child, readPendingOrder, options, capability, () => appearance.toolRows, () => {
+      attempt = decorateTool(child, readPendingOrder, options, capability, () => appearance, () => {
         attachCodeScope();
         if (parsePatch || codeBinding || name === "exec_command") refresh();
       }, failed, parameters.get(child));

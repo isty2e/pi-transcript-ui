@@ -31,6 +31,7 @@ it.each(["pi", "codex"] as const)("%s appearance merges only after streaming com
   const { chat, attach } = fixture();
   const a = tool("same"), b = tool("./same");
   b.setExpanded(true); const body = b.render(120); b.setExpanded(false);
+  const projectedBody = messageAppearance === "codex" ? body.slice(1) : body;
   chat.addChild(assistant()); chat.addChild(a);
   const detach = attach(messageAppearance);
   const bridge = new AssistantMessageComponent(); chat.addChild(bridge);
@@ -42,13 +43,13 @@ it.each(["pi", "codex"] as const)("%s appearance merges only after streaming com
   expect(bridge.render(120)).toEqual([]);
   detach.targets()[0]!.setExpanded(true);
   expect(detach.targets().filter(t => t.kind !== "group")).toEqual(targets);
-  b.setExpanded(true); expect(b.render(120).slice(1)).toEqual(body);
+  b.setExpanded(true); expect(b.render(120).slice(1)).toEqual(projectedBody);
   bridge.updateContent(message([call, { type: "text", text: "Actual explanation" }]), false);
   expect(render(chat)).not.toContain("2 reads");
   expect(render(chat)).toContain("Actual explanation");
   if (messageAppearance === "codex") expect(render(chat)).toContain("•  Actual explanation");
   expect(detach.targets().filter(t => t.kind !== "group")).toEqual(targets);
-  expect(b.render(120).slice(2)).toEqual(body);
+  expect(b.render(120).slice(2)).toEqual(projectedBody);
   chat.removeChild(bridge);
   expect(render(chat)).toContain("Read 1 file (2 reads, 2 lines)");
   detach();

@@ -270,6 +270,12 @@ Optional appearances SHALL mark compatible native user and assistant messages, a
 - **WHEN** Pi-Bolt compacts and replaces a completed reply in an alternate appearance
 - **THEN** the replacement keeps its appearance and group boundaries, and Pi-Bolt still restores the reply when the user clicks its content
 
+#### Scenario: Keep outer spacing compact in Codex-like appearance
+
+- **WHEN** compatible native user messages or expanded tool bodies have recognizable outer padding in Codex-like appearance
+- **THEN** the user card omits its bottom padding and the expanded tool omits its native leading separator
+- **AND** message and renderer content, shell integration markers, and native controls remain available
+
 ### Requirement: Apply transcript appearances to tool groups
 
 The Classic appearance SHALL leave the existing group presentation unchanged. Alternate appearances SHALL style existing groups in the transcript and among Code siblings without changing group membership, renderer-owned bodies, or disclosure targets. The presentation SHALL retain evidenced counts, metrics, user headings and status when they fit, without inferring missing targets or outcomes.
@@ -295,6 +301,11 @@ The Classic appearance SHALL leave the existing group presentation unchanged. Al
 ### Requirement: Style existing individual tool call summaries
 
 The effective Tool row style SHALL apply to the transcript summaries of existing tool calls, including Code activities, without changing tool arguments, grouping, disclosure, or renderer-owned bodies. Style SHALL preserve the source of operation, phase, status, intent and measurements. Classic SHALL retain its existing presentation when no independent emphasis overrides it.
+
+#### Scenario: Expand a Codex-like tool summary
+
+- **WHEN** a tool summary uses Codex-like row styling
+- **THEN** its heading uses the same bullet when folded or expanded, subject to the available width
 
 #### Scenario: Style a settled shell call
 

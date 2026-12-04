@@ -21,7 +21,19 @@ export function messageGutter(appearance: AppearancePreset, role: MessageRole, w
 }
 
 const LEADING_SHELL_ZONES = /^(?:\x1b\]133;[ABC]\x07)*/;
+const USER_ZONE_END = "\x1b]133;B\x07\x1b]133;C\x07";
 const BACKGROUND_RESET = "\x1b[49m";
+
+export function omitUserBottomPadding(lines: string[]): string[] {
+  const footer = lines.at(-1);
+  if (lines.length < 2 || !footer?.startsWith(USER_ZONE_END) ||
+      stripTerminalSequences(footer.slice(USER_ZONE_END.length)).trim() !== "") return lines;
+
+  // Pi puts the closing shell markers on the bottom padding row.
+  const content = lines.slice(0, -1);
+  content[content.length - 1] += USER_ZONE_END;
+  return content;
+}
 
 export function addMessageGutter(lines: readonly string[], gutter: MessageGutter, background?: string): string[] {
   const output: string[] = [];

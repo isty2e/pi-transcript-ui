@@ -277,7 +277,7 @@ Appearance SHALL offer Preset, Pi default and Static. Omission of `display.worki
 
 - **WHEN** Pi shows its working status and the profile follows Preset
 - **THEN** Codex-like alternates `•` and `◦` at 600 ms
-- **AND** Classic and Claude-like leave the indicator to Pi
+- **AND** Claude-like uses a star animation and Classic leaves the indicator to Pi
 
 #### Scenario: Keep one working indicator while trying another appearance
 

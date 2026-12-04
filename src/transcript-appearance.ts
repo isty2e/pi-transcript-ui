@@ -11,6 +11,7 @@ export const WORKING_INDICATOR_OVERRIDES = ["pi", "static"] as const;
 export const WORKING_INDICATORS = {
   pi: undefined,
   codex: {frames: ["•", "◦"], intervalMs: 600},
+  claude: {frames: ["✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢", "·"], intervalMs: 120},
   static: {frames: ["●"]},
 } as const;
 export type WorkingIndicator = keyof typeof WORKING_INDICATORS;
@@ -53,7 +54,7 @@ export function usesSuccessMarker(style: AppearancePreset): boolean {
 }
 
 export function resolveWorkingIndicator(settings: AppearanceSettings): WorkingIndicator {
-  return settings.workingIndicator ?? (settings.messageAppearance === "codex" ? "codex" : "pi");
+  return settings.workingIndicator ?? settings.messageAppearance ?? "pi";
 }
 
 export function resolveAppearance({
