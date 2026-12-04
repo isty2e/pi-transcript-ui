@@ -1,22 +1,14 @@
 # pi-transcript-ui
 
-Compact tool summaries for [Pi](https://pi.dev), with optional purpose text and groups of adjacent calls.
+Choose how [Pi](https://pi.dev) displays messages, tool activity, and compaction checkpoints. Group adjacent calls or keep them separate. Fold calls into compact summaries with optional purpose text, or expand them to see Pi's original output.
 
-```text
-▸ Read 2 files (4 lines)
-▾ Edited 2 calls (+3 -2)
-  ▸ Edited src/config.ts (+2 -1) — Update configuration
-  ▸ Edited src/defaults.ts (+1 -1) — Adjust defaults
-▸ Ran npm test (exit 0) — Verify changes
+Start with Classic, Codex-like, or Claude-like and save your display and grouping settings in profiles.
 
-▸ Compacted from 42,123 tokens
-```
-
-Groups and their calls expand independently. Compaction checkpoints have their own expandable rows.
+[Install](#install) · [Appearance](#appearance) · [Use](#use) · [Documentation](#documentation)
 
 ## Install
 
-Requires Pi and Node.js 22.19 or newer. Pi 1.3.0 is the primary tested host; see [tested hosts and limitations](docs/compatibility.md#tested-hosts) for other versions.
+Requires Pi and Node.js 22.19 or newer. Pi 1.7.0 is the primary tested host; see [tested hosts and limitations](docs/compatibility.md#tested-hosts) for other versions.
 
 Choose one installation method to avoid loading duplicate copies. Remove an existing installation before switching methods.
 
@@ -51,24 +43,33 @@ For a local checkout, run `pi install` with the checkout's absolute path. Pi kee
 
 </details>
 
+## Appearance
+
+All six screenshots show the same example transcript in Pi's light and dark themes. Click an image to see it at full size.
+The gallery shows the current repository version. If your installed release predates these presets, use the local checkout option above to try them.
+
+| Appearance | Light | Dark |
+| --- | --- | --- |
+| Classic (default) | [![Classic transcript in the light theme](docs/images/classic-light.png)](docs/images/classic-light.png) | [![Classic transcript in the dark theme](docs/images/classic-dark.png)](docs/images/classic-dark.png) |
+| Codex-like | [![Codex-like transcript in the light theme](docs/images/codex-like-light.png)](docs/images/codex-like-light.png) | [![Codex-like transcript in the dark theme](docs/images/codex-like-dark.png)](docs/images/codex-like-dark.png) |
+| Claude-like | [![Claude-like transcript in the light theme](docs/images/claude-like-light.png)](docs/images/claude-like-light.png) | [![Claude-like transcript in the dark theme](docs/images/claude-like-dark.png)](docs/images/claude-like-dark.png) |
+
+To see a mixed setup, open `/transcript-ui settings` → **Appearance**. Set **Transcript appearance** to **Codex-like** and **Tool row style** to **Claude-like**. The preview shows Codex-like messages and group headings with Claude-like tool summaries before you save. See [appearance settings](docs/settings.md#transcript-appearance).
+
 ## Use
 
-Run `/transcript-ui` for help and the installed version.
-
-- **Inspect details:** expand a tool to see its original call and output. Groups and their members have separate controls.
+- **Inspect activity:** expand groups and their calls independently. Supported Codemode runs can show individual tool calls in the transcript, and compaction checkpoints have their own expandable rows.
 - **Navigate tools and groups:** run `/transcript-ui tools` or press **Ctrl+Shift+O** where supported.
-- **Change settings:** run `/transcript-ui settings` to configure grouping, purpose text and appearance. **Save as new profile…** lets you try another setup without overwriting the one you use now.
+- **Try a profile:** run `/transcript-ui settings` to edit appearance, grouping, or Codemode layout. Use **Save as new profile…** to keep the original settings, and the **Profile** menu to switch back.
 
-Pi's native fullscreen mode adds mouse disclosure; see [input support](docs/compatibility.md#input-support).
+Run `/transcript-ui` for help and the installed version. Pi's native fullscreen mode lets you click to expand rows; see [input support](docs/compatibility.md#input-support).
 
 Summaries and command previews are display aids, not executable replacement commands or proof that every displayed command ran. Tool execution, expanded tool output and session data remain Pi's own.
 
 ## Documentation
 
 - [Reading summaries and navigating tools](docs/usage.md) — counts, status, command previews, shell sessions, Codemode and compaction.
-- [Settings reference](docs/settings.md) — grouping, purpose text, widths, durations and display modes.
+- [Settings reference](docs/settings.md) — profiles, appearance, grouping, and summary options.
 - [Compatibility and troubleshooting](docs/compatibility.md) — tested hosts, input support, tool compatibility and recovery.
 
-The [OpenSpec specifications on the development branch](https://github.com/isty2e/pi-transcript-ui/tree/master/openspec/specs) are the reference for current behavior. For a specific release that includes OpenSpec, select its tag on GitHub. The packaged guides describe the installed version.
-
-For development, see the [LikeC4 architecture and domain model](https://github.com/isty2e/pi-transcript-ui/tree/master/architecture) in the repository.
+The packaged guides describe the installed release. The repository contains the [OpenSpec behavior specifications](https://github.com/isty2e/pi-transcript-ui/tree/master/openspec/specs) and the [LikeC4 architecture model](https://github.com/isty2e/pi-transcript-ui/tree/master/architecture).
