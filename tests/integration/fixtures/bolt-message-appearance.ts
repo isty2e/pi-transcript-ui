@@ -161,7 +161,9 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
     assert.deepEqual(memberRows(draw()), openMembers);
     assert.ok(draw().includes("❯ Inspect the fixture files"));
     await save("Appearance", "Tool row style: Classic", "Preset (Claude-like)");
-    click(claude, claude.findIndex(line => line.startsWith("⏺ Thinking")), 3);
+
+    const repainted = draw();
+    click(repainted, repainted.findIndex(line => line.startsWith("⏺ Thinking")), 3);
     assert.ok(draw().includes("⏺ NATIVE DETAILS"));
     assert.equal(answerCopy.isCompacted(), false, "A native click did not restore the reply");
 
