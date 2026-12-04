@@ -1,7 +1,7 @@
 import {afterEach, describe, expect, it, vi} from "vitest";
 import {initTheme, ToolExecutionComponent, type ToolRenderers} from "@earendil-works/pi-coding-agent";
 import {Container, Spacer, Text, getCapabilities, setCapabilities, stripTerminalSequences, type Component} from "@earendil-works/pi-tui";
-import {inlineNativeToolBody} from "../src/codemode/native-body.js";
+import {inlineNativeToolBody} from "../src/native-tool-body.js";
 
 initTheme();
 const originalCapabilities = getCapabilities();

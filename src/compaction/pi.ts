@@ -10,6 +10,7 @@ import { CompactionView } from "./view.js";
 const OWNER = Symbol.for("pi-transcript-ui.compaction-presentation.v1");
 const METHODS = ["renderSessionEntries", "addMessageToChat", "addCompactionCostNotice", "addCustomEntryToChat"] as const;
 type NativeMethod = (this: unknown, ...args: unknown[]) => unknown;
+type PaintEntryTitle = (kind: "notice" | "compaction", title: string) => string;
 interface Mode {
   readonly chatContainer: { children: Component[] };
   readonly sessionManager: CheckpointSource;
@@ -87,7 +88,7 @@ export class CompactionAttachment {
   private readonly patches: Patch[] = [];
   private current: () => CompactionEntry | undefined;
 
-  constructor(private readonly mode: Mode) {
+  constructor(private readonly mode: Mode, private readonly paintTitle: PaintEntryTitle) {
     this.current = currentCheckpointReader(() => mode.sessionManager);
   }
 
@@ -135,6 +136,7 @@ export class CompactionAttachment {
         isMounted: row => this.active && this.mode.sessionManager.getSessionId() === notice.sessionId && this.chat().includes(row),
         outputPad: () => this.mode.outputPad,
         requestRender: () => this.mode.ui.requestRender(),
+        paintTitle: title => this.paintTitle("notice", title),
       });
       if (view) this.replace([native], view, () => view.setExpanded(Boolean(this.mode.toolOutputExpanded)));
     } catch {
@@ -213,6 +215,7 @@ export class CompactionAttachment {
       body: row.body,
       billing: row.billing, details,
       initialExpanded: this.folds.get(row.key) ?? Boolean(this.mode.toolOutputExpanded),
+      paintTitle: title => this.paintTitle("compaction", title),
       hasRouteMismatch: () => {
         if (!this.active || row.key !== this.key(row.entry.id)) return false;
         const active = this.current();
@@ -355,6 +358,8 @@ export class CompactionAttachment {
 export class CompactionRuntime {
   private readonly owned = new Set<CompactionAttachment>();
 
+  constructor(private readonly paintTitle: PaintEntryTitle) {}
+
   attach(value: unknown): CompactionAttachment | undefined {
     if (isRecord(value)) {
       const previous: unknown = Object.getOwnPropertyDescriptor(value, OWNER)?.value;
@@ -362,7 +367,7 @@ export class CompactionRuntime {
         Reflect.apply(previous.dispose, previous, []);
     }
     if (isRecord(value) && Object.hasOwn(value, "renderSessionEntries")) return undefined;
-    const attachment = new CompactionAttachment(nativeMode(value));
+    const attachment = new CompactionAttachment(nativeMode(value), this.paintTitle);
     this.owned.add(attachment);
     try { attachment.install(); return attachment; }
     catch (error) {

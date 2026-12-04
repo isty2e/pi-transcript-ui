@@ -1,4 +1,5 @@
-import { Container, MouseRegion, Spacer, truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import { Container, MouseRegion, Spacer, type Component } from "@earendil-works/pi-tui";
+import { fitNoticeTitle, type PaintNoticeTitle } from "../notices/title.js";
 
 export interface CompactionViewInput {
   readonly tokensBefore: number;
@@ -6,6 +7,7 @@ export interface CompactionViewInput {
   readonly billing: readonly Component[];
   readonly details: readonly Component[];
   readonly initialExpanded: boolean;
+  readonly paintTitle?: PaintNoticeTitle;
   hasRouteMismatch(): boolean;
   canInteract(view: CompactionView): boolean;
   onChange(view: CompactionView, expanded: boolean): void;
@@ -22,7 +24,7 @@ export class CompactionView extends Container {
     this.header = new MouseRegion({
       render: width => {
         const warning = input.hasRouteMismatch() ? " · ⚠ Current model cannot reuse checkpoint" : "";
-        return [truncateToWidth(`${this.open ? "▾" : "▸"} ${label}${warning}`, width)];
+        return [fitNoticeTitle({prefix: this.open ? "▾ " : "▸ ", title: label, suffix: warning}, width, input.paintTitle)];
       },
       invalidate() {},
     }, event => {

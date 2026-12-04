@@ -276,7 +276,7 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detail: str
   const width = Math.min(layout.width ?? limits.rowMaxWidth, limits.rowMaxWidth);
   const toolRow = layout.toolRow;
   const claude = toolRow?.style === "claude";
-  const marker = claude ? "⏺" : toolRow?.expanded ? "▾" : toolRow?.style === "codex" ? "•" : "▸";
+  const marker = claude ? "⏺" : toolRow?.style === "codex" ? "•" : toolRow?.expanded ? "▾" : "▸";
   const originalAction = options.action ?? (display ? actionForms[display.action][phase] : toolName);
   const streaming = phase !== "settled";
   const ending = streaming ? phase === "pending" && claude ? " — pending…" : "…" : "";

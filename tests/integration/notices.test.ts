@@ -1,6 +1,8 @@
 import { expect, it, vi } from "vitest";
+import { join } from "node:path";
 import { AssistantMessageComponent, SettingsSelectorComponent, VERSION, type ExtensionAPI, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { Box, MouseRegion, Text, visibleWidth, type Container } from "@earendil-works/pi-tui";
+import { Box, MouseRegion, Text, stripTerminalSequences, visibleWidth, type Container } from "@earendil-works/pi-tui";
+import { SettingsFile, selectedProfile } from "../../src/settings.js";
 import { compactionFixture, usage } from "./fixtures/compaction.js";
 
 const shellType = "codex-shell-completion";
@@ -39,6 +41,109 @@ function clickLine(chat: Container, lines: string[], value: string) {
   return chat.handleMouse({ type: "click", button: "left", x: 0, y, width: 100,
     height: lines.length, screenX: 0, screenY: y, shift: false, alt: false, ctrl: false });
 }
+
+it("applies profile title colors without changing native bodies, status or checkpoint warnings", async () => {
+  const f = await compactionFixture({beforeProduct: [nativeRenderers([], () => {})]});
+  f.checkpoint("[OpenAI native compaction checkpoint]");
+  f.manager.appendCustomMessageEntry(shellType, shellContent, true, {completionBatchId: "title-color"});
+  f.draw();
+  const auth = vi.spyOn(f.modelRuntime, "checkAuth").mockResolvedValue({type: "api_key"});
+  try {
+    await f.owner.session.setModel({...f.owner.session.model!, provider: "anthropic", api: "anthropic-messages"}, {persist: false});
+  } finally { auth.mockRestore(); }
+
+  const chat = f.mode.chatContainer;
+  f.mode.setToolsExpanded(true);
+  const checkpoint = "Compacted from 42,123 tokens";
+  const notice = "Background shell completion · 3 sessions";
+  const row = (text: string) => chat.render(100).find(line => line.includes(text))!;
+  const initialNotice = row(notice), initialCheckpoint = row(checkpoint);
+  const narrowNotice = () => chat.render(25).find(line => line.includes("1 failed, 1 unknown"))!;
+  const initialNarrow = narrowNotice();
+  expect(initialCheckpoint).toBe("▾ " + checkpoint + " · ⚠ Current model cannot reuse checkpoint");
+  expect(initialNotice).toBe("▾ " + notice + " — 1 failed, 1 unknown");
+  const nativeBodies = () => chat.render(100).filter(line => /NATIVE SHELL BODY|checkpoint summary|OpenAI native compaction checkpoint/.test(line));
+  const initialBodies = nativeBodies();
+  expect(initialBodies).toHaveLength(2);
+
+  const runner = f.owner.session.extensionRunner;
+  const ctx = runner.createCommandContext();
+  const open = () => runner.getCommand("transcript-ui")!.handler("settings", ctx);
+  const muted = (text: string) => ctx.ui.theme.fg("muted", text);
+  const file = new SettingsFile(join(f.directory, "transcript-settings.json"));
+  const select = vi.spyOn(ctx.ui, "select");
+  vi.spyOn(ctx.ui, "input").mockResolvedValue("Quiet notices");
+  const choose = async (...choices: string[]) => {
+    select.mockImplementation(async (_title, options) => {
+      const choice = choices.shift();
+      expect(options).toContain(choice);
+      return choice;
+    });
+    await open();
+    expect(choices).toEqual([]);
+  };
+
+  select.mockResolvedValueOnce("Appearance").mockResolvedValueOnce("Save");
+  const editing = open();
+  const preview = await vi.waitFor(() => {
+    const component = f.mode.ui.getFocusedComponent();
+    expect(component?.render(100).map(stripTerminalSequences)).toContain("Preview");
+    return component!;
+  });
+  const terminal = f.mode.ui.terminal;
+  const originalRows = Object.getOwnPropertyDescriptor(terminal, "rows");
+  const noticeExample = "Background shell completion · 1 session";
+  const checkpointExample = "Compacted from 12,000 tokens";
+  const titleExamples = () => preview.render(100).filter(line => line.includes(noticeExample) || line.includes(checkpointExample));
+  const expectShortPreview = (title: string) => {
+    for (const rows of [8, 12]) {
+      Object.defineProperty(terminal, "rows", {configurable: true, value: rows});
+      expect(titleExamples()).toEqual([expect.stringContaining(title)]);
+    }
+  };
+  try {
+    preview.handleInput?.("\x1b[A");
+    preview.handleInput?.("\x1b[A");
+    preview.handleInput?.("\x1b[D");
+    expect(titleExamples()).toEqual([expect.stringContaining(noticeExample), expect.stringContaining(muted(checkpointExample))]);
+    expectShortPreview(muted(checkpointExample));
+    preview.handleInput?.("\x1b[A");
+    preview.handleInput?.("\x1b[D");
+    expectShortPreview(muted(noticeExample));
+    preview.handleInput?.("\x1b[C");
+    expect(row(checkpoint)).toBe(initialCheckpoint);
+    expect((await file.load()).original).toBeUndefined();
+  } finally {
+    if (originalRows) Object.defineProperty(terminal, "rows", originalRows);
+    else Reflect.deleteProperty(terminal, "rows");
+    preview.handleInput?.("\x1b");
+    await editing;
+  }
+  vi.spyOn(ctx.ui, "custom").mockResolvedValue(undefined);
+  expect(row(checkpoint)).toBe(initialCheckpoint.replace(checkpoint, muted(checkpoint)));
+  expect(row(notice)).toBe(initialNotice);
+  const saved = await file.load();
+  expect(JSON.parse(saved.original!).version).toBe(1);
+  expect(selectedProfile(saved.document).settings.display.compactionTitleColor).toBe("muted");
+
+  await choose("Appearance", "Compaction title color: Muted", "Terminal default",
+    "Notice title color: Preset (Terminal default)", "Muted", "Back", "Save as new profile…");
+  expect(row(checkpoint)).toBe(initialCheckpoint);
+  expect(row(notice)).toBe(initialNotice.replace(notice, muted(notice)));
+  expect(narrowNotice()).toMatch(/^▾ 1 failed, 1 unknown/);
+  expect(narrowNotice()).toBe(initialNarrow);
+  const profiles = await file.load();
+  expect(JSON.parse(profiles.original!).version).toBe(2);
+  expect(selectedProfile(profiles.document).settings.display).toMatchObject({noticeTitleColor: "muted", compactionTitleColor: "terminal"});
+
+  await choose("Appearance", "Compaction title color: Terminal default", "Follow Notice (Muted)", "Back", "Save");
+  expect(row(checkpoint)).toBe(initialCheckpoint.replace(checkpoint, muted(checkpoint)));
+  expect(selectedProfile((await file.load()).document).settings.display.compactionTitleColor).toBeUndefined();
+  await choose("Profile: Quiet notices…", "Use Default");
+  expect(row(notice)).toBe(initialNotice);
+  expect(row(checkpoint)).toBe(initialCheckpoint.replace(checkpoint, muted(checkpoint)));
+  expect(nativeBodies()).toEqual(initialBodies);
+});
 
 it("compacts live custom messages, preserves failed and unknown outcomes, and delegates body controls after one click", async () => {
   const controls: string[] = [];

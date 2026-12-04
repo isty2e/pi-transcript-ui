@@ -5,7 +5,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 import { piCapabilities } from "./tests/fixtures/pi-capabilities.js";
 
 const compatibilityCases = [
-  "tests/codemode-native-body.test.ts",
+  "tests/native-tool-body.test.ts",
   "tests/native-mode.test.ts",
   "tests/compaction-source.test.ts",
   "tests/compaction-presentation.test.ts",

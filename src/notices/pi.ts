@@ -1,6 +1,7 @@
-import { Box, Container, MouseRegion, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { Box, Container, MouseRegion, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { isRecord } from "../intent.js";
 import type { NoticeHeading } from "./source.js";
+import { fitNoticeTitle, type PaintNoticeTitle } from "./title.js";
 
 interface NativeNoticeBody extends Component {
   readonly customComponent?: unknown;
@@ -27,20 +28,21 @@ function isNativeNotice(native: Component): native is NativeNoticeBody {
     (native.setOutputPad === undefined || typeof native.setOutputPad === "function") && boxedNotice(native.customComponent);
 }
 
-function titleLine(heading: NoticeHeading, open: boolean, width: number): string {
-  const title = `${open ? "▾" : "▸"} ${heading.title}`;
-  if (!heading.status) return truncateToWidth(title, width);
-  const suffix = " — " + heading.status;
+function titleLine({title, status}: NoticeHeading, open: boolean, width: number, paint: PaintNoticeTitle): string {
+  const prefix = open ? "▾ " : "▸ ";
+  if (!status) return fitNoticeTitle({prefix, title}, width, paint);
+  const suffix = " — " + status;
   const titleWidth = width - visibleWidth(suffix);
   return titleWidth >= 4
-    ? truncateToWidth(title, titleWidth) + suffix
-    : truncateToWidth(`${open ? "▾" : "▸"} ${heading.status} · ${heading.title}`, width);
+    ? fitNoticeTitle({prefix, title}, titleWidth, paint) + suffix
+    : fitNoticeTitle({prefix: prefix + status + " · ", title}, width, paint);
 }
 
 interface NoticeHost {
   isMounted(view: OrdinaryNoticeView): boolean;
   outputPad(): number | undefined;
   requestRender(): void;
+  paintTitle: PaintNoticeTitle;
 }
 
 export class OrdinaryNoticeView extends Container {
@@ -54,7 +56,7 @@ export class OrdinaryNoticeView extends Container {
   private constructor(private readonly native: NativeNoticeBody, heading: NoticeHeading, private readonly host: NoticeHost) {
     super();
     this.header = new MouseRegion({
-      render: width => [titleLine(heading, this.native._expanded, width)], invalidate() {},
+      render: width => [titleLine(heading, this.native._expanded, width, host.paintTitle)], invalidate() {},
     }, event => {
       if (event.type !== "click" || event.button !== "left" || !this.compact || !host.isMounted(this)) return undefined;
 

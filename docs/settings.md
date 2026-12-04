@@ -147,9 +147,11 @@ In the terminal, **Appearance** shows a **Preview** below the settings. Use the 
 | Transcript appearance | `display.messageAppearance` | Classic (key omitted) | Classic (`"pi"`), Codex-like (`"codex"`), Claude-like (`"claude"`) |
 | Tool row style | `display.toolRowStyle` | Preset (key omitted) | Preset, or any of the three styles above |
 | Error highlight | `display.toolFailureEmphasis` | Style default (key omitted) | Custom parts: `"icon"`, `"name"`, `"arguments"`, `"error-text"` |
+| Notice title color | `display.noticeTitleColor` | Preset (key omitted) | Terminal default (`"terminal"`), Theme text (`"text"`), Muted (`"muted"`) |
+| Compaction title color | `display.compactionTitleColor` | Follow Notice (key omitted) | The same colors as Notice title color |
 | Working indicator | `display.workingIndicator` | Preset (key omitted) | Preset, Pi default (`"pi"`), or Static (`"static"`) |
 
-**Classic** is the original Pi Transcript UI layout. **Codex-like** marks user messages with `›` and replies with `•`. Folded calls use a bullet, as in `• Ran git status --short`. A folded group previews up to three member requests, with a count of remaining calls when it fits.
+**Classic** is the original Pi Transcript UI layout. **Codex-like** marks user messages with `›` and replies with `•`. Tool and group headings keep their bullets when opened. A folded group previews up to three member requests, with a count of remaining calls when it fits. Codex-like removes extra space below compatible user messages and above expanded tool bodies. The contents keep their native line breaks and controls.
 
 **Claude-like** marks user messages with `❯` and replies with `⏺`. Tool summaries put the request target in parentheses when available, as in `⏺ Bash(git status --short)`. Groups use an indented heading without an arrow, such as `Searched for 1 pattern, read 2 files`. Opening a group keeps the heading and reveals its calls below it.
 
@@ -161,13 +163,17 @@ Version 2 stores the parts as an array, such as `["icon", "name"]` or `[]` for n
 
 Codex-like and Claude-like use the theme's success color on the marker when a tool reports successful completion. For `exec_command` and `write_stdin`, they also need a confirmed zero exit; a nonzero exit alone is not a tool failure. Code's aggregate header stays neutral unless the invocation itself fails.
 
-Both alternate presets align wrapped message text and use the terminal background for user messages. Messages the extension cannot adapt keep their native appearance. In Pi fullscreen, copying a selection includes any role marker it covers.
+All three appearances leave a blank line between prose and a visible thinking block that follows it in the same reply. Both alternate presets align wrapped message text and use the terminal background for user messages. Messages the extension cannot adapt keep their native appearance. In Pi fullscreen, copying a selection includes any role marker it covers.
 
-**Working indicator** changes the marker beside Pi's working text. With **Preset**, Codex-like alternates `•` and `◦` every 600 ms; Classic and Claude-like leave the indicator to Pi. Choose **Pi default** to keep Pi's indicator with any appearance, or **Static** for a fixed `●`. Focus the setting to see a sample before saving.
+To mute checkpoints without changing other notices, leave **Notice title color** at **Preset** and choose **Muted** for **Compaction title color**. **Follow Notice** uses the effective Notice title color. All current presets use the terminal default foreground; **Theme text** and **Muted** use the active Pi theme. Disclosure markers, status, warnings, and expanded content keep their existing appearance.
+
+Before downgrading to a release without these options, remove `display.noticeTitleColor` and `display.compactionTitleColor` wherever they are present.
+
+**Working indicator** changes the marker beside Pi's working text. With **Preset**, Codex-like alternates `•` and `◦` every 600 ms, Claude-like shows an animated star, and Classic uses Pi's indicator. Choose **Pi default** for Pi's indicator in any appearance, or **Static** for a fixed `●`. Focus the setting to preview it.
 
 Save or Use applies the choice in this window. Hosts without Pi's working indicator API keep their existing display. Extensions that customize this indicator share the same Pi setting; the last change takes effect. Remove `display.workingIndicator` before reverting to a release that does not recognize it.
 
-To restore the default appearance, select **Classic**, **Preset** for tool rows and the working indicator, and **Style default** for errors.
+To restore the default appearance, select **Classic**, **Preset** for tool rows, the Notice title and the working indicator, **Follow Notice** for the Compaction title, and **Style default** for errors.
 
 ## Codemode
 

@@ -53,7 +53,7 @@ it("applies the same saved appearance to messages and groups without refolding o
   expect(f.lines()).toContain("› Compare the saved files");
   const codexMembers = openMembers.map(line => line.replace("▸ ", "• "));
   expect(members()).toEqual(codexMembers);
-  click(f.lines(), line => /^▾ Explored 3 /.test(line));
+  click(f.lines(), line => /^• Explored 3 /.test(line));
   const folded = f.lines();
   expect(folded.some(line => /^• Explored 3 /.test(line))).toBe(true);
   expect(folded).toContain('  └ Search "TODO"');
@@ -61,6 +61,7 @@ it("applies the same saved appearance to messages and groups without refolding o
   expect(folded).toContain("    Read /fixture/second.txt");
   expect(folded).not.toContain("FOLLOWING TOOL BODY");
   click(folded, line => line.startsWith("• Ran echo AFTER"));
+  expect(f.lines().find(line => line.includes("Ran echo AFTER"))).toBe(folded.find(line => line.includes("Ran echo AFTER")));
   expect(f.lines().some(line => line.includes("FOLLOWING TOOL BODY"))).toBe(true);
   click(f.lines(), line => line === "    Read /fixture/second.txt");
   expect(members()).toEqual(codexMembers);
@@ -88,7 +89,7 @@ it("applies the same saved appearance to messages and groups without refolding o
   click(f.lines(), claudeHeading);
   expect(members()).toEqual([]);
 
-  const followingCodex = (line: string) => /^[•▾] Ran echo AFTER/.test(line);
+  const followingCodex = (line: string) => line.startsWith("• Ran echo AFTER");
   expect(f.lines().some(followingCodex)).toBe(true);
   await style("Codex-like", "Classic", "Cancel");
   expect(f.lines().some(followingCodex)).toBe(true);
@@ -152,7 +153,7 @@ it("saves independent failure emphasis on open tools and keeps explicit defaults
   expect((await settings()).toolFailureEmphasis).toBeUndefined();
 
   await save("Tool row style: Claude-like", "Codex-like");
-  expect(heading()).toContain(error("▾"));
+  expect(heading()).toContain(error("•"));
   expect(heading()).toContain(error("— error"));
   expect(heading()).not.toBe(original);
   await save("Tool row style: Codex-like", "Preset (Classic)");

@@ -1,10 +1,11 @@
 import { expect, it, vi } from "vitest";
 import { AssistantMessageComponent, UserMessageComponent, initTheme } from "@earendil-works/pi-coding-agent";
-import { Container, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { Container, Spacer, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
 import { resolveAppearance } from "../../src/transcript-appearance.js";
 import { fullscreenInput } from "../fixtures/native-fullscreen.js";
 import { compactionFixture, usage } from "./fixtures/compaction.js";
+import { nativeTool, nativeTranscript } from "./fixtures/native-components.js";
 
 type AssistantMessage = Parameters<AssistantMessageComponent["updateContent"]>[0];
 const assistant = (content: AssistantMessage["content"], stopReason: AssistantMessage["stopReason"] = "stop"): AssistantMessage =>
@@ -30,18 +31,31 @@ it("styles restored messages without changing individual tool rows or disclosure
   const user = chat.children.find(child => child instanceof UserMessageComponent)!;
   const source = [...chat.children];
   const userBefore = user.render(width);
+  const gapBeforeReply = () => {
+    const lines = chat.render(width).map(stripTerminalSequences);
+    const reply = lines.findIndex(line => line.includes("The first response."));
+    let firstBlank = reply;
+    while (firstBlank > 0 && !lines[firstBlank - 1]!.trim()) firstBlank--;
+    return reply - firstBlank;
+  };
+  const classicGap = gapBeforeReply();
   const getTheme = () => f.owner.session.extensionRunner.getUIContext().theme;
   const appearance = attachTranscriptPresentation(f.mode.ui, { getTheme, requestRender() {},
     appearance: resolveAppearance({messageAppearance: "codex", toolRowStyle: "pi"}) });
   try {
     const group = appearance.targets()[0]!;
     expect(group.kind).toBe("group");
+    const isGroupHeading = (line: string) => /^(?:[•▸▾] | {2})Read 2 /.test(line);
+    const groupHeading = () => visible(chat.render(width)).find(isGroupHeading);
+    const foldedHeading = groupHeading();
+    expect(foldedHeading).toMatch(/^• Read 2 /);
     group.setExpanded(true);
+    expect(groupHeading()).toBe(foldedHeading);
     const toolRows = () => chat.children.filter(child => !(child instanceof UserMessageComponent) &&
       !(child instanceof AssistantMessageComponent)).flatMap(child => child.render(width));
     const before = toolRows();
     const individualRows = (lines: readonly string[]) =>
-      lines.filter(line => !/^(?:▾ | {2})Read 2 /.test(stripTerminalSequences(line)));
+      lines.filter(line => !isGroupHeading(stripTerminalSequences(line)));
     const background = getTheme().getBgAnsi("userMessageBg");
     expect(background.length).toBeGreaterThan(0);
     expect(userBefore.some(line => line.includes(background))).toBe(true);
@@ -50,28 +64,66 @@ it("styles restored messages without changing individual tool rows or disclosure
       .toEqual(userBefore.flatMap(line => line.match(/\x1b\]133;[ABC]\x07/g) ?? []));
 
     const userLines = visible(user.render(width));
+    expect(gapBeforeReply()).toBe(classicGap - 1);
     expect(userLines[0]).toMatch(/^› A wide prompt/);
     expect(userLines.slice(1).every(line => /^ {2}\S/.test(line))).toBe(true);
-    expect(visible(chat.render(width)).filter(line => line.startsWith("• "))).toEqual(["• The first response."]);
+    expect(visible(chat.render(width)).filter(line => line.startsWith("• ") && !isGroupHeading(line))).toEqual(["• The first response."]);
     expect(chat.render(width).every(line => visibleWidth(line) <= width)).toBe(true);
     expect(chat.children).toEqual(source);
 
     appearance.setAppearance(resolveAppearance({messageAppearance: "claude", toolRowStyle: "pi"}));
+    expect(gapBeforeReply()).toBe(classicGap);
     expect(visible(user.render(width))[0]).toMatch(/^❯ A wide prompt/);
     expect(visible(chat.render(width))).toContain("⏺ The first response.");
     const claude = toolRows();
-    expect(visible(claude)).toEqual(visible(before).map(line => line.replace(/^▾ (?=Read 2 )/, "  ")));
+    expect(visible(claude)).toEqual(visible(before).map(line => line.replace(/^• (?=Read 2 )/, "  ")));
     expect(individualRows(claude)).toEqual(individualRows(before));
     expect(appearance.targets()[0]).toBe(group);
     expect(group.expanded).toBe(true);
 
     appearance.setAppearance(resolveAppearance());
     expect(user.render(width)).toEqual(userBefore);
-    expect(toolRows()).toEqual(before);
+    expect(groupHeading()).toBe(foldedHeading!.replace(/^• /, "▾ "));
+    expect(individualRows(toolRows())).toEqual(individualRows(before));
     expect(appearance.targets()[0]).toBe(group);
     expect(group.expanded).toBe(true);
     expect(JSON.stringify(f.manager.getEntries())).toBe(original);
   } finally { appearance(); }
+});
+
+it("uses compact outer spacing in Codex-like without removing renderer blank lines or controls", () => {
+  initTheme("dark");
+  const { root, chat } = nativeTranscript();
+  const tool = nativeTool({
+    name: "fixture", id: "1", args: {},
+    definition: { renderCall: () => new Text("CALL", 0, 0),
+      renderResult: () => new Text("FIRST\n\nLAST", 0, 0) },
+  });
+  const width = 72;
+  tool.updateResult({ content: [{type: "text", text: "receipt"}], isError: false }, false);
+  tool.setExpanded(true);
+  chat.addChild(tool);
+  const nativeBody = tool.render(width);
+  const look = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender() {},
+    appearance: resolveAppearance({messageAppearance: "codex"}) });
+  const rows = () => chat.render(width);
+  const click = (lines: readonly string[], y: number, x: number) => chat.handleMouse({
+    type: "click", button: "left", x, y, width, height: lines.length,
+    screenX: x, screenY: y, shift: false, alt: false, ctrl: false,
+  });
+  try {
+    const expanded = rows();
+    expect(stripTerminalSequences(expanded[1]!)).toMatch(/^• fixture\b/);
+    expect(expanded.slice(2)).toEqual(nativeBody.slice(1));
+    const output = expanded.findIndex(line => stripTerminalSequences(line).includes("LAST"));
+    expect(output).toBeGreaterThan(1);
+    click(expanded, output, stripTerminalSequences(expanded[output]!).indexOf("LAST"));
+    const folded = rows();
+    expect(folded).toEqual(expanded.slice(0, 2));
+    click(folded, 1, 0);
+    look.setAppearance(resolveAppearance({messageAppearance: "claude", toolRowStyle: "codex"}));
+    expect(rows().slice(2)).toEqual(nativeBody);
+  } finally { look(); }
 });
 
 it("fits native streaming messages and routes the thinking control after padding changes", async () => {
@@ -106,9 +158,78 @@ it("fits native streaming messages and routes the thinking control after padding
       screenX: 5, screenY: y, shift: false, alt: false, ctrl: false })?.handled).toBe(true);
     expect(visible(chat.render(width))).toContainEqual(expect.stringContaining("Native details"));
 
+    live.updateContent(assistant([paragraph]), false);
     const nativeNarrow = AssistantMessageComponent.prototype.render.call(live, 3);
     expect(live.render(3)).toEqual(nativeNarrow);
   } finally { look(); }
+});
+
+it("separates prose from the next thinking block in every appearance and preserves disclosure", () => {
+  initTheme("dark", false);
+  const { root, chat } = nativeTranscript();
+  const content = [text("Before reasoning"), { type: "thinking" as const, thinking: "Native reasoning" }, text("After reasoning")];
+  const reply = new AssistantMessageComponent(undefined, true);
+  chat.addChild(reply);
+  const look = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender() {} });
+  const width = 72;
+  const plain = (lines: readonly string[]) => lines.map(line => stripTerminalSequences(line).trimEnd());
+  const rows = () => plain(chat.render(width));
+  const gap = (lines: readonly string[], before: string, after: string) => {
+    const start = lines.findIndex(line => line.includes(before)), end = lines.findIndex(line => line.includes(after));
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    return lines.slice(start + 1, end);
+  };
+  const click = (lines: readonly string[], y: number) => chat.handleMouse({
+    type: "click", button: "left", x: 5, y, width, height: lines.length,
+    screenX: 5, screenY: y, shift: false, alt: false, ctrl: false,
+  });
+  try {
+    for (const preset of ["pi", "codex", "claude", "pi"] as const) {
+      look.setAppearance(resolveAppearance({ messageAppearance: preset }));
+      for (const streaming of [true, false]) {
+        reply.updateContent(assistant(content), streaming);
+        const collapsed = rows();
+        expect(gap(collapsed, "Before reasoning", "Thinking...")).toEqual([""]);
+        expect(gap(collapsed, "Thinking...", "After reasoning")).toEqual([""]);
+      }
+    }
+
+    const collapsed = rows();
+    const label = collapsed.findIndex(line => line.includes("Thinking..."));
+    expect(click(collapsed, label - 1)?.handled).not.toBe(true);
+    expect(rows()).toEqual(collapsed);
+    expect(click(collapsed, label)?.handled).toBe(true);
+    const expanded = rows();
+    expect(gap(expanded, "Before reasoning", "Native reasoning")).toEqual([""]);
+    expect(gap(expanded, "Native reasoning", "After reasoning")).toEqual([""]);
+
+    look();
+    expect(gap(rows(), "Before reasoning", "Native reasoning")).toEqual([]);
+  } finally { look(); }
+});
+
+it("does not add rows for a native separator, an invisible label, or a separate reply", () => {
+  initTheme("dark", false);
+  const { root, chat } = nativeTranscript();
+  const thought = { type: "thinking" as const, thinking: "Native reasoning" };
+  const reply = new AssistantMessageComponent(assistant([text("Before reasoning"), thought]), true);
+  chat.addChild(reply);
+  const attachedRows = () => {
+    const look = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender() {} });
+    try { return chat.render(72); } finally { look(); }
+  };
+
+  const content = Reflect.get(reply, "contentContainer") as Container;
+  content.children.splice(content.children.length - 1, 0, new Spacer(1));
+  expect(attachedRows()).toEqual(chat.render(72));
+
+  reply.setHiddenThinkingLabel("");
+  expect(attachedRows()).toEqual(chat.render(72));
+
+  reply.updateContent(assistant([text("Before reasoning")]), false);
+  chat.addChild(new AssistantMessageComponent(assistant([thought]), true));
+  expect(attachedRows()).toEqual(chat.render(72));
 });
 
 it("keeps foreign and later replaced message renderers native", () => {

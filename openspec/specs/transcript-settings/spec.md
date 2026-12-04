@@ -277,7 +277,7 @@ Appearance SHALL offer Preset, Pi default and Static. Omission of `display.worki
 
 - **WHEN** Pi shows its working status and the profile follows Preset
 - **THEN** Codex-like alternates `•` and `◦` at 600 ms
-- **AND** Classic and Claude-like leave the indicator to Pi
+- **AND** Claude-like uses a star animation and Classic leaves the indicator to Pi
 
 #### Scenario: Keep one working indicator while trying another appearance
 
@@ -290,6 +290,33 @@ Appearance SHALL offer Preset, Pi default and Static. Omission of `display.worki
 - **WHEN** Save or Use changes the effective indicator on a capable interactive host
 - **THEN** Pi uses the new indicator in that window without a reload, including if the working row is already visible
 - **AND** a move from a custom indicator to Pi default restores Pi's standard indicator
+
+### Requirement: Choose title colors for notices and compaction checkpoints
+
+Profiles SHALL store the Notice and Compaction title foreground choices: terminal default, Pi theme text or Pi theme muted. Without an override, Notice SHALL use the preset default and Compaction SHALL use the resolved Notice foreground. Explicit values SHALL persist in both settings formats, even when they match the default.
+
+#### Scenario: Load settings with no title color overrides
+
+- **WHEN** a profile uses any current preset and omits both title colors
+- **THEN** both titles retain the terminal default foreground
+
+#### Scenario: Mute only the checkpoint title
+
+- **WHEN** the running profile uses the terminal default for notices and the muted theme color for compaction
+- **THEN** the checkpoint title uses the current theme's muted foreground and ordinary notice titles keep the terminal foreground
+- **AND** disclosure markers, status and warnings, expanded bodies and visible text are unchanged
+
+#### Scenario: Follow the notice color again
+
+- **WHEN** the user chooses Follow Notice for the Compaction title and applies the profile
+- **THEN** its title uses the resolved Notice title color
+- **AND** subsequent changes to the Notice title color also affect the checkpoint title
+
+#### Scenario: Preview or apply title colors
+
+- **WHEN** the user changes either title color in the Appearance editor
+- **THEN** the preview reflects the draft, and the live transcript keeps the applied settings until Save or Use
+- **AND** applying the setting changes the color of mounted supported titles without changing their disclosure state
 
 ### Requirement: Preview draft appearance inline
 

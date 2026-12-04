@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import * as Pi from "@earendil-works/pi-coding-agent";
 import { isRecord } from "./intent.js";
-import { Container, Spacer, stripTerminalSequences, truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import { Box, Container, Markdown, Spacer, stripTerminalSequences, truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import { GROUP_BARRIER, GROUP_BRIDGE, stepAdjacentRun, type GroupingRole } from "./adjacent-runs.js";
 import { recognizedToolOperation, type FileCapabilities } from "./classify.js";
 import { relatedGroupingPolicy, type GroupingKey, type GroupingPolicy, type ToolGroupingRole } from "./grouping-policy.js";
@@ -20,9 +20,11 @@ import { codemodeSummary, type CodeInvocationSummary } from "./codemode/summary.
 import { recordMountedParent, type CodemodeParent } from "./codemode/pi.js";
 import { toolDurationMs } from "./tool-duration.js";
 import { toolPhase, type ToolPhase } from "./tool-phase.js";
-import { addMessageGutter, messageGutter, type MessageRole } from "./message-appearance.js";
-import { failureEmphasisKey, resolveAppearance, type AppearancePreset, type ToolRowAppearance, type TranscriptAppearance } from "./transcript-appearance.js";
+import { addMessageGutter, messageGutter, omitUserBottomPadding, type MessageRole } from "./message-appearance.js";
+import { inlineNativeToolBody } from "./native-tool-body.js";
+import { failureEmphasisKey, resolveAppearance, type AppearancePreset, type TranscriptAppearance } from "./transcript-appearance.js";
 import { boltMessageRendering, type BoltLiveLines } from "./bolt-message-render.js";
+import { BoltThinkingSpacing, gapsBeforeThinking, spaceThinking } from "./assistant-spacing.js";
 import { shellSessionSummary } from "./shell-session-summary.js";
 
 /** Structural boundary for the actual Pi instance, not a locally imported class. */
@@ -86,6 +88,9 @@ const assistantMouse = assistantPrototype?.handleMouse;
 const userRender = userPrototype?.render;
 const containerRender = Container.prototype.render;
 const containerMouse = Container.prototype.handleMouse;
+const markdownRender = Markdown.prototype.render;
+const boxRender = Box.prototype.render;
+const spacerRender = Spacer.prototype.render;
 
 function isAssistant(component: Component): component is NativeAssistantComponent {
   if (!assistantPrototype || Reflect.getPrototypeOf(component) !== assistantPrototype) return false;
@@ -269,8 +274,17 @@ interface MessageAppearanceBinding {
   release(): CleanupOutcome;
 }
 
+function hasNativeUserBottomPadding(component: Component): boolean {
+  if (!(component instanceof Container) || component.children.length !== 1) return false;
+  const child = component.children[0]!;
+  const prototype = Reflect.getPrototypeOf(child);
+  return (prototype === Markdown.prototype && child.render === markdownRender ||
+    prototype === Box.prototype && child.render === boxRender) && Reflect.get(child, "paddingY") === 1;
+}
+
 function bindMessageAppearance(component: Component, role: MessageRole, appearance: () => AppearancePreset,
-    getTheme: PresentationOptions["getTheme"], onFailure: (failure: CleanupOutcome) => void): MessageAppearanceBinding | undefined {
+    getTheme: PresentationOptions["getTheme"], thinkingSpacing: BoltThinkingSpacing,
+    onFailure: (failure: CleanupOutcome) => void): MessageAppearanceBinding | undefined {
   const prototype = role === "user" ? userPrototype : assistantPrototype;
   const render = role === "user" ? userRender : assistantRender;
   const mouse = role === "user" ? containerMouse : assistantMouse;
@@ -278,7 +292,8 @@ function bindMessageAppearance(component: Component, role: MessageRole, appearan
       component.render !== render || component.handleMouse !== mouse ||
       !Object.isExtensible(component) || Object.hasOwn(component, "render") || Object.hasOwn(component, "handleMouse")) return undefined;
 
-  const bolt = role === "assistant" ? boltMessageRendering : undefined;
+  const assistant = role === "assistant" && component instanceof Container ? component : undefined;
+  const bolt = assistant ? boltMessageRendering : undefined;
   const hasNativeLiveRender = () => !bolt || Reflect.get(component, "renderLive") === bolt.renderLive;
   if (!hasNativeLiveRender()) return undefined;
 
@@ -291,24 +306,34 @@ function bindMessageAppearance(component: Component, role: MessageRole, appearan
     return typeof padding === "number" ? messageGutter(appearance(), role, width, padding) : undefined;
   };
 
-  let frame: { source: BoltLiveLines; revision: number; marker: string; width: number; styled: BoltLiveLines } | undefined;
-  const live = bolt && function (this: Component, width: number): BoltLiveLines | undefined {
+  let paintedGaps: { width: number; height: number; before: readonly number[] } | undefined;
+  const space = (lines: readonly string[], gaps: readonly number[], width: number) => {
+    paintedGaps = gaps.length ? { width, height: lines.length + gaps.length, before: gaps } : undefined;
+    return spaceThinking(lines, gaps);
+  };
+
+  let frame: { source: BoltLiveLines; revision: number; marker: string | undefined; width: number; styled: BoltLiveLines } | undefined;
+  const live = bolt && assistant && function (this: Component, width: number): BoltLiveLines | undefined {
     if (this !== component || !compatible()) {
       frame = undefined;
+      paintedGaps = undefined;
       return undefined;
     }
     const layout = gutter(width);
-    const source = bolt.renderLive.call(component, width - (layout?.columns ?? 0));
-    if (!layout || source.lines.length === 0) {
-      frame = undefined;
-      return source;
-    }
-    if (frame?.source === source && frame.revision === source.revision && frame.marker === layout.marker && frame.width === width)
+    const innerWidth = width - (layout?.columns ?? 0);
+    const source = bolt.renderLive.call(component, innerWidth);
+    if (frame?.source === source && frame.revision === source.revision && frame.marker === layout?.marker && frame.width === width)
       return frame.styled;
 
-    const styled = new bolt.Lines();
-    styled.lines = addMessageGutter(source.lines, layout);
-    frame = { source, revision: source.revision, marker: layout.marker, width, styled };
+    const spaced = space(source.lines, thinkingSpacing.fromLive(assistant, innerWidth, source), width);
+    const rows = layout && source.lines.length ? addMessageGutter(spaced ?? source.lines, layout) : spaced;
+    let styled = source;
+    if (rows) {
+      const projected = new bolt.Lines();
+      projected.lines = rows;
+      styled = projected;
+    }
+    frame = { source, revision: source.revision, marker: layout?.marker, width, styled };
     return styled;
   };
   const paint: Component["render"] = function (this: Component, width) {
@@ -316,22 +341,43 @@ function bindMessageAppearance(component: Component, role: MessageRole, appearan
       const result = live.call(this, width);
       return result ? result.lines : Reflect.apply(active ? prototype.render : render, this, [width]);
     }
-    const layout = compatible() ? gutter(width) : undefined;
-    if (!layout) return Reflect.apply(active ? prototype.render : render, this, [width]);
+    if (this !== component || !compatible()) {
+      paintedGaps = undefined;
+      return Reflect.apply(active ? prototype.render : render, this, [width]);
+    }
+    const layout = gutter(width);
+    const innerWidth = width - (layout?.columns ?? 0);
+    const lines = Reflect.apply(render, this, [innerWidth]);
+    const spaced = (assistant && space(lines, gapsBeforeThinking(assistant, innerWidth, lines), width)) ?? lines;
+    if (!layout) return spaced;
     const background = role === "user" ? getTheme().getBgAnsi?.("userMessageBg") : undefined;
-    return addMessageGutter(Reflect.apply(render, this, [width - layout.columns]), layout, background);
+    const styled = addMessageGutter(spaced, layout, background);
+    return role === "user" && appearance() === "codex" && hasNativeUserBottomPadding(component)
+      ? omitUserBottomPadding(styled) : styled;
   };
   const handleMouse: typeof containerMouse = function (this: Component, event) {
-    const layout = compatible() ? gutter(event.width) : undefined;
-    if (!layout) return (active ? prototype.handleMouse : mouse)?.call(this, event);
-    if (event.x < layout.columns) return undefined;
-    return mouse.call(this, { ...event, x: event.x - layout.columns, width: event.width - layout.columns });
+    if (this !== component || !compatible()) return (active ? prototype.handleMouse : mouse)?.call(this, event);
+    const columns = gutter(event.width)?.columns ?? 0;
+    if (columns && event.x < columns) return undefined;
+
+    let { y, height } = event;
+    const gaps = paintedGaps;
+    if (gaps?.width === event.width && gaps.height === height) {
+      for (const before of gaps.before) {
+        if (y < before) break;
+        if (y === before) return undefined;
+        y--;
+      }
+      height -= gaps.before.length;
+    }
+    return mouse.call(this, { ...event, x: event.x - columns, width: event.width - columns, y, height });
   };
   const ownRender = { value: paint, writable: true, configurable: true, enumerable: false };
   const ownMouse = { value: handleMouse, writable: true, configurable: true, enumerable: false };
   const release = () => {
     active = false;
     frame = undefined;
+    paintedGaps = undefined;
     return combineCleanup([
       restoreIfOwned(component, "handleMouse", ownMouse, () => restoreDescriptor(component, "handleMouse", undefined)),
       restoreIfOwned(component, "render", ownRender, () => restoreDescriptor(component, "render", undefined)),
@@ -407,7 +453,7 @@ type DecorationAttempt = { kind: "decorated"; binding: ToolDecoration } |
 
 /** Scoped native-tree access leaves Pi's state, definition, shell and lifecycle authoritative. */
 function decorateTool(tool: NativeToolComponent, readOrder: () => void, options: PresentationOptions, capabilities: FileCapabilities,
-  toolRowAppearance: () => ToolRowAppearance,
+  appearance: () => TranscriptAppearance,
   onUpdate: (() => void) | undefined,
   onFailure: (error: unknown, cleanup: CleanupOutcome) => void, parameters?: unknown): DecorationAttempt {
   let group: ToolGroup | null = null;
@@ -475,7 +521,7 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     const indent = group && group.members.length > 1 ? "  " : "";
     const contentWidth = width === undefined ? undefined : Math.max(0, width - indent.length);
     const limits = options.displayLimits ?? DEFAULT_DISPLAY_LIMITS;
-    const toolRow = { ...toolRowAppearance(), expanded: tool.expanded };
+    const toolRow = { ...appearance().toolRows, expanded: tool.expanded };
     const limitsKey = `${limits.rowMaxWidth}:${limits.commandMaxWidth}:${limits.intentMaxWidth}:${limits.commandPreview}:${limits.toolDuration}:${toolRow.style}:${failureEmphasisKey(toolRow.failureEmphasis)}:${toolRow.expanded}`;
     const home = process.env["HOME"];
     const intent = options.resolveIntent ? options.resolveIntent(tool.toolCallId, tool.args) : intentFromArgs(tool.args);
@@ -508,7 +554,9 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     get children() { return children.read(); },
     render: (width) => native(() => originalRender.call(tool, width)),
     invalidate: () => native(() => originalInvalidate.call(tool)),
+    handleMouse: (event) => native(() => originalMouse?.call(tool, event)),
   };
+  const inlineBody = body.children[0]?.render === spacerRender ? inlineNativeToolBody(tool, body) : body;
   const spacer = new Spacer(1);
   const projectedChildren = (): Component[] => {
     const current = group;
@@ -516,7 +564,8 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     const first = !grouped || current.members[0] === binding;
     const header: Component[] = first ? [spacer, ...(grouped ? [current] : [])] : [];
     if (grouped && !current.expanded) return header;
-    return [...header, row, ...(!projection?.items && tool.expanded ? [body] : [])];
+    if (projection?.items || !tool.expanded) return [...header, row];
+    return [...header, row, appearance().preset === "codex" ? inlineBody : body];
   };
   const target: DisclosureTarget = {
     kind: "item",
@@ -566,7 +615,7 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     for (const child of children) {
       const height = child.render(event.width).length;
       if (event.y >= offset && event.y < offset + height) {
-        if (child === body) return native(() => originalMouse?.call(tool, { ...event, y: event.y - offset, height }));
+        if (child === body || child === inlineBody) return child.handleMouse?.({ ...event, y: event.y - offset, height });
         if (child === spacer) return undefined;
         if (event.type === "press" && event.button === "left") return { handled: true };
         if (event.type === "click" && event.button === "left") {
@@ -639,9 +688,10 @@ export class UnsupportedTranscriptContainerError extends Error {
   }
 }
 
-interface AssistantBridgeHandoff {
+interface AssistantPresentationHandoff {
   readonly chat: ChatContainer;
   readonly bridges: WeakSet<Component>;
+  readonly thinkingSpacing: BoltThinkingSpacing;
 }
 
 interface AssistantObservation {
@@ -654,7 +704,7 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   return bindTranscriptPresentation(root, options);
 }
 
-function bindTranscriptPresentation(root: unknown, options: PresentationOptions, handoff?: AssistantBridgeHandoff): PresentationAttachment {
+function bindTranscriptPresentation(root: unknown, options: PresentationOptions, handoff?: AssistantPresentationHandoff): PresentationAttachment {
   const children = isRecord(root) ? root.children : undefined;
   const document = (Array.isArray(children) ? children[0] : undefined) as Partial<ChatContainer> | undefined;
   // Pi 0.85.1 puts header, resource notices and chat inside its document.
@@ -681,6 +731,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const groupingRoles = new Map<NativeToolComponent, ToolGroupingRole>();
   const assistantObservations = new Map<Component, AssistantObservation>();
   const pendingAssistantBridges = handoff?.chat === container ? handoff.bridges : new WeakSet<Component>();
+  const thinkingSpacing = handoff?.chat === container ? handoff.thinkingSpacing : new BoltThinkingSpacing();
   const messageLooks = new Map<Component, MessageAppearanceBinding>();
   let appearance = options.appearance ?? resolveAppearance();
   const parameters = new Map<NativeToolComponent, unknown>();
@@ -787,12 +838,12 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     if (outcome.kind === "cleanup-incomplete") reportSafely(() => options.onCleanupIncomplete?.(source, outcome));
   };
   const observeMessageAppearance = (child: Component) => {
-    if (appearance.preset === "pi" || messageLooks.has(child)) return;
+    if (messageLooks.has(child)) return;
     try {
       const role = isAssistant(child) ? "assistant"
-        : userPrototype && Reflect.getPrototypeOf(child) === userPrototype ? "user" : undefined;
+        : appearance.preset !== "pi" && userPrototype && Reflect.getPrototypeOf(child) === userPrototype ? "user" : undefined;
       if (!role) return;
-      const binding = bindMessageAppearance(child, role, () => appearance.preset, options.getTheme,
+      const binding = bindMessageAppearance(child, role, () => appearance.preset, options.getTheme, thinkingSpacing,
         failure => reportCleanup({ kind: "attachment" }, failure));
       if (binding) messageLooks.set(child, binding);
     } catch (error) {
@@ -856,9 +907,11 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
               const copy = bolt.compactedCopy.call(this);
               if (this === child && observing && active && child.updateContent === update) {
                 try {
-                  if (bolt.isCompacted.call(child) && readAssistantRole(child) === GROUP_BRIDGE &&
-                      isAssistant(copy) && bolt.isCompacted.call(copy)) pendingAssistantBridges.add(copy);
-                } catch (error) { reportUnsupported("assistant group bridge", error); }
+                  if (isAssistant(copy) && bolt.isCompacted.call(copy)) {
+                    thinkingSpacing.followCopy(child, copy);
+                    if (bolt.isCompacted.call(child) && readAssistantRole(child) === GROUP_BRIDGE) pendingAssistantBridges.add(copy);
+                  }
+                } catch (error) { reportUnsupported("assistant compaction", error); }
               }
               return copy;
             },
@@ -940,7 +993,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     };
     let attempt: DecorationAttempt;
     try {
-      attempt = decorateTool(child, readPendingOrder, options, capability, () => appearance.toolRows, () => {
+      attempt = decorateTool(child, readPendingOrder, options, capability, () => appearance, () => {
         attachCodeScope();
         if (parsePatch || codeBinding || name === "exec_command") refresh();
       }, failed, parameters.get(child));
@@ -1290,7 +1343,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
           bridges.add(child);
       }
       const cleanup = release();
-      return bindTranscriptPresentation(root, next, cleanup.kind === "complete" ? { chat: container, bridges } : undefined);
+      return bindTranscriptPresentation(root, next, cleanup.kind === "complete" ? { chat: container, bridges, thinkingSpacing } : undefined);
     },
     setAppearance(next: TranscriptAppearance): void {
       const messagesChanged = next.preset !== appearance.preset;
@@ -1298,13 +1351,11 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
         failureEmphasisKey(next.toolRows.failureEmphasis) === failureEmphasisKey(appearance.toolRows.failureEmphasis)) return;
       appearance = next;
       if (messagesChanged) {
-        if (next.preset === "pi") {
-          for (const child of messageLooks.keys()) reportCleanup({ kind: "attachment" }, releaseMessageAppearance(child));
-        } else {
-          for (const child of sourceChildren()) {
-            if (messageLooks.has(child)) boltMessageRendering?.notify(child);
-            else observeMessageAppearance(child);
-          }
+        for (const child of sourceChildren()) {
+          if (!messageLooks.has(child)) observeMessageAppearance(child);
+          else if (next.preset === "pi" && !isAssistant(child))
+            reportCleanup({ kind: "attachment" }, releaseMessageAppearance(child));
+          else boltMessageRendering?.notify(child);
         }
       }
       changedFrame();

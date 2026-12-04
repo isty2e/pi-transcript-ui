@@ -10,10 +10,11 @@ import { INTENT_ENTRY, IntentTransport } from "./intent-transport.js";
 import { groupingPolicy } from "./grouping-policy.js";
 import { selectedProfile, singleProfileSettings, SettingsFile, type Settings, type SettingsDocument } from "./settings.js";
 import { editSettings } from "./settings-ui.js";
-import { resolveAppearance, resolveWorkingIndicator, WORKING_INDICATORS, type WorkingIndicator } from "./transcript-appearance.js";
+import { resolveAppearance, resolveNoticeTitleColors, resolveWorkingIndicator, WORKING_INDICATORS, type WorkingIndicator } from "./transcript-appearance.js";
 import { CodemodeRuntime } from "./codemode/pi.js";
 import { CodemodePresentation } from "./codemode/view.js";
 import { CompactionRuntime } from "./compaction/pi.js";
+import { paintNoticeTitle } from "./notices/title.js";
 import { observeNativeMode, NativeModeCleanupError, type NativeModeObservation } from "./native-mode.js";
 import packageMetadata from "../package.json" with { type: "json" };
 
@@ -65,11 +66,12 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   let retiringSession: Promise<void> | undefined;
   const codemode = new CodemodeRuntime(pi, () => runningProfile.settings.display.codemode);
   const codemodePresentation = new CodemodePresentation(codemode);
-  const compaction = new CompactionRuntime();
   let nativeObservation: NativeModeObservation | undefined;
   let nativeFailure: unknown;
   let pendingDiscoveryCleanup: (() => void) | undefined;
   let nativeContext: ExtensionContext | undefined;
+  const compaction = new CompactionRuntime((kind, title) =>
+    paintNoticeTitle(nativeContext?.ui.theme, resolveNoticeTitleColors(runningProfile.settings.display)[kind], title));
   let detach: PresentationAttachment | undefined;
   let closeNavigator: (() => void) | undefined;
   let reconfigure: (() => void) | undefined;
@@ -274,13 +276,16 @@ export default function transcriptUi(pi: ExtensionAPI): void {
           const profile = committed.profiles.find(profile => profile.id === change.applyProfileId)!;
           const previous = runningProfile.settings;
           const updated = profile.settings;
-          const withoutAppearance = ({display: {messageAppearance, toolRowStyle, toolFailureEmphasis, workingIndicator, ...display}, ...other}: Settings) =>
+          const withoutAppearance = ({display: {messageAppearance, toolRowStyle, toolFailureEmphasis, workingIndicator,
+            noticeTitleColor, compactionTitleColor, ...display}, ...other}: Settings) =>
             ({...other, display});
           runningProfile = profile;
           applyWorkingIndicator(ctx, resolveWorkingIndicator(updated.display), resolveWorkingIndicator(previous.display));
           if (detach && isDeepStrictEqual(withoutAppearance(previous), withoutAppearance(updated))) {
             detach.setAppearance(resolveAppearance(updated.display));
           } else reconfigure?.();
+          if (!isDeepStrictEqual(resolveNoticeTitleColors(previous.display), resolveNoticeTitleColors(updated.display)))
+            settingsWindow?.requestRender();
         } else {
           const saved = committed.profiles.find(profile => profile.id === runningProfile.id);
           if (saved) runningProfile = {...runningProfile, name: saved.name};

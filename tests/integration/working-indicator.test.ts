@@ -114,6 +114,25 @@ it("retains an explicit Pi default across preset changes without writing to the 
   });
 });
 
+it("uses the Claude-like preset animation until the user selects a different indicator", async () => {
+  const f = await compactionFixture();
+  const choose = chooseSettings(f);
+  await choose("Appearance", "Transcript appearance: Classic", "Claude-like", "Back", "Save");
+
+  await whileWorking(f, async idleTimers => {
+    const initial = workingRow(f)!;
+    expect(initial).toMatch(/^✢ Working/);
+    vi.advanceTimersByTime(200);
+    const animated = workingRow(f)!;
+    expect(animated).not.toBe(initial);
+    expect(animated.slice(2)).toBe(initial.slice(2));
+
+    await choose("Appearance", "Working indicator: Preset (Claude-like)", "Pi default", "Back", "Save");
+    expect(workingRow(f)).toBe("⠋ " + initial.slice(2));
+    expect(vi.getTimerCount()).toBe(idleTimers + 1);
+  });
+});
+
 it("previews a draft working indicator on the Appearance screen without creating a live row", async () => {
   const f = await compactionFixture();
   const {context, open} = settingsCommand(f);

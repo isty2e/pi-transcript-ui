@@ -101,7 +101,7 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
     const openGroup = (rows: readonly string[]) => {
       const y = rows.findIndex(groupHeading);
       assert.ok(y >= 0, "The adjacent reads no longer form one group");
-      if (!rows[y]!.startsWith("▾")) click(rows, y, 0);
+      if (memberRows(rows).length === 0 || rows[y + 1]?.startsWith("  └ ")) click(rows, y, 0);
       return memberRows(draw());
     };
     const replies = () => chat.mountedRows.flatMap((child, index) => compactable(child) ? [{ child, index }] : []);
@@ -134,6 +134,7 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
     click(folded, folded.indexOf("    Read three.txt"), 0);
     const codex = draw();
     assert.ok(codex.includes("› Inspect the fixture files"), "A warm user row did not adopt the Codex-like appearance");
+    assert.equal(codex.find(groupHeading), folded.find(groupHeading));
     const codexMembers = openMembers.map(row => row.replace("▸ ", "• "));
     assert.deepEqual(memberRows(codex), codexMembers);
     assert.ok(codex.some(line => line.startsWith("• Thinking")));

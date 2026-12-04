@@ -11,9 +11,14 @@ export const WORKING_INDICATOR_OVERRIDES = ["pi", "static"] as const;
 export const WORKING_INDICATORS = {
   pi: undefined,
   codex: {frames: ["•", "◦"], intervalMs: 600},
+  claude: {frames: ["✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢", "·"], intervalMs: 120},
   static: {frames: ["●"]},
 } as const;
 export type WorkingIndicator = keyof typeof WORKING_INDICATORS;
+
+export const NOTICE_TITLE_COLORS = ["terminal", "text", "muted"] as const;
+export type NoticeTitleColor = typeof NOTICE_TITLE_COLORS[number];
+export const DEFAULT_NOTICE_TITLE_COLOR = "terminal" satisfies NoticeTitleColor;
 
 export function failureHighlightParts(value: ToolFailureEmphasis): readonly FailureHighlightPart[] {
   if (value === "whole-summary") return FAILURE_HIGHLIGHT_PARTS;
@@ -30,6 +35,8 @@ export interface AppearanceSettings {
   toolRowStyle?: AppearancePreset;
   toolFailureEmphasis?: ToolFailureEmphasis;
   workingIndicator?: typeof WORKING_INDICATOR_OVERRIDES[number];
+  noticeTitleColor?: NoticeTitleColor;
+  compactionTitleColor?: NoticeTitleColor;
 }
 
 export interface ToolRowAppearance {
@@ -53,7 +60,15 @@ export function usesSuccessMarker(style: AppearancePreset): boolean {
 }
 
 export function resolveWorkingIndicator(settings: AppearanceSettings): WorkingIndicator {
-  return settings.workingIndicator ?? (settings.messageAppearance === "codex" ? "codex" : "pi");
+  return settings.workingIndicator ?? settings.messageAppearance ?? "pi";
+}
+
+export function resolveNoticeTitleColors(settings: AppearanceSettings): {
+  notice: NoticeTitleColor;
+  compaction: NoticeTitleColor;
+} {
+  const notice = settings.noticeTitleColor ?? DEFAULT_NOTICE_TITLE_COLOR;
+  return {notice, compaction: settings.compactionTitleColor ?? notice};
 }
 
 export function resolveAppearance({

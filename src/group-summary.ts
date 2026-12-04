@@ -86,7 +86,7 @@ export function groupSummary(input: GroupSummaryInput, appearance: AppearancePre
   const headingPhase = (unknown || cancelled) && done ? "pending" : phase;
   const override = headingPhase === "running" ? heading?.inProgress : headingPhase === "settled" ? heading?.completed : undefined;
   const automatic = verb[headingPhase];
-  const marker = appearance === "claude" ? " " : expanded ? "▾" : appearance === "codex" ? "•" : "▸";
+  const marker = appearance === "claude" ? " " : appearance === "codex" ? "•" : expanded ? "▾" : "▸";
   const separator = verb === verbs.call ? " · " : " ";
   const status = `${failed ? ` — ${failureText(failed)}` : ""}${cancelled ? ` — ${cancelled} cancelled` : ""}${unknown ? ` — ${unknown} completion unknown` : ""}`;
   const suffix = done ? "" : "…";
