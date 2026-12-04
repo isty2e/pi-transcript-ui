@@ -33,10 +33,11 @@ const NOTICE_TITLE_LABELS = {
 } satisfies Record<NoticeTitleColor, string>;
 
 type AppearanceUI = Pick<ExtensionContext["ui"], "select" | "custom">;
+type NoticeTitleSetting = "noticeTitleColor" | "compactionTitleColor";
 
 interface FieldChoice {
   label: string;
-  kind?: "checkbox" | "working-indicator" | "notice-title-color";
+  kind?: "checkbox" | "working-indicator" | NoticeTitleSetting;
   values: readonly string[];
   selected: number;
   set(index: number): void;
@@ -47,11 +48,11 @@ interface AppearanceDraft {
   legacyHighlight: LegacyFailureEmphasis | undefined;
 }
 
-function noticeTitleField(display: TranscriptDisplaySettings, key: "noticeTitleColor" | "compactionTitleColor",
+function noticeTitleField(display: TranscriptDisplaySettings, key: NoticeTitleSetting,
   label: string, inherited: string): FieldChoice {
   const color = display[key];
   return {
-    label, kind: "notice-title-color", values: [inherited, ...NOTICE_TITLE_COLORS.map(value => NOTICE_TITLE_LABELS[value])],
+    label, kind: key, values: [inherited, ...NOTICE_TITLE_COLORS.map(value => NOTICE_TITLE_LABELS[value])],
     selected: color === undefined ? 0 : NOTICE_TITLE_COLORS.indexOf(color) + 1,
     set(i) {
       const choice = NOTICE_TITLE_COLORS[i - 1];
@@ -118,22 +119,27 @@ function fields(draft: AppearanceDraft): FieldChoice[] {
 }
 
 function fitAppearance(fields: readonly string[], sample: readonly string[][], focus: number,
-  heading: string, preview: string, terminalRows: number): string[] {
+  heading: string, preview: string, terminalRows: number, preferredSample = sample.length - 1): string[] {
   const help = "↑↓ Select    ←→ Change    Esc Back";
   const room = Math.max(1, terminalRows - 4);
   const full = [heading, "", ...fields, "", preview, ...sample.flat(), "", help];
   if (full.length <= room) return full;
 
-  // Leave room for Pi's footer and prefer the last example when space is tight.
-  if (room < 5) return [fields[focus]!, preview, ...sample.at(-1)!, help].slice(0, room);
+  const preferred = sample[preferredSample]!;
+  if (room < 5) return [fields[focus]!, preview, ...preferred, help].slice(0, room);
   const count = Math.min(fields.length, room - 4);
   const start = Math.max(0, Math.min(focus - Math.floor(count / 2), fields.length - count));
+
+  // Reserve space for the focused example without reordering the examples.
   let examples = room - count - 3;
+  const showPreferred = preferred.length <= examples;
+  if (showPreferred) examples -= preferred.length;
   const visible: string[] = [];
-  for (const block of [...sample].reverse()) {
-    if (block.length > examples) continue;
+  for (let i = sample.length - 1; i >= 0; i--) {
+    const block = sample[i]!;
+    if (i === preferredSample ? !showPreferred : block.length > examples) continue;
     visible.unshift(...block);
-    examples -= block.length;
+    if (i !== preferredSample) examples -= block.length;
   }
   return [heading, ...fields.slice(start, start + count), preview, ...visible, help];
 }
@@ -198,11 +204,12 @@ export async function editAppearance(ui: AppearanceUI, current: AppearanceDraft,
           });
           const indicator = WORKING_INDICATORS[resolveWorkingIndicator(draft.display)];
           const kind = options[focus]?.kind;
+          const titleSample = kind === "noticeTitleColor" ? 0 : kind === "compactionTitleColor" ? 1 : undefined;
           const sample = kind === "working-indicator"
             ? [[`${indicator?.frames[0] ?? "⠋"} ${theme.fg("muted", "Working")}`]]
-            : kind === "notice-title-color" ? noticeTitleSample(draft.display, width, theme)
+            : titleSample !== undefined ? noticeTitleSample(draft.display, width, theme)
               : appearanceSample(draft.display, width, theme, colors);
-          return fitAppearance(rows, sample, focus, theme.bold(heading), theme.bold("Preview"), tui.terminal.rows)
+          return fitAppearance(rows, sample, focus, theme.bold(heading), theme.bold("Preview"), tui.terminal.rows, titleSample)
             .map(line => truncateToWidth(line, width, "…"));
         },
         handleInput(data) {

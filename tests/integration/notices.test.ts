@@ -90,14 +90,32 @@ it("applies profile title colors without changing native bodies, status or check
     expect(component?.render(100).map(stripTerminalSequences)).toContain("Preview");
     return component!;
   });
+  const terminal = f.mode.ui.terminal;
+  const originalRows = Object.getOwnPropertyDescriptor(terminal, "rows");
+  const noticeExample = "Background shell completion · 1 session";
+  const checkpointExample = "Compacted from 12,000 tokens";
+  const titleExamples = () => preview.render(100).filter(line => line.includes(noticeExample) || line.includes(checkpointExample));
+  const expectShortPreview = (title: string) => {
+    for (const rows of [8, 12]) {
+      Object.defineProperty(terminal, "rows", {configurable: true, value: rows});
+      expect(titleExamples()).toEqual([expect.stringContaining(title)]);
+    }
+  };
   try {
     preview.handleInput?.("\x1b[A");
     preview.handleInput?.("\x1b[A");
     preview.handleInput?.("\x1b[D");
-    expect(preview.render(100).some(line => line.includes(muted("Compacted from 12,000 tokens")))).toBe(true);
+    expect(titleExamples()).toEqual([expect.stringContaining(noticeExample), expect.stringContaining(muted(checkpointExample))]);
+    expectShortPreview(muted(checkpointExample));
+    preview.handleInput?.("\x1b[A");
+    preview.handleInput?.("\x1b[D");
+    expectShortPreview(muted(noticeExample));
+    preview.handleInput?.("\x1b[C");
     expect(row(checkpoint)).toBe(initialCheckpoint);
     expect((await file.load()).original).toBeUndefined();
   } finally {
+    if (originalRows) Object.defineProperty(terminal, "rows", originalRows);
+    else Reflect.deleteProperty(terminal, "rows");
     preview.handleInput?.("\x1b");
     await editing;
   }

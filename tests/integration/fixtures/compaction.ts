@@ -20,6 +20,7 @@ export const usage = () => ({ input: 1200, output: 100, cacheRead: 500, cacheWri
 
 interface NativeAccess {
   readonly ui: Container & {
+    readonly terminal: Terminal;
     requestRender(): void;
     getFocusedComponent(): Component | null;
     queryTerminalColors(): Promise<Record<string, never>>;
