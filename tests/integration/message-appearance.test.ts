@@ -36,12 +36,17 @@ it("styles restored messages without changing individual tool rows or disclosure
   try {
     const group = appearance.targets()[0]!;
     expect(group.kind).toBe("group");
+    const isGroupHeading = (line: string) => /^(?:[•▸▾] | {2})Read 2 /.test(line);
+    const groupHeading = () => visible(chat.render(width)).find(isGroupHeading);
+    const foldedHeading = groupHeading();
+    expect(foldedHeading).toMatch(/^• Read 2 /);
     group.setExpanded(true);
+    expect(groupHeading()).toBe(foldedHeading);
     const toolRows = () => chat.children.filter(child => !(child instanceof UserMessageComponent) &&
       !(child instanceof AssistantMessageComponent)).flatMap(child => child.render(width));
     const before = toolRows();
     const individualRows = (lines: readonly string[]) =>
-      lines.filter(line => !/^(?:▾ | {2})Read 2 /.test(stripTerminalSequences(line)));
+      lines.filter(line => !isGroupHeading(stripTerminalSequences(line)));
     const background = getTheme().getBgAnsi("userMessageBg");
     expect(background.length).toBeGreaterThan(0);
     expect(userBefore.some(line => line.includes(background))).toBe(true);
@@ -52,7 +57,7 @@ it("styles restored messages without changing individual tool rows or disclosure
     const userLines = visible(user.render(width));
     expect(userLines[0]).toMatch(/^› A wide prompt/);
     expect(userLines.slice(1).every(line => /^ {2}\S/.test(line))).toBe(true);
-    expect(visible(chat.render(width)).filter(line => line.startsWith("• "))).toEqual(["• The first response."]);
+    expect(visible(chat.render(width)).filter(line => line.startsWith("• ") && !isGroupHeading(line))).toEqual(["• The first response."]);
     expect(chat.render(width).every(line => visibleWidth(line) <= width)).toBe(true);
     expect(chat.children).toEqual(source);
 
@@ -60,14 +65,15 @@ it("styles restored messages without changing individual tool rows or disclosure
     expect(visible(user.render(width))[0]).toMatch(/^❯ A wide prompt/);
     expect(visible(chat.render(width))).toContain("⏺ The first response.");
     const claude = toolRows();
-    expect(visible(claude)).toEqual(visible(before).map(line => line.replace(/^▾ (?=Read 2 )/, "  ")));
+    expect(visible(claude)).toEqual(visible(before).map(line => line.replace(/^• (?=Read 2 )/, "  ")));
     expect(individualRows(claude)).toEqual(individualRows(before));
     expect(appearance.targets()[0]).toBe(group);
     expect(group.expanded).toBe(true);
 
     appearance.setAppearance(resolveAppearance());
     expect(user.render(width)).toEqual(userBefore);
-    expect(toolRows()).toEqual(before);
+    expect(groupHeading()).toBe(foldedHeading!.replace(/^• /, "▾ "));
+    expect(individualRows(toolRows())).toEqual(individualRows(before));
     expect(appearance.targets()[0]).toBe(group);
     expect(group.expanded).toBe(true);
     expect(JSON.stringify(f.manager.getEntries())).toBe(original);

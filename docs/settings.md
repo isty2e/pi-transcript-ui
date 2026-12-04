@@ -149,7 +149,7 @@ In the terminal, **Appearance** shows a **Preview** below the settings. Use the 
 | Error highlight | `display.toolFailureEmphasis` | Style default (key omitted) | Custom parts: `"icon"`, `"name"`, `"arguments"`, `"error-text"` |
 | Working indicator | `display.workingIndicator` | Preset (key omitted) | Preset, Pi default (`"pi"`), or Static (`"static"`) |
 
-**Classic** is the original Pi Transcript UI layout. **Codex-like** marks user messages with `›` and replies with `•`. Folded calls use a bullet, as in `• Ran git status --short`. A folded group previews up to three member requests, with a count of remaining calls when it fits.
+**Classic** is the original Pi Transcript UI layout. **Codex-like** marks user messages with `›` and replies with `•`. Folded calls use a bullet, as in `• Ran git status --short`. Group headings keep the bullet when opened. A folded group previews up to three member requests, with a count of remaining calls when it fits.
 
 **Claude-like** marks user messages with `❯` and replies with `⏺`. Tool summaries put the request target in parentheses when available, as in `⏺ Bash(git status --short)`. Groups use an indented heading without an arrow, such as `Searched for 1 pattern, read 2 files`. Opening a group keeps the heading and reveals its calls below it.
 

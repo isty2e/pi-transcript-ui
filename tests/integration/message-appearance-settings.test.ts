@@ -53,7 +53,7 @@ it("applies the same saved appearance to messages and groups without refolding o
   expect(f.lines()).toContain("› Compare the saved files");
   const codexMembers = openMembers.map(line => line.replace("▸ ", "• "));
   expect(members()).toEqual(codexMembers);
-  click(f.lines(), line => /^▾ Explored 3 /.test(line));
+  click(f.lines(), line => /^• Explored 3 /.test(line));
   const folded = f.lines();
   expect(folded.some(line => /^• Explored 3 /.test(line))).toBe(true);
   expect(folded).toContain('  └ Search "TODO"');

@@ -274,10 +274,11 @@ Optional appearances SHALL mark compatible native user and assistant messages, a
 
 The Classic appearance SHALL leave the existing group presentation unchanged. Alternate appearances SHALL style existing groups in the transcript and among Code siblings without changing group membership, renderer-owned bodies, or disclosure targets. The presentation SHALL retain evidenced counts, metrics, user headings and status when they fit, without inferring missing targets or outcomes.
 
-#### Scenario: View a folded group in Codex-like appearance
+#### Scenario: View or open a Codex-like group
 
-- **WHEN** an existing tool group is folded in Codex-like appearance
-- **THEN** its heading is followed by a bounded preview of member requests that fits the available width, with an omitted count when more members remain and the count fits
+- **WHEN** an existing tool group uses the Codex-like appearance
+- **THEN** its heading starts with a bullet in both disclosure states
+- **AND** when folded, the heading is followed by a bounded preview of member requests that fits the available width, with an omitted count when more members remain and the count fits
 - **AND** the preview is part of the group’s one disclosure target, and individual tool rows are shown only on expansion
 
 #### Scenario: Open or close a Claude-like group

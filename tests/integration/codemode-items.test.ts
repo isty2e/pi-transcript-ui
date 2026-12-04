@@ -937,7 +937,7 @@ describe("independent native codemode items", () => {
     h.appearance({messageAppearance: "codex", toolRowStyle: "claude"});
     const overridden = draw();
     expect(overridden.map(line => line.trim()).some(line => line.startsWith("⏺ Read(/one.ts)"))).toBe(true);
-    expect(overridden.map(line => line.trim()).some(line => line.startsWith("▾ Read 2 "))).toBe(true);
+    expect(overridden.map(line => line.trim()).some(line => line.startsWith("• Read 2 "))).toBe(true);
     click(overridden, line => /^\s*▾ Script output/.test(line));
     expect(output.expanded).toBe(false);
 
