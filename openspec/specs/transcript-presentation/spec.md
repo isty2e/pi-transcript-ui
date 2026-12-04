@@ -248,7 +248,7 @@ An individual component whose structure cannot be safely adapted SHALL stay nati
 
 ### Requirement: Style native user and assistant transcript messages
 
-Optional appearances SHALL mark compatible native user and assistant messages, align wrapped text, and use the terminal background instead of the native user card fill. Pi’s current appearance SHALL be the default. Appearances SHALL preserve message content and controls without changing Pi’s theme or padding settings. On compatible Pi-Bolt hosts, the appearance SHALL leave completed replies eligible for native memory compaction.
+Classic SHALL be the default and leave role markers, text alignment, and the user card background to Pi. Codex-like and Claude-like SHALL mark compatible native user and assistant messages, align wrapped text, and use the terminal background for user cards. Appearances SHALL preserve message content and controls without changing Pi’s theme or padding settings. On compatible Pi-Bolt hosts, completed replies SHALL remain eligible for native memory compaction.
 
 #### Scenario: A transcript is restored or a reply streams
 

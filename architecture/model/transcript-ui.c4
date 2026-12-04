@@ -10,7 +10,7 @@ model {
       description 'Registers Pi hooks, commands and shortcut; discovers the native interactive instance and owns attachment, reconfiguration and teardown. Gives the same TUI the outcome of a settings write interrupted by session replacement. Source: src/index.ts and src/native-mode.ts.'
     }
     rows = component 'Transcript rows and disclosure' {
-      description 'Adapts mounted Pi components for compact rows, adjacency groups and navigation. Attaches individual rows as they arrive and reconciles their order when drawn or navigated. Extends a verified suffix without regrouping the prefix. Pi owns the native list, theme and tool bodies; Pi-Bolt retains ownership of memory compaction and instance replacement. Source: src/wiring.ts, src/message-appearance.ts, src/display.ts, src/bolt-message-render.ts and src/navigation.ts.'
+      description 'Adapts mounted Pi components for compact rows, adjacency groups and navigation. Attaches individual rows as they arrive and reconciles their order when drawn or navigated. Extends a verified suffix without regrouping the prefix. Projects assistant block spacing from Pi’s rendered layout and maps clicks back to that layout without changing Pi’s frames. Pi owns the native list, theme and tool bodies; Pi-Bolt retains ownership of memory compaction and instance replacement. Source: src/wiring.ts, src/message-appearance.ts, src/assistant-spacing.ts, src/display.ts, src/bolt-message-render.ts and src/navigation.ts.'
     }
     grouping = component 'Adjacent tool membership' {
       description 'Resolves rules and fallback keys from normalized tool facts. Computes local runs from keys and boundary roles without owning mounted components, bodies or folds. Source: src/grouping-policy.ts and src/adjacent-runs.ts.'
@@ -56,7 +56,7 @@ model {
     integration -> settings 'Loads the startup selection and opens a draft for the applied profile'
     integration -> intent 'Routes prompt, provider, message and session hooks'
 
-    rows -[hostSeam]-> pi.tui 'Decorates mounted chat and tool components'
+    rows -[hostSeam]-> pi.tui 'Decorates mounted chat and tool components and reads the native assistant block layout'
     rows -[publicApi]-> pi.tui 'Uses native text, theme and Bash syntax highlighting'
     rows -> grouping 'Supplies normalized call facts and mounted order with boundary roles'
     rows -> summaries 'Interprets direct and nested tool evidence through the same summary path'
