@@ -1,4 +1,5 @@
-import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import { captionText, truncateCaption } from "./caption-text.js";
 
 export type CommandPreviewMode = "compact" | "raw";
 export const COMMAND_SOURCE_LIMIT = 16384;
@@ -17,6 +18,7 @@ const reserved = new Set(["if", "then", "else", "elif", "fi", "for", "while", "u
 const zshOpaqueHeads = new Set([...reserved, "repeat", "foreach", "end", "always", "nocorrect", "noglob", "-"]);
 const subcommands = new Set(["git", "npm", "pnpm", "yarn", "bun", "uv", "pip", "cargo", "go", "docker", "kubectl", "kata"]);
 const assignment = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const canScan = (source: string) => source.length <= COMMAND_SOURCE_LIMIT && !/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/.test(source);
 const widthOf = (value: CommandPreviewPlan) => visibleWidth(value.text);
 const plain = (text: string): CommandPreviewPlan => ({ text, spans: undefined });
 
@@ -52,9 +54,8 @@ function slice(value: CommandPreviewPlan, start: number, end = value.text.length
 }
 
 function clip(value: CommandPreviewPlan, width: number): CommandPreviewPlan {
-  const raw = truncateToWidth(value.text, Math.max(0, width), "…");
-  if (!value.spans) return plain(raw);
-  const text = stripTerminalSequences(raw);
+  const text = truncateCaption(value.text, width);
+  if (!value.spans) return plain(text);
   if (text === value.text) return value;
   if (!text) return literal("", true);
   const length = text.length - 1;
@@ -148,7 +149,7 @@ function heredocEnd(source: string, start: number, document: Heredoc): number | 
 
 /** Bounded Bash/zsh preview with a known prefix and, at most, one unparsed remainder. */
 function stages(command: string, tracing: boolean, opaqueHeads: ReadonlySet<string>): Stage[] | undefined {
-  if (command.length > COMMAND_SOURCE_LIMIT || /[\r\x00-\x08\x0b-\x1f\x7f]/.test(command)) return undefined;
+  if (!canScan(command)) return undefined;
   const result: Stage[] = [];
   let words: CommandPreviewPlan[] = [], word = "", before: Before, start = 0;
   let wordSpans: PreviewSpan[] | undefined = tracing ? [] : undefined;
@@ -306,7 +307,7 @@ function stageText(stage: Stage, tracing: boolean, opaqueHeads: ReadonlySet<stri
 function preview(command: string, width: number, shell: "bash" | "powershell" | "zsh", mode: CommandPreviewMode, tracing: boolean): CommandPreviewPlan {
   const newline = command.indexOf("\n");
   const first = newline < 0 ? command : command.slice(0, newline).replace(/\r$/, "");
-  let firstLine = plain(first.replace(/[\r\t]/g, " "));
+  let firstLine = plain(captionText(first));
   if (tracing) {
     const spans: PreviewSpan[] = [];
     let start = 0;
@@ -378,6 +379,5 @@ export function commandPreview(command: string, width: number, shell: "bash" | "
 
 /** Optional Bash source spans share the plain preview's scanner and allocation rules. */
 export function commandPreviewPlan(command: string, width: number): CommandPreviewPlan {
-  const tracing = command.length <= COMMAND_SOURCE_LIMIT && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(command);
-  return preview(command, width, "bash", "compact", tracing);
+  return preview(command, width, "bash", "compact", canScan(command));
 }

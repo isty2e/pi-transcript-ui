@@ -1,4 +1,5 @@
-import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import { captionText, truncateCaption } from "./caption-text.js";
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -14,14 +15,14 @@ function middleClip(text: string, width: number): string {
     tailWidth += nextWidth;
     start--;
   }
-  const head = stripTerminalSequences(truncateToWidth(text, width - 1 - tailWidth, ""));
+  const head = truncateCaption(text, width - 1 - tailWidth, "");
   return head + "…" + segments.slice(start).join("");
 }
 
 export function pathPreview(path: string, width: number): string {
   width = Math.max(0, Math.floor(width));
   if (width === 0) return "";
-  const text = stripTerminalSequences(path).replace(/[\r\n\t]/g, " ");
+  const text = captionText(path);
   if (visibleWidth(text) <= width) return text;
 
   const windows = process.platform === "win32" || /^[A-Za-z]:[\\/]/.test(text) || text.startsWith("\\\\");
@@ -31,7 +32,7 @@ export function pathPreview(path: string, width: number): string {
   const rootWidth = visibleWidth(root);
   if (parts.length <= 1) {
     const rootBudget = width - visibleWidth(body);
-    if (rootBudget >= 1) return stripTerminalSequences(truncateToWidth(root, rootBudget, "…")) + body;
+    if (rootBudget >= 1) return truncateCaption(root, rootBudget) + body;
     return width > rootWidth ? root + middleClip(body, width - rootWidth) : middleClip(text, width);
   }
 
@@ -60,7 +61,7 @@ export function pathPreview(path: string, width: number): string {
   const gap = parts.length > 2 ? separators[1] + "…" + separators[last] : separators[last]!;
   const firstBudget = width - rootWidth - visibleWidth(gap) - suffixWidths[last]!;
   if (firstBudget >= 2) {
-    const head = stripTerminalSequences(truncateToWidth(first, firstBudget, "…"));
+    const head = truncateCaption(first, firstBudget);
     if (head !== "…") return root + head + gap + tail;
   }
 
@@ -71,7 +72,7 @@ export function pathPreview(path: string, width: number): string {
   }
   const omitted = root + "…" + separators[last];
   const originBudget = width - suffixWidths[last]!;
-  if (originBudget >= 1) return stripTerminalSequences(truncateToWidth(omitted, originBudget, "…")) + tail;
+  if (originBudget >= 1) return truncateCaption(omitted, originBudget) + tail;
   const nameBudget = width - visibleWidth(omitted);
   return nameBudget > 0 ? omitted + middleClip(tail, nameBudget) : middleClip(text, width);
 }

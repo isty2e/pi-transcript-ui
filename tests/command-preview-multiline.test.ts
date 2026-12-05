@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { COMMAND_SOURCE_LIMIT, commandPreview, commandPreviewPlan } from "../src/command-preview.js";
 import { displayFor, joinLine, settledLine } from "../src/display.js";
 import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
@@ -87,7 +87,7 @@ it("distinguishes omitted source from incomplete first-line operators", () => {
 it.each(["\n", "\n\n  \n", "\r\n", "\r\n \t\r\n"])("does not claim omitted source for a blank suffix: %j", suffix => {
   const source = "npm test" + suffix;
   for (const width of [0, 1, 4, 8, 12, 80, 120]) {
-    const expected = truncateToWidth("npm test", width, "…");
+    const expected = stripTerminalSequences(truncateToWidth("npm test", width, "…"));
     expect(commandPreview(source, width, "bash", "raw")).toBe(expected);
     expect(commandPreview(source, width, "powershell", "raw")).toBe(expected);
     expect(commandPreview(source, width, "powershell")).toBe(expected);
@@ -100,7 +100,7 @@ it("omits whitespace-only tails when the Compact scanner refuses oversized sourc
   const first = "x".repeat(COMMAND_SOURCE_LIMIT + 1);
   const source = first + "\n \t\n";
   for (const width of [0, 1, 8, 80]) {
-    const expected = truncateToWidth(first, width, "…");
+    const expected = stripTerminalSequences(truncateToWidth(first, width, "…"));
     expect(commandPreview(source, width)).toBe(expected);
     expect(commandPreviewPlan(source, width).text).toBe(expected);
   }
@@ -120,8 +120,9 @@ it("marks omitted Raw and PowerShell lines without interpreting them at every wi
   for (let width = 0; width <= 120; width++) {
     const firstLine = width <= markerWidth ? truncateToWidth("[…]", width, "…")
       : truncateToWidth("set -euo pipefail", width - markerWidth, "…") + " […]";
-    expect(commandPreview(source, width, "bash", "raw")).toBe(firstLine);
-    expect(commandPreview(source, width, "powershell")).toBe(firstLine);
+    const expected = stripTerminalSequences(firstLine);
+    expect(commandPreview(source, width, "bash", "raw")).toBe(expected);
+    expect(commandPreview(source, width, "powershell")).toBe(expected);
   }
 });
 

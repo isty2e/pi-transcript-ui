@@ -130,7 +130,7 @@ This option does not alter group headers or the original expanded rendering. Nat
 
 **Compact** shortens supported Bash syntax and recognized zsh requests to keep command names and separators visible. See the [preview rules and markers](usage.md#command-previews).
 
-**Raw** shows the original first line within the same width limits, without compact structure, path, environment or substitution transformations. `[…]` marks omitted lines containing non-whitespace source; trailing blank or whitespace-only lines do not add the marker. CRLF separators are not shown; tabs and literal carriage returns are normalized for display. Raw does not mean unbounded or byte-for-byte output. See the [preview details](usage.md#command-previews).
+**Raw** shows the first line within the same width limits, without compact structure, path, environment or substitution transformations. `[…]` marks omitted lines containing non-whitespace source; trailing blank or whitespace-only lines do not add the marker. Both modes remove terminal formatting and normalize line controls for display. See the [preview details](usage.md#command-previews).
 
 PowerShell uses the raw first-line form in either mode. Neither mode changes execution or expanded output.
 

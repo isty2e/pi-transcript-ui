@@ -196,6 +196,19 @@ describe("long commands", () => {
   });
 });
 
+it.each(["pi", "codex", "claude"] as const)("fits a plain query caption in %s", style => {
+  const pattern = "\x1b[1mneedle\x1b[22m\tline\u2028two";
+  const display = displayFor("grep", {pattern});
+  const row = (width: number) => joinLine(runningLine("grep", display, undefined, {
+    width, toolRow: {...resolveAppearance({toolRowStyle: style}).toolRows, expanded: false},
+  }));
+
+  expect(row(80)).toContain("needle line two");
+  expect(row(28)).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u);
+  expect(visibleWidth(row(28))).toBeLessThanOrEqual(28);
+  expect(display?.target).toEqual({kind: "query", query: pattern});
+});
+
 describe("intent suffix", () => {
   it("appends model intent and omits it when absent", () => {
     const display = displayFor("read", { path: "f.txt", displaySummary: "Check setup" })!;

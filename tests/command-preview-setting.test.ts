@@ -23,7 +23,7 @@ it("uses marked raw first-line fallback at every width without compact transform
   for (let width = 0; width <= 180; width++) {
     const expected = width <= markerWidth ? truncateToWidth('[…]', width, '…')
       : truncateToWidth(first, width - markerWidth, '…') + ' […]';
-    expect(commandPreview(source, width, 'bash', 'raw')).toBe(expected);
+    expect(commandPreview(source, width, 'bash', 'raw')).toBe(stripTerminalSequences(expected));
     expect(visibleWidth(commandPreview(source, width, 'bash', 'raw'))).toBeLessThanOrEqual(width);
   }
   expect(commandPreview(command, 60)).toContain('git status');
@@ -32,7 +32,7 @@ it("uses marked raw first-line fallback at every width without compact transform
 });
 it("applies mode at both preliminary and final row allocation while retaining source args", () => {
   const display = displayFor('bash', { command })!;
-  expect(targetText(display.target, { commandMaxWidth: 60, commandPreview: 'raw' })).toBe(truncateToWidth(command, 60, '…'));
+  expect(targetText(display.target, { commandMaxWidth: 60, commandPreview: 'raw' })).toBe(stripTerminalSequences(truncateToWidth(command, 60, '…')));
   for (const width of [12, 48, 80, 180]) {
     const raw = joinLine(settledLine({ toolName: 'bash', display, outputLines: 0, isError: false, intent: 'purpose', layout: { width, limits: { commandPreview: 'raw' } }, metrics: NO_SUMMARY_METRICS }));
     expect(visibleWidth(raw)).toBeLessThanOrEqual(Math.min(width, 120));

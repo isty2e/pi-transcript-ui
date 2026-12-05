@@ -17,7 +17,7 @@ Recognized summaries SHALL distinguish pending, running and completed calls. Com
 
 ### Requirement: Fit summary text without rewriting tool data
 
-Width SHALL include indentation, disclosure, status, counts and purpose. Command and purpose widths SHALL be ceilings, not reservations. Path labels MAY shorten without changing tool data or identity. Individual timing SHALL use available final recorded or observed duration, never a running stopwatch, provider text or sum of other calls.
+Width SHALL include indentation, disclosure, status, counts and purpose. Command and purpose widths SHALL be ceilings, not reservations. Path labels MAY shorten without changing tool data or identity. Individual timing SHALL use available final recorded or observed duration, never a running stopwatch, provider text or sum of other calls. Source text in a summary SHALL be normalized to single-line plain text before width fitting and theme styling.
 
 #### Scenario: Path labels become identical when clipped
 
@@ -38,6 +38,12 @@ Width SHALL include indentation, disclosure, status, counts and purpose. Command
 
 - **WHEN** a code invocation and some children have separate final timing evidence
 - **THEN** the parent shows its own duration, not the sum, and children can use their own observed or recorded final durations
+
+#### Scenario: Source text contains terminal formatting
+
+- **WHEN** an individual summary, Code child row or group preview renders a label with terminal formatting or line controls
+- **THEN** input formatting does not reach the painted row and the label still fits the available width
+- **AND** the original request, result and native expanded body are unchanged
 
 ### Requirement: Keep read, write and applied change measurements distinct
 

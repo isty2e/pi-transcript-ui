@@ -1,5 +1,6 @@
-import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { activityBreakdown, countActivities, quantity } from "./activity-counts.js";
+import { captionText, truncateCaption } from "./caption-text.js";
 import { changeText, DEFAULT_DISPLAY_LIMITS, failureText, joinLine, pluralLines, requestedPatchText, targetText,
   type CountedChange, type DisplayLimits, type LineParts } from "./display.js";
 import type { ToolSummary } from "./tool-summary.js";
@@ -99,7 +100,7 @@ export function groupSummary({members, expanded, heading, width = Infinity}: Gro
     change = appliedChanges(members);
     if (kind === "Edit" && change?.counted === counts.total && comparableFiles(members) === 1) {
       const first = members[0]?.display?.target;
-      const target = first?.kind === "path" ? targetText(first, DEFAULT_DISPLAY_LIMITS, Infinity, true) : "";
+      const target = first?.kind === "path" ? targetText(first) : "";
       if (target) {
         verb = "Edited";
         subject = `${target} · ${breakdown}`;
@@ -113,7 +114,7 @@ export function groupSummary({members, expanded, heading, width = Infinity}: Gro
     verb = started === counts.total ? "Started" : started === 0 ? "Ran" : "";
   }
 
-  const override = status.running ? heading?.inProgress : status.completed ? heading?.completed : undefined;
+  const override = captionText((status.running ? heading?.inProgress : status.completed ? heading?.completed : undefined) ?? "");
   const label = (word: string, text: string) => word ? `${word} ${text}` : text;
   const named = (text: string, word = "") => override ? `${override} · ${text}` : label(word, text);
   const row = (action: string, labels: readonly string[], metric = "", delta?: CountedChange): LineParts => {
@@ -141,7 +142,7 @@ export function groupSummary({members, expanded, heading, width = Infinity}: Gro
     if (override) {
       const room = width - visibleWidth(joinLine(row(` · ${text}`, status.labels)));
       if (room > 0) {
-        const shortened = row(`${truncateToWidth(override, room, "…")} · ${text}`, status.labels);
+        const shortened = row(`${truncateCaption(override, room)} · ${text}`, status.labels);
         if (fits(shortened)) return shortened;
       }
     }
@@ -154,14 +155,10 @@ export function groupSummary({members, expanded, heading, width = Infinity}: Gro
       if (fits(reduced)) return reduced;
     }
   }
-  return {marker: truncateToWidth(marker, width), action: "", rest: ""};
+  return {marker: truncateCaption(marker, width, "..."), action: "", rest: ""};
 }
 
 const PREVIEW_MEMBER_LIMIT = 3;
-
-function previewText(text: string): string {
-  return stripTerminalSequences(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
-}
 
 /** The extra lines describe requests, not additional disclosure targets or rendered tool bodies. */
 export function groupView(input: GroupSummaryInput & { readonly appearance: AppearancePreset; readonly limits?: Readonly<Partial<DisplayLimits>> | undefined }):
@@ -174,10 +171,10 @@ export function groupView(input: GroupSummaryInput & { readonly appearance: Appe
 
   for (const member of members.slice(0, PREVIEW_MEMBER_LIMIT)) {
     const prefix = preview.length ? "    " : "  └ ";
-    const action = member.display?.action ?? (previewText(member.toolName) || "Tool");
+    const action = member.display?.action ?? (captionText(member.toolName).trim() || "Tool");
     const remaining = width - visibleWidth(prefix + action + " ");
-    const target = member.display && remaining > 0 ? previewText(targetText(member.display.target, limits, remaining)) : "";
-    preview.push(truncateToWidth(prefix + action + (target ? " " + target : ""), width, "…"));
+    const target = member.display && remaining > 0 ? targetText(member.display.target, limits, remaining).trim() : "";
+    preview.push(truncateCaption(prefix + action + (target ? " " + target : ""), width));
   }
 
   const omitted = members.length - preview.length;

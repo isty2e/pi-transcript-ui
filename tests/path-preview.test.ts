@@ -72,7 +72,7 @@ it("uses the path projection for built-ins and renamed compatible tools, not que
     expect(targetText(display!.target, {}, width)).toBe(expected);
   }
   for (const name of ["grep", "find"]) {
-    expect(targetText(displayFor(name, { pattern: path })!.target, {}, width)).toBe(truncateToWidth(`"${path}"`, width, "…"));
+    expect(targetText(displayFor(name, { pattern: path })!.target, {}, width)).toBe(stripTerminalSequences(truncateToWidth(`"${path}"`, width, "…")));
   }
   for (const mode of ["compact", "raw"] as const) {
     const command = `cat ${path}`;

@@ -1,7 +1,8 @@
 /** Display-only targets and bounded summary rows; native inputs are never mutated or executed. */
 
-import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { visibleWidth } from "@earendil-works/pi-tui";
 
+import { captionText, truncateCaption as clip } from "./caption-text.js";
 import type { FileRead } from "./read-body.js";
 import type { SummaryMetrics } from "./tool-metrics.js";
 import type { EditDelta } from "./edit-delta.js";
@@ -178,36 +179,31 @@ export function displayFor(toolName: unknown, args: unknown, capability?: FileMu
 
 /** Render the target back to its display text. */
 export function targetText(target: DisplayTarget, limits: Readonly<Partial<DisplayLimits>> = DEFAULT_DISPLAY_LIMITS,
-  width = Infinity, plainText = false): string {
-  const normalize = (text: string) => plainText ? callText(text) : text;
-
+  width = Infinity): string {
   switch (target.kind) {
     case "none":
       return "";
     case "path":
-      return pathPreview(normalize(target.path), Math.min(MAX_TARGET_WIDTH, width));
+      return pathPreview(target.path, Math.min(MAX_TARGET_WIDTH, width));
     case "patch-request": {
       const { targetCount, single: entry } = target.request;
       if (!entry) return clip(`${targetCount} targets`, width);
       const available = Math.min(MAX_TARGET_WIDTH, width);
-      const source = normalize(compactHome(entry.path));
+      const source = compactHome(entry.path);
       if (entry.moveTo === undefined) return pathPreview(source, available);
 
       const half = Math.max(0, Math.floor((available - 3) / 2));
-      const destination = normalize(compactHome(entry.moveTo));
+      const destination = compactHome(entry.moveTo);
       return clip(`${pathPreview(source, half)} → ${pathPreview(destination, half)}`, available);
     }
     case "query":
-      return clip(`"${clip(normalize(target.query), MAX_TARGET_WIDTH)}"`, width);
+      return clip(`"${clip(captionText(target.query), MAX_TARGET_WIDTH)}"`, width);
     case "opaque-command":
     case "command": {
       const available = Math.min(width, limits.commandMaxWidth ?? DEFAULT_DISPLAY_LIMITS.commandMaxWidth);
-      const preview = target.kind === "command"
+      return target.kind === "command"
         ? commandPreview(target.command, available, target.shell, limits.commandPreview)
         : commandPreview(target.command, available, undefined, "raw");
-
-      // The previewer needs the original shell syntax. Fit the cleaned caption, not a modified command.
-      return plainText ? clip(callText(preview), available) : preview;
     }
   }
 }
@@ -228,19 +224,6 @@ export function pluralLines(count: number): string {
   return count === 1 ? "1 line" : `${count} lines`;
 }
 
-/**
- * Build the one-line summary strings. Running lines end with an ellipsis;
- * settled lines carry the outcome count and error marker. Pure strings: the
- * wiring module wraps them in Pi TUI components with theme colors.
- */
-function clip(text: string, width: number): string {
-  return truncateToWidth(text.replace(/[\r\n\t]/g, " "), Math.max(0, width), "…");
-}
-
-function callText(text: string): string {
-  return stripTerminalSequences(text).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ");
-}
-
 const ERROR_LABEL = " — error";
 interface SummaryPartsOptions {
   readonly failure?: "label" | "legacy-silent" | undefined;
@@ -257,7 +240,7 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
   const toolRow = layout.toolRow;
   const claude = toolRow?.style === "claude";
   const marker = claude ? "⏺" : toolRow?.style === "codex" ? "•" : toolRow?.expanded ? "▾" : "▸";
-  const originalAction = options.action ?? (display ? actionForms[display.action][phase] : toolName);
+  const originalAction = captionText(options.action ?? (display ? actionForms[display.action][phase] : toolName));
   const streaming = phase !== "settled";
   const ending = streaming ? phase === "pending" && claude ? " — pending…" : "…" : "";
   const emphasis = options.failure && toolRow?.failureEmphasis;
@@ -266,7 +249,7 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
   const errorLabel = options.failure === "label" || reserveFailure ? ERROR_LABEL : "";
   const detail = typeof detailValue === "function"
     ? detailValue(Math.max(0, width - visibleWidth(`${marker} ${originalAction}${errorLabel}${ending}`))) : detailValue;
-  const preview = options.preview ? stripTerminalSequences(options.preview) : "";
+  const preview = options.preview ? captionText(options.preview) : "";
   const titleBudget = reserveFailure ? width - visibleWidth(`${marker} ${errorLabel}${ending}`) : width;
   if (reserveFailure && titleBudget < 1) {
     return {marker: width >= 5 ? "error" : width >= 1 ? "!" : "", action: "", rest: "",
@@ -274,17 +257,17 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
   }
 
   // A recorded preview is not a request target, even when it occupies the same space.
-  const renderTarget = (budget?: number) => reserveFailure && preview ? clip(callText(preview), budget ?? width)
-    : display ? targetText(display.target, limits, budget, claude || reserveFailure) : "";
+  const renderTarget = (budget?: number) => reserveFailure && preview ? clip(preview, budget ?? width)
+    : display ? targetText(display.target, limits, budget) : "";
   const target = renderTarget();
   const callName = claude && !options.verbOnly && target.trim() && display && display.target.kind !== "none"
-    ? claudeCallLabels.get(toolName) ?? callText(toolName).trim()
+    ? claudeCallLabels.get(toolName) ?? captionText(toolName).trim()
     : "";
   let outcome = `${!reserveFailure && preview ? ` ${preview}` : ""}${errorLabel}${detail}`;
   const asCall = callName !== "" && visibleWidth(`${marker} ${callName}(…)${outcome}${ending}`) <= width;
   let action = asCall ? callName : originalAction;
   if (reserveFailure) {
-    action = clip(callText(action).trim() || "Tool", titleBudget);
+    action = clip(action.trim() || "Tool", titleBudget);
     if (visibleWidth(action + detail) > titleBudget) outcome = errorLabel;
   }
   const beforeTarget = asCall ? "(" : " ", afterTarget = asCall ? ")" : "";
@@ -296,10 +279,10 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
   const shownOutcome = outcome + timing;
   const remaining = Math.max(0, width - visibleWidth(`${marker} ${action}${shownOutcome}${ending}`));
   const targetReserve = target ? Math.min(visibleWidth(target) + chromeWidth, Math.ceil(remaining / 2)) : 0;
-  const purpose = intent?.trim();
+  const purpose = intent && captionText(intent).trim();
   const intentBudget = Math.max(0, Math.min(limits.intentMaxWidth, remaining - targetReserve - 3));
   const shownIntent = purpose && intentBudget > 0 ? clip(purpose, intentBudget) : "";
-  const tail = shownIntent && stripTerminalSequences(shownIntent) !== "…" ? ` — ${shownIntent}` : "";
+  const tail = shownIntent && shownIntent !== "…" ? ` — ${shownIntent}` : "";
   const targetBudget = Math.max(0, remaining - visibleWidth(tail) - chromeWidth);
   const shownTarget = targetBudget > 0 ? renderTarget(targetBudget) : "";
   const head = shownTarget ? `${beforeTarget}${shownTarget}${afterTarget}` : "";
