@@ -73,3 +73,5 @@ Summaries and command previews are display aids, not executable replacement comm
 - [Compatibility and troubleshooting](docs/compatibility.md) — tested hosts, input support, tool compatibility and recovery.
 
 The packaged guides describe the installed release. The repository contains the [OpenSpec behavior specifications](https://github.com/isty2e/pi-transcript-ui/tree/master/openspec/specs) and the [LikeC4 architecture model](https://github.com/isty2e/pi-transcript-ui/tree/master/architecture).
+
+[pi-tool-views](https://github.com/isty2e/pi-tool-views) is an optional companion extension that customizes how Pi renders tool calls and results.
