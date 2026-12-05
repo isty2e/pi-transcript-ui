@@ -15,10 +15,15 @@ When enabled, intent SHALL offer displaySummary on supported JSON object declara
 - **WHEN** a provider request contains that tool instead of a supported object schema
 - **THEN** the declaration remains unchanged and does not produce a missing-schema warning
 
-#### Scenario: The active provider has no recognized schema surface
+#### Scenario: The request contains no matching tool declarations
 
-- **WHEN** purpose guidance is enabled but the provider payload or non-freeform tool does not expose a recognized schema surface
-- **THEN** the request still proceeds without the extension field; the extension may warn about unavailable injection
+- **WHEN** purpose guidance is enabled and the provider payload is an object with no declaration matching an active tool
+- **THEN** the request proceeds unchanged without an intent injection warning
+
+#### Scenario: The request or a matching declaration is unsupported
+
+- **WHEN** purpose guidance is enabled but the provider payload is not an object or a matching non-freeform tool declaration lacks a recognized schema
+- **THEN** the unsupported payload or declaration stays unchanged and the extension may warn about it
 
 ### Requirement: Keep extension-owned purpose separate from tool data
 
