@@ -6,10 +6,11 @@ import { codemodeLine, displayFor, recordedActivityLine, requestOnlyLine, runnin
   type LineParts, type ToolDisplay, type RowLayout } from "./display.js";
 import { countTextLines, returnedOutput, summaryMetrics, UNAVAILABLE_OUTPUT,
   type ReturnedOutput, type SummaryMetrics } from "./tool-metrics.js";
-import { requestedWrittenLineCount } from "./file-mutation.js";
+import { fileMutationFor, fileMutationPath, requestedWrittenLineCount } from "./file-mutation.js";
 import { isShellSessionTool, shellSessionSummary, type ShellSessionSummary } from "./shell-session-summary.js";
-import { observeReadBody, type ReadBodyEvidence } from "./read-body.js";
-import type { RequestedPatchSummary } from "./patch-request.js";
+import { fileReadFor, observeReadBody, type ReadBodyEvidence } from "./read-body.js";
+import { createPatchRequestParser, type RequestedPatchSummary } from "./patch-request.js";
+import type { ToolActivity } from "./activity-counts.js";
 import type { CodeInvocationSummary, CodemodeSummary } from "./codemode/summary.js";
 import { toolDurationMs } from "./tool-duration.js";
 import type { ToolPhase } from "./tool-phase.js";
@@ -22,7 +23,7 @@ export interface SummaryRequest {
 }
 export type SummaryStatus = "running" | "ok" | "error" | "cancelled" | "unknown";
 export interface SummaryResult { readonly content?: unknown; readonly details?: unknown; readonly isError?: boolean; readonly durationMs?: unknown }
-export interface ReadPathBase { readonly cwd: string | undefined; readonly home: string | undefined }
+export interface SummaryPathBase { readonly cwd: string | undefined; readonly home: string | undefined }
 interface SummaryInput {
   readonly toolName: string;
   readonly request: SummaryRequest | undefined;
@@ -32,7 +33,7 @@ interface SummaryInput {
   readonly capabilities: FileCapabilities;
   readonly code?: CodeInvocationSummary | undefined;
   readonly recordedDurationMs?: number | undefined;
-  readonly readBase?: ReadPathBase | undefined;
+  readonly pathBase?: SummaryPathBase | undefined;
   readonly preview?: string | undefined;
   readonly declaredAction?: ToolDisplay["action"] | undefined;
 }
@@ -41,13 +42,14 @@ export interface ToolSummary {
   readonly operation: OperationKind | "code";
   readonly knownOperation: KnownToolOperation | undefined;
   readonly display: ToolDisplay | null;
+  readonly activity: ToolActivity | undefined;
   readonly metrics: SummaryMetrics;
   readonly shell: ShellSessionSummary | undefined;
   readonly phase: ToolPhase;
   readonly status: SummaryStatus;
   readonly resultReceived: boolean;
   readonly reportedSuccess: boolean;
-  readonly readPath: string | undefined;
+  readonly filePath: string | undefined;
   readonly output: ReturnedOutput;
   readonly requestedPatch: RequestedPatchSummary | undefined;
   readonly code: CodemodeSummary | undefined;
@@ -63,10 +65,10 @@ interface ReadObservation {
   readonly output: ReturnedOutput;
 }
 
-function comparableReadPath(path: unknown, base: ReadPathBase | undefined): string | undefined {
-  if (typeof path !== "string" || path.includes("\0")) return undefined;
-  let target = path.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ").replace(/^@/, "");
-  if (!target || target.startsWith("file:")) return undefined;
+function comparableFilePath(path: unknown, base: SummaryPathBase | undefined, read: boolean): string | undefined {
+  if (typeof path !== "string" || /[\u0000-\u001f\u007f-\u009f]/.test(path)) return undefined;
+  let target = read ? path.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ").replace(/^@/, "") : path;
+  if (!target.trim() || target.startsWith("file:")) return undefined;
   if (process.platform === "win32" && (/^[a-z]:(?![/\\])/i.test(target) || /^[/\\](?![/\\])/.test(target))) return undefined;
   if (target === "~" || target.startsWith("~/") || (process.platform === "win32" && target.startsWith("~\\"))) {
     if (!base?.home || !isAbsolute(base.home)) return undefined;
@@ -74,6 +76,43 @@ function comparableReadPath(path: unknown, base: ReadPathBase | undefined): stri
   }
   if (isAbsolute(target)) return normalize(target);
   return base?.cwd && isAbsolute(base.cwd) ? resolve(base.cwd, target) : undefined;
+}
+
+export function describeToolSchema(parameters: unknown) {
+  const mutation = fileMutationFor(parameters), read = fileReadFor(parameters);
+  const patchParser = !mutation && !read ? createPatchRequestParser(parameters) : undefined;
+  return {mutation, read, patchParser};
+}
+
+function presentRequest({toolName, request, parameters, capabilities, result}: Pick<SummaryInput,
+  "toolName" | "request" | "parameters" | "capabilities" | "result">, phase: ToolPhase) {
+  const args = request?.args;
+  const {mutation, read, patch} = capabilities;
+  let display = displayFor(toolName, args, mutation, read, patch);
+  if (!display && request && isRecord(args) && (mutation || read)) {
+    display = {action: mutation?.action ?? "Read", target: {kind: "none"}};
+  }
+  if (toolName === "ls" && display?.action === "List" && request?.complete === false &&
+      isRecord(args) && !Object.hasOwn(args, "path")) {
+    display = {action: "List", target: {kind: "none"}};
+  }
+
+  const shell = mutation || read || patch ? undefined : shellSessionSummary({toolName, parameters, args, result,
+    isPartial: phase !== "settled", completeRequest: request?.complete ?? false});
+  if (shell) display = shellSessionDisplay(shell);
+  const action = display?.action ?? mutation?.action ?? (read ? "Read" : undefined);
+  const activity = action === "Use shell session" ? undefined : action;
+  return {display, shell, activity};
+}
+
+/** Parent cards need only the child's request kind, never a body measurement. */
+export function recordedToolActivity(toolName: string, request: SummaryRequest | undefined, parameters: unknown): ToolActivity | undefined {
+  const {mutation, read, patchParser} = describeToolSchema(parameters);
+  const patch = request?.complete ? patchParser?.(request.args) : undefined;
+  const code = isRecord(parameters) && isRecord(parameters.properties) ? parameters.properties.code : undefined;
+  if (!mutation && !read && !patch && toolName === "codemode" && request?.complete && isRecord(request.args) &&
+      typeof request.args.code === "string" && isRecord(code) && code.type === "string") return "Code";
+  return presentRequest({toolName, request, parameters, capabilities: {mutation, read, patch}, result: undefined}, "pending").activity;
 }
 
 function requestedExtent(request: SummaryRequest | undefined): string | undefined {
@@ -104,17 +143,9 @@ export function interpretToolSummary(input: SummaryInput, observedRead?: ReadObs
   else status = result ? result.isError === true ? "error" : "ok" : lifecycle.status;
 
   const args = request?.args;
-  let display = code ? null : displayFor(toolName, args, capabilities.mutation, capabilities.read, capabilities.patch);
-  if (!code && !display && request && isRecord(args) && (capabilities.mutation || capabilities.read)) {
-    display = {action: capabilities.mutation?.action ?? "Read", target: {kind: "none"}};
-  }
-  if (toolName === "ls" && request?.complete === false && isRecord(args) && !Object.hasOwn(args, "path")) {
-    display = {action: "List", target: {kind: "none"}};
-  }
-
-  const shell = code || capabilities.mutation || capabilities.read || capabilities.patch ? undefined
-    : shellSessionSummary({toolName, parameters, args, result, isPartial: phase !== "settled", completeRequest: request?.complete ?? false});
-  if (shell) display = shellSessionDisplay(shell);
+  const {display, shell, activity} = code
+    ? {display: null, shell: undefined, activity: code.identified === false ? undefined : "Code" as const}
+    : presentRequest({toolName, request, result, parameters, capabilities}, phase);
 
   const knownOperation = code ? "script" : shell ? shell.action === "Run" ? "run" : undefined
     : recognizedToolOperation(toolName, capabilities);
@@ -122,9 +153,12 @@ export function interpretToolSummary(input: SummaryInput, observedRead?: ReadObs
     : knownOperation === undefined ? builtInToolOperation(toolName) : operationKind(knownOperation);
   const metrics = summaryMetrics({operation, args, result, isPartial: phase !== "settled", capabilities}, observedRead);
   const output = phase !== "settled" || operation === "execute" || operation === "code" || operation === "mutate" ? UNAVAILABLE_OUTPUT
-    : observedRead?.output ?? returnedOutput(result?.content, operation === "read" ? undefined : countText);
-  const readPath = display?.action === "Read" && display.target.kind === "path" && isRecord(args)
-    ? comparableReadPath(args.path, input.readBase) : undefined;
+    : observedRead?.output ?? returnedOutput(result?.content,
+      operation === "read" || operation === "search" || operation === "list" ? undefined : countText);
+  const filePath = display?.target.kind === "path" && isRecord(args) && activity === "Read"
+    ? comparableFilePath(args.path, input.pathBase, true)
+    : activity === "Edit" && capabilities.mutation
+      ? comparableFilePath(fileMutationPath(capabilities.mutation, args), input.pathBase, false) : undefined;
   const observedDuration = toolDurationMs(result, lifecycle.kind === "native" && lifecycle.phase !== "settled");
   const durationMs = phase === "settled" && status !== "unknown"
     ? code?.outcome?.durationMs ?? observedDuration ?? input.recordedDurationMs
@@ -132,8 +166,8 @@ export function interpretToolSummary(input: SummaryInput, observedRead?: ReadObs
 
   const reportedSuccess = phase === "settled" && status === "ok" &&
     (result !== undefined || lifecycle.kind === "activity" && lifecycle.status === "ok");
-  return {toolName, operation, knownOperation, display, shell, phase, status, resultReceived: result !== undefined, reportedSuccess,
-    readPath, output, metrics,
+  return {toolName, operation, knownOperation, display, activity, shell, phase, status, resultReceived: result !== undefined, reportedSuccess,
+    filePath, output, metrics,
     durationMs, code: code?.activity, preview, declaredAction: input.declaredAction,
     requestedPatch: display?.target.kind === "patch-request" ? display.target.request : undefined,
     requestedExtent: !result && phase === "settled" && display?.action === "Read" ? requestedExtent(request) : undefined,
@@ -155,7 +189,7 @@ export function createNativeSummaryReader() {
       if (summary.output.kind !== "text") textCount = undefined;
       return summary;
     }
-    const { request, result, lifecycle, readBase } = input;
+    const { request, result, lifecycle, pathBase } = input;
     let args: { path: string | undefined; offset?: number | null | undefined; limit: number | null | undefined } | undefined;
     try {
       if (isRecord(request?.args)) {
@@ -175,7 +209,7 @@ export function createNativeSummaryReader() {
     const readInput: SummaryInput = {
       ...input, request: request && {...request, args}, result: hasResult ? {isError, durationMs} : undefined,
     };
-    const key = [input.toolName, input.capabilities.read, lifecycle.phase, readBase?.cwd, readBase?.home,
+    const key = [input.toolName, input.capabilities.read, lifecycle.phase, pathBase?.cwd, pathBase?.home,
       process.env["HOME"], input.preview, input.declaredAction, request?.complete, args !== undefined, args?.path, args?.offset,
       args !== undefined && Object.hasOwn(args, "offset"), args?.limit, hasResult, isError, durationMs, output.kind,
       input.recordedDurationMs, ...(body ?? [])];
@@ -206,7 +240,8 @@ function projectToolSummary(summary: ToolSummary, layoutContext: SummaryLayout):
     : runningLine(toolName, display, context.intent, context.layout, phase, isError);
 
   if (resultReceived && status !== "cancelled" && status !== "unknown") {
-    if (shell) return requestOnlyLine({toolName, display, status, phase, exitCode: shell.exitCode, ...context});
+    if (shell) return requestOnlyLine({toolName, display, status, phase, exitCode: shell.exitCode,
+      continuing: shell.action === "Run" && shell.continuing, ...context});
     return settledLine({toolName, display, outputLines: output.kind === "text" ? output.lines : undefined,
       image: output.kind === "image", isError, metrics, ...context});
   }

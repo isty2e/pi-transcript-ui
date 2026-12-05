@@ -96,7 +96,7 @@ it.each(["claude", "codex"] as const)("renders the %s group preview like the liv
   const runner = f.owner.session.extensionRunner, ctx = runner.createCommandContext();
   const theme = ctx.ui.theme;
   const live = f.mode.chatContainer.render(100);
-  const start = live.findIndex(line => /(?:Searched|Explored) /.test(stripTerminalSequences(line)));
+  const start = live.findIndex(line => /1 search, 2 reads/.test(stripTerminalSequences(line)));
   expect(start).toBeGreaterThanOrEqual(0);
   const group = live.slice(start, start + (appearance === "codex" ? 4 : 1));
   if (appearance === "claude") expect(group[0]).toContain(theme.getFgAnsi("thinkingText"));
@@ -113,7 +113,7 @@ it.each(["claude", "codex"] as const)("renders the %s group preview like the liv
   });
   try {
     const preview = component.render(100);
-    const index = preview.findIndex(line => /(?:Searched|Explored) /.test(stripTerminalSequences(line)));
+    const index = preview.findIndex(line => /1 search, 2 reads/.test(stripTerminalSequences(line)));
     expect(index).toBeGreaterThanOrEqual(0);
     expect(preview.slice(index, index + group.length)).toEqual(group);
   } finally {

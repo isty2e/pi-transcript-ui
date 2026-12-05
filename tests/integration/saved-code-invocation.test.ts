@@ -124,7 +124,7 @@ it("promotes a mounted settled result into the same independent sections as nati
   () => ({contextEntries: [], contextMessages: [], llmMessages: [], pendingMessages: [], canContinue: true}));
 
   let now = h.render();
-  expect(now).toMatch(/Ran code.*2 calls; 1 error; record incomplete/);
+  expect(now).toMatch(/Ran code.*2 recorded calls — 1 child failed, record incomplete/);
   expect(now).not.toMatch(/PROVIDER AGGREGATE RESULT|Show recorded calls|SAVED CHILD ONLY|INDEPENDENT SCRIPT PRINT/);
   expect(h.lines().filter(line => line.trim().startsWith("▸")).map(line => line.trim().slice(2))).toEqual([
     "Call", expect.stringContaining("fixture_read"), expect.stringContaining("fixture_fail"), "Script output",
@@ -265,9 +265,9 @@ it("keeps missing, empty and incomplete activity distinct, including after a lat
   const before = codeSummaries();
   expect(before).toEqual([
     "▾ Ran code",
-    "▾ Ran code (0 calls)",
-    "▾ Ran code fixture_read, fixture_fail — error (2 calls; 1 error; record incomplete)",
-    "▾ Ran code (cell yielded)",
+    "▾ Ran code · no tool calls",
+    "▾ Ran code — error · 2 recorded calls — 1 child failed, record incomplete",
+    "▾ Ran code — cell yielded",
   ]);
 
   h.manager.appendMessage(declaration("continued", "wait", {cell_id: "cell"}));
@@ -327,7 +327,7 @@ it.each([false, true])("uses real recorded IDs and refuses undeclared descendant
     expect(h.render()).not.toMatch(/Ran code|Saved preview|Script output/);
     return;
   }
-  expect(h.render()).toMatch(/Ran code.*2 calls/);
+  expect(h.render()).toMatch(/Ran code.*2 recorded calls/);
   expect(h.render()).toContain("ACTUAL CODE CALL");
   expect(h.render()).toContain("SCRIPT PRINT ONLY");
   for (const child of saved[0]!.nestedCalls!.calls) expect(h.render()).toContain("RETAINED " + child.id);
@@ -590,7 +590,7 @@ it.skipIf(!toolViews).each([true, false])("keeps actual Tool Views slots and avo
   h.draw(); h.mode.setToolsExpanded(true);
   openItems(h, "▸ Call", "▸ fixture_read", "▸ Script output");
   const rendered = h.render();
-  expect(rendered).toMatch(/Ran code.*2 calls/);
+  expect(rendered).toMatch(/Ran code.*2 recorded calls/);
   expect(rendered).toContain("Called exec");
   expect(rendered.match(/INDEPENDENT SCRIPT PRINT/g)).toHaveLength(1);
   expect(rendered.match(/SAVED CHILD ONLY/g)).toHaveLength(1);

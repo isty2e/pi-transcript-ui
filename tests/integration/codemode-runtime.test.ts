@@ -164,16 +164,16 @@ it("summarizes actual host execution, progress and persisted results without rep
       expect(label).not.toContain("lines)");
       expect(label.includes("— error")).toBe(scenario.isError);
       if (scenario.statuses) {
-        expect(label).toContain("2 calls");
-        expect(label.includes("1 error")).toBe(scenario.statuses.includes("error"));
+        expect(label).toContain("2 recorded calls");
+        expect(label.includes("1 child failed")).toBe(scenario.statuses.includes("error"));
         const updates = progress.slice(progressStart);
         expect(updates.length).toBeGreaterThan(0);
         expect(updates.some(update => update.calls.some(call => call.status === "running"))).toBe(true);
-        expect(updates.every(update => update.row.includes("so far") && !/\d(?:ms|s)\)/.test(update.row))).toBe(true);
+        expect(updates.every(update => (update.calls.length ? update.row.includes("so far") : update.row.includes("no tool calls yet")) && !/\d(?:ms|s)\)/.test(update.row))).toBe(true);
         if (piCapabilities(VERSION).recordedToolDuration) expect(receipt.durationMs).toBeGreaterThanOrEqual(0);
         else expect(receipt.durationMs).toBeUndefined();
       } else {
-        expect(label).not.toMatch(/\(\d+ calls?\b/);
+        expect(label).not.toMatch(/\b\d+ recorded calls?\b/);
       }
       if (scenario.name === "uncaught child error") {
         expect(receipt.content.some(block => block.type === "text" && block.text.includes("kept output"))).toBe(true);

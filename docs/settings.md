@@ -45,9 +45,7 @@ Compatible custom file-writing and editing tools can group automatically, even i
 
 Removing a built-in tool from its default list excludes it from automatic grouping. An explicit rule can still group it. The Standalone list excludes a tool from both rules and automatic grouping.
 
-The lists decide which calls can group together, not how a group labels their work. For example, two file reads in the Mutation list still show a Read summary. A group with different operations uses a general label.
-
-Mixed tool groups may have generic labels such as “Exploration … calls” or “Mutation … calls”, rather than claim that every member read or changed a file.
+The lists decide which calls can group together, not how their work is labeled. Two file reads in the Mutation list still show a Read summary. A mixed group counts each recognized kind, for example `2 reads, 1 search`.
 
 ### Grouping styles and rules in the settings file
 
@@ -78,9 +76,7 @@ A rule accepts exact tool names (`tools`), recognized operations (`operations`),
 
 Operation selectors are `read`, `search`, `list`, `file-change`, `write`, `edit`, and `patch`. `file-change` covers recognized Write, Edit and Patch calls. `search` covers both content and path searches. A name-only match does not establish a file operation, and the contents of shell commands are not examined to classify file changes.
 
-Group headings describe the actual calls. For example, file changes use **Editing** / **Edited**, while grouped Bash calls use **Running** / **Ran**. These words report phase, not success.
-
-To change a rule's wording, add `"heading": { "inProgress": "Checking", "completed": "Checked" }` next to its `matchAny`. Omit either field to use automatic wording for that phase. Use one line of up to 48 characters per override. Wording changes neither membership nor the reported count and status. On narrow rows the heading shortens first, without changing the saved text. Cancelled groups and groups with unknown completion keep the automatic non-completed wording.
+To add a heading to a rule's counts, add `"heading": { "inProgress": "Checking", "completed": "Checked" }` next to its `matchAny`. A finished group could show `Checked · 2 reads, 1 command`. Omit either field to use the automatic wording for that phase. Use one line of up to 48 characters per override. The heading does not change membership, counts or status. It can shorten to fit the screen without changing the saved text. Cancelled groups and groups with unknown completion use the automatic wording.
 
 Do not add `style` or `rules` for the default behavior. Older releases reject fields they do not support. To revert to a version without rule headings, remove each rule's `heading`. For a version without styles and rules, remove `style` and `rules`.
 
@@ -147,13 +143,17 @@ In the terminal, **Appearance** shows a **Preview** below the settings. Use the 
 | Transcript appearance | `display.messageAppearance` | Classic (key omitted) | Classic (`"pi"`), Codex-like (`"codex"`), Claude-like (`"claude"`) |
 | Tool row style | `display.toolRowStyle` | Preset (key omitted) | Preset, or any of the three styles above |
 | Error highlight | `display.toolFailureEmphasis` | Style default (key omitted) | Custom parts: `"icon"`, `"name"`, `"arguments"`, `"error-text"` |
+| User message background | `display.userMessageBackground` | Preset (key omitted) | Theme color (`"theme"`), Subtle (`"subtle"`), None (`"none"`) |
+| User message padding | `display.userMessagePadding` | Preset (key omitted) | Padded (`"padded"`), None (`"flush"`) |
+| Block spacing | `display.blockSpacing` | Preset (key omitted) | Normal (`"normal"`), Compact (`"compact"`) |
+| Tool output spacing | `display.toolOutputSpacing` | Preset (key omitted) | Native gap (`"native"`), Inline (`"inline"`) |
 | Notice title color | `display.noticeTitleColor` | Preset (key omitted) | Terminal default (`"terminal"`), Theme text (`"text"`), Muted (`"muted"`) |
 | Compaction title color | `display.compactionTitleColor` | Follow Notice (key omitted) | The same colors as Notice title color |
 | Working indicator | `display.workingIndicator` | Preset (key omitted) | Preset, Pi default (`"pi"`), or Static (`"static"`) |
 
-**Classic** is the original Pi Transcript UI layout. **Codex-like** marks user messages with `›` and replies with `•`. Tool and group headings keep their bullets when opened. A folded group previews up to three member requests, with a count of remaining calls when it fits. Codex-like removes extra space below compatible user messages and above expanded tool bodies. The contents keep their native line breaks and controls.
+**Classic** keeps Pi's user message color and padding. **Codex-like** marks user messages with `›` and replies with `•`, shades the padded user card, and places supported expanded tool output directly below its heading. Tool and group headings keep their bullets when opened. A folded group previews up to three member requests, with a count of remaining calls when it fits.
 
-**Claude-like** marks user messages with `❯` and replies with `⏺`. Tool summaries put the request target in parentheses when available, as in `⏺ Bash(git status --short)`. Groups use an indented heading without an arrow, such as `Searched for 1 pattern, read 2 files`. Opening a group keeps the heading and reveals its calls below it.
+**Claude-like** marks user messages with `❯` and replies with `⏺`. It shades the user message lines without padding the card. Tool summaries put the request target in parentheses when available, as in `⏺ Bash(git status --short)`. Group headings are indented instead of marked with an arrow; opening a group reveals its calls below the heading.
 
 **Tool row style** overrides only the summaries of individual calls, including calls inside Code. An explicit choice stays in effect after a preset change; choose **Preset** to use its default again. Switching styles leaves grouping rules, open groups, and expanded tool bodies unchanged.
 
@@ -163,7 +163,13 @@ Version 2 stores the parts as an array, such as `["icon", "name"]` or `[]` for n
 
 Codex-like and Claude-like use the theme's success color on the marker when a tool reports successful completion. For `exec_command` and `write_stdin`, they also need a confirmed zero exit; a nonzero exit alone is not a tool failure. Code's aggregate header stays neutral unless the invocation itself fails.
 
-All three appearances leave a blank line between prose and a visible thinking block that follows it in the same reply. Both alternate presets align wrapped message text and use the terminal background for user messages. Messages the extension cannot adapt keep their native appearance. In Pi fullscreen, copying a selection includes any role marker it covers.
+**User message background** and **User message padding** are independent. **Theme color** uses the Pi theme's user message color; **Subtle** uses the same theme surface as pending tool output. Padding adds a row above and below the message. With **None** for background, those rows use the terminal's background.
+
+**Block spacing** reduces the known gaps around messages, tool groups and checkpoint notices when set to **Compact**. **Tool output spacing** controls only the gap above a compatible expanded tool body, including Code tool calls in nested and flat layouts. Both keep blank lines inside content and leave a blank line between prose and a following visible thinking block. Unrecognized layouts keep their native spacing.
+
+An explicit choice stays with its profile when you change appearance. Choose **Preset** to follow the new default. Both alternate presets align wrapped messages; fullscreen selection includes any role marker it covers.
+
+Before downgrading to a release without these four options, remove `userMessageBackground`, `userMessagePadding`, `blockSpacing`, and `toolOutputSpacing` from every `display` section. The earlier release won't load the settings file if any of these keys remain.
 
 To mute checkpoints without changing other notices, leave **Notice title color** at **Preset** and choose **Muted** for **Compaction title color**. **Follow Notice** uses the effective Notice title color. All current presets use the terminal default foreground; **Theme text** and **Muted** use the active Pi theme. Disclosure markers, status, warnings, and expanded content keep their existing appearance.
 
@@ -173,7 +179,7 @@ Before downgrading to a release without these options, remove `display.noticeTit
 
 Save or Use applies the choice in this window. Hosts without Pi's working indicator API keep their existing display. Extensions that customize this indicator share the same Pi setting; the last change takes effect. Remove `display.workingIndicator` before reverting to a release that does not recognize it.
 
-To restore the default appearance, select **Classic**, **Preset** for tool rows, the Notice title and the working indicator, **Follow Notice** for the Compaction title, and **Style default** for errors.
+To restore the default appearance, select **Classic** and reset the independent appearance options to their inherited values.
 
 ## Codemode
 

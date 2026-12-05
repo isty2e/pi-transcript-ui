@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import { ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { defaultSettings, parseSettings, parseSettingsDocument, selectedProfile } from "../../src/settings.js";
 import { FAILURE_HIGHLIGHT_PARTS, resolveAppearance } from "../../src/transcript-appearance.js";
@@ -44,7 +44,7 @@ it("applies the same saved appearance to messages and groups without refolding o
     expect(f.mode.chatContainer.handleMouse({ type: "click", button: "left", x: 0, y, width: 100, height: rows.length,
       screenX: 0, screenY: y, shift: false, alt: false, ctrl: false })?.handled).toBe(true);
   };
-  click(lines, line => /^▸ Explored 3 /.test(line));
+  click(lines, line => /^▸ 1 search, 2 reads/.test(line));
   const members = () => f.lines().filter(line => /first\.txt|second\.txt/.test(line));
   const openMembers = members();
   expect(openMembers).toHaveLength(2);
@@ -53,9 +53,9 @@ it("applies the same saved appearance to messages and groups without refolding o
   expect(f.lines()).toContain("› Compare the saved files");
   const codexMembers = openMembers.map(line => line.replace("▸ ", "• "));
   expect(members()).toEqual(codexMembers);
-  click(f.lines(), line => /^• Explored 3 /.test(line));
+  click(f.lines(), line => /^• 1 search, 2 reads/.test(line));
   const folded = f.lines();
-  expect(folded.some(line => /^• Explored 3 /.test(line))).toBe(true);
+  expect(folded.some(line => /^• 1 search, 2 reads/.test(line))).toBe(true);
   expect(folded).toContain('  └ Search "TODO"');
   expect(folded).toContain("    Read /fixture/first.txt");
   expect(folded).toContain("    Read /fixture/second.txt");
@@ -82,7 +82,7 @@ it("applies the same saved appearance to messages and groups without refolding o
 
   await change("Codex-like", "Claude-like");
   expect(f.lines()).toContain("❯ Compare the saved files");
-  const claudeHeading = (line: string) => line === "  Searched for 1 pattern, read 2 files (2 lines)";
+  const claudeHeading = (line: string) => line === "  1 search, 2 reads";
   expect(members()).toEqual([]);
   click(f.lines(), claudeHeading);
   expect(members()).toEqual(codexMembers);
@@ -106,7 +106,7 @@ it("applies the same saved appearance to messages and groups without refolding o
   failed.updateResult({ content: [{ type: "text", text: "Could not read the second file" }], isError: true });
   const failure = ctx.ui.theme.fg("error", "1 failed");
   const muted = ctx.ui.theme.getFgAnsi("thinkingText");
-  expect(f.mode.chatContainer.render(100).some(line => line.includes(failure + muted + " (partial "))).toBe(true);
+  expect(f.mode.chatContainer.render(100).some(line => line.includes(muted) && line.includes(failure))).toBe(true);
 
   await change("Claude-like", "Classic");
   expect(f.lines()).toContain(nativeUser);
@@ -166,6 +166,72 @@ it("saves independent failure emphasis on open tools and keeps explicit defaults
   expect(stripTerminalSequences(heading())).toBe(`▾ Ran ${command} — error`);
   expect(tool.render(100).slice(2)).toEqual(expanded.slice(2));
   expect(f.mode.chatContainer.children).toContain(tool);
+});
+
+it("saves independent message fill and spacing choices and preserves mounted tool disclosure", async () => {
+  const f = await compactionFixture({extraTools: ["bash"]});
+  f.checkpoint("CHECKPOINT BODY");
+  f.manager.appendMessage({role: "user", timestamp: 0, content: "User card"});
+  f.manager.appendMessage({role: "assistant", timestamp: 1, api: "openai-codex-responses", provider: "openai-codex",
+    model: "fixture", usage: usage(), stopReason: "toolUse", content: [
+      {type: "text", text: "Assistant prose"},
+      {type: "toolCall", id: "shell", name: "bash", arguments: {command: "printf tool-output"}},
+    ]});
+  f.manager.appendMessage({role: "toolResult", toolCallId: "shell", toolName: "bash", timestamp: 2, isError: false,
+    content: [{type: "text", text: "FIRST OUTPUT\n\nLAST OUTPUT"}]});
+  f.draw();
+
+  const runner = f.owner.session.extensionRunner, ctx = runner.createCommandContext();
+  const select = vi.spyOn(ctx.ui, "select");
+  vi.spyOn(ctx.ui, "custom").mockResolvedValue(undefined);
+  const save = async (...choices: string[]) => {
+    for (const choice of ["Appearance", ...choices, "Back", "Save"]) select.mockResolvedValueOnce(choice);
+    await runner.getCommand("transcript-ui")!.handler("settings", ctx);
+  };
+  const findUser = () => f.mode.chatContainer.children.find(child => child instanceof UserMessageComponent)!;
+  const findTool = () => f.mode.chatContainer.children.find((child): child is ToolExecutionComponent => child instanceof ToolExecutionComponent)!;
+  const paintedUser = () => findUser().render(100);
+  const between = (rows: readonly string[], left: string, right: string) => {
+    const start = rows.findIndex(row => row.includes(left)), end = rows.findIndex(row => row.includes(right));
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    return rows.slice(start + 1, end);
+  };
+  const tool = findTool();
+  tool.setExpanded(true);
+  expect(paintedUser()).toHaveLength(3);
+  expect(paintedUser()[1]).toContain(ctx.ui.theme.getBgAnsi("userMessageBg"));
+  const nativeBody = tool.render(100).slice(2);
+  const file = join(f.directory, "transcript-settings.json");
+  const settings = () => readFile(file, "utf8").then(data => selectedProfile(parseSettingsDocument(JSON.parse(data))).settings.display);
+  const normal = f.lines();
+  expect(between(normal, "User card", "Assistant prose")).toEqual(["", ""]);
+
+  await save("User message background: Preset (Theme color)", "None", "User message padding: Preset (Padded)", "None",
+    "Block spacing: Preset (Normal)", "Compact", "Tool output spacing: Preset (Native gap)", "Native gap");
+  expect(await settings()).toMatchObject({userMessageBackground: "none", userMessagePadding: "flush",
+    blockSpacing: "compact", toolOutputSpacing: "native"});
+  expect(paintedUser()).toHaveLength(1);
+  expect(paintedUser()[0]).not.toContain(ctx.ui.theme.getBgAnsi("userMessageBg"));
+  const compact = f.lines();
+  expect(between(compact, "Compacted from", "User card")).toEqual([]);
+  expect(between(compact, "User card", "Assistant prose")).toEqual([]);
+  expect(between(compact, "Assistant prose", "Ran printf")).toEqual([]);
+  expect(compact).not.toHaveLength(normal.length);
+  expect(tool.render(100).slice(1)).toEqual(nativeBody);
+
+  await save("Transcript appearance: Classic", "Codex-like");
+  expect(findTool()).toBe(tool);
+  expect(paintedUser().map(stripTerminalSequences)[0]).toMatch(/^› User card/);
+  expect(paintedUser()[0]).not.toContain(ctx.ui.theme.getBgAnsi("toolPendingBg"));
+  expect(tool.render(100).slice(1)).toEqual(nativeBody);
+
+  await runner.emit({type: "session_start", reason: "reload"});
+  f.draw();
+  expect(await settings()).toMatchObject({messageAppearance: "codex", userMessageBackground: "none",
+    userMessagePadding: "flush", blockSpacing: "compact", toolOutputSpacing: "native"});
+  expect(paintedUser()).toHaveLength(1);
+  expect(between(f.lines(), "User card", "Assistant prose")).toEqual([]);
 });
 
 it("retains old preset values and rejects unknown appearances instead of silently substituting one", () => {

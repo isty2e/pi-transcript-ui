@@ -33,7 +33,7 @@ function checkThinkingSpacing() {
   let look = attachTranscriptPresentation(root, { ...options, appearance: classic });
   const checkGap = (lines: string[], thinking: string) => {
     const y = lines.findIndex(line => line.includes(thinking));
-    assert.ok(y > 1, "Expected a visible thinking block");
+    assert.ok(y >= 2, "Expected visible prose before the thinking block");
     assert.match(lines[y - 2]!, /Before reasoning$/);
     assert.equal(lines[y - 1], "");
     return y;
@@ -74,8 +74,9 @@ function checkThinkingSpacing() {
     checkGap(draw(), "Native reasoning");
 
     copy.setHideThinkingBlock(true);
-    look.setAppearance(resolveAppearance({ messageAppearance: "codex" }));
+    look.setAppearance(resolveAppearance({ messageAppearance: "codex", blockSpacing: "compact" }));
     const marked = draw();
+    assert.match(marked[0]!, /Before reasoning$/);
     const markedLabel = checkGap(marked, "Thinking...");
     assert.equal(copy.compact(), true);
     assert.deepEqual(draw(), marked);

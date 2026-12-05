@@ -1,4 +1,5 @@
 import type { CompactionEntry } from "@earendil-works/pi-coding-agent";
+import { UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, type Component, type MarkdownTheme } from "@earendil-works/pi-tui";
 import { isRecord } from "../intent.js";
 import { entryNotice, messageNotice, ordinaryNoticeHeading, type Notice } from "../notices/source.js";
@@ -9,6 +10,7 @@ import { CompactionView } from "./view.js";
 
 const OWNER = Symbol.for("pi-transcript-ui.compaction-presentation.v1");
 const METHODS = ["renderSessionEntries", "addMessageToChat", "addCompactionCostNotice", "addCustomEntryToChat"] as const;
+const nativeSpacerRender = Spacer.prototype.render;
 type NativeMethod = (this: unknown, ...args: unknown[]) => unknown;
 type PaintEntryTitle = (kind: "notice" | "compaction", title: string) => string;
 interface Mode {
@@ -88,7 +90,7 @@ export class CompactionAttachment {
   private readonly patches: Patch[] = [];
   private current: () => CompactionEntry | undefined;
 
-  constructor(private readonly mode: Mode, private readonly paintTitle: PaintEntryTitle) {
+  constructor(private readonly mode: Mode, private readonly paintTitle: PaintEntryTitle, private readonly compactSpacing: () => boolean) {
     this.current = currentCheckpointReader(() => mode.sessionManager);
   }
 
@@ -108,6 +110,24 @@ export class CompactionAttachment {
     const before = this.chat().slice(), result = Reflect.apply(original, this.mode, args), after = this.chat();
     const appended = before.every((node, index) => after[index] === node) && after.length >= before.length;
     return { result, nodes: appended ? after.slice(before.length) : [] };
+  }
+
+  private addUserMessage(original: NativeMethod, args: unknown[]): unknown {
+    const children = this.chat(), start = children.length, previous = children.at(-1);
+    const result = Reflect.apply(original, this.mode, args);
+    try {
+      if (this.chat() !== children || children.length !== start + 2 || children[start - 1] !== previous) return result;
+
+      const [spacer, message] = children.slice(start);
+      if (!spacer || Reflect.getPrototypeOf(spacer) !== Spacer.prototype || spacer.render !== nativeSpacerRender ||
+          Reflect.get(spacer, "lines") !== 1 || !message ||
+          Reflect.getPrototypeOf(message) !== UserMessageComponent.prototype) return result;
+
+      // Match the spacer emitted with the user message, not a blank-looking row next to it.
+      this.replace([spacer], {render: width => this.compactSpacing() && spacer.render === nativeSpacerRender &&
+        Reflect.get(spacer, "lines") === 1 ? [] : spacer.render(width), invalidate: () => spacer.invalidate()}, undefined, start);
+    } catch { /* The message was already added; keep its native separator. */ }
+    return result;
   }
 
   private captureNotice(original: NativeMethod, args: unknown[], notice: Notice): { result: unknown; native?: Component } {
@@ -145,9 +165,9 @@ export class CompactionAttachment {
     return result;
   }
 
-  private replace(nodes: Component[], replacement: Component, restoreExpansion?: () => void): Slot | undefined {
+  private replace(nodes: Component[], replacement: Component, restoreExpansion?: () => void, knownIndex?: number): Slot | undefined {
     if (!nodes.length) return undefined;
-    const children = this.chat(), index = children.indexOf(nodes[0]!);
+    const children = this.chat(), index = knownIndex ?? children.indexOf(nodes[0]!);
     if (index < 0 || !nodes.every((node, offset) => children[index + offset] === node)) return undefined;
     if (nodes.length === 1) {
       if (!Object.getOwnPropertyDescriptor(children, index)?.writable) return undefined;
@@ -215,6 +235,7 @@ export class CompactionAttachment {
       body: row.body,
       billing: row.billing, details,
       initialExpanded: this.folds.get(row.key) ?? Boolean(this.mode.toolOutputExpanded),
+      compactSpacing: this.compactSpacing,
       paintTitle: title => this.paintTitle("compaction", title),
       hasRouteMismatch: () => {
         if (!this.active || row.key !== this.key(row.entry.id)) return false;
@@ -270,6 +291,7 @@ export class CompactionAttachment {
     this.patch("addMessageToChat", (original, args) => {
       this.pending = undefined;
       if (!isRecord(args[0])) return Reflect.apply(original, this.mode, args);
+      if (args[0].role === "user") return this.addUserMessage(original, args);
       if (args[0].role === "custom") {
         const notice = messageNotice(this.mode.sessionManager.getSessionId(), args[0]);
         if (notice) return this.addOrdinaryNotice(original, args, notice);
@@ -358,7 +380,7 @@ export class CompactionAttachment {
 export class CompactionRuntime {
   private readonly owned = new Set<CompactionAttachment>();
 
-  constructor(private readonly paintTitle: PaintEntryTitle) {}
+  constructor(private readonly paintTitle: PaintEntryTitle, private readonly compactSpacing: () => boolean = () => false) {}
 
   attach(value: unknown): CompactionAttachment | undefined {
     if (isRecord(value)) {
@@ -367,7 +389,7 @@ export class CompactionRuntime {
         Reflect.apply(previous.dispose, previous, []);
     }
     if (isRecord(value) && Object.hasOwn(value, "renderSessionEntries")) return undefined;
-    const attachment = new CompactionAttachment(nativeMode(value), this.paintTitle);
+    const attachment = new CompactionAttachment(nativeMode(value), this.paintTitle, this.compactSpacing);
     this.owned.add(attachment);
     try { attachment.install(); return attachment; }
     catch (error) {

@@ -35,8 +35,7 @@ export interface ItemToolkit {
   getTheme(): RowTheme;
   readonly appearance: TranscriptAppearance;
   readonly showScriptSections: boolean;
-  describe(record: ActivityRecord, matched: MatchedTerminal | undefined, source: ActivitySummarySource | undefined,
-    parentFinal: boolean, activity?: CodeActivityRow): ItemDescription;
+  describe(record: ActivityRecord, source: ActivitySummarySource, parentFinal: boolean, activity?: CodeActivityRow): ItemDescription;
   group(key: GroupingKey, members: () => readonly GroupMemberSummary[], parent: () => DisclosureTarget,
     indent: () => number): GroupRow;
   requestRender(): void;
@@ -119,7 +118,7 @@ class SectionRow implements Component, DisclosureTarget {
     const controls = {setExpanded: (expanded: boolean) => this.setExpanded(expanded), invalidate: () => this.scope.changed()};
     const unavailable = () => new Text("Script details unavailable", 0, 0);
     this.body ??= flat.script
-      ? binding.createActivityBody(flat.script, true, {...controls, status: unavailable})
+      ? binding.createActivityBody(flat.script, true, {...controls, inlineOutput: this.scope.inlineToolOutput, status: unavailable})
       : binding.createActivityOutput(flat.publication, true, controls);
     this.body?.appearance(binding.runtime.appearance());
     if (flat.script) return this.body ? [this.body] : [unavailable()];
@@ -233,9 +232,9 @@ class ItemRow implements PromotedToolRow {
     } else if (this.scope.binding.facts.final) this.body?.invalidate();
     this.matched = matched;
     this.saved = saved;
-    const source = this.activity ? binding.activitySummarySource(this.activity) : matched ? undefined : binding.summarySource(record);
+    const source = this.activity ? binding.activitySummarySource(this.activity) : binding.summarySource(record);
     const final = this.activity !== undefined || binding.facts.final;
-    this.description = this.scope.toolkit.describe(record, matched, source, final, this.activity);
+    this.description = this.scope.toolkit.describe(record, source, final, this.activity);
     const unknown = record.status === "running" && final && !matched;
     const cell = this.activity?.code?.outcome?.cell;
     const status = cell === "continuing" ? "yielded" : cell ?? (unknown && this.activity ? "unknown" : record.status);
@@ -279,7 +278,7 @@ class ItemRow implements PromotedToolRow {
   private ensureBody(evidence: MatchedTerminal | SavedActivityPreview | ScriptOutput | OutputPart): CompletedBody {
     return this.body ??= this.scope.binding.createBody(evidence, this.expanded, {
       setExpanded: value => this.setExpanded(value), invalidate: () => this.scope.changed(),
-      preview: this.saved, status: () => this.metadata,
+      inlineOutput: this.scope.inlineToolOutput, preview: this.saved, status: () => this.metadata,
     });
   }
   prepareCompleted(): void {
@@ -290,7 +289,8 @@ class ItemRow implements PromotedToolRow {
     const activity = this.activity;
     if (!activity?.input && !activity?.preview) return undefined;
     return this.body ??= this.scope.binding.createActivityBody(activity, this.expanded, {
-      setExpanded: value => this.setExpanded(value), invalidate: () => this.scope.changed(), status: () => this.metadata,
+      setExpanded: value => this.setExpanded(value), invalidate: () => this.scope.changed(),
+      inlineOutput: this.scope.inlineToolOutput, status: () => this.metadata,
     });
   }
   retryFailedBody(): void {
@@ -414,16 +414,19 @@ export class CodemodeScope implements Component, CodemodeProjection {
   get headingIndent(): number { return this.parentTarget.parent ? 4 : 2; }
   get outputCount(): number { return this.binding.facts.output?.parts?.length ?? 0; }
   get formattedOutput(): boolean { return this.binding.facts.output?.partition === "formatted"; }
+  readonly inlineToolOutput = () => this.toolkit.appearance.layout.toolOutputSpacing === "inline";
+
   private layoutState(): string {
     let appearance = "unavailable";
     if (this.attached) try {
       const value = this.binding.runtime.appearance();
       appearance = `${value.showImages}:${value.imageWidthCells}:${value.outputPad}`;
     } catch { /* A missing host resolves to original rendering. */ }
-    const { preset, toolRows } = this.toolkit.appearance;
-    if (this.activitySource) return `activity:${appearance}:${preset}:${toolRows.style}:${failureEmphasisKey(toolRows.failureEmphasis)}:${
+    const { preset, toolRows, layout } = this.toolkit.appearance;
+    const style = `${preset}:${toolRows.style}:${failureEmphasisKey(toolRows.failureEmphasis)}:${layout.blockSpacing}:${layout.toolOutputSpacing}`;
+    if (this.activitySource) return `activity:${appearance}:${style}:${
       this.promoted.map(row => row.group ? `${row.group.revision}:${row.group.expanded}` : "-").join(",")}`;
-    return `${this.binding.runtime.requested()}:${this.headingIndent}:${this.parentVisible()}:${this.parentTarget.expanded}:${this.sourceRow?.expanded}:${this.outputSection?.expanded}:${appearance}:${preset}:${toolRows.style}:${failureEmphasisKey(toolRows.failureEmphasis)}:${[...this.groups.values()].map(group => group.expanded).join(",")}`;
+    return `${this.binding.runtime.requested()}:${this.headingIndent}:${this.parentVisible()}:${this.parentTarget.expanded}:${this.sourceRow?.expanded}:${this.outputSection?.expanded}:${appearance}:${style}:${[...this.groups.values()].map(group => group.expanded).join(",")}`;
   }
   get items(): boolean {
     if (this.binding.runtime.requested() === "native") { this.wasNative = true; return false; }
@@ -559,10 +562,11 @@ export class CodemodeScope implements Component, CodemodeProjection {
   }
 
   private promotedChildren(): Component[] {
+    const separation = this.toolkit.appearance.layout.blockSpacing === "normal" ? [this.activitySpacer] : [];
     return this.promoted.flatMap<Component>(row => {
       const content = [row, ...(this.scriptSections.get(row) ?? [])];
-      if (!row.group) return [this.activitySpacer, ...content];
-      const heading: Component[] = row.firstInGroup ? [this.activitySpacer, row.group] : [];
+      if (!row.group) return [...separation, ...content];
+      const heading: Component[] = row.firstInGroup ? [...separation, row.group] : [];
       return row.group.expanded ? [...heading, ...content] : heading;
     });
   }

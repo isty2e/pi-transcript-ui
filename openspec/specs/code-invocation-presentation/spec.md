@@ -146,17 +146,29 @@ Independent items for an unambiguously identified exec invocation SHALL follow t
 
 ### Requirement: Count only recorded activity
 
-Activity SHALL follow its parent's recorded order. Counts SHALL distinguish empty, missing and incomplete activity, reflect current observations, and survive name clipping. Child and parent status SHALL remain separate. Recognized Code facts SHALL drive any retained parent row and its group, including fallback. Code summaries and groups containing a Code parent SHALL omit output-line totals.
+Activity SHALL follow recorded order. Counts SHALL reflect current observations and distinguish empty, missing and incomplete records. Retained Code headings SHALL count evidenced child activities and use recorded-call counts for unknown kinds, incomplete evidence or limited width. Child and parent status SHALL remain separate. Every retained row and its group SHALL use the same admitted Code facts and omit output-line totals.
 
 #### Scenario: A script handles a child error
 
 - **WHEN** the parent succeeds despite a child error
-- **THEN** the child error stays visible without marking the parent failed; unconfirmed children of a finished parent also do not become successful or stay running
+- **THEN** the child failure remains identified as a child outcome without marking the parent failed
+- **AND** unconfirmed children of a finished parent do not become successful or stay running
+
+#### Scenario: Recorded activity has different coverage
+
+- **WHEN** a complete record contains no children
+- **THEN** the caption can say "no tool calls"
+- **AND** an absent record supplies no count, while an incomplete record identifies its count as recorded only
+
+#### Scenario: Child requests have known operations
+
+- **WHEN** the retained record supports the same operations that would be recognized for individual calls
+- **THEN** the heading can describe them with the same counted units, such as "2 reads, 1 command"
 
 #### Scenario: Count parents and children separately
 
 - **WHEN** recorded children qualify for grouping within a code invocation
-- **THEN** they may group there, while a top-level group counts any retained parent invocation once; a parent replaced in Separate (flat) is not also counted
+- **THEN** they may group there, while a top-level group counts any retained parent invocation once as a script; a parent replaced in Separate (flat) is not also counted
 - **AND** neither layout predicts calls from script source or decomposes arbitrary batch tools
 
 #### Scenario: A saved source becomes available or is withdrawn

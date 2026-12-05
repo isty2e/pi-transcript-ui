@@ -68,6 +68,29 @@ it.each(["exec_command", "write_stdin"] as const)("keeps a spaced purpose summar
   }
 });
 
+it("labels a confirmed continuing launch without inferring continuation from a missing exit", () => {
+  initTheme("dark", false);
+  const {root, chat} = nativeTranscript();
+  const args = {cmd: "npm test"};
+  const def = definition("exec_command");
+  const tool = nativeTool({name: "exec_command", id: "launch", args, definition: def});
+  chat.addChild(tool);
+  const dispose = attachTranscriptPresentation(root, {getTheme: () => theme, requestRender: vi.fn()});
+  try {
+    const receipt = {chunk_id: "fixture", wall_time_seconds: 0.1, output: "", session_id: 73};
+    const view = (details: unknown, partial = false) => {
+      tool.updateResult({content: [{type: "text", text: "Original output"}], details, isError: false}, partial);
+      return stripTerminalSequences(chat.render(100).join("\n"));
+    };
+    expect(view(receipt, true)).toContain("Running npm test");
+    expect(view(receipt)).toContain("Started npm test");
+    expect(view(receipt)).not.toContain("73");
+    expect(view({...receipt, session_id: undefined})).toContain("Ran npm test");
+    expect(view({...receipt, session_id: undefined, exit_code: 0})).toContain("Ran npm test (exit 0)");
+    expect(def.execute).not.toHaveBeenCalled();
+  } finally { dispose(); }
+});
+
 it.each(["dark", "light"])("keeps the summary, complete Native body and folding in %s", themeName => {
   initTheme(themeName, false);
   for (const name of ["exec_command", "write_stdin"] as const) {
@@ -287,7 +310,7 @@ it("counts native calls, not protocol lines, under explicit shell grouping", () 
   const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(),
     grouping: relatedGroupingPolicy({ exec_command: "explore", write_stdin: "explore" }) });
   try {
-    expect(stripTerminalSequences(chat.render(120).join("\n"))).toContain("2 calls");
+    expect(stripTerminalSequences(chat.render(120).join("\n"))).toContain("1 command, 1 output check");
     expect(stripTerminalSequences(chat.render(120).join("\n"))).not.toContain("lines");
     expect(dispose.targets()).toHaveLength(1);
     dispose.targets()[0]!.setExpanded(true);
@@ -324,21 +347,21 @@ it.each(["exec_command", "write_stdin"] as const)("keeps incomplete required %s 
     dispose.targets()[0]!.setExpanded(true);
     const text = () => stripTerminalSequences(chat.render(120).join("\n"));
     const label = name === "exec_command" ? "Ran npm test" : "Checked output";
-    expect(text()).toContain("(3 lines)");
+    expect(text()).toContain("(2 lines)");
     expect(text()).not.toContain(label);
 
     args[key] = name === "exec_command" ? "/tmp" : ""; tool.updateArgs(args);
     expect(text()).toContain(label);
-    expect(text()).not.toContain("(3 lines)");
+    expect(text()).not.toContain("(2 lines)");
     expect(text()).toContain("1 failed");
     args[key] = undefined; tool.updateArgs(args);
     expect(text()).not.toContain(label);
-    expect(text()).toContain("(3 lines)");
+    expect(text()).toContain("(2 lines)");
     args[key] = name === "exec_command" ? "/tmp" : ""; tool.updateArgs(args);
     expect(text()).toContain(label);
     delete args[key]; tool.updateArgs(args);
     expect(text()).not.toContain(label);
-    expect(text()).toContain("(3 lines)");
+    expect(text()).toContain("(2 lines)");
 
     dispose.targets()[1]!.setExpanded(true);
     expect(tool.render(120).slice(-native.length)).toEqual(native);

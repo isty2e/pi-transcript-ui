@@ -10,13 +10,13 @@ model {
       description 'Registers Pi hooks, commands and shortcut; discovers the native interactive instance and owns attachment, reconfiguration and teardown. Gives the same TUI the outcome of a settings write interrupted by session replacement. Source: src/index.ts and src/native-mode.ts.'
     }
     rows = component 'Transcript rows and disclosure' {
-      description 'Adapts mounted Pi components for compact rows, adjacency groups and navigation. Attaches individual rows as they arrive and reconciles their order when drawn or navigated. Extends a verified suffix without regrouping the prefix. Projects assistant block spacing from Pi’s rendered layout and maps clicks back to that layout without changing Pi’s frames. Pi owns the native list, theme and tool bodies; Pi-Bolt retains ownership of memory compaction and instance replacement. Source: src/wiring.ts, src/message-appearance.ts, src/assistant-spacing.ts, src/display.ts, src/bolt-message-render.ts and src/navigation.ts.'
+      description 'Adapts mounted Pi components for compact rows, adjacency groups and navigation. Attaches individual rows as they arrive and reconciles their order when drawn or navigated. Extends a verified suffix without regrouping the prefix. Projects user card fill and supported spacing from native layout evidence; maps clicks back to the same painted geometry. Pi owns the native list, theme and tool bodies; Pi-Bolt retains ownership of memory compaction and instance replacement. Source: src/wiring.ts, src/message-appearance.ts, src/assistant-spacing.ts, src/display.ts, src/bolt-message-render.ts and src/navigation.ts.'
     }
     grouping = component 'Adjacent tool membership' {
       description 'Resolves rules and fallback keys from normalized tool facts. Computes local runs from keys and boundary roles without owning mounted components, bodies or folds. Source: src/grouping-policy.ts and src/adjacent-runs.ts.'
     }
     summaries = component 'Summary interpretation' {
-      description 'Interprets request, phase and result evidence; determines operations, aggregates metrics and fits display text. Direct tools, nested activity and the appearance sample share summary projection and styling. Entry points: src/tool-summary.ts, src/group-summary.ts, src/display.ts and src/summary-style.ts.'
+      description 'Interprets request, phase and result evidence; counts activity by recognized kind, aggregates scoped measurements and fits captions. Direct tools, nested activity and the appearance sample share summary projection and styling. Entry points: src/tool-summary.ts, src/group-summary.ts, src/display.ts and src/summary-style.ts.'
     }
     code = component 'Code invocation presentation' {
       description 'One presentation boundary for native codemode and compatible JavaScript exec. Source: src/codemode/.'
@@ -38,7 +38,7 @@ model {
       }
     }
     compaction = component 'Native entry presentation' {
-      description 'Owns the instance source-render hooks and exact slot binding for checkpoints and ordinary notices. Checkpoints alone resolve explicit links and route diagnostics. Ordinary notices derive a heading from the source and keep the selected native component for disclosure. Source: src/compaction/ and src/notices/.'
+      description 'Owns the instance source-render hooks and exact slot binding for checkpoints, ordinary notices and the native separator emitted with a user message. Checkpoints resolve explicit links and route diagnostics. Ordinary notices derive a heading from the source and keep the selected native component for disclosure. Source: src/compaction/ and src/notices/.'
     }
     intent = component 'Intent transport' {
       description 'Separates optional model-supplied purpose from tool arguments and restores branch-local display metadata. Integration captures the purpose policy for prompt composition and provider requests of a run. Source: src/intent-transport.ts and src/intent.ts, with hooks in src/index.ts.'
@@ -52,7 +52,7 @@ model {
     integration -[hostSeam]-> pi.tui 'Discovers the interactive instance at source rendering'
     integration -> rows 'Supplies grouping, display policy and intent; applies appearance-only changes to the live transcript'
     integration -> code.sources 'Owns the observation lifecycle and supplies the current Code layout choice'
-    integration -> compaction 'Attaches native entry presentation and supplies the running profile’s title colors'
+    integration -> compaction 'Attaches native entry presentation and supplies profile title colors and block spacing'
     integration -> settings 'Loads the startup selection and opens a draft for the applied profile'
     integration -> intent 'Routes prompt, provider, message and session hooks'
 
@@ -61,8 +61,8 @@ model {
     rows -> grouping 'Supplies normalized call facts and mounted order with boundary roles'
     rows -> summaries 'Interprets direct and nested tool evidence through the same summary path'
     rows -> code.items 'Attaches Code scopes and supplies the row and grouping toolkit'
-    rows -> code.sources 'Reports published mount changes, supplies an observation callback and reads matched input for summaries'
-    code.items -> code.sources 'Binds the mounted parent and reads its presentation evidence'
+    rows -> code.sources 'Reports published mount changes and supplies a native observation callback'
+    code.items -> code.sources 'Binds the mounted parent and reads the same selected child evidence as the parent caption'
     code.items -> code.facts 'Reads recorded activity, output and admitted evidence'
     code.items -> grouping 'Partitions ordered siblings with the same adjacency rule'
     code.items -> summaries 'Uses common summary interpretation through the row toolkit'
@@ -70,18 +70,20 @@ model {
     code.items -> rows 'Calls the injected row toolkit for summaries and requested patch bodies'
     code.sources -[observation]-> pi.agent 'Subscribes to nested tool events and post-recording boundaries'
     code.sources -[format]-> pi.session 'Reads native records, branch-local declarations and compatible exec deliveries'
+    code.sources -[publicApi]-> pi.registry 'Reads the current declarations for bound live activity'
     code.sources -> rows 'Observes current native parent identity without drawing or changing group membership'
     code.sources -[hostSeam]-> pi.tui 'Correlates evidence with a mounted parent'
     code.sources -> code.outputObserver 'Starts optional output observation and takes its witness'
     code.outputObserver -[hostSeam]-> pi.codeTool 'Wraps the existing native Codemode execute method'
     code.outputObserver -[hostSeam]-> workerSubscriptions 'Intercepts worker subscription registration; observes only the claimed scope'
     code.sources -> code.facts 'Normalizes and reconciles activity and output for the parent'
+    code.sources -> summaries 'Uses common request interpretation for admitted children in retained Code captions'
     code.bodies -> code.sources 'Obtains retained evidence matching the current invocation'
     code.bodies -[hostSeam]-> pi.registry 'Asks the interactive host for the selected definition of a verified child'
     code.bodies -[hostSeam]-> pi.tui 'Reuses the parent component class; display-only output uses a local definition'
 
     compaction -[format]-> pi.session 'Reads checkpoints and recognized notice sources'
-    compaction -[hostSeam]-> pi.tui 'Binds checkpoints and notices at instance source-render seams, separate from tool decoration'
+    compaction -[hostSeam]-> pi.tui 'Binds native entries and their witnessed separators, separate from tool decoration'
     intent -[publicApi]-> pi.agent 'Adapts supported provider requests and extracts extension-owned purpose'
     intent -[publicApi]-> pi.session 'Appends and restores presentation-only purpose entries'
     settings -[publicApi]-> pi.tui 'Presents the editor and an inline appearance sample'

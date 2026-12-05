@@ -1,174 +1,160 @@
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { operationKind } from "./classify.js";
-import { changeText, DEFAULT_DISPLAY_LIMITS, failureText, requestedPatchText, targetText,
+import { activityBreakdown, countActivities, quantity } from "./activity-counts.js";
+import { changeText, DEFAULT_DISPLAY_LIMITS, failureText, joinLine, pluralLines, requestedPatchText, targetText,
   type CountedChange, type DisplayLimits, type LineParts } from "./display.js";
-import { readCountText } from "./read-body.js";
-import type { ToolPhase } from "./tool-phase.js";
 import type { ToolSummary } from "./tool-summary.js";
-import type { GroupingKey, RuleHeading } from "./grouping-policy.js";
+import type { RuleHeading } from "./grouping-policy.js";
 import type { AppearancePreset } from "./transcript-appearance.js";
 
-export type GroupMemberSummary = Pick<ToolSummary, "toolName" | "display" | "operation" | "knownOperation" |
-  "phase" | "status" | "readPath" | "metrics" | "requestedPatch" | "output">;
+export type GroupMemberSummary = Pick<ToolSummary, "toolName" | "display" | "activity" | "phase" | "status" |
+  "reportedSuccess" | "filePath" | "metrics" | "requestedPatch" | "shell">;
 
 interface GroupSummaryInput {
-  readonly key: GroupingKey;
   readonly members: readonly GroupMemberSummary[];
   readonly expanded: boolean;
   readonly heading?: RuleHeading | undefined;
   readonly width?: number | undefined;
 }
 
-const verbs = {
-  read: { pending: "Read", running: "Reading", settled: "Read", unit: "calls" },
-  search: { pending: "Search", running: "Searching", settled: "Searched", unit: "patterns" },
-  list: { pending: "List", running: "Listing", settled: "Listed", unit: "paths" },
-  mutate: { pending: "Edit", running: "Editing", settled: "Edited", unit: "calls" },
-  execute: { pending: "Run", running: "Running", settled: "Ran", unit: "calls" },
-  call: { pending: "Tools", running: "Calling", settled: "Called", unit: "calls" },
-  explore: { pending: "Exploration", running: "Exploring", settled: "Explored", unit: "calls" },
-  change: { pending: "Mutation", running: "Mutation", settled: "Mutation", unit: "calls" },
-} as const;
-
-function selectSummary(input: GroupSummaryInput) {
-  const { key, members } = input;
-  const phase: ToolPhase = members.every(member => member.phase === "settled") ? "settled"
-    : members.some(member => member.phase === "running") ? "running" : "pending";
-  const legacy = key === "exploration" || key === "mutation";
-  const kind = (member: GroupMemberSummary) => legacy ? member.operation : operationKind(member.knownOperation);
-  const first = members[0] && kind(members[0]);
-  const specific = first === "read" || first === "search" || first === "list" || first === "mutate" || (!legacy && first === "execute");
-  const verb = key === "execution" ? verbs.execute : specific && members.every(member => kind(member) === first) ? verbs[first]
-    : key === "mutation" ? verbs.change : key === "exploration" ? verbs.explore : verbs.call;
-  return { phase, verb };
+function comparableFiles(members: readonly GroupMemberSummary[]): number | undefined {
+  if (!members.every(member => member.reportedSuccess && member.filePath !== undefined)) return undefined;
+  return new Set(members.map(member => member.filePath)).size;
 }
 
-function comparableFileCount(reads: readonly GroupMemberSummary[]): number | undefined {
-  const paths = reads.map(member => member.readPath);
-  return paths.length > 0 && paths.every(path => path !== undefined) ? new Set(paths).size : undefined;
-}
-
-function explorationTally(members: readonly GroupMemberSummary[]): { wording: string; readCalls: number } | undefined {
-  const reads: GroupMemberSummary[] = [];
-  let searches = 0, listings = 0;
-  for (const member of members) {
-    const target = member.display?.target;
-    if (member.status !== "ok") return undefined;
-    if (member.operation === "search" && target?.kind === "query") searches++;
-    else if (member.operation === "read" && target?.kind === "path") reads.push(member);
-    else if (member.operation === "list" && target?.kind === "path") listings++;
-    else return undefined;
+function readMetric(members: readonly GroupMemberSummary[]): string {
+  let participants = 0, lines = 0;
+  for (const {metrics} of members) if (metrics.read.kind === "known") {
+    participants++;
+    lines += metrics.read.value.lines;
   }
-
-  const clauses: string[] = [];
-  if (searches) clauses.push(`searched for ${searches} ${searches === 1 ? "pattern" : "patterns"}`);
-  if (reads.length) {
-    const files = comparableFileCount(reads);
-    if (files === undefined) clauses.push(`made ${reads.length} read ${reads.length === 1 ? "call" : "calls"}`);
-    else clauses.push(`read ${files} ${files === 1 ? "file" : "files"}${files < reads.length ? ` in ${reads.length} calls` : ""}`);
-  }
-  if (listings) clauses.push(`made ${listings} list ${listings === 1 ? "call" : "calls"}`);
-  const text = clauses.join(", ");
-  return clauses.length > 1 ? { wording: text[0]!.toUpperCase() + text.slice(1), readCalls: reads.length } : undefined;
+  if (!participants) return "";
+  return participants === members.length ? pluralLines(lines)
+    : `${pluralLines(lines)} from ${quantity(participants, "read")}`;
 }
 
-/** Aggregate current evidence only; native identity, membership and disclosure live in the adapter. */
-export function groupSummary(input: GroupSummaryInput, appearance: AppearancePreset = "pi"): LineParts {
-  const { key, members, expanded, heading, width } = input;
-  const { phase, verb } = selectSummary(input);
-  const done = phase === "settled";
-  const files = verb === verbs.read ? comparableFileCount(members) : undefined;
-  const quantity = files === undefined ? `${members.length} ${verb.unit}` : `${files} ${files === 1 ? "file" : "files"}`;
-  const repeated = files !== undefined && files < members.length;
-  const failed = members.filter(member => member.phase === "settled" && member.status === "error").length;
-  const unknown = members.filter(member => member.status === "unknown").length;
-  const cancelled = members.filter(member => member.status === "cancelled").length;
-  const headingPhase = (unknown || cancelled) && done ? "pending" : phase;
-  const override = headingPhase === "running" ? heading?.inProgress : headingPhase === "settled" ? heading?.completed : undefined;
-  const automatic = verb[headingPhase];
+function appliedChanges(members: readonly GroupMemberSummary[]): CountedChange | undefined {
+  let added = 0, removed = 0, counted = 0;
+  for (const {metrics} of members) if (metrics.patch.kind === "known") {
+    added += metrics.patch.value.added;
+    removed += metrics.patch.value.removed;
+    counted++;
+  }
+  return counted ? {added, removed, counted, total: members.length} : undefined;
+}
+
+function patchMetric(members: readonly GroupMemberSummary[]): string {
+  let targets = 0, added = 0, removed = 0, complete = true;
+  for (const {requestedPatch} of members) {
+    if (!requestedPatch) return "";
+    targets += requestedPatch.targetCount;
+    if (requestedPatch.delta) {
+      added += requestedPatch.delta.added;
+      removed += requestedPatch.delta.removed;
+    } else complete = false;
+  }
+  return requestedPatchText(complete ? {added, removed} : undefined, targets);
+}
+
+function groupStatus(members: readonly GroupMemberSummary[]) {
+  let pending = 0, running = 0, failed = 0, cancelled = 0, unknown = 0;
+  for (const {phase, status} of members) {
+    if (phase === "pending") pending++;
+    else if (phase === "running") running++;
+    else if (status === "error") failed++;
+    else if (status === "cancelled") cancelled++;
+    else if (status === "unknown") unknown++;
+  }
+  const labels = [
+    failed ? failureText(failed) : "",
+    cancelled ? `${cancelled} cancelled` : "",
+    unknown ? `${unknown} completion unknown` : "",
+    running ? `${running} running` : "",
+    pending ? `${pending} pending` : "",
+  ].filter(Boolean);
+  return {labels, failed, running, completed: !pending && !running && !cancelled && !unknown};
+}
+
+/** Count activities first, then choose whole label and metric phrases that fit. */
+export function groupSummary({members, expanded, heading, width = Infinity}: GroupSummaryInput,
+    appearance: AppearancePreset = "pi"): LineParts {
+  const counts = countActivities(members.map(member => member.activity));
+  const breakdown = activityBreakdown(counts), generic = quantity(counts.total, "tool call"), brief = quantity(counts.total, "call");
+  const kind = counts.kinds.size === 1 ? members[0]?.activity : undefined;
+  const status = groupStatus(members);
   const marker = appearance === "claude" ? " " : appearance === "codex" ? "•" : expanded ? "▾" : "▸";
-  const separator = verb === verbs.call ? " · " : " ";
-  const status = `${failed ? ` — ${failureText(failed)}` : ""}${cancelled ? ` — ${cancelled} cancelled` : ""}${unknown ? ` — ${unknown} completion unknown` : ""}`;
-  const suffix = done ? "" : "…";
-  const tally = appearance === "claude" && key === "exploration" && !heading && done && !status
-    ? explorationTally(members) : undefined;
 
-  const row = (metric = "", change?: CountedChange, tallyMetric = metric): LineParts => {
-    let action = override ?? automatic;
-    let count = separator + quantity;
-    let detail = metric ? ` ${metric}` : "";
-    const tallyDetail = tallyMetric ? ` ${tallyMetric}` : "";
-    if (tally && (width === undefined || visibleWidth(`${marker} ${tally.wording}${tallyDetail}`) <= width)) {
-      action = tally.wording;
-      count = "";
-      detail = tallyDetail;
+  let verb = "", subject = breakdown, repeat = "", detail = "", fileDetail: string | undefined;
+  let change: CountedChange | undefined;
+  if (kind === "Read") {
+    const files = comparableFiles(members);
+    if (files !== undefined) {
+      verb = "Read";
+      subject = quantity(files, "file");
+      if (files < counts.total) repeat = breakdown;
     }
-    if (override !== undefined && width !== undefined) {
-      const room = width - visibleWidth(`${marker} ${count}${status}${suffix}`);
-      if (room <= 0) {
-        action = quantity;
-        count = "";
-        detail = "";
-      } else {
-        const labelWidth = Math.min(room, visibleWidth(automatic), visibleWidth(override));
-        const detailWidth = visibleWidth(detail);
-        if (detailWidth > room - labelWidth) detail = "";
-        action = truncateToWidth(override, room - (detail ? detailWidth : 0), "…");
+    const measurement = readMetric(members);
+    if (measurement) detail = `(${measurement})`;
+    if (repeat) fileDetail = `(${[repeat, measurement].filter(Boolean).join(", ")})`;
+  } else if (kind === "Edit" || kind === "Write") {
+    change = appliedChanges(members);
+    if (kind === "Edit" && change?.counted === counts.total && comparableFiles(members) === 1) {
+      const first = members[0]?.display?.target;
+      const target = first?.kind === "path" ? targetText(first, DEFAULT_DISPLAY_LIMITS, Infinity, true) : "";
+      if (target) {
+        verb = "Edited";
+        subject = `${target} · ${breakdown}`;
       }
     }
+    if (change) detail = changeText(change);
+  } else if (kind === "Patch") {
+    detail = patchMetric(members);
+  } else if (kind === "Run" && status.completed && !status.failed) {
+    const started = members.filter(({shell}) => shell?.action === "Run" && shell.continuing).length;
+    verb = started === counts.total ? "Started" : started === 0 ? "Ran" : "";
+  }
 
-    const prefix = count + status;
-    return { marker, action, rest: prefix + detail + suffix,
-      ...(failed ? { failure: { count: failed, offset: count.length + " — ".length } } : {}),
-      ...(detail && change ? { change: { ...change, offset: prefix.length } } : {}),
+  const override = status.running ? heading?.inProgress : status.completed ? heading?.completed : undefined;
+  const label = (word: string, text: string) => word ? `${word} ${text}` : text;
+  const named = (text: string, word = "") => override ? `${override} · ${text}` : label(word, text);
+  const row = (action: string, labels: readonly string[], metric = "", delta?: CountedChange): LineParts => {
+    const prefix = labels.length ? `${action ? " — " : ""}${labels.join(", ")}` : "";
+    return {
+      marker, action, rest: prefix + (metric ? ` ${metric}` : ""),
+      ...(status.failed && labels.length ? {failure: {count: status.failed, offset: action ? 3 : 0}} : {}),
+      ...(metric && delta ? {change: {...delta, offset: prefix.length}} : {}),
     };
   };
+  const fits = (parts: LineParts) => visibleWidth(joinLine(parts)) <= width;
 
-  if (verb === verbs.call) return row();
-
-  const requests = members.map(member => member.requestedPatch);
-  if (requests.length && requests.every(request => request !== undefined)) {
-    const targets = requests.reduce((total, request) => total + request.targetCount, 0);
-    const delta = requests.every(request => request.delta !== undefined) ? requests.reduce((total, request) => ({
-      added: total.added + request.delta!.added, removed: total.removed + request.delta!.removed,
-    }), { added: 0, removed: 0 }) : undefined;
-    return row(requestedPatchText(delta, targets));
+  const full = row(named(subject, verb), status.labels, fileDetail ?? detail, change);
+  if (fits(full)) return full;
+  if (detail && subject !== breakdown) {
+    const measured = row(named(breakdown), status.labels, detail, change);
+    if (fits(measured)) return measured;
   }
 
-  const readGroup = members.some(member => member.operation === "read");
-  let added = 0;
-  let removed = 0;
-  let counted = 0;
-  let readLines = 0;
-  let readCounted = 0;
-  for (const member of members) {
-    if (member.metrics.patch.kind === "known") {
-      added += member.metrics.patch.value.added;
-      removed += member.metrics.patch.value.removed;
-      counted++;
-    }
-    if (readGroup && member.metrics.read.kind === "known") {
-      readLines += member.metrics.read.value.lines;
-      readCounted++;
-    }
-  }
-  const change = counted ? { added, removed, counted, total: members.length } : undefined;
-
-  let metric = "";
-  if (change) {
-    metric = changeText(change);
-  } else if (readGroup) {
-    const coverage = readCountText(readCounted, members.length, readLines, repeated);
-    // The explicit read clause accounts for the read subset, not the whole exploration run.
-    return row(coverage, undefined, tally && readCountText(readCounted, tally.readCalls, readLines));
-  } else if (done && members.length > 0) {
-    const outputs = members.map(member => member.output);
-    if (outputs.every(output => output.kind === "text")) {
-      metric = `(${outputs.reduce((total, output) => total + output.lines, 0)} lines)`;
+  const noMetric = row(named(subject, verb), status.labels, repeat ? `(${repeat})` : "");
+  if (fits(noMetric)) return noMetric;
+  for (const text of new Set([breakdown, generic, brief])) {
+    const plain = row(named(text), status.labels);
+    if (fits(plain)) return plain;
+    if (override) {
+      const room = width - visibleWidth(joinLine(row(` · ${text}`, status.labels)));
+      if (room > 0) {
+        const shortened = row(`${truncateToWidth(override, room, "…")} · ${text}`, status.labels);
+        if (fits(shortened)) return shortened;
+      }
     }
   }
 
-  return row(metric, change);
+  for (let size = status.labels.length; size >= 0; size--) {
+    const labels = status.labels.slice(0, size);
+    for (const text of [breakdown, generic, brief, String(counts.total), ...(labels.length ? [""] : [])]) {
+      const reduced = row(text, labels);
+      if (fits(reduced)) return reduced;
+    }
+  }
+  return {marker: truncateToWidth(marker, width), action: "", rest: ""};
 }
 
 const PREVIEW_MEMBER_LIMIT = 3;

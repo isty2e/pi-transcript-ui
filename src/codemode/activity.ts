@@ -1,3 +1,4 @@
+import type { ToolActivity } from "../activity-counts.js";
 import { isDeepStrictEqual } from "node:util";
 import { isRecord } from "../intent.js";
 import { activityRecords, type ActivityRecord, type ParentOutcome, type SavedActivityPreview } from "./model.js";
@@ -214,8 +215,9 @@ function rendererInput(node: Node, proof: Receipt): CompletedInput | undefined {
 
 interface PlacedRow {readonly row: CodeActivityRow; readonly last: number}
 interface PlacedActivity {readonly rows: PlacedRow[]; readonly scripts: CodeActivityScript[]}
+type DescribeChild = (child: RecordedActivity, input: CompletedInput | undefined) => ToolActivity | undefined;
 
-function projectScope(proof: Receipt, children: readonly Node[], bodies: boolean): PlacedActivity | undefined {
+function projectScope(proof: Receipt, children: readonly Node[], bodies: boolean, describe?: DescribeChild): PlacedActivity | undefined {
   if (proof.outcome.isError || proof.outcome.cell || children.length === 0) return undefined;
   const rows: PlacedRow[] = [], scripts: CodeActivityScript[] = [];
   for (const node of children) {
@@ -230,7 +232,7 @@ function projectScope(proof: Receipt, children: readonly Node[], bodies: boolean
     const known = identified && result ? receipt(native, {...result, isError: terminal?.isError}, node.children)
       : confirmedScope(observed?.scope?.proof, node.children);
     const preview = bodies ? proof.previews?.get(record) : undefined;
-    const descendants = known && projectScope(known, node.children, input !== undefined);
+    const descendants = known && projectScope(known, node.children, input !== undefined, describe);
     if (descendants) {
       rows.push(...descendants.rows);
       scripts.push(...descendants.scripts);
@@ -240,7 +242,11 @@ function projectScope(proof: Receipt, children: readonly Node[], bodies: boolean
 
     const status = known?.outcome.isError ? "error" :
       possibleScript && !known && record.status === "ok" ? "running" : record.status;
-    const availableCode = possibleScript ? {activity: {...summarizeActivity(known?.records, "settled"), cell: known?.outcome.cell},
+    const kinds = known && describe && new Map(node.children.map(child =>
+      [child.record.id, describe(child, input ? rendererInput(child, known) : undefined)] as const));
+    const availableCode = possibleScript ? {activity: {
+      ...summarizeActivity(known?.records, "settled", undefined, child => child.id ? kinds?.get(child.id) : undefined),
+      cell: known?.outcome.cell},
       outcome: known?.outcome, identified} : undefined;
     rows.push({last: node.last, row: {
       record: status === record.status ? record : {...record, status},
@@ -259,7 +265,7 @@ function projectScope(proof: Receipt, children: readonly Node[], bodies: boolean
 }
 
 export function readCodeActivity(id: string, native: boolean, source: Record<string, unknown>,
-  capture: CodeActivityCapture | undefined): CodeActivity | undefined {
+  capture: CodeActivityCapture | undefined, describe?: DescribeChild): CodeActivity | undefined {
   const inventory = source.nestedCalls;
   if (!isRecord(inventory) || !Array.isArray(inventory.calls) || inventory.calls.length > MAX_RECORDED_ACTIVITY ||
       typeof inventory.complete !== "boolean") return undefined;
@@ -274,7 +280,7 @@ export function readCodeActivity(id: string, native: boolean, source: Record<str
 
   const children = makeInventory(id, recorded, live);
   const proof = children && receipt(native, source, children);
-  const activity = proof && projectScope(proof, children, true);
+  const activity = proof && projectScope(proof, children, true, describe);
   if (!activity) return undefined;
   return {rows: activity.rows.map(({row}) => row), scripts: activity.scripts,
     output: proof?.output};

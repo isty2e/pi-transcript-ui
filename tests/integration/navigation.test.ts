@@ -141,7 +141,7 @@ it("routes native fullscreen clicks to patch bodies after late arguments regroup
   try {
     expect(dispose.targets().some(target => target.kind === "group")).toBe(false);
     members[1]!.updateArgs(args("b"));
-    click("▸ Edited 3 calls");
+    click("▸ 3 patches");
     for (const id of ids) {
       click(`${id}.txt`);
       expect(lines().filter(line => line.startsWith("NATIVE-PATCH-"))).toEqual([`NATIVE-PATCH-${id}`]);
@@ -151,8 +151,8 @@ it("routes native fullscreen clicks to patch bodies after late arguments regroup
 
     chat.removeChild(members[1]!);
     expect(lines().some(line => line.includes("b.txt"))).toBe(false);
-    click("▾ Edited 2 calls");
-    expect(lines().filter(Boolean)).toEqual([expect.stringMatching(/^▸ Edited 2 calls/)]);
+    click("▾ 2 patches");
+    expect(lines().filter(Boolean)).toEqual([expect.stringMatching(/^▸ 2 patches/)]);
     expect(definition.execute).not.toHaveBeenCalled();
   } finally { screen.stop(); dispose(); }
 });

@@ -105,36 +105,44 @@ Recognized Read, Write and Edit operations SHALL use applicable tool definitions
 
 ### Requirement: Summarize actual members of configured groups
 
-Explicit and same-operation runs SHALL derive headings from the members, not the rule. Recognized file changes SHALL use Edit, Editing, or Edited; recognized Bash and PowerShell calls SHALL use Run, Running, or Ran. Without a shared recognized operation category, the heading SHALL use Tools, Calling, or Called with the call count and status, omitting measurement totals. Phase wording SHALL NOT imply success.
+Group headings SHALL count evidenced activities, independent of grouping rules and appearance. Use plain tool-call counts when the kind is unknown or a breakdown will not fit. A heading SHALL distinguish counts of tool activity from counts of targets or measured results and shall not imply that pending, running, failed, cancelled or unconfirmed activity succeeded.
 
 #### Scenario: Group different file tools and shell calls
 
-- **WHEN** recognized settled Write and Patch calls match one rule and the next two settled Bash calls match another
-- **THEN** the two groups show Edited 2 calls and Ran 2 calls respectively, with any applicable status and quantities
-
-#### Scenario: Names do not establish a common operation
-
-- **WHEN** a rule groups a recognized edit with an unclassified tool
-- **THEN** it describes the phase and call count without labeling both calls as edits or showing an edit total
+- **WHEN** a Write and a Patch form one group and two shell commands form another
+- **THEN** the captions can read "1 write, 1 patch" and "Ran 2 commands"
+- **AND** this does not claim the file operations touched two different files or that the shell processes exited successfully
 
 #### Scenario: A rule groups different known operations
 
-- **WHEN** a read with a measured line count and a Bash call are grouped by the same rule
-- **THEN** the heading shows Calling · 2 calls… while a member is running and Called · 2 calls once both have a known outcome, without a partial read total
+- **WHEN** a displayed group contains two reads and a search
+- **THEN** it shows "2 reads, 1 search" when that breakdown fits
+- **AND** it does not attach an unscoped measurement to mixed activities
+
+#### Scenario: Names do not establish a common operation
+
+- **WHEN** a group contains two recognized edits and an unclassified tool
+- **THEN** it counts the unknown member separately as another tool call without attributing file changes to it
 
 #### Scenario: A configured group contains cancelled activity
 
-- **WHEN** a group has ended with a cancelled member or a member whose completion is unknown
-- **THEN** the heading retains the non-completed wording and reports the affected member count separately
+- **WHEN** members are pending, running, failed, cancelled or unconfirmed
+- **THEN** the caption identifies those states without reporting them as successful
+- **AND** the display drops optional measurements and then the detailed breakdown before dropping the count or exceptional status that can still fit
+
+#### Scenario: File wording leaves too little room for a measurement
+
+- **WHEN** a group can fit its measured line or change count with the activity count but not with the optional file wording
+- **THEN** it shows the activity count and keeps the measurement
 
 ### Requirement: Apply user wording independently of grouping
 
-An explicit rule's heading SHALL replace only the phase wording of its actual groups. inProgress applies while a member is running; completed applies after all calls settle with known, non-cancelled outcomes. Other phases retain automatic wording. Overrides SHALL NOT affect membership, counts, status, metrics, or disclosure.
+An explicit rule's heading SHALL prefix the group's quantities in place of the automatic action wording. inProgress applies while a member is running; completed applies after all calls settle with known, non-cancelled outcomes. Other phases retain automatic wording. Overrides SHALL NOT affect membership, counts, status, metrics, or disclosure.
 
 #### Scenario: A custom heading still shows a failure
 
 - **WHEN** a group with completed set to Checked finishes with a failed member
-- **THEN** its header uses Checked and retains the failure status
+- **THEN** its header uses Checked before the count and retains the failure status
 
 #### Scenario: A long custom heading reaches the row limit
 
@@ -144,7 +152,7 @@ An explicit rule's heading SHALL replace only the phase wording of its actual gr
 #### Scenario: Completion is cancelled or unknown
 
 - **WHEN** a rule has a completed override but at least one settled member was cancelled or its completion is unknown
-- **THEN** the automatic non-completed wording and applicable statuses are used
+- **THEN** the automatic wording and applicable statuses are used
 
 ### Requirement: Keep tools in opaque containers with their renderer
 
@@ -248,7 +256,7 @@ An individual component whose structure cannot be safely adapted SHALL stay nati
 
 ### Requirement: Style native user and assistant transcript messages
 
-Classic SHALL be the default and leave role markers, text alignment, and the user card background to Pi. Codex-like and Claude-like SHALL mark compatible native user and assistant messages, align wrapped text, and use the terminal background for user cards. Appearances SHALL preserve message content and controls without changing Pi’s theme or padding settings. On compatible Pi-Bolt hosts, completed replies SHALL remain eligible for native memory compaction.
+Classic SHALL remain the default appearance. Codex-like and Claude-like SHALL mark compatible user and assistant text and align wrapped text. Compatible user cards SHALL follow the selected theme fill and vertical padding independently of role markers. Preserve message content, shell integration markers and native controls without changing Pi’s theme or renderer settings. Compatible Pi-Bolt hosts retain native memory compaction.
 
 #### Scenario: A transcript is restored or a reply streams
 
@@ -272,9 +280,29 @@ Classic SHALL be the default and leave role markers, text alignment, and the use
 
 #### Scenario: Keep outer spacing compact in Codex-like appearance
 
-- **WHEN** compatible native user messages or expanded tool bodies have recognizable outer padding in Codex-like appearance
-- **THEN** the user card omits its bottom padding and the expanded tool omits its native leading separator
-- **AND** message and renderer content, shell integration markers, and native controls remain available
+- **WHEN** Codex-like follows its defaults on a compatible transcript
+- **THEN** the user card shades its message rows and vertical padding, and expanded tools omit the separate leading body gap when it is recognizable
+- **AND** Claude-like instead leaves out the user card padding while shading the message rows
+
+### Requirement: Adjust decorative gaps without changing content
+
+Compact block spacing SHALL omit recognized decorative separators around transcript blocks, including ordinary tool groups, promoted Code activity, compatible native messages and projected checkpoints. Expanded tool output spacing SHALL independently retain or omit the separately identified leading gap of a compatible tool body. Unrecognized host and renderer layouts retain their native spacing.
+
+#### Scenario: Compact spacing and an expanded tool
+
+- **WHEN** the user compacts blocks but retains the gap before tool output
+- **THEN** known outer gaps are omitted while the tool body retains its leading gap and controls
+
+#### Scenario: A Code child opens with a compatible tool renderer
+
+- **WHEN** the user opens a verified tool call in the nested or flat Code view
+- **THEN** its leading gap follows the same tool output spacing choice as a direct call
+- **AND** Script output and saved previews keep their separate layout
+
+#### Scenario: Body content contains blank lines
+
+- **WHEN** decorative user padding, block separators or the leading tool gap are omitted
+- **THEN** message and tool output content, internal renderer layout and the blank row that separates prose from thinking remain intact
 
 ### Requirement: Separate prose from following thinking within a reply
 
@@ -299,7 +327,7 @@ Across transcript appearances, a visible thinking block following prose within o
 
 ### Requirement: Apply transcript appearances to tool groups
 
-The Classic appearance SHALL leave the existing group presentation unchanged. Alternate appearances SHALL style existing groups in the transcript and among Code siblings without changing group membership, renderer-owned bodies, or disclosure targets. The presentation SHALL retain evidenced counts, metrics, user headings and status when they fit, without inferring missing targets or outcomes.
+Classic SHALL keep its disclosure markers. Alternate appearances SHALL style existing groups in the transcript and among Code siblings without changing group membership, renderer-owned bodies, or disclosure targets. All appearances SHALL use the same evidenced counts, metrics, user headings and status, subject to available width.
 
 #### Scenario: View or open a Codex-like group
 
@@ -316,8 +344,8 @@ The Classic appearance SHALL leave the existing group presentation unchanged. Al
 
 #### Scenario: View an exploration group in Claude-like appearance
 
-- **WHEN** a completed automatic exploration group has evidenced read and search requests with known good outcomes
-- **THEN** its heading can distinguish the operations and their counts when they fit; otherwise it uses the existing evidenced aggregate
+- **WHEN** a completed exploration group contains a search and two reads
+- **THEN** its heading shows "1 search, 2 reads" when it fits, as in the other appearances
 
 ### Requirement: Style existing individual tool call summaries
 

@@ -1,12 +1,18 @@
-import { Container, Markdown, MouseRegion, Text, stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
+import { Container, Markdown, MouseRegion, Spacer, Text, stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
 import { boltMessageRendering, type BoltLiveLines } from "./bolt-message-render.js";
 import { isRecord } from "./intent.js";
+import { leadingShellZones } from "./message-appearance.js";
 
 const containerRender = Container.prototype.render;
 const markdownRender = Markdown.prototype.render;
 const regionRender = MouseRegion.prototype.render;
 const textRender = Text.prototype.render;
-const NONE: readonly number[] = [];
+const spacerRender = Spacer.prototype.render;
+interface AssistantSpacing {
+  readonly leading: number;
+  readonly beforeThinking: readonly number[];
+}
+const NONE: AssistantSpacing = {leading: 0, beforeThinking: []};
 
 // Read Pi's painted child geometry without rendering its content a second time.
 function readBlocks(content: Container, width: number): { child: unknown; height: unknown }[] | undefined {
@@ -34,7 +40,7 @@ function isThinking(child: Component): boolean {
     (prototype === Text.prototype && inner.render === textRender);
 }
 
-export function gapsBeforeThinking(component: Container, width: number, lines: readonly string[]): readonly number[] {
+export function assistantSpacing(component: Container, width: number, lines: readonly string[]): AssistantSpacing {
   if (lines.length < 2) return NONE;
 
   // Pi-Bolt's public contentContainer getter can restore a compacted reply.
@@ -47,6 +53,9 @@ export function gapsBeforeThinking(component: Container, width: number, lines: r
   const children = content.children;
   if (!blocks || blocks.length !== children.length) return NONE;
 
+  const first = children[0];
+  const leading = first && Reflect.getPrototypeOf(first) === Spacer.prototype && first.render === spacerRender &&
+    blocks[0]?.height === 1 && lines[0] === leadingShellZones(lines[0]!) ? 1 : 0;
   const gaps: number[] = [];
   let row = 0, precededByProse = false;
   for (const [index, block] of blocks.entries()) {
@@ -62,7 +71,7 @@ export function gapsBeforeThinking(component: Container, width: number, lines: r
     precededByProse = Reflect.getPrototypeOf(child) === Markdown.prototype && child.render === markdownRender;
     row += height;
   }
-  return row === lines.length && gaps.length ? gaps : NONE;
+  return row === lines.length ? {leading, beforeThinking: gaps} : NONE;
 }
 
 export function spaceThinking(lines: readonly string[], gaps: readonly number[]): string[] | undefined {
@@ -80,7 +89,7 @@ export function spaceThinking(lines: readonly string[], gaps: readonly number[])
 interface ObservedGaps {
   readonly width: number;
   readonly revision: number;
-  readonly gaps: readonly number[];
+  readonly spacing: AssistantSpacing;
 }
 
 function compactedFrame(component: Component): { width: number; live: BoltLiveLines } | undefined {
@@ -92,17 +101,17 @@ function compactedFrame(component: Component): { width: number; live: BoltLiveLi
 }
 
 /** Derived layout survives Pi-Bolt compaction without entering Pi's native frame cache. */
-export class BoltThinkingSpacing {
+export class BoltAssistantSpacing {
   private readonly frames = new WeakMap<BoltLiveLines, ObservedGaps>();
 
-  fromLive(component: Container, width: number, live: BoltLiveLines): readonly number[] {
+  fromLive(component: Container, width: number, live: BoltLiveLines): AssistantSpacing {
     const known = this.frames.get(live);
-    if (known?.width === width && known.revision === live.revision) return known.gaps;
+    if (known?.width === width && known.revision === live.revision) return known.spacing;
     if (boltMessageRendering?.isCompacted.call(component)) return NONE;
 
-    const gaps = gapsBeforeThinking(component, width, live.lines);
-    this.frames.set(live, { width, revision: live.revision, gaps });
-    return gaps;
+    const spacing = assistantSpacing(component, width, live.lines);
+    this.frames.set(live, { width, revision: live.revision, spacing });
+    return spacing;
   }
 
   followCopy(original: Component, copy: Component): void {

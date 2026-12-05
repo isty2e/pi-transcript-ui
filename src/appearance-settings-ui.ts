@@ -1,16 +1,16 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { addMessageGutter, messageGutter } from "./message-appearance.js";
+import { addMessageGutter, messageGutter, userMessageBackground } from "./message-appearance.js";
 import { fitNoticeTitle, paintNoticeTitle } from "./notices/title.js";
 import type { TranscriptDisplaySettings } from "./settings.js";
 import { createCommandColorizer } from "./shell-colors.js";
 import { styleGroup, styleLine, type RowTheme } from "./summary-style.js";
 import { interpretToolSummary, toolSummaryLine } from "./tool-summary.js";
 import {
-  APPEARANCE_PRESETS, DEFAULT_NOTICE_TITLE_COLOR, FAILURE_HIGHLIGHT_PARTS, NOTICE_TITLE_COLORS,
+  APPEARANCE_LAYOUT_CHOICES, APPEARANCE_PRESETS, DEFAULT_NOTICE_TITLE_COLOR, FAILURE_HIGHLIGHT_PARTS, NOTICE_TITLE_COLORS,
   failureHighlightParts, resolveAppearance, resolveNoticeTitleColors,
   resolveWorkingIndicator, WORKING_INDICATOR_OVERRIDES, WORKING_INDICATORS,
-  type AppearancePreset, type FailureHighlightPart, type LegacyFailureEmphasis, type NoticeTitleColor,
+  type AppearanceLayout, type AppearancePreset, type FailureHighlightPart, type LegacyFailureEmphasis, type NoticeTitleColor,
 } from "./transcript-appearance.js";
 
 export const APPEARANCE_LABELS = {
@@ -34,10 +34,12 @@ const NOTICE_TITLE_LABELS = {
 
 type AppearanceUI = Pick<ExtensionContext["ui"], "select" | "custom">;
 type NoticeTitleSetting = "noticeTitleColor" | "compactionTitleColor";
+type LayoutSetting = keyof AppearanceLayout;
+const layoutValues: {readonly [Key in LayoutSetting]: readonly AppearanceLayout[Key][]} = APPEARANCE_LAYOUT_CHOICES;
 
 interface FieldChoice {
   label: string;
-  kind?: "checkbox" | "working-indicator" | NoticeTitleSetting;
+  kind?: "checkbox" | "working-indicator" | NoticeTitleSetting | LayoutSetting;
   values: readonly string[];
   selected: number;
   set(index: number): void;
@@ -46,6 +48,22 @@ interface FieldChoice {
 interface AppearanceDraft {
   display: TranscriptDisplaySettings;
   legacyHighlight: LegacyFailureEmphasis | undefined;
+}
+
+function layoutField<Key extends LayoutSetting>(
+  display: TranscriptDisplaySettings, defaults: AppearanceLayout, key: Key, label: string,
+  labels: Record<AppearanceLayout[Key], string>,
+): FieldChoice {
+  const choices = layoutValues[key];
+  return {
+    label, kind: key, values: [`Preset (${labels[defaults[key]]})`, ...choices.map(choice => labels[choice])],
+    selected: choices.findIndex(choice => choice === display[key]) + 1,
+    set(i) {
+      const choice = choices[i - 1];
+      if (choice === undefined) delete display[key];
+      else Object.assign(display, {[key]: choice});
+    },
+  };
 }
 
 function noticeTitleField(display: TranscriptDisplaySettings, key: NoticeTitleSetting,
@@ -71,6 +89,7 @@ function fields(draft: AppearanceDraft): FieldChoice[] {
   const presetIndicator = resolveWorkingIndicator({messageAppearance: look}) === "pi" ? "Pi default" : APPEARANCE_LABELS[look];
   const noticeDefault = NOTICE_TITLE_LABELS[DEFAULT_NOTICE_TITLE_COLOR];
   const inheritedCheckpointColor = NOTICE_TITLE_LABELS[resolveNoticeTitleColors(display).notice];
+  const defaults = resolveAppearance({messageAppearance: look}).layout;
   return [
     {label: "Transcript appearance", values: styles,
       selected: APPEARANCE_PRESETS.indexOf(look),
@@ -106,6 +125,10 @@ function fields(draft: AppearanceDraft): FieldChoice[] {
             original.every(key => selected.includes(key)) ? legacy : selected;
         }};
     })),
+    layoutField(display, defaults, "userMessageBackground", "User message background", {theme: "Theme color", subtle: "Subtle", none: "None"}),
+    layoutField(display, defaults, "userMessagePadding", "User message padding", {padded: "Padded", flush: "None"}),
+    layoutField(display, defaults, "blockSpacing", "Block spacing", {normal: "Normal", compact: "Compact"}),
+    layoutField(display, defaults, "toolOutputSpacing", "Tool output spacing", {native: "Native gap", inline: "Inline"}),
     noticeTitleField(display, "noticeTitleColor", "Notice title color", `Preset (${noticeDefault})`),
     noticeTitleField(display, "compactionTitleColor", "Compaction title color", `Follow Notice (${inheritedCheckpointColor})`),
     {label: "Working indicator", kind: "working-indicator", values: [`Preset (${presetIndicator})`, "Pi default", "Static"],
@@ -127,7 +150,8 @@ function fitAppearance(fields: readonly string[], sample: readonly string[][], f
 
   const preferred = sample[preferredSample]!;
   if (room < 5) return [fields[focus]!, preview, ...preferred, help].slice(0, room);
-  const count = Math.min(fields.length, room - 4);
+  const exampleRoom = Math.min(preferred.length, room - 4);
+  const count = Math.min(fields.length, room - 3 - exampleRoom);
   const start = Math.max(0, Math.min(focus - Math.floor(count / 2), fields.length - count));
 
   // Reserve space for the focused example without reordering the examples.
@@ -162,22 +186,30 @@ function noticeTitleSample(display: TranscriptDisplaySettings, width: number, th
     title => paintNoticeTitle(theme, compaction, title))]];
 }
 
-function appearanceSample(draft: TranscriptDisplaySettings, width: number, theme: RowTheme, colors: ReturnType<typeof createCommandColorizer>): string[][] {
-  const {preset, toolRows} = resolveAppearance(draft);
+function appearanceSample(draft: TranscriptDisplaySettings, width: number, theme: RowTheme,
+  colors: ReturnType<typeof createCommandColorizer>, expandedSample: boolean): string[][] {
+  const {preset, toolRows, layout: appearanceLayout} = resolveAppearance(draft);
   const user = "Check the worktree and run tests.";
   const assistant = "I’ll inspect the files first.";
   const userGutter = messageGutter(preset, "user", width, 0);
   const assistantGutter = messageGutter(preset, "assistant", width, 0);
   const groupWidth = Math.min(width, draft.rowMaxWidth);
-  const group = styleGroup(theme, {key: "exploration", members: sampleGroup, expanded: false,
+  const group = styleGroup(theme, {members: sampleGroup, expanded: false,
     width: groupWidth, appearance: preset, limits: draft}).map(line => truncateToWidth(line, groupWidth));
-  const layout = {width, limits: draft, toolRow: {...toolRows, expanded: false}};
+  const userRows = appearanceLayout.userMessagePadding === "padded" ? ["", user, ""] : [user];
+  const separation = appearanceLayout.blockSpacing === "normal" ? [""] : [];
+  const toolRowsSample = sampleCalls.map((call, index) => {
+    const expanded = expandedSample && index === sampleCalls.length - 1;
+    const layout = {width, limits: draft, toolRow: {...toolRows, expanded}};
+    return [styleLine(theme, toolSummaryLine(call, {layout}),
+      (command, text, targetTheme) => colors.format(command, text, targetTheme))];
+  });
+  if (expandedSample) toolRowsSample.at(-1)?.push(...(appearanceLayout.toolOutputSpacing === "native" ? [""] : []), "  Tests failed.");
   return [
-    userGutter ? addMessageGutter([user], userGutter) : [user],
-    assistantGutter ? addMessageGutter([assistant], assistantGutter) : [assistant],
-    group,
-    ...sampleCalls.map(call => [styleLine(theme, toolSummaryLine(call, {layout}),
-      (command, text, targetTheme) => colors.format(command, text, targetTheme))]),
+    addMessageGutter(userRows, userGutter, {width, native: "", color: userMessageBackground(theme, appearanceLayout.userMessageBackground)}),
+    [...separation, ...addMessageGutter([assistant], assistantGutter)],
+    [...separation, ...group],
+    ...toolRowsSample.map(rows => [...separation, ...rows]),
   ];
 }
 
@@ -205,11 +237,13 @@ export async function editAppearance(ui: AppearanceUI, current: AppearanceDraft,
           const indicator = WORKING_INDICATORS[resolveWorkingIndicator(draft.display)];
           const kind = options[focus]?.kind;
           const titleSample = kind === "noticeTitleColor" ? 0 : kind === "compactionTitleColor" ? 1 : undefined;
+          const layoutSample = kind === "userMessageBackground" || kind === "userMessagePadding" ? 0
+            : kind === "blockSpacing" ? 2 : undefined;
           const sample = kind === "working-indicator"
             ? [[`${indicator?.frames[0] ?? "⠋"} ${theme.fg("muted", "Working")}`]]
             : titleSample !== undefined ? noticeTitleSample(draft.display, width, theme)
-              : appearanceSample(draft.display, width, theme, colors);
-          return fitAppearance(rows, sample, focus, theme.bold(heading), theme.bold("Preview"), tui.terminal.rows, titleSample)
+              : appearanceSample(draft.display, width, theme, colors, kind === "toolOutputSpacing");
+          return fitAppearance(rows, sample, focus, theme.bold(heading), theme.bold("Preview"), tui.terminal.rows, titleSample ?? layoutSample)
             .map(line => truncateToWidth(line, width, "…"));
         },
         handleInput(data) {

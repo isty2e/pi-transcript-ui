@@ -57,7 +57,7 @@ it("does not sum Write receipts when writers are explicitly grouped as explorati
   }
   const detach = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: relatedGroupingPolicy({ writer: 'explore' }) });
   try {
-    expect(stripTerminalSequences(chat.render(120).join('\n'))).toBe('\n▸ Edited 2 calls');
+    expect(stripTerminalSequences(chat.render(120).join('\n'))).toBe('\n▸ 2 writes');
     detach.targets()[0]!.setExpanded(true);
     expect(stripTerminalSequences(chat.render(120).join('\n'))).toContain('Wrote one (2 lines)');
   } finally { detach(); }
@@ -82,12 +82,12 @@ it.each([
       expect(summary).not.toMatch(/\(\d+ lines?\)/);
     }
     const screen = stripTerminalSequences(chat.render(120).join('\n'));
-    expect(screen).toContain(grouped ? 'Explored 2 calls — 1 failed' : 'Ran echo example — error');
+    expect(screen).toContain(grouped ? '2 commands — 1 failed' : 'Ran echo example — error');
     expect(screen).not.toMatch(/\(\d+ lines?\)/);
   } finally { detach(); }
 });
 
-it("separates a generic empty result from missing and image output in both rows and group totals", () => {
+it("distinguishes empty, missing, and image output in individual rows without summing generic group output", () => {
   initTheme();
   const root = new Container(), chat = new Container(); root.addChild(chat);
   const definition = defineTool({name: "query", label: "Query", description: "Fixture", parameters: {type: "object"},
@@ -104,19 +104,19 @@ it("separates a generic empty result from missing and image output in both rows 
   try {
     const group = detach.targets()[0]!;
     group.setExpanded(true);
-    expect(group.label).toBe("▾ Explored 2 calls (2 lines)");
+    expect(group.label).toBe("▾ 2 tool calls");
     expect(screen()).toContain("query (0 lines)");
     b.updateResult({content: [], isError: false});
-    expect(group.label).toBe("▾ Explored 2 calls");
+    expect(group.label).toBe("▾ 2 tool calls");
     expect(screen()).not.toMatch(/0 lines|lines unknown|no output/i);
 
     const image = {type: "image" as const, data: "payload", mimeType: "image/png"};
     b.updateResult({content: [text("caption\nsecond caption line"), image], isError: true});
-    expect(group.label).toBe("▾ Explored 2 calls — 1 failed");
+    expect(group.label).toBe("▾ 2 tool calls — 1 failed");
     expect(screen()).toContain("query — error (image)");
     b.setExpanded(true);
     expect(screen()).toContain("ORIGINAL OUTPUT");
-    expect(screen()).not.toContain("Explored 2 calls — 1 failed (");
+    expect(screen()).not.toContain("2 tool calls — 1 failed (");
   } finally { detach(); }
 });
 
@@ -137,7 +137,7 @@ it("keeps the real operation under a grouping override and never adds PowerShell
     shell.updateResult({content: [{type: "text", text: "NATIVE-PS\nsecond line"}], isError: true, durationMs: 1200});
     chat.addChild(shell);
     shell.setExpanded(true);
-    expect(group.label).toBe("▾ Mutation 3 calls — 1 failed (partial 2/3: 2 lines)");
+    expect(group.label).toBe("▾ 2 reads, 1 command — 1 failed");
     expect(stripTerminalSequences(shell.render(120).join("\n"))).toContain("Ran Get-ChildItem — error (1.2s)");
     expect(stripTerminalSequences(shell.render(120).join("\n"))).toContain("NATIVE-PS");
   } finally { detach(); }

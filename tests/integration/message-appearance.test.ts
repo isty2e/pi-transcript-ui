@@ -45,10 +45,10 @@ it("styles restored messages without changing individual tool rows or disclosure
   try {
     const group = appearance.targets()[0]!;
     expect(group.kind).toBe("group");
-    const isGroupHeading = (line: string) => /^(?:[•▸▾] | {2})Read 2 /.test(line);
+    const isGroupHeading = (line: string) => /^(?:[•▸▾] | {2})2 reads/.test(line);
     const groupHeading = () => visible(chat.render(width)).find(isGroupHeading);
     const foldedHeading = groupHeading();
-    expect(foldedHeading).toMatch(/^• Read 2 /);
+    expect(foldedHeading).toMatch(/^• 2 reads/);
     group.setExpanded(true);
     expect(groupHeading()).toBe(foldedHeading);
     const toolRows = () => chat.children.filter(child => !(child instanceof UserMessageComponent) &&
@@ -57,14 +57,15 @@ it("styles restored messages without changing individual tool rows or disclosure
     const individualRows = (lines: readonly string[]) =>
       lines.filter(line => !isGroupHeading(stripTerminalSequences(line)));
     const background = getTheme().getBgAnsi("userMessageBg");
+    const subtle = getTheme().getBgAnsi("toolPendingBg");
     expect(background.length).toBeGreaterThan(0);
     expect(userBefore.some(line => line.includes(background))).toBe(true);
-    expect(user.render(width).some(line => line.includes(background))).toBe(false);
+    expect(user.render(width).every(line => line.includes(subtle) && visibleWidth(line) === width)).toBe(true);
     expect(user.render(width).flatMap(line => line.match(/\x1b\]133;[ABC]\x07/g) ?? []))
       .toEqual(userBefore.flatMap(line => line.match(/\x1b\]133;[ABC]\x07/g) ?? []));
 
     const userLines = visible(user.render(width));
-    expect(gapBeforeReply()).toBe(classicGap - 1);
+    expect(gapBeforeReply()).toBe(classicGap);
     expect(userLines[0]).toMatch(/^› A wide prompt/);
     expect(userLines.slice(1).every(line => /^ {2}\S/.test(line))).toBe(true);
     expect(visible(chat.render(width)).filter(line => line.startsWith("• ") && !isGroupHeading(line))).toEqual(["• The first response."]);
@@ -72,11 +73,14 @@ it("styles restored messages without changing individual tool rows or disclosure
     expect(chat.children).toEqual(source);
 
     appearance.setAppearance(resolveAppearance({messageAppearance: "claude", toolRowStyle: "pi"}));
-    expect(gapBeforeReply()).toBe(classicGap);
+    expect(gapBeforeReply()).toBe(classicGap - 1);
+    expect(user.render(width).every(line => line.includes(subtle) && stripTerminalSequences(line).trim())).toBe(true);
+    expect(user.render(width).flatMap(line => line.match(/\x1b\]133;[ABC]\x07/g) ?? []))
+      .toEqual(userBefore.flatMap(line => line.match(/\x1b\]133;[ABC]\x07/g) ?? []));
     expect(visible(user.render(width))[0]).toMatch(/^❯ A wide prompt/);
     expect(visible(chat.render(width))).toContain("⏺ The first response.");
     const claude = toolRows();
-    expect(visible(claude)).toEqual(visible(before).map(line => line.replace(/^• (?=Read 2 )/, "  ")));
+    expect(visible(claude)).toEqual(visible(before).map(line => line.replace(/^• (?=2 reads)/, "  ")));
     expect(individualRows(claude)).toEqual(individualRows(before));
     expect(appearance.targets()[0]).toBe(group);
     expect(group.expanded).toBe(true);
@@ -123,6 +127,14 @@ it("uses compact outer spacing in Codex-like without removing renderer blank lin
     click(folded, 1, 0);
     look.setAppearance(resolveAppearance({messageAppearance: "claude", toolRowStyle: "codex"}));
     expect(rows().slice(2)).toEqual(nativeBody);
+
+    look.setAppearance(resolveAppearance({messageAppearance: "claude", toolRowStyle: "codex",
+      blockSpacing: "compact", toolOutputSpacing: "inline"}));
+    const compact = rows();
+    expect(compact[0]).toMatch(/^• fixture\b/);
+    expect(compact.slice(1)).toEqual(nativeBody.slice(1));
+    expect(click(compact, 0, 0)?.handled).toBe(true);
+    expect(rows()).toEqual(compact.slice(0, 1));
   } finally { look(); }
 });
 
@@ -195,7 +207,11 @@ it("separates prose from the next thinking block in every appearance and preserv
       }
     }
 
+    const beforeCompact = rows();
+    look.setAppearance(resolveAppearance({blockSpacing: "compact"}));
     const collapsed = rows();
+    expect(beforeCompact[0]).toBe("");
+    expect(collapsed).toEqual(beforeCompact.slice(1));
     const label = collapsed.findIndex(line => line.includes("Thinking..."));
     expect(click(collapsed, label - 1)?.handled).not.toBe(true);
     expect(rows()).toEqual(collapsed);

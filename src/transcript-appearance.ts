@@ -20,6 +20,27 @@ export const NOTICE_TITLE_COLORS = ["terminal", "text", "muted"] as const;
 export type NoticeTitleColor = typeof NOTICE_TITLE_COLORS[number];
 export const DEFAULT_NOTICE_TITLE_COLOR = "terminal" satisfies NoticeTitleColor;
 
+export const APPEARANCE_LAYOUT_CHOICES = {
+  userMessageBackground: ["theme", "subtle", "none"],
+  userMessagePadding: ["padded", "flush"],
+  blockSpacing: ["normal", "compact"],
+  toolOutputSpacing: ["native", "inline"],
+} as const;
+
+export type AppearanceLayout = {
+  readonly [Key in keyof typeof APPEARANCE_LAYOUT_CHOICES]: (typeof APPEARANCE_LAYOUT_CHOICES)[Key][number];
+};
+
+const NATIVE_LAYOUT: AppearanceLayout = {
+  userMessageBackground: "theme", userMessagePadding: "padded", blockSpacing: "normal", toolOutputSpacing: "native",
+};
+
+const APPEARANCE_LAYOUT_DEFAULTS: Record<AppearancePreset, AppearanceLayout> = {
+  pi: NATIVE_LAYOUT,
+  codex: {...NATIVE_LAYOUT, userMessageBackground: "subtle", toolOutputSpacing: "inline"},
+  claude: {...NATIVE_LAYOUT, userMessageBackground: "subtle", userMessagePadding: "flush"},
+};
+
 export function failureHighlightParts(value: ToolFailureEmphasis): readonly FailureHighlightPart[] {
   if (value === "whole-summary") return FAILURE_HIGHLIGHT_PARTS;
   if (value === "marker-and-text") return ["icon", "error-text"];
@@ -30,7 +51,7 @@ export function failureEmphasisKey(value: ToolFailureEmphasis): string {
   return typeof value === "string" ? value : value.join(",");
 }
 
-export interface AppearanceSettings {
+export interface AppearanceSettings extends Partial<{ -readonly [Key in keyof AppearanceLayout]: AppearanceLayout[Key] }> {
   messageAppearance?: AppearancePreset;
   toolRowStyle?: AppearancePreset;
   toolFailureEmphasis?: ToolFailureEmphasis;
@@ -47,6 +68,7 @@ export interface ToolRowAppearance {
 export interface TranscriptAppearance {
   readonly preset: AppearancePreset;
   readonly toolRows: ToolRowAppearance;
+  readonly layout: AppearanceLayout;
 }
 
 const TOOL_ROW_DEFAULTS = {
@@ -74,6 +96,13 @@ export function resolveNoticeTitleColors(settings: AppearanceSettings): {
 export function resolveAppearance({
   messageAppearance: preset = "pi", toolRowStyle: style = preset,
   toolFailureEmphasis: failureEmphasis = TOOL_ROW_DEFAULTS[style].failureEmphasis,
+  userMessageBackground, userMessagePadding, blockSpacing, toolOutputSpacing,
 }: AppearanceSettings = {}): TranscriptAppearance {
-  return { preset, toolRows: { style, failureEmphasis } };
+  const defaults = APPEARANCE_LAYOUT_DEFAULTS[preset];
+  return { preset, toolRows: { style, failureEmphasis }, layout: {
+    userMessageBackground: userMessageBackground ?? defaults.userMessageBackground,
+    userMessagePadding: userMessagePadding ?? defaults.userMessagePadding,
+    blockSpacing: blockSpacing ?? defaults.blockSpacing,
+    toolOutputSpacing: toolOutputSpacing ?? defaults.toolOutputSpacing,
+  } };
 }

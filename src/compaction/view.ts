@@ -1,4 +1,4 @@
-import { Container, MouseRegion, Spacer, type Component } from "@earendil-works/pi-tui";
+import { Container, MouseRegion, type Component } from "@earendil-works/pi-tui";
 import { fitNoticeTitle, type PaintNoticeTitle } from "../notices/title.js";
 
 export interface CompactionViewInput {
@@ -8,6 +8,7 @@ export interface CompactionViewInput {
   readonly details: readonly Component[];
   readonly initialExpanded: boolean;
   readonly paintTitle?: PaintNoticeTitle;
+  compactSpacing?(): boolean;
   hasRouteMismatch(): boolean;
   canInteract(view: CompactionView): boolean;
   onChange(view: CompactionView, expanded: boolean): void;
@@ -45,7 +46,7 @@ export class CompactionView extends Container {
 
   private rebuild(): void {
     this.clear();
-    this.addChild(new Spacer(1));
+    this.addChild({render: () => this.input.compactSpacing?.() ? [] : [""], invalidate() {}});
     this.addChild(this.header);
     if (this.open) {
       this.addChild(this.input.body);
