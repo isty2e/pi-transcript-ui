@@ -13,9 +13,9 @@ export class IntentTransport {
 
   get(toolCallId: string): IntentRecord | undefined { return this.records.get(toolCallId); }
 
-  resolve(toolCallId: string, args: unknown, maxLength: number): string | undefined {
+  resolve(toolCallId: string, maxLength: number): string | undefined {
     const record = this.records.get(toolCallId);
-    return (record?.source === "model" ? normalizeIntent(record.text, maxLength) : undefined) ?? intentFromArgs(args, maxLength);
+    return record?.source === "model" ? normalizeIntent(record.text, maxLength) : undefined;
   }
 
   restore(entries: readonly unknown[]): void {

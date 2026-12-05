@@ -43,7 +43,8 @@ it.each(["dark", "light"])("preserves native bodies, status and object identitie
     chat.addChild(component);
     const dispose = attach(root);
     try {
-      expect(text(chat)).toContain("Patched src/a.ts (requested +1 -1) — Adjust configuration");
+      expect(text(chat)).toContain("Patched src/a.ts (requested +1 -1)");
+      expect(text(chat)).not.toContain("— Adjust configuration");
       for (const width of widths) {
         const rows = component.render(width);
         expect(rows.slice(2)).toEqual(nativeRows.get(width));

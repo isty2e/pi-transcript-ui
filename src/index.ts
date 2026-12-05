@@ -150,7 +150,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
             codemode: codemodePresentation,
             showCodeSections: settings.display.showCodeSections,
             resolveParameters: name => pi.getAllTools().find(tool => tool.name === name)?.parameters,
-            resolveIntent: (id, args) => settings.intent.enabled ? intents.resolve(id, args, settings.intent.maxLength) : undefined,
+            resolveIntent: id => settings.intent.enabled ? intents.resolve(id, settings.intent.maxLength) : undefined,
             onUnsupported: (name, error) => ctx.ui.notify(`transcript-ui kept ${name} native: ${String(error)}`, "warning"),
             onCleanupIncomplete: (source, failure) => {
               const context = source.kind === "tool" ? source.toolName : "attachment";

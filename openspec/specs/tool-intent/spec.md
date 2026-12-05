@@ -55,12 +55,18 @@ On structured hosts, intent SHALL add, update or remove only its own prompt sect
 
 ### Requirement: Show purpose only when available and enabled
 
-Purpose SHALL be optional. When shown, purpose SHALL be visually separate from the preceding description, outcome and available metrics without replacing command, status or error styling. It MAY be shortened or omitted to fit; when omitted it SHALL leave no separator. An absent or unusable purpose SHALL NOT be replaced with a generic one. The generation length counts Unicode code points; display limits count terminal columns and SHALL NOT affect tool data.
+Purpose SHALL be optional and come from extension-owned call metadata. It SHALL be visibly separate from the preceding description, outcome and available metrics without replacing command, status or error styling. It MAY be shortened or omitted to fit and SHALL leave no separator when absent. An absent or unusable purpose SHALL NOT be replaced with generic text. Generation length counts Unicode code points; display limits count terminal columns and SHALL NOT affect tool data.
 
 #### Scenario: The model omits purpose
 
 - **WHEN** the command or target explains the call and no purpose is supplied
 - **THEN** the summary has no substitute and can use the remaining width for its description
+
+#### Scenario: An argument has the same name as the optional purpose field
+
+- **WHEN** an ordinary or Code tool call has a raw `displaySummary` argument but no acquired purpose for that call
+- **THEN** the summary does not use the argument as purpose
+- **AND** the original tool arguments and stored records remain unchanged
 
 ### Requirement: Keep purpose guidance and provider schemas on the same run policy
 

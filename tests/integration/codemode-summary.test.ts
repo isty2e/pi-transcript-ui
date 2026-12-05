@@ -85,7 +85,7 @@ it("preserves empty, cancelled and running records without converting nested sta
 it.each(["dark", "light"])("keeps the native body, identities, optional intent and bounded rows in %s", themeName => {
   initTheme(themeName, false);
   const { root, chat } = nativeTranscript();
-  const args = { code: "tools.not_observed({})", displaySummary: "실제 호출 확인" };
+  const args = { code: "tools.not_observed({})" };
   const component = tool("code", args);
   const receipt = result([
     {...call("read"), args: '{"path":"known.txt"}'},
@@ -99,7 +99,9 @@ it.each(["dark", "light"])("keeps the native body, identities, optional intent a
   const native = new Map(widths.map(width => [width, component.render(width)]));
   const definition = component.toolDefinition as ToolDefinition;
   chat.addChild(component);
-  const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
+  const dispose = attachTranscriptPresentation(root, {
+    getTheme: () => theme, requestRender: vi.fn(), resolveIntent: id => id === "code" ? "실제 호출 확인" : undefined,
+  });
   try {
     expect(text(chat)).toContain("Ran code · 1 read, 1 command, 2 other recorded calls (1.2s) — 실제 호출 확인");
     expect(text(chat)).not.toContain("not_observed");

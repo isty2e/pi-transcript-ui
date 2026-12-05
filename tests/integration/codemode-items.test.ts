@@ -27,7 +27,7 @@ const result = (calls: unknown[], text?: string) => ({ content: [header, ...(tex
 function fixture(options: { expanded?: boolean; containerExpanded?: boolean; colored?: boolean; oldId?: string; child?: ToolRenderers; accessorChildren?: boolean; codemodeRegistered?: boolean;
   layout?: CodeLayout; groupCodemode?: boolean; nativeCode?: boolean; output?: ToolRenderers; noOutputResolver?: boolean;
   rules?: ToolGroupingRules; grouping?: GroupingPolicy; fixedChatRender?: boolean;
-  renderer?: ToolRendererResolver; history?: SessionManager; resolveIntent?: (id: string, args: unknown) => string | undefined;
+  renderer?: ToolRendererResolver; history?: SessionManager; resolveIntent?: (id: string) => string | undefined;
   install?: (api: ExtensionAPI) => void; installFirst?: boolean; cwd?: string } = {}) {
   const handlers = new Map<string, ((event: Record<string, unknown>) => void)[]>();
   const root = new Container(), chat = new Container(); root.addChild(chat);
@@ -750,8 +750,8 @@ describe("retained Codemode request summaries", () => {
     expect(revised).not.toContain("SELECTED READ BODY");
   });
 
-  it.each(["retained", "preview"])("honors the existing intent policy without a live child body: %s", source => {
-    const h = fixture({layout: "flat", resolveIntent: () => undefined});
+  it.each(["retained", "preview"])("ignores raw purpose fields without acquired child intent: %s", source => {
+    const h = fixture({layout: "flat"});
     const args = {path: "/intent.ts", displaySummary: "HIDDEN_REQUEST_PURPOSE"};
     const records = [{...call("p/1"), args: JSON.stringify(args)}];
     const message = source === "retained" ? savedParent(records, {

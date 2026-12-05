@@ -8,7 +8,6 @@ import { relatedGroupingPolicy, type GroupingKey, type GroupingPolicy, type Tool
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts } from "./display.js";
 import { styleGroup, styleLine, type RowTheme } from "./summary-style.js";
 import { createNativeSummaryReader, describeToolSchema, interpretToolSummary, toolSummaryLine, type SummaryPathBase } from "./tool-summary.js";
-import { intentFromArgs } from "./intent.js";
 import type { DisclosureTarget } from "./navigation.js";
 import type { PatchRequest } from "./patch-request.js";
 import type { GroupMemberSummary } from "./group-summary.js";
@@ -199,7 +198,7 @@ export interface PresentationOptions {
   appearance?: TranscriptAppearance;
   displayLimits?: Readonly<Partial<DisplayLimits>>;
   showCodeSections?: boolean;
-  resolveIntent?(toolCallId: string, args: unknown): string | undefined;
+  resolveIntent?(toolCallId: string): string | undefined;
   resolveParameters?(toolName: string): unknown;
   codemode?: CodemodePresentation;
   onUnsupported?(toolName: string, error: unknown): void;
@@ -548,7 +547,7 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     const toolRow = { ...appearance().toolRows, expanded: tool.expanded };
     const limitsKey = `${limits.rowMaxWidth}:${limits.commandMaxWidth}:${limits.intentMaxWidth}:${limits.commandPreview}:${limits.toolDuration}:${toolRow.style}:${failureEmphasisKey(toolRow.failureEmphasis)}:${toolRow.expanded}`;
     const home = process.env["HOME"];
-    const intent = options.resolveIntent ? options.resolveIntent(tool.toolCallId, tool.args) : intentFromArgs(tool.args);
+    const intent = options.resolveIntent?.(tool.toolCallId);
     const nativePhase = phaseFor(tool);
     const code = readCode(nativePhase);
     const phase = code?.activity.phase ?? nativePhase;
@@ -841,7 +840,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
         const layout = { limits: options.displayLimits ?? DEFAULT_DISPLAY_LIMITS, toolRow: { ...appearance.toolRows, expanded },
           ...(width === undefined ? {} : { width }) };
         const id = input?.id ?? record.id;
-        const intent = options.resolveIntent ? id ? options.resolveIntent(id, args) : undefined : intentFromArgs(args);
+        const intent = id ? options.resolveIntent?.(id) : undefined;
         return toolSummaryLine(summary, { intent, layout });
       } };
     },
