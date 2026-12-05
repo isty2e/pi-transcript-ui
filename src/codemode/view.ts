@@ -118,7 +118,7 @@ class SectionRow implements Component, DisclosureTarget {
     const controls = {setExpanded: (expanded: boolean) => this.setExpanded(expanded), invalidate: () => this.scope.changed()};
     const unavailable = () => new Text("Script details unavailable", 0, 0);
     this.body ??= flat.script
-      ? binding.createActivityBody(flat.script, true, {...controls, status: unavailable})
+      ? binding.createActivityBody(flat.script, true, {...controls, inlineOutput: this.scope.inlineToolOutput, status: unavailable})
       : binding.createActivityOutput(flat.publication, true, controls);
     this.body?.appearance(binding.runtime.appearance());
     if (flat.script) return this.body ? [this.body] : [unavailable()];
@@ -278,7 +278,7 @@ class ItemRow implements PromotedToolRow {
   private ensureBody(evidence: MatchedTerminal | SavedActivityPreview | ScriptOutput | OutputPart): CompletedBody {
     return this.body ??= this.scope.binding.createBody(evidence, this.expanded, {
       setExpanded: value => this.setExpanded(value), invalidate: () => this.scope.changed(),
-      preview: this.saved, status: () => this.metadata,
+      inlineOutput: this.scope.inlineToolOutput, preview: this.saved, status: () => this.metadata,
     });
   }
   prepareCompleted(): void {
@@ -289,7 +289,8 @@ class ItemRow implements PromotedToolRow {
     const activity = this.activity;
     if (!activity?.input && !activity?.preview) return undefined;
     return this.body ??= this.scope.binding.createActivityBody(activity, this.expanded, {
-      setExpanded: value => this.setExpanded(value), invalidate: () => this.scope.changed(), status: () => this.metadata,
+      setExpanded: value => this.setExpanded(value), invalidate: () => this.scope.changed(),
+      inlineOutput: this.scope.inlineToolOutput, status: () => this.metadata,
     });
   }
   retryFailedBody(): void {
@@ -413,6 +414,8 @@ export class CodemodeScope implements Component, CodemodeProjection {
   get headingIndent(): number { return this.parentTarget.parent ? 4 : 2; }
   get outputCount(): number { return this.binding.facts.output?.parts?.length ?? 0; }
   get formattedOutput(): boolean { return this.binding.facts.output?.partition === "formatted"; }
+  readonly inlineToolOutput = () => this.toolkit.appearance.layout.toolOutputSpacing === "inline";
+
   private layoutState(): string {
     let appearance = "unavailable";
     if (this.attached) try {

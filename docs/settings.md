@@ -165,9 +165,11 @@ Codex-like and Claude-like use the theme's success color on the marker when a to
 
 **User message background** and **User message padding** are independent. **Theme color** uses the Pi theme's user message color; **Subtle** uses the same theme surface as pending tool output. Padding adds a row above and below the message. With **None** for background, those rows use the terminal's background.
 
-**Block spacing** reduces the known gaps around messages, tool groups and checkpoint notices when set to **Compact**. **Tool output spacing** controls only the gap above a compatible expanded tool body. Both keep blank lines inside content and leave a blank line between prose and a following visible thinking block. Unrecognized layouts keep their native spacing.
+**Block spacing** reduces the known gaps around messages, tool groups and checkpoint notices when set to **Compact**. **Tool output spacing** controls only the gap above a compatible expanded tool body, including Code tool calls in nested and flat layouts. Both keep blank lines inside content and leave a blank line between prose and a following visible thinking block. Unrecognized layouts keep their native spacing.
 
 An explicit choice stays with its profile when you change appearance. Choose **Preset** to follow the new default. Both alternate presets align wrapped messages; fullscreen selection includes any role marker it covers.
+
+Before downgrading to a release without these four options, remove `userMessageBackground`, `userMessagePadding`, `blockSpacing`, and `toolOutputSpacing` from every `display` section. The earlier release won't load the settings file if any of these keys remain.
 
 To mute checkpoints without changing other notices, leave **Notice title color** at **Preset** and choose **Muted** for **Compaction title color**. **Follow Notice** uses the effective Notice title color. All current presets use the terminal default foreground; **Theme text** and **Muted** use the active Pi theme. Disclosure markers, status, warnings, and expanded content keep their existing appearance.
 

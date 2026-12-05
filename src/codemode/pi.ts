@@ -61,11 +61,15 @@ export interface CodeActivityPublication extends CodeActivity {
 }
 type TextBodyEvidence = ScriptOutput | OutputPart | SavedActivityPreview;
 type NativeBodySource =
-  | { readonly kind: "tool"; readonly input: CompletedInput; readonly definition: ToolRenderers | undefined }
+  | { readonly kind: "tool"; readonly input: CompletedInput; readonly definition: ToolRenderers | undefined; inlineOutput(): boolean }
   | { readonly kind: "text"; readonly result: CardResult };
 interface BodyControls {
   setExpanded(value: boolean): void;
   invalidate(): void;
+}
+interface ToolBodyControls extends BodyControls {
+  inlineOutput(): boolean;
+  status(): Component | undefined;
 }
 interface BodyMountOptions extends BodyControls {
   readonly expanded: boolean;
@@ -991,9 +995,8 @@ export class CodemodeParent {
     return {request: recordedRequest(row.args), parameters};
   }
 
-  createBody(input: MatchedTerminal | TextBodyEvidence, expanded: boolean, controls: BodyControls & {
+  createBody(input: MatchedTerminal | TextBodyEvidence, expanded: boolean, controls: ToolBodyControls & {
     readonly preview: SavedActivityPreview | undefined;
-    status(): Component | undefined;
   }): CompletedBody {
     const mode = this.runtime.mode();
     if (!mode) throw new Error("Codemode host unavailable");
@@ -1013,7 +1016,7 @@ export class CodemodeParent {
     return this.createTextBody(this.textBodyResult(input), owned, expanded, controls);
   }
 
-  createActivityBody(row: CodeActivityRow | CodeActivityScript, expanded: boolean, controls: BodyControls & { status(): Component | undefined }): CompletedBody {
+  createActivityBody(row: CodeActivityRow | CodeActivityScript, expanded: boolean, controls: ToolBodyControls): CompletedBody {
     const mode = this.runtime.mode(), owned = () => this.ownsActivity(row);
     if (!mode || !owned()) throw new Error("Code activity no longer available");
     return this.recoverBody(mode, () => row.input, () => row.preview, owned, expanded, controls);
@@ -1041,14 +1044,15 @@ export class CodemodeParent {
   }
 
   private recoverBody(mode: Mode, input: () => CompletedInput | undefined, preview: () => SavedActivityPreview | undefined,
-    owned: () => boolean, expanded: boolean, controls: BodyControls & { status(): Component | undefined }): CompletedBody {
+    owned: () => boolean, expanded: boolean, controls: ToolBodyControls): CompletedBody {
     const mounts: ActivityBodyMount[] = [];
     let selectionFailed = false;
     const tool = input();
     if (tool) {
       const mountTool = (attempt: BodyAttempt, definition: ToolRenderers | undefined) => {
         const current = input();
-        if (current) return this.mountBody({kind: "tool", input: current, definition}, {...attempt, setExpanded: controls.setExpanded});
+        if (current) return this.mountBody({kind: "tool", input: current, definition, inlineOutput: controls.inlineOutput},
+          {...attempt, setExpanded: controls.setExpanded});
         return undefined;
       };
       let selected: ToolRenderers | undefined;
@@ -1109,7 +1113,7 @@ export class CodemodeParent {
     const body = inlineNativeToolBody(host, {
       get children() { return host.children; }, render: width => host.render(width),
       handleMouse: event => host.handleMouse?.(event), invalidate: () => host.invalidate(),
-    });
+    }, source.kind === "tool" ? source.inlineOutput : undefined);
     return {
       get children() { return options.active() ? body.children : []; }, render: width => options.active() ? body.render(width) : [],
       handleMouse: event => options.active() ? body.handleMouse?.(event) : { handled: true },

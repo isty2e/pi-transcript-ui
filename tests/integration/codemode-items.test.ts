@@ -347,16 +347,41 @@ describe("inline native body framing", () => {
     expect(lines).toContain("ORIGINAL-AGGREGATE");
   });
 
-  it("omits only the host separator below an expanded nested summary", () => {
-    const h = fixture({expanded: true, child: {renderShell: "self",
-      renderCall: () => new Text("NATIVE CALL", 0, 0), renderResult: () => new Text("NATIVE RESULT", 0, 0)}});
+  it.each(["items", "flat"] as const)("changes only the leading gap of an open Code tool (%s)", layout => {
+    const clicked = vi.fn(() => ({handled: true}));
+    const h = fixture({layout, expanded: true, child: {renderShell: "self",
+      renderCall: () => new Text("NATIVE CALL", 0, 0),
+      renderResult: () => new MouseRegion(new Text("NATIVE RESULT\n\nMORE OUTPUT", 0, 0), clicked)}});
     h.start(); h.nestedStart("p/1"); h.nestedEnd("p/1");
     h.parent.updateResult(result([call("p/1")]), false);
-    const lines = h.render().split("\n").map(line => line.trimEnd());
-    const summary = lines.findIndex(line => line.includes("▾ Read /tmp/file.ts"));
-    expect(summary).toBeGreaterThanOrEqual(0);
-    expect(lines[summary + 1]).toBe("NATIVE CALL");
-    expect(lines).toContain("NATIVE RESULT");
+
+    const drawBody = () => {
+      const lines = h.render().split("\n").map(line => line.trimEnd());
+      const summary = lines.findIndex(line => line.includes("▾ Read /tmp/file.ts"));
+      const end = lines.indexOf("MORE OUTPUT");
+      expect(summary).toBeGreaterThanOrEqual(0);
+      expect(end).toBeGreaterThan(summary);
+      return {lines, body: lines.slice(summary + 1, end + 1)};
+    };
+    const clickResult = (lines: string[]) => {
+      const y = lines.indexOf("NATIVE RESULT");
+      expect(y).toBeGreaterThanOrEqual(0);
+      expect(h.chat.handleMouse({type: "click", button: "left", x: 4, y, width: 100, height: lines.length,
+        screenX: 4, screenY: y, shift: false, alt: false, ctrl: false})?.handled).toBe(true);
+    };
+    h.appearance({toolOutputSpacing: "inline"});
+    const inline = drawBody();
+    expect(inline.body).toEqual(["NATIVE CALL", "NATIVE RESULT", "", "MORE OUTPUT"]);
+    clickResult(inline.lines);
+
+    h.appearance({toolOutputSpacing: "native"});
+    const native = drawBody();
+    expect(native.body).toEqual(["", ...inline.body]);
+    clickResult(native.lines);
+    expect(clicked).toHaveBeenCalledTimes(2);
+
+    h.appearance({toolOutputSpacing: "inline"});
+    expect(drawBody().body).toEqual(inline.body);
   });
 
   it("leaves ordinary actual-tool body rendering unchanged", () => {

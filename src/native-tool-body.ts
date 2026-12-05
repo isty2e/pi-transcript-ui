@@ -9,7 +9,7 @@ interface BodyFrame {
   readonly top: number;
 }
 
-export function inlineNativeToolBody(host: Component, body: NativeToolBody): NativeToolBody {
+export function inlineNativeToolBody(host: Component, body: NativeToolBody, shouldInline: () => boolean = () => true): NativeToolBody {
   const first = body.children[0];
   const initial = first?.constructor.name === "Spacer" ? first.render(1) : undefined;
   const separator = initial?.length === 1 && initial[0] === "" ? first : undefined;
@@ -28,11 +28,11 @@ export function inlineNativeToolBody(host: Component, body: NativeToolBody): Nat
       const definition: unknown = Reflect.get(host, "toolDefinition");
       const self = typeof definition === "object" && definition !== null && Reflect.get(definition, "renderShell") === "self";
       const contentHeight: unknown = Reflect.get(host, "selfRenderHeight");
-      const ownedSeparator = separator !== undefined && rawChildren[0] === separator;
-      const top = ownedSeparator && native[0] === "" &&
+      const omitSeparator = shouldInline() && separator !== undefined && rawChildren[0] === separator;
+      const top = omitSeparator && native[0] === "" &&
         (!self || (typeof contentHeight === "number" && contentHeight > 0)) ? 1 : 0;
       const lines = top ? native.slice(top) : native;
-      const omitChild = top > 0 || (ownedSeparator && self && contentHeight === 0);
+      const omitChild = top > 0 || (omitSeparator && self && contentHeight === 0);
       const children = lines.length === 0 ? [] : omitChild ? rawChildren.slice(1) : currentChildren;
       frame = {width, rawChildren, children, top};
       return lines;
