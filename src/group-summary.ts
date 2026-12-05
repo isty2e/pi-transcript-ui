@@ -83,7 +83,8 @@ export function groupSummary({members, expanded, heading, width = Infinity}: Gro
   const status = groupStatus(members);
   const marker = appearance === "claude" ? " " : appearance === "codex" ? "•" : expanded ? "▾" : "▸";
 
-  let verb = "", subject = breakdown, repeat = "", detail = "", change: CountedChange | undefined;
+  let verb = "", subject = breakdown, repeat = "", detail = "", fileDetail: string | undefined;
+  let change: CountedChange | undefined;
   if (kind === "Read") {
     const files = comparableFiles(members);
     if (files !== undefined) {
@@ -92,8 +93,8 @@ export function groupSummary({members, expanded, heading, width = Infinity}: Gro
       if (files < counts.total) repeat = breakdown;
     }
     const measurement = readMetric(members);
-    const words = [repeat, measurement].filter(Boolean).join(", ");
-    if (words) detail = `(${words})`;
+    if (measurement) detail = `(${measurement})`;
+    if (repeat) fileDetail = `(${[repeat, measurement].filter(Boolean).join(", ")})`;
   } else if (kind === "Edit" || kind === "Write") {
     change = appliedChanges(members);
     if (kind === "Edit" && change?.counted === counts.total && comparableFiles(members) === 1) {
@@ -125,15 +126,15 @@ export function groupSummary({members, expanded, heading, width = Infinity}: Gro
   };
   const fits = (parts: LineParts) => visibleWidth(joinLine(parts)) <= width;
 
-  const full = row(named(subject, verb), status.labels, detail, change);
+  const full = row(named(subject, verb), status.labels, fileDetail ?? detail, change);
   if (fits(full)) return full;
-  if (repeat && detail !== `(${repeat})`) {
-    const withRepeats = row(named(subject, verb), status.labels, `(${repeat})`);
-    if (fits(withRepeats)) return withRepeats;
+  if (detail && subject !== breakdown) {
+    const measured = row(named(breakdown), status.labels, detail, change);
+    if (fits(measured)) return measured;
   }
 
-  const noMetric = row(named(subject, verb), status.labels);
-  if (!repeat && fits(noMetric)) return noMetric;
+  const noMetric = row(named(subject, verb), status.labels, repeat ? `(${repeat})` : "");
+  if (fits(noMetric)) return noMetric;
   for (const text of new Set([breakdown, generic, brief])) {
     const plain = row(named(text), status.labels);
     if (fits(plain)) return plain;

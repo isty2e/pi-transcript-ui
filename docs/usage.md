@@ -217,7 +217,7 @@ See the [Codemode setting](settings.md#codemode) and the [code invocation specif
 
 A measured zero can display as `0 lines`. An image can display as `(image)`, even with a text caption. Mixed and unrecognized groups count activities without combining line or change totals. Individual unrecognized calls can still show a text-output line count.
 
-Group headings show pending, running, failed, cancelled or unconfirmed work when applicable. As space runs out, headings drop optional measurements first and shorten the activity count before dropping status. Expand a row to inspect its original result.
+Group headings show pending, running, failed, cancelled or unconfirmed work when applicable. On narrow screens, the heading can show `2 edits (+4 -2)` without the file name, or `2 reads (24 lines)` without the distinct file count. If space is tighter, optional measurements and detailed breakdowns give way to the count and status. Expand a row to inspect its original result.
 
 ## Tool duration
 

@@ -93,6 +93,20 @@ it("does not merge submitted write sizes, requested patch changes and applied ch
   expect(summary([patch, unknownDelta])).toBe("▸ 2 patches (3 requested targets)");
 });
 
+it("keeps a measurement when the same-file wording does not fit", () => {
+  const path = "packages/transcript/src/presentation/config.ts";
+  const edit = member({activity: "Edit", filePath: path, display: {action: "Edit", target: {kind: "path", path}},
+    metrics: {...NO_SUMMARY_METRICS, patch: {kind: "known", value: {added: 2, removed: 1}}}});
+  const reads = [readMember(path, 12), readMember(path, 12)];
+  const edits = [edit, edit];
+  const editCaption = "▸ 2 edits (+4 -2)", readCaption = "▸ 2 reads (24 lines)";
+
+  expect(summary(edits, {width: visibleWidth(`▸ Edited ${path} · 2 edits`)})).toBe(editCaption);
+  expect(summary(edits, {width: visibleWidth(editCaption)})).toBe(editCaption);
+  expect(summary(reads, {width: visibleWidth(readCaption)})).toBe(readCaption);
+  expect(summary(reads, {width: visibleWidth("▸ 2 reads")})).toBe("▸ 2 reads");
+});
+
 it("counts shell invocations, scripts, searches and session interactions by their own units", () => {
   const command = member({activity: "Run"});
   const started = {...command, shell: {action: "Run", command: "npm test", continuing: true}} as const;

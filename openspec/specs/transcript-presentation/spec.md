@@ -130,6 +130,11 @@ Group headings SHALL count evidenced activities, independent of grouping rules a
 - **THEN** the caption identifies those states without reporting them as successful
 - **AND** the display drops optional measurements and then the detailed breakdown before dropping the count or exceptional status that can still fit
 
+#### Scenario: File wording leaves too little room for a measurement
+
+- **WHEN** a group can fit its measured line or change count with the activity count but not with the optional file wording
+- **THEN** it shows the activity count and keeps the measurement
+
 ### Requirement: Apply user wording independently of grouping
 
 An explicit rule's heading SHALL prefix the group's quantities in place of the automatic action wording. inProgress applies while a member is running; completed applies after all calls settle with known, non-cancelled outcomes. Other phases retain automatic wording. Overrides SHALL NOT affect membership, counts, status, metrics, or disclosure.
