@@ -17,8 +17,13 @@ function boxedNotice(value: unknown): boolean {
   const box: unknown = value instanceof MouseRegion ? Object.getOwnPropertyDescriptor(value, "child")?.value : undefined;
   if (!(box instanceof Box)) return false;
   const padding: unknown = Object.getOwnPropertyDescriptor(box, "paddingY")?.value;
-  const children: unknown = Object.getOwnPropertyDescriptor(box, "children")?.value;
-  return typeof padding === "number" && padding > 0 && Array.isArray(children) && children.length > 0;
+  if (!(typeof padding === "number" && padding > 0)) return false;
+  try {
+    const children: unknown = box.children;
+    return Array.isArray(children) && children.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 function isNativeNotice(native: Component): native is NativeNoticeBody {
