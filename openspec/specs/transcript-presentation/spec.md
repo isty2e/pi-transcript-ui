@@ -293,6 +293,12 @@ Compact block spacing SHALL omit recognized decorative separators around transcr
 - **WHEN** the user compacts blocks but retains the gap before tool output
 - **THEN** known outer gaps are omitted while the tool body retains its leading gap and controls
 
+#### Scenario: A Code child opens with a compatible tool renderer
+
+- **WHEN** the user opens a verified tool call in the nested or flat Code view
+- **THEN** its leading gap follows the same tool output spacing choice as a direct call
+- **AND** Script output and saved previews keep their separate layout
+
 #### Scenario: Body content contains blank lines
 
 - **WHEN** decorative user padding, block separators or the leading tool gap are omitted
