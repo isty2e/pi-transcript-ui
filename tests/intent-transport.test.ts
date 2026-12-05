@@ -55,12 +55,18 @@ describe("model-only intent transport", () => {
     expect(transport.get("c1")).toBeUndefined();
     expect(persist).not.toHaveBeenCalled();
   });
-  it("does not count an unknown nested custom name as a recognized tool", () => {
-    const transport = new IntentTransport(vi.fn()), warn = vi.fn();
-    const payload = { tools: [{ type: "custom", custom: { name: "unknown", format: { type: "text" } } }] };
+  it.each([
+    ["no tool declarations", { unfamiliar: [] }],
+    ["an unmatched tool", { tools: [{ type: "custom", custom: { name: "unknown", format: { type: "text" } } }] }],
+  ] as const)("passes through an object payload with %s without warning", (_description, payload) => {
+    const persist = vi.fn(), transport = new IntentTransport(persist), warn = vi.fn();
+    transport.preparePayload(envelopes[0]!(schema), tools, policy, warn);
 
     expect(transport.preparePayload(payload, tools, policy, warn)).toEqual(payload);
-    expect(warn).toHaveBeenCalledOnce();
+    expect(warn).not.toHaveBeenCalled();
+    const message = call({ value: "native", displaySummary: "Not ours for this request" });
+    expect(transport.prepareMessage(message)).toBe(message);
+    expect(persist).not.toHaveBeenCalled();
   });
   it.each([undefined, "function", "unrecognized"])("retains missing-schema warnings for declaration type %s", (type) => {
     const transport = new IntentTransport(vi.fn()), warn = vi.fn();
@@ -228,9 +234,9 @@ describe("model-only intent transport", () => {
     }
     expect(warn).not.toHaveBeenCalled();
   });
-  it("warns on unsupported provider envelopes and preserves payload", () => {
+  it("warns on a non-object provider payload and preserves it", () => {
     const transport = new IntentTransport(vi.fn()), warn = vi.fn();
-    const payload = { unfamiliar: [] };
+    const payload = "opaque request";
     expect(transport.preparePayload(payload, tools, policy, warn)).toEqual(payload);
     expect(warn).toHaveBeenCalledOnce();
   });

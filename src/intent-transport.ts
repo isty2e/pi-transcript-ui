@@ -41,7 +41,6 @@ export class IntentTransport {
       const folded = tool.name.toLowerCase();
       foldedNames.set(folded, foldedNames.has(folded) ? undefined : tool);
     }
-    const encountered = new Set<string>();
     const decorate = (item: unknown): unknown => {
       if (!isRecord(item)) return item;
       if (isRecord(item.function)) return { ...item, function: decorate(item.function) };
@@ -51,7 +50,6 @@ export class IntentTransport {
       if (typeof name !== "string") return item;
       const tool = known.get(name) ?? foldedNames.get(name.toLowerCase());
       if (!tool) return item;
-      encountered.add(tool.name);
       if (hasIntentParameter(tool.parameters)) return item;
 
       let key: "parameters" | "input_schema" | "parametersJsonSchema" | "inputSchema" | undefined;
@@ -102,7 +100,6 @@ export class IntentTransport {
       isRecord(item) && item.type === "tool_search_output" && Array.isArray(item.tools) ? { ...item, tools: item.tools.map(decorate) } : item) };
     if (Array.isArray(payload.messages)) next = { ...next, messages: payload.messages.map((item) =>
       isRecord(item) && item.role === "system" && Array.isArray(item.tools) ? { ...item, tools: item.tools.map(decorate) } : item) };
-    if (policy.enabled && encountered.size === 0 && tools.length > 0) warn("Intent injection unavailable: provider payload exposes no recognized tool schemas");
     this.owned = owned;
     return next;
   }
