@@ -66,6 +66,21 @@ it("copies a complete unsaved draft and switches back to the unchanged saved set
   expect(restored.profiles.find(profile => profile.id === trial.id)).toEqual(trial);
 });
 
+it.each([1, 2])("rejects a non-string intent language without rewriting settings v%s", async version => {
+  const file = await store();
+  const base = defaultSettings();
+  const invalid = {...base, intent: {...base.intent, language: ["en"]}};
+  const document = version === 1 ? {version, ...invalid} : {version, activeProfile: "default", profiles: [
+    {id: "default", name: "Default", settings: base},
+    {id: "invalid", name: "Invalid", settings: invalid},
+  ]};
+  const original = JSON.stringify(document);
+  await writeFile(file.path, original);
+
+  await expect(file.load()).rejects.toThrow(/intent/i);
+  expect(await readFile(file.path, "utf8")).toBe(original);
+});
+
 it.each([
   ["Classic", undefined], ["Codex-like", "codex"], ["Claude-like", "claude"],
 ] as const)("creates a %s profile with the new layout, independent of the saved profile", async (appearance, preset) => {

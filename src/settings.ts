@@ -116,8 +116,9 @@ export function parseSettings(value: unknown): Settings {
     if (Object.keys(object).some((key) => !(allowed as readonly string[]).includes(key))) throw new Error("Unknown settings key; refusing to silently discard it");
   }
   const grouping = parseGrouping(value.grouping);
-  const { enabled, language, maxLength } = value.intent;
-  if (typeof enabled !== "boolean" || !["auto", "en", "zh-CN"].includes(String(language)) || typeof maxLength !== "number" || !Number.isInteger(maxLength)) {
+  const { enabled, language: requestedLanguage, maxLength } = value.intent;
+  const language = (["auto", "en", "zh-CN"] as const).find(choice => choice === requestedLanguage);
+  if (typeof enabled !== "boolean" || language === undefined || typeof maxLength !== "number" || !Number.isInteger(maxLength)) {
     throw new Error("Intent requires enabled:boolean, language:auto|en|zh-CN and integer maxLength (clamped to 16–256)");
   }
   const display = defaultDisplaySettings();
@@ -194,7 +195,7 @@ export function parseSettings(value: unknown): Settings {
       display[key] = width;
     }
   }
-  return { grouping, intent: { enabled, language: language as IntentPolicy["language"], maxLength: clampIntentLength(maxLength) }, display };
+  return { grouping, intent: { enabled, language, maxLength: clampIntentLength(maxLength) }, display };
 }
 
 export interface SettingsProfile {
