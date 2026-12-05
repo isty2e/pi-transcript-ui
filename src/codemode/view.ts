@@ -35,8 +35,7 @@ export interface ItemToolkit {
   getTheme(): RowTheme;
   readonly appearance: TranscriptAppearance;
   readonly showScriptSections: boolean;
-  describe(record: ActivityRecord, matched: MatchedTerminal | undefined, source: ActivitySummarySource | undefined,
-    parentFinal: boolean, activity?: CodeActivityRow): ItemDescription;
+  describe(record: ActivityRecord, source: ActivitySummarySource, parentFinal: boolean, activity?: CodeActivityRow): ItemDescription;
   group(key: GroupingKey, members: () => readonly GroupMemberSummary[], parent: () => DisclosureTarget,
     indent: () => number): GroupRow;
   requestRender(): void;
@@ -233,9 +232,9 @@ class ItemRow implements PromotedToolRow {
     } else if (this.scope.binding.facts.final) this.body?.invalidate();
     this.matched = matched;
     this.saved = saved;
-    const source = this.activity ? binding.activitySummarySource(this.activity) : matched ? undefined : binding.summarySource(record);
+    const source = this.activity ? binding.activitySummarySource(this.activity) : binding.summarySource(record);
     const final = this.activity !== undefined || binding.facts.final;
-    this.description = this.scope.toolkit.describe(record, matched, source, final, this.activity);
+    this.description = this.scope.toolkit.describe(record, source, final, this.activity);
     const unknown = record.status === "running" && final && !matched;
     const cell = this.activity?.code?.outcome?.cell;
     const status = cell === "continuing" ? "yielded" : cell ?? (unknown && this.activity ? "unknown" : record.status);

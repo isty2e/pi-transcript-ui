@@ -45,9 +45,7 @@ Compatible custom file-writing and editing tools can group automatically, even i
 
 Removing a built-in tool from its default list excludes it from automatic grouping. An explicit rule can still group it. The Standalone list excludes a tool from both rules and automatic grouping.
 
-The lists decide which calls can group together, not how a group labels their work. For example, two file reads in the Mutation list still show a Read summary. A group with different operations uses a general label.
-
-Mixed tool groups may have generic labels such as “Exploration … calls” or “Mutation … calls”, rather than claim that every member read or changed a file.
+The lists decide which calls can group together, not how their work is labeled. Two file reads in the Mutation list still show a Read summary. A mixed group counts each recognized kind, for example `2 reads, 1 search`.
 
 ### Grouping styles and rules in the settings file
 
@@ -78,9 +76,7 @@ A rule accepts exact tool names (`tools`), recognized operations (`operations`),
 
 Operation selectors are `read`, `search`, `list`, `file-change`, `write`, `edit`, and `patch`. `file-change` covers recognized Write, Edit and Patch calls. `search` covers both content and path searches. A name-only match does not establish a file operation, and the contents of shell commands are not examined to classify file changes.
 
-Group headings describe the actual calls. For example, file changes use **Editing** / **Edited**, while grouped Bash calls use **Running** / **Ran**. These words report phase, not success.
-
-To change a rule's wording, add `"heading": { "inProgress": "Checking", "completed": "Checked" }` next to its `matchAny`. Omit either field to use automatic wording for that phase. Use one line of up to 48 characters per override. Wording changes neither membership nor the reported count and status. On narrow rows the heading shortens first, without changing the saved text. Cancelled groups and groups with unknown completion keep the automatic non-completed wording.
+To add a heading to a rule's counts, add `"heading": { "inProgress": "Checking", "completed": "Checked" }` next to its `matchAny`. A finished group could show `Checked · 2 reads, 1 command`. Omit either field to use the automatic wording for that phase. Use one line of up to 48 characters per override. The heading does not change membership, counts or status. It can shorten to fit the screen without changing the saved text. Cancelled groups and groups with unknown completion use the automatic wording.
 
 Do not add `style` or `rules` for the default behavior. Older releases reject fields they do not support. To revert to a version without rule headings, remove each rule's `heading`. For a version without styles and rules, remove `style` and `rules`.
 
@@ -153,7 +149,7 @@ In the terminal, **Appearance** shows a **Preview** below the settings. Use the 
 
 **Classic** is the original Pi Transcript UI layout. **Codex-like** marks user messages with `›` and replies with `•`. Tool and group headings keep their bullets when opened. A folded group previews up to three member requests, with a count of remaining calls when it fits. Codex-like removes extra space below compatible user messages and above expanded tool bodies. The contents keep their native line breaks and controls.
 
-**Claude-like** marks user messages with `❯` and replies with `⏺`. Tool summaries put the request target in parentheses when available, as in `⏺ Bash(git status --short)`. Groups use an indented heading without an arrow, such as `Searched for 1 pattern, read 2 files`. Opening a group keeps the heading and reveals its calls below it.
+**Claude-like** marks user messages with `❯` and replies with `⏺`. Tool summaries put the request target in parentheses when available, as in `⏺ Bash(git status --short)`. Group headings use the same counts as the other appearances, with indentation instead of an arrow. Opening a group keeps the heading and reveals its calls below it.
 
 **Tool row style** overrides only the summaries of individual calls, including calls inside Code. An explicit choice stays in effect after a preset change; choose **Preset** to use its default again. Switching styles leaves grouping rules, open groups, and expanded tool bodies unchanged.
 

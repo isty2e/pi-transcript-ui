@@ -8,13 +8,13 @@ const summarize = (calls: unknown, isPartial = false) => codemodeSummary({
   toolName: "codemode", args: { code: "" }, result: { details: { calls } }, phase: isPartial ? "running" : "settled",
 })!;
 
-it("aggregates every observed status while bounding only the name preview", () => {
+it("counts every observation without interpreting tool names alone", () => {
   const calls = Array.from({ length: 1000 }, (_, index) => ({ name: ["read", "bash", "models.classify", "edit"][index % 4],
     status: ["ok", "running", "error", "cancelled"][index % 4] }));
   const before = structuredClone(calls);
   const summary = summarize(calls, true);
   expect(summary.calls).toEqual({ total: 1000, running: 250, errors: 250, cancelled: 250,
-    names: [{ name: "read", count: 250 }, { name: "bash", count: 250 }, { name: "models.classify", count: 250 }], moreNames: true });
+    kinds: new Map([[undefined, 1000]]) });
   expect(calls).toEqual(before);
 });
 
@@ -48,7 +48,7 @@ it("does not recognize another tool from a code field or matching result text", 
   expect(joinLine(codemodeLine({ summary, isError: true }))).toBe("▸ Ran code — error");
 });
 
-it("uses a bounded, plain, non-sequential name preview and retains partial/intent semantics", () => {
+it("retains child failure and purpose without echoing unclassified raw tool names", () => {
   const summary = summarize([{ name: "\u001b[31mread\u001b[0m\n\u0007", status: "ok" },
     { name: "very_long_".repeat(30), status: "ok" }, { name: "models.classify", status: "ok" },
     { name: "omitted", status: "error" }], true);
@@ -57,8 +57,24 @@ it("uses a bounded, plain, non-sequential name preview and retains partial/inten
   expect(stripTerminalSequences(line)).not.toMatch(/[\r\n\u0007]/);
   expect(line).not.toContain("omitted");
   expect(line).not.toContain("0.0s");
-  expect(line).toContain("4 calls so far; 1 error");
+  expect(line).toContain("4 recorded calls so far — 1 child failed");
   expect(line).toContain(" — Check actual activity…");
   expect(line).not.toContain("→");
   expect(visibleWidth(line)).toBeLessThanOrEqual(120);
+});
+
+it("keeps typed activities, incomplete evidence, and parent failure separate under width pressure", () => {
+  const records = activityRecords([{name: "file", status: "ok"}, {name: "shell", status: "error"},
+    {name: "file", status: "ok"}])!;
+  const summary = summarizeActivity(records, "settled", undefined, record => record.ordinal === 1 ? "Run" : "Read");
+  const render = (width: number, isError = false, incomplete = false) =>
+    joinLine(codemodeLine({summary: {...summary, incomplete}, isError, layout: {width}}));
+
+  expect(render(120)).toBe("▸ Ran code · 2 reads, 1 command — 1 child failed");
+  expect(render(120, true)).toBe("▸ Ran code — error · 2 reads, 1 command — 1 child failed");
+  expect(render(120, false, true)).toBe("▸ Ran code · 3 recorded calls — 1 child failed, record incomplete");
+  const brief = "▸ Ran code · 3 calls — 1 child failed";
+  expect(render(visibleWidth(brief))).toBe(brief);
+  expect(render(30)).toBe("▸ Ran code — 1 child failed");
+  expect(joinLine(codemodeLine({summary: summarize([]), isError: false}))).toBe("▸ Ran code · no tool calls");
 });

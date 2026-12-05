@@ -62,7 +62,7 @@ it.each(["read", "write", "edit"])("groups restored %s calls across separate emp
   const original = second.updateContent;
   chat.addChild(first); chat.addChild(tool("a", name, "/tmp", false)); chat.addChild(second); chat.addChild(tool("b", name, "/tmp", false));
   let detach = attach();
-  const expected = name === "read" ? "Read 2 calls (2 lines)" : "Edited 2 calls";
+  const expected = name === "read" ? "2 reads (2 lines)" : name === "write" ? "2 writes" : "2 edits";
   expect(render(chat)).toContain(expected);
   detach.targets()[0]!.setExpanded(true);
   if (name !== "read") {
@@ -141,16 +141,16 @@ it("counts lexical requested files, preserves call-based partial provenance and 
   c.updateResult({ content: [{ type: "text", text: "failure" }], isError: true });
   chat.addChild(a); chat.addChild(assistant()); chat.addChild(b); chat.addChild(assistant()); chat.addChild(c);
   const detach = attach();
-  expect(render(chat)).toContain("Read 2 files — 1 failed (partial 2/3: 3 reads, 2 lines)");
+  expect(render(chat)).toContain("3 reads — 1 failed (2 lines from 2 reads)");
   for (let width = 1; width <= 120; width++) {
     const row = chat.render(width)[1]!;
     expect(visibleWidth(row)).toBeLessThanOrEqual(width);
-    if (row.includes("2 lines")) expect(row).toContain("partial 2/3:");
+    if (row.includes("2 lines")) expect(row).toContain("from 2 reads");
   }
   b.updateArgs({ path: "/tmp/third" });
-  expect(render(chat)).toContain("Read 3 files — 1 failed (partial 2/3: 2 lines)");
+  expect(render(chat)).toContain("3 reads — 1 failed (2 lines from 2 reads)");
   b.updateArgs({});
-  expect(render(chat)).toContain("Read 3 calls — 1 failed (partial 1/3: 1 line)");
+  expect(render(chat)).toContain("3 reads — 1 failed (1 line from 1 read)");
   detach();
 });
 
@@ -198,7 +198,7 @@ it("keeps different working directories distinct and does not claim file identit
   b.updateArgs({ path: "/tmp/a/same" });
   expect(render(chat)).toContain("Read 1 file (2 reads, 2 lines)");
   b.updateArgs({ path: "file:///tmp/a/same" });
-  expect(render(chat)).toContain("Read 2 calls (2 lines)");
+  expect(render(chat)).toContain("2 reads (2 lines)");
   detach();
 });
 
@@ -212,11 +212,11 @@ it("counts observed text but not a restored relative path against the viewer's d
   const detach = attach();
   try {
     detach.targets()[0]!.setExpanded(true);
-    expect(render(chat)).toContain("Read 2 calls (1 line)");
+    expect(render(chat)).toContain("2 reads (1 line)");
     expect(render(chat)).toContain("Read same (0 lines)");
 
     recorded.content[0]!.text = "first\nsecond";
-    expect(render(chat, 100)).toContain("Read 2 calls (3 lines)");
+    expect(render(chat, 100)).toContain("2 reads (3 lines)");
     expect(render(chat, 100)).toContain("Read same (2 lines)");
 
     a.updateArgs({ path: "/tmp/viewer/same" });
@@ -235,8 +235,8 @@ it.each(["aborted", "unfinished"])("does not assume the viewer's directory for %
   const detach = attach();
   try {
     const rendered = render(chat);
-    expect(rendered).toContain("Read 2 calls");
-    expect(rendered).toContain("partial 1/2: 1 line");
+    expect(rendered).toContain("2 reads");
+    expect(rendered).toContain("1 line from 1 read");
   } finally { detach(); }
 });
 

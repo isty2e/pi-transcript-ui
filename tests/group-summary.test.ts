@@ -1,176 +1,135 @@
 import { expect, it } from "vitest";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import type { GroupingKey } from "../src/grouping-policy.js";
 import { joinLine } from "../src/display.js";
 import { groupSummary, groupView, type GroupMemberSummary } from "../src/group-summary.js";
-import { NO_SUMMARY_METRICS, UNAVAILABLE_OUTPUT } from "../src/tool-metrics.js";
+import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
 
 function member(fields: Partial<GroupMemberSummary> = {}): GroupMemberSummary {
-  return { toolName: "fixture", display: null, operation: "unknown", knownOperation: undefined, phase: "settled", status: "ok", readPath: undefined, metrics: NO_SUMMARY_METRICS,
-    requestedPatch: undefined, output: UNAVAILABLE_OUTPUT, ...fields };
+  return {toolName: "fixture", display: null, activity: undefined, phase: "settled", status: "ok",
+    reportedSuccess: true, filePath: undefined, metrics: NO_SUMMARY_METRICS, requestedPatch: undefined, shell: undefined, ...fields};
 }
-function readMember(path: string, lines: number): GroupMemberSummary {
+
+function readMember(path: string, lines?: number): GroupMemberSummary {
   return member({toolName: "read", display: {action: "Read", target: {kind: "path", path}},
-    operation: "read", knownOperation: "read", readPath: path,
-    metrics: {...NO_SUMMARY_METRICS, read: {kind: "known", value: {lines, source: "body"}}}});
+    activity: "Read", filePath: path,
+    metrics: {...NO_SUMMARY_METRICS, read: lines === undefined ? {kind: "unavailable"}
+      : {kind: "known", value: {lines, source: "body"}}}});
 }
-const summarize = (members: GroupMemberSummary[], key: GroupingKey = "exploration", expanded = false) =>
-  groupSummary({ members, key, expanded });
+
+type GroupOptions = Omit<Parameters<typeof groupSummary>[0], "members" | "expanded">;
+const summary = (members: readonly GroupMemberSummary[], options: GroupOptions = {}) =>
+  joinLine(groupSummary({members, expanded: false, ...options}));
 
 it("projects bounded request captions only for folded Codex-like groups", () => {
   const read = readMember("/src/한글.ts", 4);
-  const search = member({toolName: "grep", operation: "search", knownOperation: "content-search",
+  const search = member({toolName: "grep", activity: "Search",
     display: {action: "Search", target: {kind: "query", query: "to\ndo\t\x1b[31mred\x1b[39m"}}});
-  const input = {key: "exploration", members: [search, read, member({toolName: "custom"}), read, read], expanded: false} as const;
+  const input = {members: [search, read, member({toolName: "custom"}), read, read], expanded: false};
 
   const codex = groupView({...input, appearance: "codex", width: 34});
   expect(codex.preview).toEqual(['  └ Search "to do red"', "    Read /src/한글.ts", "    custom", "    … 2 more"]);
   expect(codex.preview.every(line => visibleWidth(line) <= 34)).toBe(true);
   expect(groupView({...input, appearance: "codex", width: 4}).preview).toEqual([]);
   expect(groupView({...input, appearance: "codex", expanded: true}).preview).toEqual([]);
-  expect(groupView({...input, appearance: "pi"})).toEqual({title: groupSummary(input), preview: []});
+  expect(groupView({...input, appearance: "pi"}).preview).toEqual([]);
 });
 
-it("uses the Claude-like exploration tally without losing counts or measurements", () => {
-  const search = member({operation: "search", knownOperation: "content-search",
-    display: {action: "Search", target: {kind: "query", query: "TODO"}}});
-  const a = readMember("/src/a.ts", 2), b = readMember("/src/b.ts", 3);
-  const input = {key: "exploration", members: [search, a, b], expanded: false, appearance: "claude"} as const;
-  const heading = (value: Parameters<typeof groupView>[0]) => joinLine(groupView(value).title);
-
-  expect(heading(input)).toBe("  Searched for 1 pattern, read 2 files (5 lines)");
-  expect(heading({...input, expanded: true})).toBe(heading(input));
-  expect(heading({...input, members: [search, a, {...b, metrics: NO_SUMMARY_METRICS}]})).toContain("(partial 1/2: 2 lines)");
-  expect(heading({...input, members: [search, a, a]})).toContain("read 1 file in 2 calls");
-  expect(heading({...input, members: [search, a, {...b, readPath: undefined}]})).toContain("made 2 read calls");
-  const fallback = `  ${joinLine(groupSummary(input)).slice(2)}`;
-  expect(heading({...input, width: visibleWidth(fallback)})).toBe(fallback);
-
-  for (const members of [[search, a, {...b, status: "error" as const}],
-    [search, a, {...b, status: "cancelled" as const}], [search, a, {...b, status: "unknown" as const}],
-    [search, a, {...b, phase: "running" as const, status: "running" as const}], [search, a, {...b, display: null}]]) {
-    const degraded = {...input, members};
-    expect(heading(degraded)).toBe(`  ${joinLine(groupSummary(degraded)).slice(2)}`);
+it("uses the same mixed activity facts and no unscoped measurements in every appearance", () => {
+  const members = [member({activity: "Search"}), readMember("a", 12), readMember("b", 8),
+    member({toolName: "read", status: "error", reportedSuccess: false})];
+  for (const appearance of ["pi", "codex", "claude"] as const) {
+    for (const expanded of [false, true]) {
+      const parts = groupSummary({members, expanded}, appearance);
+      expect(joinLine(parts).slice(2)).toBe("1 search, 2 reads, 1 other tool call — 1 failed");
+      expect(parts.rest.slice(parts.failure?.offset)).toBe("1 failed");
+    }
   }
-  const explicit = {...input, key: "rule:0" as const, heading: {completed: "Checked"}};
-  expect(heading(explicit)).toBe("  Checked · 3 calls");
 });
 
-it("uses the shell execution phases for a rule with only recognized shell calls", () => {
-  const run = member({operation: "execute", knownOperation: "run"});
-  const running = {...run, phase: "running", status: "running"} as const;
-  const cancelled = {...run, status: "cancelled"} as const;
-  expect(joinLine(summarize([running, run], "rule:0"))).toBe("▸ Running 2 calls…");
-  expect(joinLine(summarize([run, run], "rule:0"))).toBe("▸ Ran 2 calls");
-  expect(joinLine(summarize([run, cancelled], "rule:0"))).toBe("▸ Run 2 calls — 1 cancelled");
+it("counts comparable successful file targets separately from read occurrences and text", () => {
+  const first = readMember("a", 0), other = readMember("b", 12);
+  expect(summary([first, other])).toBe("▸ Read 2 files (12 lines)");
+  expect(summary([other, other])).toBe("▸ Read 1 file (2 reads, 24 lines)");
+  expect(summary([first, {...other, filePath: undefined}])).toBe("▸ 2 reads (12 lines)");
+  expect(summary([readMember("a"), readMember("b")])).toBe("▸ Read 2 files");
+  expect(summary([first, readMember("b")])).toBe("▸ Read 2 files (0 lines from 1 read)");
+
+  const failed = {...readMember("b"), status: "error", reportedSuccess: false} as const;
+  expect(summary([first, failed])).toBe("▸ 2 reads — 1 failed (0 lines from 1 read)");
 });
 
-it("shows phase and status without implying a common measurement for mixed rules", () => {
-  const read = readMember("a", 30);
-  const bash = member({operation: "execute", knownOperation: "run"});
-  const edit = member({operation: "mutate", knownOperation: "edit",
-    metrics: {...NO_SUMMARY_METRICS, patch: {kind: "known", value: {added: 4, removed: 1}}}});
-  const heading = (other: GroupMemberSummary) => joinLine(summarize([read, other], "rule:0"));
-
-  expect(heading(bash)).toBe("▸ Called · 2 calls");
-  expect(heading(edit)).toBe("▸ Called · 2 calls");
-  expect(heading({...bash, phase: "running", status: "running"})).toBe("▸ Calling · 2 calls…");
-  expect(heading({...bash, status: "cancelled"})).toBe("▸ Tools · 2 calls — 1 cancelled");
-
-  const parts = summarize([read, {...bash, status: "error"}], "rule:0");
-  expect(joinLine(parts)).toBe("▸ Called · 2 calls — 1 failed");
-  expect(parts.rest.slice(parts.failure?.offset)).toBe("1 failed");
-
-  const unavailableRead = member({operation: "read", knownOperation: "read",
-    metrics: {...NO_SUMMARY_METRICS, read: {kind: "unavailable"}}});
-  expect(heading(unavailableRead)).toBe("▸ Read 2 calls (partial 1/2: 30 lines)");
+it("keeps pending, running and exceptional status separate, including custom phase headings", () => {
+  const read = readMember("a", 4), heading = {inProgress: "Inspecting", completed: "Checked"};
+  const pending = member({activity: "Read", phase: "pending", reportedSuccess: false});
+  const running = {...pending, phase: "running", status: "error"} as const;
+  const failed = {...pending, phase: "settled", status: "error"} as const;
+  const cancelled = {...failed, status: "cancelled"} as const;
+  const unknown = {...failed, status: "unknown"} as const;
+  expect(summary([pending, pending], {heading})).toBe("▸ 2 reads — 2 pending");
+  expect(summary([read, pending, running], {heading})).toBe("▸ Inspecting · 3 reads — 1 running, 1 pending (4 lines from 1 read)");
+  expect(summary([read, failed], {heading})).toBe("▸ Checked · 2 reads — 1 failed (4 lines from 1 read)");
+  expect(summary([read, failed, cancelled, unknown], {heading}))
+    .toBe("▸ 4 reads — 1 failed, 1 cancelled, 1 completion unknown (4 lines from 1 read)");
 });
 
-it("overrides only the known phase wording of an explicit group", () => {
-  const read = readMember("a", 4);
-  const heading = {inProgress: "Inspecting", completed: "Checked"};
-  const summary = (other: GroupMemberSummary) => joinLine(groupSummary({
-    key: "rule:0", members: [read, other], expanded: false, heading,
-  }));
-  expect(summary({...read, phase: "running", status: "running"})).toBe("▸ Inspecting 1 file (2 reads, 8 lines)…");
-  expect(summary({...read, status: "error"})).toBe("▸ Checked 1 file — 1 failed (2 reads, 8 lines)");
-  expect(summary({...read, status: "unknown"})).toBe("▸ Read 1 file — 1 completion unknown (2 reads, 8 lines)");
-  expect(summary({...read, status: "cancelled"})).toBe("▸ Read 1 file — 1 cancelled (2 reads, 8 lines)");
+it("names an edited file only when the requests compare and the reported changes were applied", () => {
+  const edit = member({activity: "Edit", filePath: "/a/config.ts", display: {action: "Edit", target: {kind: "path", path: "config.ts"}},
+    metrics: {...NO_SUMMARY_METRICS, patch: {kind: "known", value: {added: 2, removed: 1}}}});
+  expect(summary([edit, edit])).toBe("▸ Edited config.ts · 2 edits (+4 -2)");
+  expect(summary([edit, {...edit, filePath: undefined}])).toBe("▸ 2 edits (+4 -2)");
+  expect(summary([edit, {...edit, filePath: "/b/config.ts"}])).toBe("▸ 2 edits (+4 -2)");
+  expect(summary([edit, {...edit, metrics: NO_SUMMARY_METRICS}])).toBe("▸ 2 edits (partial 1/2: +2 -1)");
 });
 
-it("preserves the count and status even when there is no room for a custom heading or metric", () => {
-  const read = readMember("a", 4);
-  const failed = member({operation: "read", knownOperation: "read", status: "error", readPath: "a"});
-  const input = {key: "rule:0", members: [read, failed], expanded: false,
-    heading: {completed: "결과 확인 ".repeat(6).trim()}} as const;
-  const essential = "▸ 1 file — 1 failed";
+it("does not merge submitted write sizes, requested patch changes and applied changes", () => {
+  const write = member({activity: "Write", metrics: {...NO_SUMMARY_METRICS, written: {kind: "known", value: 20}}});
+  const patch = member({activity: "Patch", requestedPatch: {targetCount: 2, single: undefined, delta: {added: 4, removed: 1}}});
+  const unknownDelta = {...patch, requestedPatch: {targetCount: 1, single: undefined, delta: undefined}};
+  const edit = member({activity: "Edit", metrics: {...NO_SUMMARY_METRICS, patch: {kind: "known", value: {added: 2, removed: 1}}}});
 
-  const tight = groupSummary({...input, width: visibleWidth(essential)});
-  expect(joinLine(tight)).toBe(essential);
-  expect(tight.rest.slice(tight.failure?.offset)).toBe("1 failed");
-
-  const normal = joinLine(groupSummary({...input, heading: undefined}));
-  const withMetric = joinLine(groupSummary({...input, width: visibleWidth(normal)}));
-  expect(withMetric).toContain("1 file — 1 failed (partial 1/2: 2 reads, 4 lines)");
-  expect(visibleWidth(withMetric)).toBeLessThanOrEqual(visibleWidth(normal));
+  expect(summary([write, write])).toBe("▸ 2 writes");
+  expect(summary([write, patch, edit])).toBe("▸ 1 write, 1 patch, 1 edit");
+  expect(summary([patch, patch])).toBe("▸ 2 patches (4 requested targets: +8 -2)");
+  expect(summary([patch, unknownDelta])).toBe("▸ 2 patches (3 requested targets)");
 });
 
-it("uses original identity for file count, calls for coverage and preserves known zero", () => {
-  const first = readMember("same", 0);
-  const failed = member({operation: "read", status: "error", readPath: "same",
-    metrics: {...NO_SUMMARY_METRICS, read: {kind: "unavailable"}}});
-  expect(joinLine(summarize([first, failed]))).toBe("▸ Read 1 file — 1 failed (partial 1/2: 2 reads, 0 lines)");
-  expect(joinLine(summarize([failed, first]))).toBe(joinLine(summarize([first, failed])));
-  expect(joinLine(summarize([first, {...first, readPath: "other"}], "mutation"))).toBe("▸ Read 2 files (0 lines)");
+it("keeps a measurement when the same-file wording does not fit", () => {
+  const path = "packages/transcript/src/presentation/config.ts";
+  const edit = member({activity: "Edit", filePath: path, display: {action: "Edit", target: {kind: "path", path}},
+    metrics: {...NO_SUMMARY_METRICS, patch: {kind: "known", value: {added: 2, removed: 1}}}});
+  const reads = [readMember(path, 12), readMember(path, 12)];
+  const edits = [edit, edit];
+  const editCaption = "▸ 2 edits (+4 -2)", readCaption = "▸ 2 reads (24 lines)";
+
+  expect(summary(edits, {width: visibleWidth(`▸ Edited ${path} · 2 edits`)})).toBe(editCaption);
+  expect(summary(edits, {width: visibleWidth(editCaption)})).toBe(editCaption);
+  expect(summary(reads, {width: visibleWidth(readCaption)})).toBe(readCaption);
+  expect(summary(reads, {width: visibleWidth("▸ 2 reads")})).toBe("▸ 2 reads");
 });
 
-it("keeps unknown Read totals absent and counts calls when targets are incomparable", () => {
-  const read = member({operation: "read", readPath: "same", metrics: {...NO_SUMMARY_METRICS, read: {kind: "unavailable"}}});
-  expect(joinLine(summarize([read, read]))).toBe("▸ Read 1 file (2 reads)");
-  expect(joinLine(summarize([read, {...read, readPath: "other"}]))).toBe("▸ Read 2 files");
-  expect(joinLine(summarize([read, {...read, readPath: undefined}]))).toBe("▸ Read 2 calls");
+it("counts shell invocations, scripts, searches and session interactions by their own units", () => {
+  const command = member({activity: "Run"});
+  const started = {...command, shell: {action: "Run", command: "npm test", continuing: true}} as const;
+  expect(summary([command, command])).toBe("▸ Ran 2 commands");
+  expect(summary([started, started])).toBe("▸ Started 2 commands");
+  expect(summary([command, started])).toBe("▸ 2 commands");
+  expect(summary([command, command, member({activity: "Code"})])).toBe("▸ 2 commands, 1 script");
+  expect(summary([member({activity: "Check output"}), member({activity: "Send input"})])).toBe("▸ 1 output check, 1 input submission");
+  expect(summary([member({activity: "Find"}), member({activity: "Find"}), member({activity: "List"})]))
+    .toBe("▸ 2 file searches, 1 listing");
 });
 
-it("preserves cancellation and unknown completion separately from group failures", () => {
-  const read = member({operation: "read", readPath: "same", metrics: {...NO_SUMMARY_METRICS, read: {kind: "unavailable"}}});
-  const parts = summarize([{...read, status: "cancelled"}, {...read, status: "unknown"}, {...read, status: "error"}]);
-  expect(joinLine(parts)).toContain("1 cancelled");
-  expect(joinLine(parts)).toContain("1 completion unknown");
-  expect(parts.failure?.count).toBe(1);
-  expect(joinLine(parts)).not.toContain("0 lines");
-});
+it("drops measurements and long breakdowns before failure or count under width pressure", () => {
+  const completed = readMember("a", 4);
+  const failed = {...readMember("b"), status: "error", reportedSuccess: false} as const;
+  const heading = {completed: "결과 확인 ".repeat(6).trim()};
+  const essential = "▸ 2 reads — 1 failed";
+  expect(summary([completed, failed], {heading, width: visibleWidth(essential)})).toBe(essential);
 
-it("uses applied patch sums, not Write size or requested changes, in a mixed group", () => {
-  const write = member({operation: "mutate",
-    metrics: {...NO_SUMMARY_METRICS, written: {kind: "known", value: 200}, patch: {kind: "known", value: {added: 1, removed: 1}}}});
-  const patch = member({operation: "mutate", requestedPatch: {targetCount: 1, single: undefined, delta: {added: 90, removed: 80}}});
-  const parts = summarize([write, patch, readMember("same", 5)], "mutation");
-  expect(joinLine(parts)).toBe("▸ Mutation 3 calls (partial 1/3: +1 -1)");
-  expect(parts.change).toEqual({added: 1, removed: 1, counted: 1, total: 3, offset: " 3 calls".length});
-  expect(joinLine(summarize([patch, patch]))).toBe("▸ Edited 2 calls (requested 2 targets: +180 -160)");
-  const withoutPatch = {...write, metrics: {...write.metrics, patch: {kind: "unavailable"} as const}};
-  expect(joinLine(summarize([withoutPatch, readMember("same", 5)], "mutation"))).toBe("▸ Mutation 2 calls (partial 1/2: 5 lines)");
-});
-
-it("does not treat a partial error as a settled group failure", () => {
-  const partial = member({operation: "read", readPath: "other", phase: "running", status: "error",
-    metrics: {...NO_SUMMARY_METRICS, read: {kind: "unavailable"}}});
-  const parts = summarize([readMember("same", 2), partial], "exploration", true);
-  expect(joinLine(parts)).toBe("▾ Reading 2 files (partial 1/2: 2 lines)…");
-  expect(parts.failure).toBeUndefined();
-});
-
-it("does not call mixed operations searches or sum shell output", () => {
-  const search = member({operation: "search", output: {kind: "text", lines: 3}});
-  expect(joinLine(summarize([search, search]))).toBe("▸ Searched 2 patterns (6 lines)");
-  expect(joinLine(summarize([search, member({operation: "execute"})]))).toBe("▸ Explored 2 calls");
-});
-
-it("counts measured zero but omits a generic total when a member has image, Code or unavailable output", () => {
-  const diagnostic = member({output: {kind: "text", lines: 7}});
-  const empty = member({output: {kind: "text", lines: 0}});
-  expect(joinLine(summarize([diagnostic, empty]))).toBe("▸ Explored 2 calls (7 lines)");
-  for (const other of [member({operation: "code"}), member({output: {kind: "image"}}), member()]) {
-    expect(joinLine(summarize([diagnostic, other]))).toBe("▸ Explored 2 calls");
+  const mixed = [completed, member({activity: "Search"}), {...failed, activity: "Find"} as const];
+  const fallback = "▸ 3 tool calls — 1 failed";
+  expect(summary(mixed, {width: visibleWidth(fallback)})).toBe(fallback);
+  for (let width = 0; width < 50; width++) {
+    expect(visibleWidth(summary(mixed, {heading, width}))).toBeLessThanOrEqual(width);
   }
 });

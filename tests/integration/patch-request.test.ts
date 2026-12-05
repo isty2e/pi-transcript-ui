@@ -88,13 +88,13 @@ it("groups native calls rather than targets, with request-only aggregates and un
   chat.addChild(a); chat.addChild(b);
   const dispose = attach(root);
   try {
-    expect(text(chat)).toBe("\n▸ Edit 2 calls (requested 3 targets: +3 -1)…");
+    expect(text(chat)).toBe("\n▸ 2 patches — 2 pending (3 requested targets: +3 -1)");
     a.updateResult(receipt()); b.updateResult(receipt());
-    expect(text(chat)).toBe("\n▸ Edited 2 calls (requested 3 targets: +3 -1)");
+    expect(text(chat)).toBe("\n▸ 2 patches (3 requested targets: +3 -1)");
     b.updateResult(receipt(true));
-    expect(text(chat)).toBe("\n▸ Edited 2 calls — 1 failed (requested 3 targets: +3 -1)");
+    expect(text(chat)).toBe("\n▸ 2 patches — 1 failed (3 requested targets: +3 -1)");
     b.updateArgs({ input: patch("*** Delete File: old") });
-    expect(text(chat)).toBe("\n▸ Edited 2 calls — 1 failed (requested 3 targets)");
+    expect(text(chat)).toBe("\n▸ 2 patches — 1 failed (3 requested targets)");
     dispose.targets()[0]!.setExpanded(true);
     expect(dispose.targets()).toHaveLength(3);
     expect(text(chat)).toContain("Patched old — error (requested)");
@@ -111,7 +111,7 @@ it("never adds request counts to applied edit totals in mixed mutation groups", 
   chat.addChild(edit); chat.addChild(request);
   const dispose = attach(root);
   try {
-    expect(text(chat)).toBe("\n▸ Edited 2 calls (partial 1/2: +1 -1)");
+    expect(text(chat)).toBe("\n▸ 1 edit, 1 patch");
     dispose.targets()[0]!.setExpanded(true);
     expect(text(chat)).toContain("Patched b (requested +2 -0)");
   } finally { dispose(); }
@@ -129,15 +129,15 @@ it("regroups on streamed argument completion, revocation and same-object updates
     expect(dispose.targets().filter(target => target.kind === "group")).toHaveLength(0);
     const args = { input };
     b.updateArgs(args);
-    expect(text(chat)).toBe("\n▸ Edited 3 calls (requested 3 targets: +3 -3)");
+    expect(text(chat)).toBe("\n▸ 3 patches (3 requested targets: +3 -3)");
     args.input = "invalid";
     b.updateArgs(args);
     expect(dispose.targets().filter(target => target.kind === "group")).toHaveLength(0);
     args.input = input;
     b.updateArgs(args);
-    expect(text(chat)).toContain("Edited 3 calls");
+    expect(text(chat)).toContain("3 patches");
     chat.removeChild(b);
-    expect(text(chat)).toBe("\n▸ Edited 2 calls (requested 2 targets: +2 -2)");
+    expect(text(chat)).toBe("\n▸ 2 patches (2 requested targets: +2 -2)");
     chat.clear();
     expect(dispose.targets()).toHaveLength(0);
     chat.addChild(b);
@@ -156,7 +156,7 @@ it.each(["standalone", "mutation", "read"] as const)("preserves explicit %s grou
       expect(dispose.targets()).toHaveLength(2);
       expect(text(chat).match(/Patched src\/a.ts/g)).toHaveLength(2);
     } else {
-      expect(text(chat)).toContain("Edited 2 calls (requested 2 targets: +2 -2)");
+      expect(text(chat)).toContain("2 patches (2 requested targets: +2 -2)");
     }
     expect(text(chat)).not.toContain("2 files");
     expect(text(chat)).not.toContain("(6 lines)");
@@ -199,11 +199,11 @@ it("applies file and Bash rules to ordinary cards without guessing from shell co
   let dispose = attachWithSettings();
   try {
     const labels = () => dispose.targets().map(target => stripTerminalSequences(target.label));
-    expect(labels()).toEqual([expect.stringContaining("Edited 2 calls"), expect.stringContaining("Ran 2 calls")]);
+    expect(labels()).toEqual([expect.stringContaining("1 write, 1 patch"), expect.stringContaining("Ran 2 commands")]);
     patchTool.updateArgs({input: "not a patch"});
-    expect(labels().some(label => label.includes("Edited 2 calls"))).toBe(false);
+    expect(labels().some(label => label.includes("1 write, 1 patch"))).toBe(false);
     patchTool.updateArgs({input});
-    expect(labels()).toEqual([expect.stringContaining("Edited 2 calls"), expect.stringContaining("Ran 2 calls")]);
+    expect(labels()).toEqual([expect.stringContaining("1 write, 1 patch"), expect.stringContaining("Ran 2 commands")]);
 
     dispose();
     settings.style = "none";

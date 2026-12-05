@@ -79,8 +79,17 @@ describe("row lines", () => {
     expect(joinLine(settledLine({ toolName: "read", display, outputLines: 3, isError: false, metrics: NO_SUMMARY_METRICS }))).toBe("▸ Read f.txt (3 lines)");
     expect(joinLine(settledLine({ toolName: "read", display, outputLines: 3, isError: true, metrics: NO_SUMMARY_METRICS }))).toBe("▸ Read f.txt — error (3 lines)");
     expect(joinLine(settledLine({ toolName: "grep", display: displayFor("grep", { pattern: "p" }), outputLines: 3, isError: false, metrics: NO_SUMMARY_METRICS }))).toBe(
-      '▸ Searched "p" (3 matches)',
+      '▸ Searched "p"',
     );
+  });
+
+  it.each([
+    ["grep", {pattern: "TODO"}, '▸ Searched "TODO"'],
+    ["find", {pattern: "*.ts"}, '▸ Searched files "*.ts"'],
+    ["ls", {path: "src/"}, "▸ Listed src/"],
+  ])("does not use %s output line counts as structured result counts", (toolName, args, caption) => {
+    expect(joinLine(settledLine({toolName, display: displayFor(toolName, args), outputLines: 1,
+      isError: false, metrics: NO_SUMMARY_METRICS}))).toBe(caption);
   });
 
   it("falls back to the safe generic line without rendering arguments", () => {
@@ -145,7 +154,7 @@ describe("row lines", () => {
     expect(visibleWidth(row)).toBeLessThanOrEqual(layout.width);
     expect(row).toBe(render(target.replace(/[\v\f]/g, " ")));
     expect(row.startsWith(`⏺ ${label}(`)).toBe(true);
-    expect(row.endsWith(") — error (2 lines)")).toBe(true);
+    expect(row.endsWith(toolName === "grep" ? ") — error" : ") — error (2 lines)")).toBe(true);
   });
 
   it("keeps Claude-like command previews within their own width before adding call chrome", () => {

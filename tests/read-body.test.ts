@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { createReadToolDefinition } from "@earendil-works/pi-coding-agent";
-import { fileReadFor, readBodyCount, readCountText } from "../src/read-body.js";
+import { fileReadFor, readBodyCount } from "../src/read-body.js";
 
 const schema = createReadToolDefinition("/tmp").parameters;
 const capability = fileReadFor(schema)!;
@@ -50,14 +50,6 @@ it("uses metadata for a final selected blank line, invalidates changed metadata,
   truncation.outputLines = 1;
   expect(readBodyCount(capability, args, output)).toBeUndefined();
   expect(readBodyCount(capability, args, { ...result(""), details: { truncation: { content: "", outputLines: 0, outputBytes: 0, totalLines: 0, firstLineExceedsLimit: false, truncated: false } } })).toEqual({ lines: 0, source: "truncation" });
-});
-
-it("places partial coverage before numbers and never fabricates an all-unknown zero", () => {
-  expect(readCountText(3, 3, 420)).toBe("(420 lines)");
-  expect(readCountText(2, 3, 420)).toBe("(partial 2/3: 420 lines)");
-  expect(readCountText(0, 3, 0)).toBe("");
-  expect(readCountText(1, 3, 0)).toBe("(partial 1/3: 0 lines)");
-  expect(readCountText(1, 1, 1)).toBe("(1 line)");
 });
 
 it("does not count a missing first-line-too-large notice with a newline path as body text", () => {

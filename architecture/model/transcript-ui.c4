@@ -16,7 +16,7 @@ model {
       description 'Resolves rules and fallback keys from normalized tool facts. Computes local runs from keys and boundary roles without owning mounted components, bodies or folds. Source: src/grouping-policy.ts and src/adjacent-runs.ts.'
     }
     summaries = component 'Summary interpretation' {
-      description 'Interprets request, phase and result evidence; determines operations, aggregates metrics and fits display text. Direct tools, nested activity and the appearance sample share summary projection and styling. Entry points: src/tool-summary.ts, src/group-summary.ts, src/display.ts and src/summary-style.ts.'
+      description 'Interprets request, phase and result evidence; counts activity by recognized kind, aggregates scoped measurements and fits captions. Direct tools, nested activity and the appearance sample share summary projection and styling. Entry points: src/tool-summary.ts, src/group-summary.ts, src/display.ts and src/summary-style.ts.'
     }
     code = component 'Code invocation presentation' {
       description 'One presentation boundary for native codemode and compatible JavaScript exec. Source: src/codemode/.'
@@ -61,8 +61,8 @@ model {
     rows -> grouping 'Supplies normalized call facts and mounted order with boundary roles'
     rows -> summaries 'Interprets direct and nested tool evidence through the same summary path'
     rows -> code.items 'Attaches Code scopes and supplies the row and grouping toolkit'
-    rows -> code.sources 'Reports published mount changes, supplies an observation callback and reads matched input for summaries'
-    code.items -> code.sources 'Binds the mounted parent and reads its presentation evidence'
+    rows -> code.sources 'Reports published mount changes and supplies a native observation callback'
+    code.items -> code.sources 'Binds the mounted parent and reads the same selected child evidence as the parent caption'
     code.items -> code.facts 'Reads recorded activity, output and admitted evidence'
     code.items -> grouping 'Partitions ordered siblings with the same adjacency rule'
     code.items -> summaries 'Uses common summary interpretation through the row toolkit'
@@ -70,12 +70,14 @@ model {
     code.items -> rows 'Calls the injected row toolkit for summaries and requested patch bodies'
     code.sources -[observation]-> pi.agent 'Subscribes to nested tool events and post-recording boundaries'
     code.sources -[format]-> pi.session 'Reads native records, branch-local declarations and compatible exec deliveries'
+    code.sources -[publicApi]-> pi.registry 'Reads the current declarations for bound live activity'
     code.sources -> rows 'Observes current native parent identity without drawing or changing group membership'
     code.sources -[hostSeam]-> pi.tui 'Correlates evidence with a mounted parent'
     code.sources -> code.outputObserver 'Starts optional output observation and takes its witness'
     code.outputObserver -[hostSeam]-> pi.codeTool 'Wraps the existing native Codemode execute method'
     code.outputObserver -[hostSeam]-> workerSubscriptions 'Intercepts worker subscription registration; observes only the claimed scope'
     code.sources -> code.facts 'Normalizes and reconciles activity and output for the parent'
+    code.sources -> summaries 'Uses common request interpretation for admitted children in retained Code captions'
     code.bodies -> code.sources 'Obtains retained evidence matching the current invocation'
     code.bodies -[hostSeam]-> pi.registry 'Asks the interactive host for the selected definition of a verified child'
     code.bodies -[hostSeam]-> pi.tui 'Reuses the parent component class; display-only output uses a local definition'
