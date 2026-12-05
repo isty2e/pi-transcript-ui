@@ -150,16 +150,16 @@ it.each(["data", "accessor"])("%s children: live settings, reload and session na
       {requestRender: vi.fn()} as never, dir);
     anotherBash.updateResult({content: [], isError: false});
     chat.addChild(anotherBash);
-    expect(stripTerminalSequences(chat.render(80).join("\n"))).toContain("Ran 2 calls");
+    expect(stripTerminalSequences(chat.render(80).join("\n"))).toContain("Ran 2 commands");
     await handlers.get("session_start")!({reason: "reload"}, ctx);
-    expect(stripTerminalSequences(chat.render(80).join("\n"))).toContain("Checked 2 calls");
+    expect(stripTerminalSequences(chat.render(80).join("\n"))).toContain("Checked · 2 commands");
 
     ui.select.mockResolvedValueOnce("Tool purpose").mockResolvedValueOnce("Generate purpose: on").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
     await commands.get("transcript-ui")!.handler("settings", ctx);
     const afterIntent = JSON.parse(await readFile(path, "utf8"));
     expect(afterIntent.intent.enabled).toBe(false);
     expect(afterIntent.grouping.rules).toEqual(rules);
-    expect(stripTerminalSequences(chat.render(80).join("\n"))).toContain("Checked 2 calls");
+    expect(stripTerminalSequences(chat.render(80).join("\n"))).toContain("Checked · 2 commands");
     expect(ui.notify.mock.calls.filter((call) => call[1] === "error")).toEqual([]);
   } finally {
     handlers.get("session_shutdown")?.({}, ctx);
@@ -213,18 +213,18 @@ it("changes rule precedence only on Save and keeps moved headings tied to their 
   try {
     transcriptUi(api as never);
     await handlers.get("session_start")!({}, ctx);
-    expect(screen()).toContain("Shell 2 calls");
+    expect(screen()).toContain("Shell · 2 commands");
     const cancel = reorder("Cancel");
     await commands.get("transcript-ui")!.handler("settings", ctx);
     expect(cancel).toEqual([]);
     expect(await readFile(path, "utf8")).toBe(stored);
-    expect(screen()).toContain("Shell 2 calls");
+    expect(screen()).toContain("Shell · 2 commands");
 
     const save = reorder("Save");
     await commands.get("transcript-ui")!.handler("settings", ctx);
     expect(save).toEqual([]);
-    expect(screen()).toContain("Commands 3 calls");
-    expect(screen()).not.toContain("Shell 2 calls");
+    expect(screen()).toContain("Commands · 3 commands");
+    expect(screen()).not.toContain("Shell · 2 commands");
     expect(JSON.parse(await readFile(path, "utf8")).grouping.rules.slice(-2)).toEqual([broad, narrow]);
 
     const reopened = [

@@ -113,10 +113,3 @@ export function measureReadBody(evidence: ReadBodyEvidence | undefined): ReadBod
 export function readBodyCount(capability: FileRead | undefined, args: unknown, result: unknown, partial = false): ReadBodyCount | undefined {
   return measureReadBody(observeReadBody(capability, args, result, partial));
 }
-
-export function readCountText(counted: number, total: number, lines: number, repeated = false): string {
-  if (counted === 0) return repeated ? `(${total} reads)` : "";
-  const coverage = counted === total ? "" : `partial ${counted}/${total}: `;
-  const reads = repeated ? `${total} reads, ` : "";
-  return `(${coverage}${reads}${lines} ${lines === 1 ? "line" : "lines"})`;
-}

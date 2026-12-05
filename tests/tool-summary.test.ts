@@ -39,7 +39,7 @@ it("marks reported individual success, not an unfinished or aggregate Code outco
     toolName: "codemode", result: {isError: false}, lifecycle: {kind: "native", phase: "settled"},
     code: {activity: {phase: "settled", calls: undefined, incomplete: true}, outcome: {isError: false, durationMs: undefined}},
   });
-  expect(styled(code)).toBe("⏺ Ran code (record incomplete)");
+  expect(styled(code)).toBe("⏺ Ran code — record incomplete");
 });
 
 it.each([

@@ -7,14 +7,15 @@ import type { CodeLayout } from "../settings.js";
 import type { NativeToolComponent } from "../wiring.js";
 import { CodemodeFacts, evidenceHandle, type ActivityRecord, type EvidenceHandle, type MatchedTerminal, type SavedActivityPreview, type ScriptOutput } from "./model.js";
 import { argumentPreview } from "./argument-preview.js";
-import type { SummaryRequest } from "../tool-summary.js";
+import { recordedToolActivity, type SummaryRequest } from "../tool-summary.js";
+import type { ToolActivity } from "../activity-counts.js";
 import { CodemodeOutputObserver } from "./output-observer.js";
 import { formattedOutput } from "./output-format.js";
 import { outputPartContent, scriptOutput, type OutputBlock, type OutputPart, type OutputWitness } from "./output.js";
 import { recoverActivityBody, type ActivityBodyMount, type BodyAttempt, type CompletedInput } from "./activity-body.js";
 import { inlineNativeToolBody } from "../native-tool-body.js";
 import type { Appearance, CompletedBody, MountedBody } from "./native-body.js";
-import { codeRequest, hasSavedCodeResult, readSavedCodeInvocation, type SavedInvocationRead } from "./saved-invocation.js";
+import { codeRequest, hasSavedCodeResult, isExecCodeRequest, readSavedCodeInvocation, type SavedInvocationRead } from "./saved-invocation.js";
 import { summarizeActivity, type CodeInvocationSummary } from "./summary.js";
 import type { ToolPhase } from "../tool-phase.js";
 import { RETAINED_CHILD_BYTES, retainJson, type RetentionBudget } from "./retained-json.js";
@@ -338,8 +339,23 @@ export class CodemodeRuntime {
 
   readActivity(binding: CodemodeParent, source: ParentSource): CodeActivity | undefined {
     const capture = this.activityCaptures.get(binding.facts);
-    try { return readCodeActivity(binding.parent.toolCallId, binding.native, source.message, capture); }
+    let historical: ReadonlyMap<string, unknown> | undefined;
+    const liveSchemas = new Map<string, unknown>();
+    try {
+      return readCodeActivity(binding.parent.toolCallId, binding.native, source.message, capture, (child, input) => {
+        if (input) return this.liveActivityKind(input, liveSchemas);
+        const request = recordedRequest(child.args);
+        historical ??= this.historicalParameters(binding.parent, source.message);
+        return recordedToolActivity(child.record.name, request, historical.get(child.record.name));
+      });
+    }
     finally { this.revokeActivity(binding.facts); }
+  }
+
+  liveActivityKind(input: CompletedInput, schemas: Map<string, unknown>): ToolActivity | undefined {
+    if (!schemas.has(input.name)) schemas.set(input.name, this.parameters(input.name));
+    return recordedToolActivity(input.name, {args: input.args, complete: true, source: "live"}, schemas.get(input.name))
+      ?? (isExecCodeRequest(input.name, input.args) && hasSavedCodeResult(input.result) ? "Code" : undefined);
   }
 
   observeCurrentMounts(read: ReadMountedCodeParents, deferToPublication: () => boolean): () => void {
@@ -848,16 +864,28 @@ export class CodemodeParent {
     const settledPhase = facts.final ? "settled" : phase;
     if (this.summaryValue?.revision === facts.revision && this.summaryValue.phase === settledPhase) return this.summaryValue.value;
 
-    const confirmed = new Map<number, boolean>();
+    const confirmed = new Map<number, boolean>(), kinds = new Map<number, ToolActivity>();
+    const liveSchemas = new Map<string, unknown>();
     for (const record of facts.records ?? []) {
-      if (record.status !== "running") continue;
       const matched = facts.matched(record);
       const input = matched ? this.runtime.input(matched) : undefined;
-      if (input) confirmed.set(record.ordinal, input.result.isError);
+      if (input) {
+        if (record.status === "running") confirmed.set(record.ordinal, input.result.isError);
+        const kind = !facts.incomplete && this.runtime.liveActivityKind(input, liveSchemas);
+        if (kind) kinds.set(record.ordinal, kind);
+      } else if (!facts.incomplete) {
+        const source = this.summarySource(record);
+        // Saved rows use the declaration from their recorded branch, not the current registry.
+        const parameters = source.kind === "history" ? source.parameters : undefined;
+        const kind = recordedToolActivity(record.name, source.request, parameters);
+        if (kind) kinds.set(record.ordinal, kind);
+      }
     }
     const value = {
-      activity: { ...summarizeActivity(facts.records, settledPhase, confirmed), incomplete: facts.incomplete, cell: facts.outcome?.cell },
+      activity: {...summarizeActivity(facts.records, settledPhase, confirmed, record => kinds.get(record.ordinal)),
+        incomplete: facts.incomplete, cell: facts.outcome?.cell},
       outcome: facts.outcome,
+      identified: this.isCodeInvocation,
     };
     this.summaryValue = { revision: facts.revision, phase: settledPhase, value };
     return value;

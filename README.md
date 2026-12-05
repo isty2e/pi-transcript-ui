@@ -4,7 +4,7 @@ Compact tool summaries for [Pi](https://pi.dev), with optional purpose text and 
 
 ```text
 ▸ Read 2 files (4 lines)
-▾ Edited 2 calls (+3 -2)
+▾ 2 edits (+3 -2)
   ▸ Edited src/config.ts (+2 -1) — Update configuration
   ▸ Edited src/defaults.ts (+1 -1) — Adjust defaults
 ▸ Ran npm test (exit 0) — Verify changes

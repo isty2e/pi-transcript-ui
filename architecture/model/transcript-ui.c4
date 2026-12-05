@@ -16,7 +16,7 @@ model {
       description 'Resolves rules and fallback keys from normalized tool facts. Computes local runs from keys and boundary roles without owning mounted components, bodies or folds. Source: src/grouping-policy.ts and src/adjacent-runs.ts.'
     }
     summaries = component 'Summary interpretation' {
-      description 'Interprets request, phase and result evidence; determines operations, aggregates metrics and fits display text. Direct tools, nested activity and the appearance sample share summary projection and styling. Entry points: src/tool-summary.ts, src/group-summary.ts, src/display.ts and src/summary-style.ts.'
+      description 'Interprets request, phase and result evidence; counts activity by recognized kind, aggregates scoped measurements and fits captions. Direct tools, nested activity and the appearance sample share summary projection and styling. Entry points: src/tool-summary.ts, src/group-summary.ts, src/display.ts and src/summary-style.ts.'
     }
     code = component 'Code invocation presentation' {
       description 'One presentation boundary for native codemode and compatible JavaScript exec. Source: src/codemode/.'
@@ -76,6 +76,7 @@ model {
     code.outputObserver -[hostSeam]-> pi.codeTool 'Wraps the existing native Codemode execute method'
     code.outputObserver -[hostSeam]-> workerSubscriptions 'Intercepts worker subscription registration; observes only the claimed scope'
     code.sources -> code.facts 'Normalizes and reconciles activity and output for the parent'
+    code.sources -> summaries 'Uses common request interpretation for admitted children in retained Code captions'
     code.bodies -> code.sources 'Obtains retained evidence matching the current invocation'
     code.bodies -[hostSeam]-> pi.registry 'Asks the interactive host for the selected definition of a verified child'
     code.bodies -[hostSeam]-> pi.tui 'Reuses the parent component class; display-only output uses a local definition'

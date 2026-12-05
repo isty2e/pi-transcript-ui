@@ -51,8 +51,8 @@ it("fits a custom group heading before the call count and failure status", () =>
   const render = (width: number) => chat.render(width).map(stripTerminalSequences).find(line => line.startsWith("▸ "))!;
   try {
     const narrow = render(60);
-    expect(narrow).toMatch(/^▸ 실행 결과.*… 2 calls — 1 failed$/);
+    expect(narrow).toMatch(/^▸ 실행 결과.*… · 2 commands — 1 failed$/);
     expect(visibleWidth(narrow)).toBeLessThanOrEqual(60);
-    expect(render(120)).toBe(`▸ ${completed} 2 calls — 1 failed`);
+    expect(render(120)).toBe(`▸ ${completed} · 2 commands — 1 failed`);
   } finally { detach(); }
 });

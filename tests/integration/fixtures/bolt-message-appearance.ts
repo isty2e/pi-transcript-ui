@@ -96,7 +96,7 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
       await save("Summary details", "Command display width: " + from);
       assert.ok(edited, "The settings command did not edit the width");
     };
-    const groupHeading = (line: string) => /^(?:[▸▾•] | {2})Read 3 /.test(line);
+    const groupHeading = (line: string) => /^(?:[▸▾•] | {2})3 reads/.test(line);
     const memberRows = (rows: readonly string[]) => rows.filter(row => /(?:one|two|three)\.txt/.test(row));
     const openGroup = (rows: readonly string[]) => {
       const y = rows.findIndex(groupHeading);
@@ -126,10 +126,10 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
 
     const expandedPi = draw();
     click(expandedPi, expandedPi.findIndex(groupHeading), 0);
-    assert.ok(draw().some(line => line.startsWith("▸ Read 3 ")));
+    assert.ok(draw().some(line => line.startsWith("▸ 3 reads")));
     await select("Classic", "Codex-like");
     const folded = draw();
-    assert.ok(folded.some(line => line.startsWith("• Read 3 ")), "A warm group did not adopt the Codex-like appearance");
+    assert.ok(folded.some(line => line.startsWith("• 3 reads")), "A warm group did not adopt the Codex-like appearance");
     assert.ok(folded.includes("    Read three.txt"));
     click(folded, folded.indexOf("    Read three.txt"), 0);
     const codex = draw();
@@ -154,7 +154,7 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
     await select("Codex-like", "Claude-like");
     const claude = draw();
     assert.ok(claude.includes("❯ Inspect the fixture files"));
-    assert.match(claude.find(groupHeading) ?? "", /^ {2}Read 3 /);
+    assert.match(claude.find(groupHeading) ?? "", /^ {2}3 reads/);
     assert.deepEqual(memberRows(claude), openMembers.map(row => row.replace(/▸ Read (\S+)/, "⏺ Read($1)")));
     assert.ok(copies.every(child => child.isCompacted()), "A same-width appearance change thawed a reply");
     await save("Appearance", "Tool row style: Preset (Claude-like)", "Classic");

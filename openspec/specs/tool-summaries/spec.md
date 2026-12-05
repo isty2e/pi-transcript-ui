@@ -41,27 +41,40 @@ Width SHALL include indentation, disclosure, status, counts and purpose. Command
 
 ### Requirement: Keep read, write and applied change measurements distinct
 
-Reads SHALL count measurable returned text, not limits or file size. A recognized successful write MAY count submitted lines without counting a trailing LF as an extra line. A usable result diff MAY yield applied deltas. Applied group totals SHALL exclude Write lengths and request counts and SHALL NOT claim to be the net filesystem diff. Direct and recorded Code calls SHALL use the same measurement rules for equivalent evidence.
+Reads SHALL count measurable returned text, not limits or file size. A recognized successful write MAY count submitted lines without counting a trailing LF as an extra line. Applied change metrics SHALL require a usable result diff, exclude submitted write lengths and requested deltas, and SHALL NOT claim to be the net filesystem diff. Equivalent direct and Code evidence SHALL use the same measurements.
 
 #### Scenario: Grouped reads overlap or some cannot be measured
 
-- **WHEN** two of three grouped Read calls have measurable text
-- **THEN** the partial total applies to two of three calls, counts returned lines again on repeats, and counts distinct requested paths without resolving aliases
+- **WHEN** all reads succeed and their requested paths are comparable
+- **THEN** the caption can count distinct requested paths without resolving filesystem aliases
+- **AND** repeated reads count their returned lines again and can show the read count separately from the file count
+- **AND** a line subtotal states how many reads supplied the measurement
 
 #### Scenario: Relative Read paths cannot be compared
 
-- **WHEN** a grouped Read has a relative path without a known base for that call
-- **THEN** the group uses the call count rather than a distinct file count; measurable returned lines still contribute
+- **WHEN** a read group lacks a known path base for a relative path or includes an unconfirmed or unsuccessful read
+- **THEN** it uses the read count instead of a distinct file count
+- **AND** a line subtotal states how many reads supplied the measurement
+
+#### Scenario: Successful edits have the same comparable target
+
+- **WHEN** repeated edits have one comparable target and evidenced applied changes
+- **THEN** the caption can name the edited file and show how many edits were made
 
 #### Scenario: A Read returns empty text
 
 - **WHEN** a Read has a measured empty text body
 - **THEN** it contributes zero lines; a missing or unmeasurable body does not contribute zero
 
+#### Scenario: Search or listing output is not a structured count
+
+- **WHEN** a search or listing returns text containing results, context, a cutoff or an empty-result message
+- **THEN** it does not label the number of output lines as matches, files or entries
+
 #### Scenario: A generic result has no usable text measurement
 
 - **WHEN** a generic result supplies only an image or a mixed body without a useful text measurement
-- **THEN** its line count is omitted from the row and the generic group does not report a total; an image may be shown as such
+- **THEN** its line count is omitted; an image may be shown as such
 
 ### Requirement: Recognize bounded patch requests without inferring application
 
@@ -94,12 +107,12 @@ Patch summaries SHALL require a compatible bounded declaration and a complete va
 
 ### Requirement: Use shell-session facts without inferring a session history
 
-Specialized summaries SHALL require exact names and compatible bounded declarations, with recognized file operations taking precedence. They SHALL NOT echo input, show session IDs, join calls, infer an exit, or replace native error status. Bash, PowerShell, shell-session calls and groups containing them SHALL omit output-line totals. Expanded calls SHALL keep the summary and selected native renderer.
+Specialized summaries SHALL require exact names, compatible bounded declarations and compatible requests, with recognized file operations taking precedence. They SHALL NOT echo input, show session IDs, join calls, infer process state from prose or replace native error status. Bash, PowerShell, shell-session calls and groups containing them SHALL omit output-line totals. Expanded calls SHALL keep the summary and selected native renderer.
 
 #### Scenario: Identify a compatible session request
 
-- **WHEN** a bounded direct schema declares the required string cmd for exec_command, or required numeric session_id and string chars for write_stdin, and supplied inputs establish the request
-- **THEN** the row can show the command, check for valid empty or omitted optional input, or send for nonempty text including whitespace and control input
+- **WHEN** a bounded direct schema declares required string cmd for exec_command, or required numeric session_id and string chars for write_stdin, and supplied inputs establish the request
+- **THEN** the row can show the command, check for valid empty or omitted optional input, or send nonempty text including whitespace and control input
 
 #### Scenario: The input mode is ambiguous
 
@@ -109,11 +122,17 @@ Specialized summaries SHALL require exact names and compatible bounded declarati
 #### Scenario: An exit receipt is present or incomplete
 
 - **WHEN** the settled result supplies a supported, unambiguous structured exit receipt for that same call
-- **THEN** it can show that exit code; without a supported receipt for the same call it does not infer an exit from prose
+- **THEN** it can show that exit code while preserving the tool's reported failure state
+
+#### Scenario: A launch returns before the process exits
+
+- **WHEN** a settled launch returns a recognized receipt showing that the session continued
+- **THEN** the caption distinguishes the launch from a reported exit
+- **AND** missing exit status alone does not establish a continuing session
 
 ### Requirement: Keep operation evidence independent of grouping
 
-Operation labels and metric eligibility SHALL follow the evidenced operation, not the configured group. Mixed or insufficiently evidenced groups SHALL retain a general summary rather than claim the same operation for all members.
+Operation labels and metric eligibility SHALL follow the evidenced operation, not the configured group. Mixed groups SHALL count recognized activities by kind, with a generic count for unclassified members, and SHALL NOT apply one kind's measurements to the group as a whole.
 
 #### Scenario: A Read is assigned to a mutation group
 
