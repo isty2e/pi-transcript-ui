@@ -39,6 +39,21 @@ it("honors independently configured command and intent ceilings", () => {
   expect(visibleWidth(targetText(display.target))).toBe(120);
 });
 
+it("uses extra viewport columns for Auto targets without reserving them for commands or purpose", () => {
+  const path = "/package/" + "긴".repeat(78) + "/index.ts";
+  const pattern = "한글é🧪".repeat(64);
+  for (const [toolName, display] of [["read", displayFor("read", {path})], ["grep", displayFor("grep", {pattern})]] as const) {
+    const render = (width: number, rowMaxWidth: 120 | "auto") => joinLine(runningLine(toolName, display, undefined, {
+      width, limits: {rowMaxWidth},
+    }));
+    expect(visibleWidth(render(220, 120))).toBeLessThanOrEqual(120);
+    expect(visibleWidth(render(220, "auto"))).toBeGreaterThan(120);
+    expect(render(40, "auto")).toBe(render(40, 120));
+  }
+  const display = displayFor("bash", {command: "printf " + "x".repeat(230)})!;
+  expect(visibleWidth(targetText(display.target, {rowMaxWidth: "auto", commandMaxWidth: 36}, 220))).toBe(36);
+});
+
 it("clips CJK, combining characters and emoji at grapheme boundaries", () => {
   const command = "한글 é 👨‍👩‍👧‍👦 🧪 done";
   const prefixes = new Set([""]);
@@ -71,6 +86,9 @@ it("loads old files without rewriting or replacing explicit intent limits", asyn
     for (const width of [0, -1, 2.5, NaN, Infinity, "40", null]) {
       expect(() => parseSettings({ ...legacy, display: { commandMaxWidth: width } })).toThrow();
       expect(() => parseSettings({ ...legacy, display: { rowMaxWidth: width } })).toThrow();
+    }
+    for (const key of ["commandMaxWidth", "intentMaxWidth"]) {
+      expect(() => parseSettings({...legacy, display: {[key]: "auto"}})).toThrow();
     }
     for (const display of [null, [], { typo: 80 }]) expect(() => parseSettings({ ...legacy, display })).toThrow();
   } finally { await rm(dir, { recursive: true, force: true }); }

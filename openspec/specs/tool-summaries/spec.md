@@ -45,6 +45,13 @@ Width SHALL include indentation, disclosure, status, counts and purpose. Command
 - **THEN** input formatting does not reach the painted row and the label still fits the available width
 - **AND** the original request, result and native expanded body are unchanged
 
+#### Scenario: A narrow row cannot show every detail
+
+- **WHEN** an individual, grouped or Code summary has a known failure or other current state and the whole row does not fit
+- **THEN** it fits the action and complete status phrases ahead of optional duration and purpose, shortening the target within the remaining columns
+- **AND** when the action and status cannot coexist, it shows a shorter state indication or a status-only row if space allows
+- **AND** resizing does not change the expanded body or the row's disclosure state
+
 ### Requirement: Keep read, write and applied change measurements distinct
 
 Reads SHALL count measurable returned text, not limits or file size. A recognized successful write MAY count submitted lines without counting a trailing LF as an extra line. Applied change metrics SHALL require a usable result diff, exclude submitted write lengths and requested deltas, and SHALL NOT claim to be the net filesystem diff. Equivalent direct and Code evidence SHALL use the same measurements.

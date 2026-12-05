@@ -2,7 +2,8 @@
 
 import { visibleWidth } from "@earendil-works/pi-tui";
 
-import { captionText, truncateCaption as clip } from "./caption-text.js";
+import { captionRoom, captionText, captionWidth, compactCaption, DEFAULT_CAPTION_WIDTH, fitCaptionStatus,
+  truncateCaption as clip, type CaptionWidth } from "./caption-text.js";
 import type { FileRead } from "./read-body.js";
 import type { SummaryMetrics } from "./tool-metrics.js";
 import type { EditDelta } from "./edit-delta.js";
@@ -51,13 +52,15 @@ export interface CommandSpan {
 }
 
 export interface DisplayLimits {
-  rowMaxWidth: number;
+  rowMaxWidth: CaptionWidth;
   commandMaxWidth: number;
   intentMaxWidth: number;
   commandPreview: CommandPreviewMode;
   toolDuration: boolean;
 }
-export const DEFAULT_DISPLAY_LIMITS: Readonly<DisplayLimits> = { rowMaxWidth: 120, commandMaxWidth: 120, intentMaxWidth: 48, commandPreview: "compact", toolDuration: true };
+export const DEFAULT_DISPLAY_LIMITS: Readonly<DisplayLimits> = {
+  rowMaxWidth: DEFAULT_CAPTION_WIDTH, commandMaxWidth: 120, intentMaxWidth: 48, commandPreview: "compact", toolDuration: true,
+};
 export interface RowLayout {
   limits?: Readonly<Partial<DisplayLimits>>;
   width?: number;
@@ -81,8 +84,6 @@ export interface ToolDisplay {
   readonly action: keyof typeof actionForms;
   readonly target: DisplayTarget;
 }
-
-const MAX_TARGET_WIDTH = 120;
 
 function compactHome(p: string): string {
   const home = process.env["HOME"];
@@ -180,24 +181,26 @@ export function displayFor(toolName: unknown, args: unknown, capability?: FileMu
 /** Render the target back to its display text. */
 export function targetText(target: DisplayTarget, limits: Readonly<Partial<DisplayLimits>> = DEFAULT_DISPLAY_LIMITS,
   width = Infinity): string {
+  if (width <= 0) return "";
+  const targetWidth = limits.rowMaxWidth === "auto" && Number.isFinite(width) ? width : Math.min(DEFAULT_CAPTION_WIDTH, width);
   switch (target.kind) {
     case "none":
       return "";
     case "path":
-      return pathPreview(target.path, Math.min(MAX_TARGET_WIDTH, width));
+      return pathPreview(target.path, targetWidth);
     case "patch-request": {
       const { targetCount, single: entry } = target.request;
       if (!entry) return clip(`${targetCount} targets`, width);
-      const available = Math.min(MAX_TARGET_WIDTH, width);
       const source = compactHome(entry.path);
-      if (entry.moveTo === undefined) return pathPreview(source, available);
+      if (entry.moveTo === undefined) return pathPreview(source, targetWidth);
 
-      const half = Math.max(0, Math.floor((available - 3) / 2));
+      const half = Math.max(0, Math.floor((targetWidth - 3) / 2));
       const destination = compactHome(entry.moveTo);
-      return clip(`${pathPreview(source, half)} → ${pathPreview(destination, half)}`, available);
+      return clip(`${pathPreview(source, half)} → ${pathPreview(destination, half)}`, targetWidth);
     }
     case "query":
-      return clip(`"${clip(captionText(target.query), MAX_TARGET_WIDTH)}"`, width);
+      return limits.rowMaxWidth === "auto" ? clip(`"${captionText(target.query)}"`, targetWidth)
+        : clip(`"${clip(captionText(target.query), DEFAULT_CAPTION_WIDTH)}"`, width);
     case "opaque-command":
     case "command": {
       const available = Math.min(width, limits.commandMaxWidth ?? DEFAULT_DISPLAY_LIMITS.commandMaxWidth);
@@ -224,9 +227,12 @@ export function pluralLines(count: number): string {
   return count === 1 ? "1 line" : `${count} lines`;
 }
 
-const ERROR_LABEL = " — error";
+const PREFERRED_TARGET_COLUMNS = 24;
+
 interface SummaryPartsOptions {
   readonly failure?: "label" | "legacy-silent" | undefined;
+  readonly status?: string | undefined;
+  readonly childStatuses?: readonly string[];
   readonly preview?: string | undefined;
   readonly action?: string | undefined;
   readonly verbOnly?: boolean | undefined;
@@ -236,57 +242,71 @@ interface SummaryPartsOptions {
 function summaryParts(toolName: string, display: ToolDisplay | null, detailValue: string | ((columns: number) => string), phase: ToolPhase,
   { intent, layout = {}, durationMs }: ToolSummaryContext, options: SummaryPartsOptions = {}): LineParts {
   const limits = { ...DEFAULT_DISPLAY_LIMITS, ...layout.limits };
-  const width = Math.min(layout.width ?? limits.rowMaxWidth, limits.rowMaxWidth);
+  const width = captionWidth(layout.width, limits.rowMaxWidth);
   const toolRow = layout.toolRow;
   const claude = toolRow?.style === "claude";
   const marker = claude ? "⏺" : toolRow?.style === "codex" ? "•" : toolRow?.expanded ? "▾" : "▸";
-  const originalAction = captionText(options.action ?? (display ? actionForms[display.action][phase] : toolName));
-  const streaming = phase !== "settled";
-  const ending = streaming ? phase === "pending" && claude ? " — pending…" : "…" : "";
+  const running = phase !== "settled";
   const emphasis = options.failure && toolRow?.failureEmphasis;
   const custom = typeof emphasis === "object" ? emphasis : undefined;
-  const reserveFailure = custom !== undefined || emphasis === "marker-and-text";
-  const errorLabel = options.failure === "label" || reserveFailure ? ERROR_LABEL : "";
-  const detail = typeof detailValue === "function"
-    ? detailValue(Math.max(0, width - visibleWidth(`${marker} ${originalAction}${errorLabel}${ending}`))) : detailValue;
-  const preview = options.preview ? captionText(options.preview) : "";
-  const titleBudget = reserveFailure ? width - visibleWidth(`${marker} ${errorLabel}${ending}`) : width;
-  if (reserveFailure && titleBudget < 1) {
-    return {marker: width >= 5 ? "error" : width >= 1 ? "!" : "", action: "", rest: "",
-      ...(!custom || custom.includes("error-text") ? {accent: {kind: "failure-indicator"}} : {})};
+  const highlightFailure = custom !== undefined || emphasis === "marker-and-text";
+  const showError = options.failure === "label" || highlightFailure;
+  const primaryStatus = showError ? "error" : options.status;
+  const childStatuses = options.childStatuses ?? [];
+  const firstStatus = primaryStatus ?? childStatuses[0];
+
+  const available = captionRoom(width, marker + " ");
+  const required = firstStatus ? visibleWidth(" — " + firstStatus) : 0;
+  const pending = phase === "pending" && claude ? " — pending…" : "";
+  const ending = running ? pending && available > required + visibleWidth(pending) ? pending : "…" : "";
+  const actionBudget = available - required - visibleWidth(ending);
+  if (actionBudget < 1) {
+    const phaseStatus = phase === "pending" ? "pending" : "running";
+    const status = firstStatus ?? (running ? phaseStatus : undefined);
+    const short = showError || firstStatus?.endsWith(" failed") ? "!" : running ? "…" : marker;
+    return { marker: status ? compactCaption(width, marker, status, short) : clip(marker, width), action: "", rest: "",
+      ...(options.failure && (!custom || custom.includes("error-text")) ? {accent: {kind: "failure-indicator"}} : {}) };
   }
 
-  // A recorded preview is not a request target, even when it occupies the same space.
-  const renderTarget = (budget?: number) => reserveFailure && preview ? clip(preview, budget ?? width)
-    : display ? targetText(display.target, limits, budget) : "";
-  const target = renderTarget();
-  const callName = claude && !options.verbOnly && target.trim() && display && display.target.kind !== "none"
-    ? claudeCallLabels.get(toolName) ?? captionText(toolName).trim()
-    : "";
-  let outcome = `${!reserveFailure && preview ? ` ${preview}` : ""}${errorLabel}${detail}`;
-  const asCall = callName !== "" && visibleWidth(`${marker} ${callName}(…)${outcome}${ending}`) <= width;
-  let action = asCall ? callName : originalAction;
-  if (reserveFailure) {
-    action = clip(action.trim() || "Tool", titleBudget);
-    if (visibleWidth(action + detail) > titleBudget) outcome = errorLabel;
-  }
+  const originalAction = captionText(options.action ?? (display ? actionForms[display.action][phase] : toolName)).trim() || "Tool";
+  const target = display?.target.kind !== "none" ? display?.target : undefined;
+  const callName = claude && !options.verbOnly && target ? claudeCallLabels.get(toolName) ?? captionText(toolName).trim() : "";
+  const asCall = !!callName && visibleWidth(callName + "(…)") <= actionBudget;
+  const action = asCall ? callName : clip(originalAction, actionBudget);
+  const primary = primaryStatus ? " — " + primaryStatus : "";
+  const afterAction = captionRoom(available, action + primary + ending);
+  const childStatus = fitCaptionStatus(childStatuses, afterAction);
+  const detailBudget = captionRoom(afterAction, childStatus);
+  const proposedDetail = typeof detailValue === "function" ? detailValue(detailBudget) : detailValue;
+  const detail = visibleWidth(proposedDetail) <= detailBudget ? proposedDetail : "";
+  const outcome = primary + detail + childStatus;
+
   const beforeTarget = asCall ? "(" : " ", afterTarget = asCall ? ")" : "";
-  const chromeWidth = beforeTarget.length + afterTarget.length;
+  const optionalRoom = captionRoom(detailBudget, detail);
+  const delimiters = beforeTarget + afterTarget;
+  const initialBudget = captionRoom(optionalRoom, delimiters);
+  const preview = options.preview ? captionText(options.preview) : "";
+  // A recorded preview occupies the target slot but is not a request or a command.
+  const fitTarget = (budget: number): string => budget <= 0 ? ""
+    : preview ? clip(preview, budget) : target ? targetText(target, limits, budget) : "";
+  const initialTarget = fitTarget(initialBudget);
+  const targetColumns = visibleWidth(initialTarget);
+  const visibleTarget = initialTarget ? targetColumns + delimiters.length : 0;
+  const recognizableTarget = Math.min(visibleTarget, PREFERRED_TARGET_COLUMNS + delimiters.length);
 
-  const duration = !streaming && limits.toolDuration && durationMs !== undefined ? toolDurationText(durationMs) : undefined;
-  const timing = duration !== undefined && visibleWidth(`${marker} ${action}${asCall ? "(…)" : ""}${outcome} (${duration})${ending}`) <= width
-    ? ` (${duration})` : "";
-  const shownOutcome = outcome + timing;
-  const remaining = Math.max(0, width - visibleWidth(`${marker} ${action}${shownOutcome}${ending}`));
-  const targetReserve = target ? Math.min(visibleWidth(target) + chromeWidth, Math.ceil(remaining / 2)) : 0;
-  const purpose = intent && captionText(intent).trim();
-  const intentBudget = Math.max(0, Math.min(limits.intentMaxWidth, remaining - targetReserve - 3));
-  const shownIntent = purpose && intentBudget > 0 ? clip(purpose, intentBudget) : "";
-  const tail = shownIntent && shownIntent !== "…" ? ` — ${shownIntent}` : "";
-  const targetBudget = Math.max(0, remaining - visibleWidth(tail) - chromeWidth);
-  const shownTarget = targetBudget > 0 ? renderTarget(targetBudget) : "";
-  const head = shownTarget ? `${beforeTarget}${shownTarget}${afterTarget}` : "";
-  const label = {offset: head.length + 1, length: ERROR_LABEL.length - 1};
+  const duration = !running && limits.toolDuration && durationMs !== undefined ? " (" + toolDurationText(durationMs) + ")" : "";
+  const timing = visibleWidth(duration) <= optionalRoom - recognizableTarget ? duration : "";
+  const afterTiming = captionRoom(optionalRoom, timing);
+  const reserve = Math.min(visibleTarget, Math.max(recognizableTarget, Math.ceil(afterTiming / 2)));
+  const intentBudget = Math.min(limits.intentMaxWidth, Math.max(0, afterTiming - reserve - 3));
+  const shownIntent = intent && intentBudget > 0 ? clip(captionText(intent).trim(), intentBudget) : "";
+  const tail = shownIntent && shownIntent !== "…" ? " — " + shownIntent : "";
+  const targetBudget = captionRoom(afterTiming, tail + delimiters);
+  const paintBudget = targetColumns <= targetBudget ? initialBudget : targetBudget;
+  const shownTarget = paintBudget === initialBudget ? initialTarget : fitTarget(paintBudget);
+  const head = shownTarget ? beforeTarget + shownTarget + afterTarget : "";
+
+  const label = {offset: head.length + 1, length: primary.length - 1};
   const accent: LineParts["accent"] = custom ? {
     kind: "custom-failure",
     icon: custom.includes("icon"),
@@ -294,16 +314,16 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
     ...(head && custom.includes("arguments") ? {
       arguments: {offset: asCall ? 0 : 1, length: head.length - (asCall ? 0 : 1)},
     } : {}),
-    ...(custom.includes("error-text") ? {label} : {}),
-  } : reserveFailure ? {kind: "failure-indicator", label}
+    ...(showError && custom.includes("error-text") ? {label} : {}),
+  } : highlightFailure ? {kind: "failure-indicator", label}
     : options.failure ? {kind: "failed-summary"} : undefined;
-  return { marker, action, rest: `${head}${shownOutcome}${tail}${ending}`,
+  return { marker, action, rest: head + outcome + timing + tail + ending,
     ...(accent ? {accent} : {}),
-    ...(shownTarget && display?.target.kind === "command" && display.target.shell === undefined && limits.commandPreview === "compact"
-      ? { command: { source: display.target.command, width: Math.min(targetBudget, limits.commandMaxWidth),
+    ...(shownTarget && !options.preview && target?.kind === "command" && target.shell === undefined && limits.commandPreview === "compact"
+      ? { command: { source: target.command, width: Math.min(paintBudget, limits.commandMaxWidth),
         offset: beforeTarget.length, length: shownTarget.length } } : {}),
-    ...(tail ? { intent: { offset: head.length + shownOutcome.length, length: tail.length } } : {}),
-    ...(options.delta ? { change: { ...options.delta, offset: head.length } } : {}) };
+    ...(tail ? { intent: { offset: head.length + outcome.length + timing.length, length: tail.length } } : {}),
+    ...(detail && options.delta ? { change: { ...options.delta, offset: head.length + primary.length } } : {}) };
 }
 
 export function runningLine(
@@ -318,8 +338,8 @@ export function runningLine(
   return summaryParts(toolName, display, outcome, phase, { intent, layout }, {failure: isError ? "legacy-silent" : undefined});
 }
 
-function nonFailureStatusText(status: string): string {
-  return status === "cancelled" ? " — cancelled" : status === "unknown" ? " — completion unknown" : "";
+function nonFailureStatus(status: string): string | undefined {
+  return status === "cancelled" ? "cancelled" : status === "unknown" ? "completion unknown" : undefined;
 }
 
 export function requestOnlyLine({toolName, display, status, phase, requestedExtent, requestedLines, exitCode, continuing, ...context}: {
@@ -334,11 +354,13 @@ export function requestOnlyLine({toolName, display, status, phase, requestedExte
 } & ToolSummaryContext): LineParts {
   const annotation = display?.target.kind === "patch-request" ? requestedPatchText(display.target.request.delta)
     : requestedExtent ? `(${requestedExtent})` : requestedLines !== undefined ? `(requested ${pluralLines(requestedLines)})` : undefined;
-  const detail = `${nonFailureStatusText(status)}${annotation ? ` ${annotation}` : ""}${exitCode === undefined ? "" : ` (exit ${exitCode})`}`;
+  const detail = `${annotation ? ` ${annotation}` : ""}${exitCode === undefined ? "" : ` (exit ${exitCode})`}`;
   const started = continuing === true && phase === "settled" && status === "ok";
   const action = started ? "Started" : status === "unknown" ? toolName
     : phase === "settled" && display && ["Write", "Edit", "Patch"].includes(display.action) ? display.action : undefined;
-  return summaryParts(toolName, display, detail, phase, context, {action, verbOnly: started, failure: status === "error" ? "label" : undefined});
+  return summaryParts(toolName, display, detail, phase, context, {
+    action, verbOnly: started, status: nonFailureStatus(status), failure: status === "error" ? "label" : undefined,
+  });
 }
 
 /** An opaque producer preview is not a tool request or an output count. */
@@ -346,8 +368,11 @@ export function recordedActivityLine(name: string, preview: string | undefined, 
   layout: RowLayout, durationMs?: number, declaredAction?: ToolDisplay["action"]): LineParts {
   const action = declaredAction ?? recordedActions.get(name);
   const display: ToolDisplay | null = action ? { action, target: { kind: "none" } } : null;
-  return summaryParts(name, display, nonFailureStatusText(status), status === "running" ? "running" : "settled",
-    { layout, durationMs }, {preview, action: status === "unknown" ? name : undefined, failure: status === "error" ? "label" : undefined});
+  return summaryParts(name, display, "", status === "running" ? "running" : "settled",
+    { layout, durationMs }, {
+      preview, action: status === "unknown" ? name : undefined,
+      status: nonFailureStatus(status), failure: status === "error" ? "label" : undefined,
+    });
 }
 
 export function shellSessionDisplay(summary: ShellSessionSummary): ToolDisplay {
@@ -386,7 +411,7 @@ export function codemodeLine({ summary, isError, ...context }: {
   const breakdown = !calls || incomplete || !calls.total ? fallback
     : activityBreakdown(calls, "recorded call") + (ongoing ? " so far" : "");
   const brief = !incomplete && calls?.total ? quantity(calls.total, "call") + (ongoing ? " so far" : "") : fallback;
-  const status = [
+  const childStatuses = [
     calls?.errors ? `${quantity(calls.errors, "child", "children")} failed` : "",
     calls?.cancelled ? `${calls.cancelled} cancelled` : "",
     calls?.completionUnknown ? `${calls.completionUnknown} completion unknown` : "",
@@ -394,18 +419,10 @@ export function codemodeLine({ summary, isError, ...context }: {
     incomplete ? "record incomplete" : "",
     calls?.running ? `${calls.running} running` : "",
   ].filter(Boolean);
-  const outcome = (columns: number): string => {
-    for (let count = status.length; count >= 0; count--) {
-      const suffix = count ? ` — ${status.slice(0, count).join(", ")}` : "";
-      for (const label of [breakdown, fallback, brief, ""]) {
-        const detail = (label ? ` · ${label}` : "") + suffix;
-        if (visibleWidth(detail) <= columns) return detail;
-      }
-    }
-    return "";
-  };
+  const outcome = (columns: number): string =>
+    [breakdown, fallback, brief].map(label => label ? " · " + label : "").find(text => visibleWidth(text) <= columns) ?? "";
   return summaryParts("codemode", { action: "Code", target: { kind: "none" } },
-    outcome, summary.phase, context, {failure: isError ? "label" : undefined});
+    outcome, summary.phase, context, {childStatuses, failure: isError ? "label" : undefined});
 }
 
 export interface SettledLineInput extends ToolSummaryContext {

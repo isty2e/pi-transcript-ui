@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { AgentSessionRuntime, AssistantMessageComponent, InteractiveMode, ModelRuntime, SessionManager, SettingsManager,
   createAgentSessionFromServices, createAgentSessionServices, type ExtensionAPI, type SessionEntry } from "@earendil-works/pi-coding-agent";
-import { Box, Container, MouseRegion, Text, stripTerminalSequences, type Component, type Terminal } from "@earendil-works/pi-tui";
+import { Box, Container, MouseRegion, Text, stripTerminalSequences, visibleWidth, type Component, type Terminal } from "@earendil-works/pi-tui";
 import product from "../../../src/index.js";
 
 interface BoltChat extends Container {
@@ -86,7 +86,7 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
     mode.renderSessionEntries(manager.buildContextEntries());
 
     const chat = mode.chatContainer;
-    const draw = () => chat.render(width).map(stripTerminalSequences).map(line => line.trimEnd());
+    const draw = (columns = width) => chat.render(columns).map(stripTerminalSequences).map(line => line.trimEnd());
     const click = (rows: readonly string[], y: number, x: number) => {
       assert.ok(y >= 0, "Click target is not visible");
       assert.equal(chat.handleMouse({ type: "click", button: "left", x, y, width, height: rows.length,
@@ -222,6 +222,22 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
     mode.renderSessionEntries(manager.buildContextEntries());
     const replay = draw();
     assert.ok(replay.includes("▸ " + bindingTitle) && replay.includes("▸ " + shellTitle), "Restored notices were left native");
+
+    ctx.ui.input = async () => "auto";
+    await save("Summary details", "Total row width: 120");
+    manager.appendMessage({ ...assistant, timestamp: 5, stopReason: "toolUse", content: [
+      {type: "toolCall", id: "resize", name: "read", arguments: {path: "narrow-" + "한글é".repeat(31) + ".txt"}},
+    ]});
+    manager.appendMessage({role: "toolResult", toolCallId: "resize", toolName: "read", timestamp: 6,
+      content: [{type: "text", text: "Native read failed"}], isError: true});
+    chat.clear();
+    mode.renderSessionEntries(manager.buildContextEntries());
+    for (const columns of [60, 40, 24, 220, 40]) {
+      const row = draw(columns).findLast(line => line.startsWith("▸ Read "));
+      assert.ok(row && row.endsWith(" — error"), `A resized failure row lost its state at ${columns} columns: ${row}`);
+      assert.ok(visibleWidth(row) <= columns);
+      if (columns === 220) assert.ok(visibleWidth(row) > 120, "Auto still applied the fixed row cap");
+    }
   } finally {
     try { mode?.stop(); } finally { session.dispose(); }
   }

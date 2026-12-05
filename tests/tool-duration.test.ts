@@ -84,13 +84,14 @@ it("keeps mutation, purpose and error styling aligned after the common time metr
   }
 });
 
-it("fits time before allocating target and purpose widths and drops a token that cannot fit", () => {
+it("keeps timing whole when it can coexist with a recognizable target", () => {
   for (const width of [24, 40, 80, 120]) {
     const parts = settledLine({ toolName: "bash", display: displayFor("bash", { command: "echo " + "긴경로/🙂/".repeat(100) }),
       outputLines: 1, isError: false, durationMs: 1234, intent: "변경 확인 ".repeat(10),
       metrics: NO_SUMMARY_METRICS, layout: { width } });
     expect(visibleWidth(joinLine(parts))).toBeLessThanOrEqual(width);
-    expect(joinLine(parts)).toContain("(1.2s)");
+    expect(joinLine(parts)).toContain("echo ");
+    expect(joinLine(parts).includes("(1.2s)")).toBe(width !== 24);
   }
   const parts = settledLine({ toolName: "bash", display: displayFor("bash", { command: "pwd" }), outputLines: 1,
     isError: false, metrics: NO_SUMMARY_METRICS, durationMs: 1234, layout: { width: 10 } });

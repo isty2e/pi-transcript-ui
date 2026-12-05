@@ -102,15 +102,15 @@ Generation length and display width are different limits. Generation length coun
 
 | Menu option | JSON key | Default | Values |
 | --- | --- | --- | --- |
-| Total row width | `display.rowMaxWidth` | 120 | Integer, 1–4096 terminal columns |
+| Total row width | `display.rowMaxWidth` | 120 | `"auto"` or an integer, 1–4096 terminal columns |
 | Command display width | `display.commandMaxWidth` | 120 | Integer, 1–4096 terminal columns |
 | Purpose display width | `display.intentMaxWidth` | 48 | Integer, 1–4096 terminal columns |
 
-**Total row width** caps the whole tool summary, including indentation, the expansion marker, description, status, counts and purpose. The viewport can impose a smaller limit. Expanded output is not subject to this summary cap.
+**Total row width** caps the whole tool summary, including indentation, the expansion marker, and status. Enter **Auto** to follow the available width instead of setting a cap. Both choices shrink with the window; neither limits expanded output.
 
-Command and intent widths are additional ceilings, not reserved allocations. Space is shared: short or absent purpose text leaves more room for the description. Increasing command width alone may have no effect if the total row or terminal is already the limiting factor.
+Command and purpose widths are separate caps, not reserved columns. As space runs out, summaries keep the action and failure status ahead of optional duration and purpose. Very narrow rows may show only a status.
 
-To show longer commands, increase the total row and command limits as needed, widen the terminal, or reduce the intent display limit. Purpose text remains at the end of the row.
+Before downgrading to a release without **Auto**, replace `"auto"` with a number in every profile's `display.rowMaxWidth`.
 
 ## Tool duration
 

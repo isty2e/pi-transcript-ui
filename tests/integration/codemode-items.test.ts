@@ -12,6 +12,7 @@ import { CodemodePresentation } from "../../src/codemode/view.js";
 import { groupingPolicy, relatedGroupingPolicy, type GroupingPolicy } from "../../src/grouping-policy.js";
 import { defaultSettings, type CodeLayout } from "../../src/settings.js";
 import { resolveAppearance, type AppearanceSettings } from "../../src/transcript-appearance.js";
+import type { DisplayLimits } from "../../src/display.js";
 import type { ToolGroupingRules } from "../../src/classify.js";
 import { ToolNavigation } from "../../src/navigation.js";
 import { fullscreenInput } from "../fixtures/native-fullscreen.js";
@@ -28,6 +29,7 @@ function fixture(options: { expanded?: boolean; containerExpanded?: boolean; col
   layout?: CodeLayout; groupCodemode?: boolean; nativeCode?: boolean; output?: ToolRenderers; noOutputResolver?: boolean;
   rules?: ToolGroupingRules; grouping?: GroupingPolicy; fixedChatRender?: boolean;
   renderer?: ToolRendererResolver; history?: SessionManager; resolveIntent?: (id: string) => string | undefined;
+  displayLimits?: Partial<DisplayLimits>;
   install?: (api: ExtensionAPI) => void; installFirst?: boolean; cwd?: string } = {}) {
   const handlers = new Map<string, ((event: Record<string, unknown>) => void)[]>();
   const root = new Container(), chat = new Container(); root.addChild(chat);
@@ -116,6 +118,7 @@ function fixture(options: { expanded?: boolean; containerExpanded?: boolean; col
     codemode: presentation, showCodeSections: true,
     grouping: options.grouping ?? relatedGroupingPolicy(options.rules ?? (options.groupCodemode ? {codemode: "read"} : undefined)),
     ...(options.resolveIntent ? {resolveIntent: options.resolveIntent} : {}),
+    ...(options.displayLimits ? {displayLimits: options.displayLimits} : {}),
     resolveParameters: name => definitions.get(name)?.parameters,
   });
   let detach = attach();
@@ -335,6 +338,37 @@ it("refreshes the live Original summary when a child ends before the next parent
     result: {content: [{type: "text", text: "child failed"}]}});
   expect(h.render()).toContain("Running code · 1 read so far — 1 child failed");
   expect(group.label).toBe("▾ 1 script, 1 other tool call — 1 running");
+});
+
+it.each(["items", "flat"] as const)("resizes a failed Code child without clipping its state or replacing its renderer (%s)", layout => {
+  const h = fixture({layout, expanded: false, displayLimits: {rowMaxWidth: "auto"}, child: {renderShell: "self",
+    renderResult: () => new Text("NATIVE CHILD BODY", 0, 0)}});
+  const args = {path: "/review/" + "한글".repeat(33) + "/final.ts"};
+  h.start();
+  h.nestedStart("p/1", "read", args);
+  h.emit("tool_execution_end", {
+    toolCallId: "p/1", parentToolCallId: "p", toolName: "read", isError: true,
+    result: {content: [{type: "text", text: "failed"}], isError: true},
+  });
+  h.parent.updateResult(result([{...call("p/1", "read", "error"), args: JSON.stringify(args)}]), false);
+
+  for (const width of [200, 60, 40, 24, 60]) {
+    const lines = h.chat.render(width).map(stripTerminalSequences);
+    const child = lines.find(line => line.trimStart().startsWith("▸ Read"))!;
+    expect(child).toContain(" — error");
+    expect(visibleWidth(child)).toBeLessThanOrEqual(width);
+    if (width === 200) expect(visibleWidth(child)).toBeGreaterThan(120);
+    expect(lines).not.toContain("NATIVE CHILD BODY");
+  }
+
+  const width = 40;
+  const folded = h.chat.render(width).map(stripTerminalSequences);
+  const y = folded.findIndex(line => line.trimStart().startsWith("▸ Read"));
+  expect(h.chat.handleMouse({type: "click", button: "left", x: 4, y, width, height: folded.length,
+    screenX: 4, screenY: y, shift: false, alt: false, ctrl: false})?.handled).toBe(true);
+  const expanded = h.chat.render(60).map(stripTerminalSequences).map(line => line.trimEnd());
+  expect(expanded.some(line => line.trimStart().startsWith("▾ Read") && line.includes(" — error"))).toBe(true);
+  expect(expanded).toContain("NATIVE CHILD BODY");
 });
 
 describe("inline native body framing", () => {

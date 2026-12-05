@@ -1,7 +1,7 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { activityBreakdown, countActivities, quantity } from "./activity-counts.js";
-import { captionText, truncateCaption } from "./caption-text.js";
-import { changeText, DEFAULT_DISPLAY_LIMITS, failureText, joinLine, pluralLines, requestedPatchText, targetText,
+import { captionRoom, captionText, captionWidth, compactCaption, fitCaptionStatus, truncateCaption } from "./caption-text.js";
+import { changeText, failureText, joinLine, pluralLines, requestedPatchText, targetText,
   type CountedChange, type DisplayLimits, type LineParts } from "./display.js";
 import type { ToolSummary } from "./tool-summary.js";
 import type { RuleHeading } from "./grouping-policy.js";
@@ -15,6 +15,7 @@ interface GroupSummaryInput {
   readonly expanded: boolean;
   readonly heading?: RuleHeading | undefined;
   readonly width?: number | undefined;
+  readonly limits?: Readonly<Partial<DisplayLimits>> | undefined;
 }
 
 function comparableFiles(members: readonly GroupMemberSummary[]): number | undefined {
@@ -76,13 +77,22 @@ function groupStatus(members: readonly GroupMemberSummary[]) {
 }
 
 /** Count activities first, then choose whole label and metric phrases that fit. */
-export function groupSummary({members, expanded, heading, width = Infinity}: GroupSummaryInput,
+export function groupSummary({members, expanded, heading, width: available, limits}: GroupSummaryInput,
     appearance: AppearancePreset = "pi"): LineParts {
+  const width = captionWidth(available, limits?.rowMaxWidth);
   const counts = countActivities(members.map(member => member.activity));
   const breakdown = activityBreakdown(counts), generic = quantity(counts.total, "tool call"), brief = quantity(counts.total, "call");
   const kind = counts.kinds.size === 1 ? members[0]?.activity : undefined;
   const status = groupStatus(members);
   const marker = appearance === "claude" ? " " : appearance === "codex" ? "•" : expanded ? "▾" : "▸";
+  const bodyWidth = captionRoom(width, marker + " ");
+  const labels = fitCaptionStatus(status.labels, captionRoom(bodyWidth, brief + " — "), "")
+    || fitCaptionStatus(status.labels, bodyWidth, "");
+  const firstStatus = status.labels[0];
+  if (firstStatus && !labels) {
+    return { marker: compactCaption(width, marker, firstStatus, status.failed ? "!" : marker), action: "", rest: "",
+      ...(status.failed ? {accent: {kind: "failure-indicator"}} : {}) };
+  }
 
   let verb = "", subject = breakdown, repeat = "", detail = "", fileDetail: string | undefined;
   let change: CountedChange | undefined;
@@ -100,7 +110,7 @@ export function groupSummary({members, expanded, heading, width = Infinity}: Gro
     change = appliedChanges(members);
     if (kind === "Edit" && change?.counted === counts.total && comparableFiles(members) === 1) {
       const first = members[0]?.display?.target;
-      const target = first?.kind === "path" ? targetText(first) : "";
+      const target = first?.kind === "path" ? targetText(first, limits, width) : "";
       if (target) {
         verb = "Edited";
         subject = `${target} · ${breakdown}`;
@@ -117,43 +127,40 @@ export function groupSummary({members, expanded, heading, width = Infinity}: Gro
   const override = captionText((status.running ? heading?.inProgress : status.completed ? heading?.completed : undefined) ?? "");
   const label = (word: string, text: string) => word ? `${word} ${text}` : text;
   const named = (text: string, word = "") => override ? `${override} · ${text}` : label(word, text);
-  const row = (action: string, labels: readonly string[], metric = "", delta?: CountedChange): LineParts => {
-    const prefix = labels.length ? `${action ? " — " : ""}${labels.join(", ")}` : "";
+  const row = (action: string, metric = "", delta?: CountedChange): LineParts => {
+    const prefix = labels ? (action ? " — " : "") + labels : "";
     return {
       marker, action, rest: prefix + (metric ? ` ${metric}` : ""),
-      ...(status.failed && labels.length ? {failure: {count: status.failed, offset: action ? 3 : 0}} : {}),
+      ...(status.failed && labels ? {failure: {count: status.failed, offset: action ? 3 : 0}} : {}),
       ...(metric && delta ? {change: {...delta, offset: prefix.length}} : {}),
     };
   };
   const fits = (parts: LineParts) => visibleWidth(joinLine(parts)) <= width;
 
-  const full = row(named(subject, verb), status.labels, fileDetail ?? detail, change);
+  const full = row(named(subject, verb), fileDetail ?? detail, change);
   if (fits(full)) return full;
   if (detail && subject !== breakdown) {
-    const measured = row(named(breakdown), status.labels, detail, change);
+    const measured = row(named(breakdown), detail, change);
     if (fits(measured)) return measured;
   }
 
-  const noMetric = row(named(subject, verb), status.labels, repeat ? `(${repeat})` : "");
+  const noMetric = row(named(subject, verb), repeat ? `(${repeat})` : "");
   if (fits(noMetric)) return noMetric;
   for (const text of new Set([breakdown, generic, brief])) {
-    const plain = row(named(text), status.labels);
+    const plain = row(named(text));
     if (fits(plain)) return plain;
     if (override) {
-      const room = width - visibleWidth(joinLine(row(` · ${text}`, status.labels)));
+      const room = captionRoom(width, joinLine(row(` · ${text}`)));
       if (room > 0) {
-        const shortened = row(`${truncateCaption(override, room)} · ${text}`, status.labels);
+        const shortened = row(`${truncateCaption(override, room)} · ${text}`);
         if (fits(shortened)) return shortened;
       }
     }
   }
 
-  for (let size = status.labels.length; size >= 0; size--) {
-    const labels = status.labels.slice(0, size);
-    for (const text of [breakdown, generic, brief, String(counts.total), ...(labels.length ? [""] : [])]) {
-      const reduced = row(text, labels);
-      if (fits(reduced)) return reduced;
-    }
+  for (const text of [breakdown, generic, brief, String(counts.total), ...(labels ? [""] : [])]) {
+    const reduced = row(text);
+    if (fits(reduced)) return reduced;
   }
   return {marker: truncateCaption(marker, width, "..."), action: "", rest: ""};
 }
@@ -161,18 +168,18 @@ export function groupSummary({members, expanded, heading, width = Infinity}: Gro
 const PREVIEW_MEMBER_LIMIT = 3;
 
 /** The extra lines describe requests, not additional disclosure targets or rendered tool bodies. */
-export function groupView(input: GroupSummaryInput & { readonly appearance: AppearancePreset; readonly limits?: Readonly<Partial<DisplayLimits>> | undefined }):
+export function groupView(input: GroupSummaryInput & { readonly appearance: AppearancePreset }):
     { readonly title: LineParts; readonly preview: readonly string[] } {
   const title = groupSummary(input, input.appearance);
   const {appearance, expanded, members, limits} = input;
-  const width = input.width ?? limits?.rowMaxWidth ?? DEFAULT_DISPLAY_LIMITS.rowMaxWidth;
+  const width = captionWidth(input.width, limits?.rowMaxWidth);
   const preview: string[] = [];
-  if (appearance !== "codex" || expanded || width <= 4) return { title, preview };
+  if (appearance !== "codex" || expanded || !title.action || width <= 4) return { title, preview };
 
   for (const member of members.slice(0, PREVIEW_MEMBER_LIMIT)) {
     const prefix = preview.length ? "    " : "  └ ";
     const action = member.display?.action ?? (captionText(member.toolName).trim() || "Tool");
-    const remaining = width - visibleWidth(prefix + action + " ");
+    const remaining = captionRoom(width, prefix + action + " ");
     const target = member.display && remaining > 0 ? targetText(member.display.target, limits, remaining).trim() : "";
     preview.push(truncateCaption(prefix + action + (target ? " " + target : ""), width));
   }

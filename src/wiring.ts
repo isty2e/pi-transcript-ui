@@ -6,6 +6,7 @@ import { GROUP_BARRIER, GROUP_BRIDGE, stepAdjacentRun, type GroupingRole } from 
 import { recognizedToolOperation, type FileCapabilities } from "./classify.js";
 import { relatedGroupingPolicy, type GroupingKey, type GroupingPolicy, type ToolGroupingRole } from "./grouping-policy.js";
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts } from "./display.js";
+import { captionIndent, captionWidth, type CaptionWidth } from "./caption-text.js";
 import { styleGroup, styleLine, type RowTheme } from "./summary-style.js";
 import { createNativeSummaryReader, describeToolSchema, interpretToolSummary, toolSummaryLine, type SummaryPathBase } from "./tool-summary.js";
 import type { DisclosureTarget } from "./navigation.js";
@@ -111,8 +112,9 @@ function assistantGroupingRole(component: Component, ownsAppearance = false, pri
 }
 class SummaryLines implements Component {
   private fitted: { width: number; text: readonly string[]; lines: string[] }[] = [];
-  constructor(private readonly read: (width: number) => readonly string[], private readonly maxWidth = DEFAULT_DISPLAY_LIMITS.rowMaxWidth) {}
+  constructor(private readonly read: (width: number) => readonly string[], private readonly maxWidth?: CaptionWidth) {}
   private fit(width: number): string[] {
+    if (!width) return [""];
     const text = this.read(width);
     const cached = this.fitted.find(entry => entry.width === width && entry.text.length === text.length &&
       entry.text.every((line, i) => line === text[i]));
@@ -122,15 +124,14 @@ class SummaryLines implements Component {
     this.fitted.length = Math.min(this.fitted.length, 2);
     return lines;
   }
-  get text(): string { return this.fit(this.maxWidth)[0] ?? ""; }
+  get text(): string { return this.fit(captionWidth(undefined, this.maxWidth))[0] ?? ""; }
   render(width: number): string[] {
-    const available = Math.max(0, Math.min(width, this.maxWidth));
-    return this.fit(available).slice();
+    return this.fit(captionWidth(width, this.maxWidth)).slice();
   }
   invalidate(): void { this.fitted = []; }
 }
 
-function createSummaryRow(read: Parameters<ItemToolkit["row"]>[0], getTheme: () => RowTheme, maxWidth?: number): ReturnType<ItemToolkit["row"]> {
+function createSummaryRow(read: Parameters<ItemToolkit["row"]>[0], getTheme: () => RowTheme, maxWidth?: CaptionWidth): ReturnType<ItemToolkit["row"]> {
   let colorizer: ReturnType<typeof createCommandColorizer> | undefined;
   let active = true;
   const format = (parts: LineParts): string => {
@@ -148,7 +149,7 @@ class DisclosureGroup extends SummaryLines implements GroupRow {
   get label(): string { return this.text; }
   protected open = false;
   constructor(read: (width: number) => readonly string[],
-    private readonly redraw: () => void, maxWidth?: number, private readonly getParent?: () => DisclosureTarget) { super(read, maxWidth); }
+    private readonly redraw: () => void, maxWidth?: CaptionWidth, private readonly getParent?: () => DisclosureTarget) { super(read, maxWidth); }
   get parent(): DisclosureTarget | undefined { return this.getParent?.(); }
   get expanded(): boolean { return this.open; }
   setExpanded(value: boolean): void {
@@ -186,7 +187,7 @@ class ToolGroup extends DisclosureGroup {
   }
   constructor(readonly key: GroupingKey,
     read: (members: readonly GroupMember[], expanded: boolean, width: number) => readonly string[],
-    requestRender: () => void, maxWidth: number | undefined, readOrder: () => void) {
+    requestRender: () => void, maxWidth: CaptionWidth | undefined, readOrder: () => void) {
     super(width => { readOrder(); return read(this.members, this.expanded, width); }, requestRender, maxWidth);
   }
 }
@@ -527,7 +528,7 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
         ? livePathBase(tool.cwd) : undefined});
   };
   let summaryRevision = 0;
-  let summaries: { revision: number; width: number | undefined; intent: string | undefined; phase: ToolPhase;
+  let summaries: { revision: number; width: number; intent: string | undefined; phase: ToolPhase;
     code: CodeInvocationSummary | undefined; limits: string; home: string | undefined; parts: LineParts; isError: boolean;
     command: string | undefined; durationMs: number | undefined }[] = [];
   const dirtySummary = () => {
@@ -541,8 +542,8 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
   };
   const row = createSummaryRow((width, format) => {
     const revision = summaryRevision;
-    const indent = group && group.members.length > 1 ? "  " : "";
-    const contentWidth = width === undefined ? undefined : Math.max(0, width - indent.length);
+    const indent = " ".repeat(captionIndent(width, group && group.members.length > 1 ? 2 : 0));
+    const contentWidth = width - indent.length;
     const limits = options.displayLimits ?? DEFAULT_DISPLAY_LIMITS;
     const toolRow = { ...appearance().toolRows, expanded: tool.expanded };
     const limitsKey = `${limits.rowMaxWidth}:${limits.commandMaxWidth}:${limits.intentMaxWidth}:${limits.commandPreview}:${limits.toolDuration}:${toolRow.style}:${failureEmphasisKey(toolRow.failureEmphasis)}:${toolRow.expanded}`;
@@ -562,7 +563,7 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
       entry.intent === intent && entry.phase === phase && entry.code === code &&
       entry.limits === limitsKey && entry.home === home && entry.command === command && entry.isError === isError && entry.durationMs === durationMs) : undefined;
     if (!cachedSummary) {
-      const layout = { limits, toolRow, ...(contentWidth === undefined ? {} : { width: contentWidth }) };
+      const layout = { limits, toolRow, width: contentWidth };
       const summary = currentSummary(nativePhase, code);
       const parts = toolSummaryLine(summary, { intent, layout });
       cachedSummary = { revision, width: contentWidth, intent, phase, code, limits: limitsKey, home, parts,
@@ -772,10 +773,11 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const sourceOf = (child: Component): Component => sources.get(child) ?? child;
   const sourceChildren = () => container.children.map(sourceOf);
   const renderGroup = (key: GroupingKey, members: readonly GroupMemberSummary[], expanded: boolean, width: number, indent = 0) => {
+    const columns = captionIndent(width, indent);
     const lines = styleGroup(options.getTheme(), { members, expanded, heading: headings?.get(key),
-      width: Math.max(0, width - indent), appearance: appearance.preset, limits: options.displayLimits });
-    const padding = " ".repeat(indent);
-    return indent ? lines.map(line => padding + line) : lines;
+      width: width - columns, appearance: appearance.preset, limits: options.displayLimits });
+    const padding = " ".repeat(columns);
+    return columns ? lines.map(line => padding + line) : lines;
   };
 
   let run: ToolGroup | null = null;
@@ -837,8 +839,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
         declaredAction: mutation?.action ?? (read ? "Read" : patchParser ? "Patch" : undefined)});
       const groupingRole = selectGroup(record.name, activity?.code?.identified === false ? undefined : summary.knownOperation);
       return { groupingRole, member: summary, patchRequest: patch, line(width, expanded) {
-        const layout = { limits: options.displayLimits ?? DEFAULT_DISPLAY_LIMITS, toolRow: { ...appearance.toolRows, expanded },
-          ...(width === undefined ? {} : { width }) };
+        const layout = { limits: options.displayLimits ?? DEFAULT_DISPLAY_LIMITS, toolRow: { ...appearance.toolRows, expanded }, width };
         const id = input?.id ?? record.id;
         const intent = id ? options.resolveIntent?.(id) : undefined;
         return toolSummaryLine(summary, { intent, layout });

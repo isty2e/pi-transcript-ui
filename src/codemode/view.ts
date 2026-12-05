@@ -1,5 +1,6 @@
 import { Container, Spacer, Text, stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { adjacentRuns, GROUP_BARRIER } from "../adjacent-runs.js";
+import { captionIndent } from "../caption-text.js";
 import type { DisclosureTarget } from "../navigation.js";
 import type { GroupingKey, ToolGroupingRole } from "../grouping-policy.js";
 import type { GroupMemberSummary } from "../group-summary.js";
@@ -18,7 +19,7 @@ export interface ItemDescription {
   readonly groupingRole: ToolGroupingRole;
   readonly member: GroupMemberSummary;
   readonly patchRequest: PatchRequest | undefined;
-  line(width: number | undefined, expanded: boolean): LineParts;
+  line(width: number, expanded: boolean): LineParts;
 }
 export interface GroupRow extends Component, DisclosureTarget {
   readonly kind: "group";
@@ -31,7 +32,7 @@ export interface PromotedToolRow extends Component, DisclosureTarget {
   setGroup(group: GroupRow | undefined, first: boolean): void;
 }
 export interface ItemToolkit {
-  row(read: (width: number | undefined, format: (parts: LineParts) => string) => string): Component & { readonly text: string; dispose(): void };
+  row(read: (width: number, format: (parts: LineParts) => string) => string): Component & { readonly text: string; dispose(): void };
   getTheme(): RowTheme;
   readonly appearance: TranscriptAppearance;
   readonly showScriptSections: boolean;
@@ -95,8 +96,8 @@ class SectionRow implements Component, DisclosureTarget {
     this.published = undefined;
   }
   private makeHeader() {
-    return this.scope.toolkit.row((_width, format) => {
-      const flat = this.flat, indent = flat ? flat.anchor.group ? 2 : 0 : this.scope.headingIndent;
+    return this.scope.toolkit.row((width, format) => {
+      const flat = this.flat, indent = captionIndent(width, flat ? flat.anchor.group ? 2 : 0 : this.scope.headingIndent);
       const action = flat ? "Script details" : this.role === "source" ? "Call" : "Script output";
       const rest = this.role === "output" ? ` (${this.scope.outputCount} ${this.scope.formattedOutput ? "sections" : "items"})`
         : flat?.script?.input ? ` — ${flat.script.input.name}` : "";
@@ -195,8 +196,8 @@ class ItemRow implements PromotedToolRow {
   private makeHeader(): ReturnType<ItemToolkit["row"]> {
     const scope = this.scope;
     return scope.toolkit.row((width, format) => {
-      const indent = (this.activity ? 0 : scope.headingIndent) + (this.group || this.section ? 2 : 0);
-      const parts: LineParts = this.description?.line(width === undefined ? undefined : Math.max(0, width - indent), this.expanded)
+      const indent = captionIndent(width, (this.activity ? 0 : scope.headingIndent) + (this.group || this.section ? 2 : 0));
+      const parts: LineParts = this.description?.line(width - indent, this.expanded)
         ?? { marker: this.expanded ? "▾" : "▸", action: this.outputCaption, rest: this.outputPreview ? ` — ${this.outputPreview}` : "",
           ...(scope.binding.facts.outcome?.isError === true ? {accent: {kind: "failed-summary"}} : {}) };
       return `${" ".repeat(indent)}${format(parts)}`;

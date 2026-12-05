@@ -191,6 +191,10 @@ export function parseSettings(value: unknown): Settings {
     for (const key of ["rowMaxWidth", "commandMaxWidth", "intentMaxWidth"] as const) {
       if (!Object.hasOwn(value.display, key)) continue;
       const width = value.display[key];
+      if (key === "rowMaxWidth" && width === "auto") {
+        display.rowMaxWidth = width;
+        continue;
+      }
       if (typeof width !== "number" || !Number.isInteger(width) || width < 1 || width > 4096) throw new Error("Display widths must be integers from 1 to 4096 terminal columns");
       display[key] = width;
     }

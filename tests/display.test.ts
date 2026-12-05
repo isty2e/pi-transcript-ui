@@ -109,14 +109,14 @@ describe("row lines", () => {
     expect(summary("claude")).toBe("⏺ Bash(git status --short) — error (1.2s) — Check for local changes");
   });
 
-  it("fits Claude-like call delimiters before assigning command and intent spans", () => {
+  it("keeps the narrow Claude-like command instead of reserving space for duration and purpose", () => {
     const layout = {width: 33, toolRow: claudeRow};
     const display = displayFor("bash", {command: "git status --short --untracked-files=no"});
     const parts = settledLine({toolName: "bash", display, outputLines: undefined, isError: false, durationMs: 1200,
       intent: "Inspect 작업 tree for changes", metrics: NO_SUMMARY_METRICS, layout});
 
     expect(visibleWidth(joinLine(parts))).toBeLessThanOrEqual(layout.width);
-    expect(parts.rest).toMatch(/^\(git .*…\) \(1\.2s\)/);
+    expect(parts.rest).toMatch(/^\(git status .*…\)$/);
     const command = parts.command!;
     expect(parts.rest.slice(0, command.offset)).toBe("(");
     expect(parts.rest[command.offset + command.length]).toBe(")");
