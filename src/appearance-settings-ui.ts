@@ -169,7 +169,7 @@ function appearanceSample(draft: TranscriptDisplaySettings, width: number, theme
   const userGutter = messageGutter(preset, "user", width, 0);
   const assistantGutter = messageGutter(preset, "assistant", width, 0);
   const groupWidth = Math.min(width, draft.rowMaxWidth);
-  const group = styleGroup(theme, {key: "exploration", members: sampleGroup, expanded: false,
+  const group = styleGroup(theme, {members: sampleGroup, expanded: false,
     width: groupWidth, appearance: preset, limits: draft}).map(line => truncateToWidth(line, groupWidth));
   const layout = {width, limits: draft, toolRow: {...toolRows, expanded: false}};
   return [

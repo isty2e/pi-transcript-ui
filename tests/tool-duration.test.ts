@@ -61,7 +61,7 @@ it.each([true, false])("uses one duration policy across row families when toolDu
   }
   expect(joinLine(parts[6]!)).toContain("(exit 0)");
   expect(joinLine(parts[7]!)).toContain("— error");
-  expect(joinLine(parts[9]!)).toContain("(1 call)");
+  expect(joinLine(parts[9]!)).toContain("1 recorded call");
 });
 
 it("does not show a final time on partial shell or codemode rows even if a caller supplies one", () => {

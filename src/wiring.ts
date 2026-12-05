@@ -7,12 +7,10 @@ import { recognizedToolOperation, type FileCapabilities } from "./classify.js";
 import { relatedGroupingPolicy, type GroupingKey, type GroupingPolicy, type ToolGroupingRole } from "./grouping-policy.js";
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts } from "./display.js";
 import { styleGroup, styleLine, type RowTheme } from "./summary-style.js";
-import { createNativeSummaryReader, interpretToolSummary, toolSummaryLine, type ReadPathBase } from "./tool-summary.js";
+import { createNativeSummaryReader, describeToolSchema, interpretToolSummary, toolSummaryLine, type SummaryPathBase } from "./tool-summary.js";
 import { intentFromArgs } from "./intent.js";
 import type { DisclosureTarget } from "./navigation.js";
-import { fileReadFor } from "./read-body.js";
-import { fileMutationFor } from "./file-mutation.js";
-import { createPatchRequestParser, type PatchRequest } from "./patch-request.js";
+import type { PatchRequest } from "./patch-request.js";
 import type { GroupMemberSummary } from "./group-summary.js";
 import type { CodemodePresentation, CodemodeScope, GroupRow, ItemToolkit, CodemodeProjection, PromotedToolRow } from "./codemode/view.js";
 import { createCommandColorizer } from "./shell-colors.js";
@@ -67,7 +65,7 @@ function phaseFor(tool: NativeToolComponent): ToolPhase {
   return toolPhase({ hasResult: Boolean(tool.result), isPartial: tool.isPartial, executionStarted: tool.executionStarted === true });
 }
 
-function liveReadBase(cwd: string | undefined): ReadPathBase {
+function livePathBase(cwd: string | undefined): SummaryPathBase {
   return { cwd, home: homedir() };
 }
 
@@ -501,7 +499,8 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     return summarize({toolName, request: {args: tool.args, complete: true, source: executionObserved ? "live" : "recorded"},
       result: tool.result, lifecycle: {kind: "native", phase}, parameters, capabilities, code,
       // Pi's restored and pending cards also carry the viewing directory.
-      readBase: executionObserved && (capabilities.read || toolName === "read") ? liveReadBase(tool.cwd) : undefined});
+      pathBase: executionObserved && (capabilities.read || capabilities.mutation?.action === "Edit" || toolName === "read")
+        ? livePathBase(tool.cwd) : undefined});
   };
   let summaryRevision = 0;
   let summaries: { revision: number; width: number | undefined; intent: string | undefined; phase: ToolPhase;
@@ -744,12 +743,11 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   let activityFrame = 0, paintedActivityFrame = -1;
   const changedFrame = () => { if (showsActivity()) activityFrame++; };
   const sources = new Map<Component, NativeToolComponent>();
-  const childParameters = new Map<string, unknown>();
   const {select: selectGroup, headings}: GroupingPolicy = options.grouping ?? relatedGroupingPolicy();
   const sourceOf = (child: Component): Component => sources.get(child) ?? child;
   const sourceChildren = () => container.children.map(sourceOf);
   const renderGroup = (key: GroupingKey, members: readonly GroupMemberSummary[], expanded: boolean, width: number, indent = 0) => {
-    const lines = styleGroup(options.getTheme(), { key, members, expanded, heading: headings?.get(key),
+    const lines = styleGroup(options.getTheme(), { members, expanded, heading: headings?.get(key),
       width: Math.max(0, width - indent), appearance: appearance.preset, limits: options.displayLimits });
     const padding = " ".repeat(indent);
     return indent ? lines.map(line => padding + line) : lines;
@@ -797,25 +795,19 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     activityChanged(scope) {
       if (showsActivity() || scope.hasNestedToolActivity !== retainedCode.has(scope.original)) activityDirty = true;
     },
-    describe(record, matched, source, parentFinal, activity) {
-      const input = activity?.input ?? (matched ? options.codemode?.runtime.input(matched) : undefined);
-      const historical = !input && source?.kind === "history";
-      if (!historical && !childParameters.has(record.name)) childParameters.set(record.name, options.resolveParameters?.(record.name));
-      const schema = historical ? source.parameters : childParameters.get(record.name);
-      const request = input ? {args: input.args, complete: true, source: "live" as const} : source?.request;
+    describe(record, {input, request, parameters: schema}, parentFinal, activity) {
       const args = request?.args;
       const result = activity?.code
         ? input && record.status !== "running" ? {...input.result, isError: record.status === "error"} : undefined
         : input?.result;
-      const mutation = fileMutationFor(schema), read = fileReadFor(schema);
-      const patchParser = !mutation && !read ? createPatchRequestParser(schema) : undefined;
+      const {mutation, read, patchParser} = describeToolSchema(schema);
       const patch = request?.complete ? patchParser?.(args) : undefined;
       const caps: FileCapabilities = { mutation, read, patch };
       const nativeCode = !mutation && !read && !patch ? codemodeSummary({toolName: record.name, args, result,
         phase: record.status === "running" && !parentFinal && !result ? "running" : "settled"}) : undefined;
       const summary = interpretToolSummary({toolName: record.name, request, result, parameters: schema, capabilities: caps,
         code: activity?.code ?? (nativeCode ? {activity: nativeCode, outcome: undefined} : undefined), recordedDurationMs: record.durationMs,
-        readBase: input && (read || record.name === "read") ? liveReadBase(input.cwd) : undefined,
+        pathBase: input && (read || mutation?.action === "Edit" || record.name === "read") ? livePathBase(input.cwd) : undefined,
         lifecycle: {kind: "activity", status: record.status, parentFinal}, preview: record.preview,
         declaredAction: mutation?.action ?? (read ? "Read" : patchParser ? "Patch" : undefined)});
       const groupingRole = selectGroup(record.name, activity?.code?.identified === false ? undefined : summary.knownOperation);
@@ -941,12 +933,12 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       return;
     }
     let capability: FileCapabilities = { mutation: undefined, read: undefined };
-    let parsePatch: ReturnType<typeof createPatchRequestParser>;
+    let parsePatch: ReturnType<typeof describeToolSchema>["patchParser"];
     try {
       const schema = options.resolveParameters?.(child.toolName) ?? child.toolDefinition?.parameters;
       parameters.set(child, schema);
-      const mutation = fileMutationFor(schema), read = fileReadFor(schema);
-      parsePatch = !mutation && !read ? createPatchRequestParser(schema) : undefined;
+      const {mutation, read, patchParser} = describeToolSchema(schema);
+      parsePatch = patchParser;
       capability = { mutation, read, get patch() { return parsePatch?.(child.args); } };
     } catch {
       // Opaque definitions retain native fallback.

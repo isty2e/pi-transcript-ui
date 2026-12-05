@@ -100,7 +100,7 @@ describe("revision-driven summary work", () => {
     expect(phases.mock.calls.length).toBeLessThanOrEqual(600);
 
     h.tools[30]!.updateResult(h.results[30]!, true);
-    expect(h.render().map(stripTerminalSequences).join("\n")).toContain("Reading");
+    expect(h.render().map(stripTerminalSequences).join("\n")).toContain("200 reads — 1 running");
     h.tools[30]!.updateResult(h.results[30]!);
     expect(h.render()).toEqual(initial);
     h.chat.removeChild(h.tools[0]!);

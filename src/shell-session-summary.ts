@@ -2,7 +2,7 @@ import { INTENT_FIELD, isRecord } from "./intent.js";
 import { supportedDirectSchema } from "./schema-capability.js";
 
 export type ShellSessionSummary = (
-  | Readonly<{ action: "Run"; command: string; commandSyntax?: "bash" | "zsh" }>
+  | Readonly<{ action: "Run"; command: string; commandSyntax?: "bash" | "zsh"; continuing?: true }>
   | Readonly<{ action: "Check output" | "Send input"; command?: never }>
 ) & Readonly<{ exitCode?: number }>;
 
@@ -25,6 +25,14 @@ function receiptExitCode(details: unknown, toolName: string): number | undefined
     isFiniteNumber(details.durationMs) && details.durationMs >= 0) return isSafeInteger(details.exitCode) ? details.exitCode : undefined;
 
   return undefined;
+}
+
+function isContinuingLaunch(details: unknown): boolean {
+  return isRecord(details) && typeof details.chunk_id === "string" && details.chunk_id.length > 0 &&
+    typeof details.output === "string" && isFiniteNumber(details.wall_time_seconds) && details.wall_time_seconds >= 0 &&
+    isSafeInteger(details.session_id) && details.session_id > 0 &&
+    !Object.hasOwn(details, "exit_code") && !Object.hasOwn(details, "exitCode") &&
+    !Object.hasOwn(details, "chunkId") && !Object.hasOwn(details, "status");
 }
 
 export function isShellSessionTool(name: string): boolean {
@@ -62,7 +70,8 @@ export function shellSessionSummary({ toolName, parameters, args, result, isPart
       const executable = typeof shell === "string" ? shell.split(/[\\/]/).at(-1) : undefined;
       const syntax = executable === "bash" || executable === "bash.exe" ? { commandSyntax: "bash" as const }
         : executable === "zsh" || executable === "zsh.exe" ? { commandSyntax: "zsh" as const } : {};
-      return { action: "Run", command: args.cmd, ...syntax, ...outcome };
+      const continuing = !isPartial && exit === undefined && isContinuingLaunch(result?.details);
+      return { action: "Run", command: args.cmd, ...syntax, ...outcome, ...(continuing ? {continuing: true as const} : {}) };
     }
 
     if (!required("session_id", "number") || !isSafeInteger(args.session_id) || args.session_id < 0 ||

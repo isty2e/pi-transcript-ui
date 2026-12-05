@@ -206,8 +206,8 @@ it.each([{layout: "native", printOnly: false}, {layout: "items", printOnly: true
   async ({layout, printOnly}) => {
     const {host} = await runNestedActivity(false, layout, {commandsAround: true, printOnly, showCodeSections: false});
     const folded = host.lines();
-    expect(folded.join("\n")).toContain("Ran 3 calls");
-    expect(click(host, folded, /Ran 3 calls/)?.handled).toBe(true);
+    expect(folded.join("\n")).toContain("2 commands, 1 script");
+    expect(click(host, folded, /2 commands, 1 script/)?.handled).toBe(true);
     const expanded = host.lines();
     expect(expanded.filter(line => /Ran (?:printf|code)/.test(line))).toHaveLength(3);
     expect(click(host, expanded, /Ran code/)?.handled).toBe(true);
@@ -220,7 +220,7 @@ it.each([{layout: "native", printOnly: false}, {layout: "items", printOnly: true
 it("keeps identified child calls inspectable when nested script sections are hidden", async () => {
   const {host} = await runNestedActivity(false, "items", {showCodeSections: false, commandsAround: true});
   const folded = host.lines();
-  expect(folded.join("\n")).not.toContain("Ran 3 calls");
+  expect(folded.join("\n")).not.toContain("2 commands, 1 script");
   expect(click(host, folded, /Ran code/)?.handled).toBe(true);
   const expanded = host.render();
   expect(expanded).toContain("Read b.txt");
@@ -289,7 +289,7 @@ it("hosts a group at a promoted singleton when a native call is appended", async
 
 it.each([{outerExec: true, redact: true}, {oversized: true}])("groups witnessed activity without widening unavailable bodies (%j)", async options => {
   const {host} = await runNestedActivity(false, "flat", {...options, showCodeSections: false});
-  expect(host.render()).toContain("Read 5 calls");
+  expect(host.render()).toContain("5 reads");
   host.mode.setToolsExpanded(true);
   const rendered = host.render();
   expect(rendered).toContain("FILE b");
@@ -299,7 +299,7 @@ it.each([{outerExec: true, redact: true}, {oversized: true}])("groups witnessed 
   if (options.outerExec) {
     host.draw();
     const restored = host.render();
-    expect(restored.match(/Read 2 (?:files|calls)/g)).toHaveLength(2);
+    expect(restored.match(/Read 2 files|2 reads/g)).toHaveLength(2);
     expect(restored).toContain("REDACTED CHILD");
     expect(restored).not.toMatch(/FILE d|Read.*d\.txt|INNER OUTPUT ONLY/);
   }
@@ -385,8 +385,8 @@ it("keeps the flat layout a profile choice and switches layouts without changing
 it("rechecks a saved result whose eligibility changed without a new message or card", async () => {
   const {host, result} = await runNestedActivity(false, "flat", {onlyRead: true, showCodeSections: true});
   host.draw();
-  expect(host.render()).toMatch(/Read 3 (?:calls|files)/);
-  expect(click(host, host.lines(), /Read 3 (?:calls|files)/)?.handled).toBe(true);
+  expect(host.render()).toMatch(/Read 3 files|3 reads/);
+  expect(click(host, host.lines(), /Read 3 files|3 reads/)?.handled).toBe(true);
   expect(click(host, host.lines(), /Read.*b\.txt/)?.handled).toBe(true);
   expect(click(host, host.lines(), /Script details$/)?.handled).toBe(true);
   expect(host.render()).toContain("Detailed result unavailable");
@@ -401,7 +401,7 @@ it("rechecks a saved result whose eligibility changed without a new message or c
   Object.assign(result.details as object, {deliveryPending: true});
   await runner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
   const rendered = host.render();
-  expect(rendered).not.toMatch(/Read 3 (?:calls|files)/);
+  expect(rendered).not.toMatch(/Read 3 files|3 reads/);
   expect(rendered).not.toMatch(/Script details|OUTER PRINT ONLY/);
   expect(rendered).toMatch(/Code|codemode/i);
 });

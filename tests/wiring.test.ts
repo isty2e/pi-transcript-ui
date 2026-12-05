@@ -57,12 +57,12 @@ function nativeFixture(mode: "data" | "accessor") {
 
 describe.each(["data", "accessor"] as const)("%s children: actual ToolExecutionComponent differential rendering", (mode) => {
   const { component, setup } = nativeFixture(mode);
-  it("uses family labels for arbitrary or mixed operations instead of inventing file work", () => {
-    for (const [names, family, label] of [
-      [["mcp__any", "mcp__other"], "exploration", "Explored"],
-      [["read", "mcp__any"], "exploration", "Explored"],
-      [["read", "grep"], "exploration", "Explored"],
-      [["edit", "mcp__any"], "mutation", "Mutation"],
+  it("keeps unrecognized requests generic regardless of the grouping family", () => {
+    for (const [names, family] of [
+      [["mcp__any", "mcp__other"], "exploration"],
+      [["read", "mcp__any"], "exploration"],
+      [["read", "grep"], "exploration"],
+      [["edit", "mcp__any"], "mutation"],
     ] as const) {
       const settings = defaultSettings(); settings.grouping[family] = [...names];
       const chat = new Container(), root = new Container(); root.addChild(chat);
@@ -71,7 +71,7 @@ describe.each(["data", "accessor"] as const)("%s children: actual ToolExecutionC
         tool.updateResult(output); chat.addChild(tool);
       }
       const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: groupingPolicy(settings.grouping) });
-      expect(chat.render(80)).toEqual(["", `▸ ${label} 2 calls${names.some((name) => name === "read") ? "" : " (4 lines)"}`]);
+      expect(chat.render(80)).toEqual(["", "▸ 2 tool calls"]);
       dispose();
     }
   });
@@ -199,7 +199,7 @@ describe.each(["data", "accessor"] as const)("%s children: actual transcript att
   it("makes configured custom tools groupable with an independent header and first member", () => {
     const h = grouped();
     expect(h.chat.children).toEqual([h.a, h.b]);
-    expect(h.chat.render(100)).toEqual(["", "▸ Explored 2 calls (4 lines)"]);
+    expect(h.chat.render(100)).toEqual(["", "▸ 2 tool calls"]);
     const header = h.a.children[1] as Component & { expanded: boolean; setExpanded(v: boolean): void };
     expect(header).not.toBe(h.a);
     expect(header.expanded).toBe(false);
@@ -212,15 +212,15 @@ describe.each(["data", "accessor"] as const)("%s children: actual transcript att
       member.setExpanded(false);
     }
     header.setExpanded(false);
-    expect(h.chat.render(100)).toEqual(["", "▸ Explored 2 calls (4 lines)"]);
+    expect(h.chat.render(100)).toEqual(["", "▸ 2 tool calls"]);
     h.dispose();
   });
-  it("tracks partial results and updated totals without dropping native updates", () => {
+  it("tracks partial results without summing unclassified output", () => {
     const h = grouped();
     h.b.updateResult(output, true);
-    expect(h.chat.render(100)).toEqual(["", "▸ Exploring 2 calls…"]);
+    expect(h.chat.render(100)).toEqual(["", "▸ 2 tool calls — 1 running"]);
     h.b.updateResult({ ...output, content: [{ type: "text", text: "1\n2\n3" }] });
-    expect(h.chat.render(100)).toEqual(["", "▸ Explored 2 calls (5 lines)"]);
+    expect(h.chat.render(100)).toEqual(["", "▸ 2 tool calls"]);
     h.dispose();
   });
   it("does not group across transcript boundaries; clear restores and reattaches new history", () => {

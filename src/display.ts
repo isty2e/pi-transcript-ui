@@ -13,6 +13,7 @@ import type { CodemodeSummary } from "./codemode/summary.js";
 import type { ShellSessionSummary } from "./shell-session-summary.js";
 import type { ToolPhase } from "./tool-phase.js";
 import type { ToolRowAppearance } from "./transcript-appearance.js";
+import { activityBreakdown, quantity } from "./activity-counts.js";
 
 const actionForms = {
   Read: { pending: "Read", running: "Reading", settled: "Read" },
@@ -73,8 +74,7 @@ export type DisplayTarget =
   | Readonly<{ kind: "query"; query: string }>
   | Readonly<{ kind: "command"; command: string; shell?: "powershell" | "zsh" }>
   | Readonly<{ kind: "opaque-command"; command: string }>
-  | Readonly<{ kind: "patch-request"; request: RequestedPatchSummary }>
-  | Readonly<{ kind: "nested-calls"; calls: CodemodeSummary["calls"] }>;
+  | Readonly<{ kind: "patch-request"; request: RequestedPatchSummary }>;
 
 export interface ToolDisplay {
   readonly action: keyof typeof actionForms;
@@ -199,15 +199,6 @@ export function targetText(target: DisplayTarget, limits: Readonly<Partial<Displ
     }
     case "query":
       return clip(`"${clip(normalize(target.query), MAX_TARGET_WIDTH)}"`, width);
-    case "nested-calls": {
-      if (!target.calls) return "";
-      const names = target.calls.names.map(({ name, count }) => {
-        const label = plainText ? callText(name) : stripTerminalSequences(name).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
-        return `${clip(label, 24)}${count > 1 ? ` ×${count}` : ""}`;
-      });
-      if (target.calls.moreNames) names.push("…");
-      return clip(names.join(", "), Math.min(MAX_TARGET_WIDTH, width));
-    }
     case "opaque-command":
     case "command": {
       const available = Math.min(width, limits.commandMaxWidth ?? DEFAULT_DISPLAY_LIMITS.commandMaxWidth);
@@ -237,18 +228,6 @@ export function pluralLines(count: number): string {
   return count === 1 ? "1 line" : `${count} lines`;
 }
 
-function unitFor(toolName: unknown): string {
-  switch (toolName) {
-    case "grep":
-    case "find":
-      return "matches";
-    case "ls":
-      return "entries";
-    default:
-      return "lines";
-  }
-}
-
 /**
  * Build the one-line summary strings. Running lines end with an ellipsis;
  * settled lines carry the outcome count and error marker. Pure strings: the
@@ -267,10 +246,11 @@ interface SummaryPartsOptions {
   readonly failure?: "label" | "legacy-silent" | undefined;
   readonly preview?: string | undefined;
   readonly action?: string | undefined;
+  readonly verbOnly?: boolean | undefined;
   readonly delta?: EditDelta;
 }
 
-function summaryParts(toolName: string, display: ToolDisplay | null, detail: string, phase: ToolPhase,
+function summaryParts(toolName: string, display: ToolDisplay | null, detailValue: string | ((columns: number) => string), phase: ToolPhase,
   { intent, layout = {}, durationMs }: ToolSummaryContext, options: SummaryPartsOptions = {}): LineParts {
   const limits = { ...DEFAULT_DISPLAY_LIMITS, ...layout.limits };
   const width = Math.min(layout.width ?? limits.rowMaxWidth, limits.rowMaxWidth);
@@ -284,6 +264,8 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detail: str
   const custom = typeof emphasis === "object" ? emphasis : undefined;
   const reserveFailure = custom !== undefined || emphasis === "marker-and-text";
   const errorLabel = options.failure === "label" || reserveFailure ? ERROR_LABEL : "";
+  const detail = typeof detailValue === "function"
+    ? detailValue(Math.max(0, width - visibleWidth(`${marker} ${originalAction}${errorLabel}${ending}`))) : detailValue;
   const preview = options.preview ? stripTerminalSequences(options.preview) : "";
   const titleBudget = reserveFailure ? width - visibleWidth(`${marker} ${errorLabel}${ending}`) : width;
   if (reserveFailure && titleBudget < 1) {
@@ -295,7 +277,7 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detail: str
   const renderTarget = (budget?: number) => reserveFailure && preview ? clip(callText(preview), budget ?? width)
     : display ? targetText(display.target, limits, budget, claude || reserveFailure) : "";
   const target = renderTarget();
-  const callName = claude && target.trim() && display && display.target.kind !== "none" && display.target.kind !== "nested-calls"
+  const callName = claude && !options.verbOnly && target.trim() && display && display.target.kind !== "none"
     ? claudeCallLabels.get(toolName) ?? callText(toolName).trim()
     : "";
   let outcome = `${!reserveFailure && preview ? ` ${preview}` : ""}${errorLabel}${detail}`;
@@ -357,7 +339,7 @@ function nonFailureStatusText(status: string): string {
   return status === "cancelled" ? " — cancelled" : status === "unknown" ? " — completion unknown" : "";
 }
 
-export function requestOnlyLine({toolName, display, status, phase, requestedExtent, requestedLines, exitCode, ...context}: {
+export function requestOnlyLine({toolName, display, status, phase, requestedExtent, requestedLines, exitCode, continuing, ...context}: {
   readonly toolName: string;
   readonly display: ToolDisplay | null;
   readonly status: "running" | "ok" | "error" | "cancelled" | "unknown";
@@ -365,12 +347,15 @@ export function requestOnlyLine({toolName, display, status, phase, requestedExte
   readonly requestedExtent?: string | undefined;
   readonly requestedLines?: number | undefined;
   readonly exitCode?: number | undefined;
+  readonly continuing?: boolean | undefined;
 } & ToolSummaryContext): LineParts {
   const annotation = display?.target.kind === "patch-request" ? requestedPatchText(display.target.request.delta)
     : requestedExtent ? `(${requestedExtent})` : requestedLines !== undefined ? `(requested ${pluralLines(requestedLines)})` : undefined;
   const detail = `${nonFailureStatusText(status)}${annotation ? ` ${annotation}` : ""}${exitCode === undefined ? "" : ` (exit ${exitCode})`}`;
-  const action = status === "unknown" ? toolName : phase === "settled" && display && ["Write", "Edit", "Patch"].includes(display.action) ? display.action : undefined;
-  return summaryParts(toolName, display, detail, phase, context, {action, failure: status === "error" ? "label" : undefined});
+  const started = continuing === true && phase === "settled" && status === "ok";
+  const action = started ? "Started" : status === "unknown" ? toolName
+    : phase === "settled" && display && ["Write", "Edit", "Patch"].includes(display.action) ? display.action : undefined;
+  return summaryParts(toolName, display, detail, phase, context, {action, verbOnly: started, failure: status === "error" ? "label" : undefined});
 }
 
 /** An opaque producer preview is not a tool request or an output count. */
@@ -392,8 +377,9 @@ export function shellSessionDisplay(summary: ShellSessionSummary): ToolDisplay {
 
 export function shellSessionLine(summary: ShellSessionSummary, isError: boolean, phase: ToolPhase,
   context: ToolSummaryContext = {}): LineParts {
-  const detail = summary.exitCode === undefined ? "" : ` (exit ${summary.exitCode})`;
-  return summaryParts(summary.action, shellSessionDisplay(summary), detail, phase, context, {failure: isError ? "label" : undefined});
+  return requestOnlyLine({toolName: summary.action, display: shellSessionDisplay(summary), phase,
+    status: isError ? "error" : "ok", exitCode: summary.exitCode,
+    continuing: summary.action === "Run" && summary.continuing, ...context});
 }
 
 function toolDurationText(ms: number): string {
@@ -410,20 +396,32 @@ export function codemodeLine({ summary, isError, ...context }: {
   readonly summary: CodemodeSummary;
   readonly isError: boolean;
 } & ToolSummaryContext): LineParts {
-  const facts: string[] = [];
-  if (summary.calls) {
-    const { total, running, errors, cancelled } = summary.calls;
-    facts.push(`${total} ${total === 1 ? "call" : "calls"}${summary.phase !== "settled" ? " so far" : ""}`);
-    if (running) facts.push(`${running} running`);
-    if (summary.calls.completionUnknown) facts.push(`${summary.calls.completionUnknown} completion unknown`);
-    if (errors) facts.push(`${errors} ${errors === 1 ? "error" : "errors"}`);
-    if (cancelled) facts.push(`${cancelled} cancelled`);
-  }
-  if (summary.incomplete) facts.push("record incomplete");
-  if (summary.cell === "continuing") facts.push("cell yielded");
-  if (summary.cell === "terminated") facts.push("cell terminated");
-  const outcome = facts.length ? ` (${facts.join("; ")})` : "";
-  return summaryParts("codemode", { action: "Code", target: { kind: "nested-calls", calls: summary.calls } },
+  const {calls, incomplete, phase, cell} = summary;
+  const ongoing = phase !== "settled";
+  const fallback = !calls ? "" : incomplete || calls.total
+    ? quantity(calls.total, "recorded call") + (ongoing ? " so far" : "") : ongoing ? "no tool calls yet" : "no tool calls";
+  const breakdown = !calls || incomplete || !calls.total ? fallback
+    : activityBreakdown(calls, "recorded call") + (ongoing ? " so far" : "");
+  const brief = !incomplete && calls?.total ? quantity(calls.total, "call") + (ongoing ? " so far" : "") : fallback;
+  const status = [
+    calls?.errors ? `${quantity(calls.errors, "child", "children")} failed` : "",
+    calls?.cancelled ? `${calls.cancelled} cancelled` : "",
+    calls?.completionUnknown ? `${calls.completionUnknown} completion unknown` : "",
+    cell === "continuing" ? "cell yielded" : cell === "terminated" ? "cell terminated" : "",
+    incomplete ? "record incomplete" : "",
+    calls?.running ? `${calls.running} running` : "",
+  ].filter(Boolean);
+  const outcome = (columns: number): string => {
+    for (let count = status.length; count >= 0; count--) {
+      const suffix = count ? ` — ${status.slice(0, count).join(", ")}` : "";
+      for (const label of [breakdown, fallback, brief, ""]) {
+        const detail = (label ? ` · ${label}` : "") + suffix;
+        if (visibleWidth(detail) <= columns) return detail;
+      }
+    }
+    return "";
+  };
+  return summaryParts("codemode", { action: "Code", target: { kind: "none" } },
     outcome, summary.phase, context, {failure: isError ? "label" : undefined});
 }
 
@@ -445,7 +443,7 @@ export function settledLine({
   }
   if (metrics.read.kind !== "not-applicable") {
     const detail = image ? " (image)" : isError ? "" : metrics.read.kind === "known"
-      ? ` (${pluralLines(metrics.read.value.lines)})` : " (lines unknown)";
+      ? ` (${pluralLines(metrics.read.value.lines)})` : "";
     return summaryParts(toolName, display, detail, "settled", context, options);
   }
   if (metrics.written.kind !== "not-applicable") {
@@ -460,10 +458,10 @@ export function settledLine({
     return summaryParts(toolName, display, "", "settled", context, options);
   }
   if (delta && !isError) return summaryParts(toolName, display, ` ${changeText(delta)}`, "settled", context, {delta});
-  if (image || lines === undefined) return summaryParts(toolName, display, image ? " (image)" : "", "settled", context, options);
-  const unit = unitFor(toolName);
-  const detail = isError || unit === "lines" ? pluralLines(lines) : `${lines} ${unit}`;
-  return summaryParts(toolName, display, ` (${detail})`, "settled", context, options);
+  if (image || lines === undefined || display?.action === "Search" || display?.action === "Find" || display?.action === "List") {
+    return summaryParts(toolName, display, image ? " (image)" : "", "settled", context, options);
+  }
+  return summaryParts(toolName, display, ` (${pluralLines(lines)})`, "settled", context, options);
 }
 
 export type CountedChange = EditDelta & (
@@ -473,9 +471,9 @@ export type CountedChange = EditDelta & (
 export function failureText(count: number): string { return `${count} failed`; }
 
 export function requestedPatchText(delta: EditDelta | undefined, targets?: number): string {
-  const count = targets === undefined ? "" : ` ${targets} ${targets === 1 ? "target" : "targets"}`;
-  const changes = delta ? `${count ? ":" : ""} +${delta.added} -${delta.removed}` : "";
-  return `(requested${count}${changes})`;
+  const request = targets === undefined ? "requested" : `${targets} requested ${targets === 1 ? "target" : "targets"}`;
+  const changes = delta ? `${targets === undefined ? "" : ":"} +${delta.added} -${delta.removed}` : "";
+  return `(${request}${changes})`;
 }
 
 export function changeText(change: CountedChange, format: (kind: "toolDiffAdded" | "toolDiffRemoved", text: string) => string = (_kind, text) => text): string {

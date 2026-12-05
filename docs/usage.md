@@ -87,7 +87,7 @@ If the tool view cannot attach, compatible calls can still supply and save purpo
 
 Counts depend on the tool and available result. There are no separate metric on/off settings.
 
-Recognized action labels track the call's phase: `Run` before execution is confirmed, `Running` during execution and `Ran` once a final result is available. The same rule gives `Reading` / `Read`, `Writing` / `Wrote`, `Patching` / `Patched` and `Exploring` / `Explored`. Unknown activity keeps a neutral label; an old call is not assumed to be running merely because its session was reopened.
+Individual summaries describe the request and its phase, for example `Run` before execution starts, `Running` during execution and `Ran` once the call ends. Groups count work by kind: `2 reads, 1 search`, `2 file searches` or `2 listings`. An unrecognized operation still counts as a tool call. Search and list summaries show the query or path without treating output lines as matches or directory entries.
 
 Completed tense records that a call ended, not that it succeeded. Failed calls keep the same completed verb with the existing error color and marker; group failures retain their separate failed count. Requested changes remain requests, and finishing an exec or input call does not establish process exit or application acknowledgement. Unrecognized tool names and titles inside original expanded output are unchanged.
 
@@ -98,14 +98,12 @@ Read counts describe returned text, not the full size of a file or the requested
 ```text
 Read 3 files (420 lines)
 Read 1 file (3 reads, 420 lines)
-Read 3 files — 1 failed (partial 2/3: 420 lines)
+3 reads — 1 failed (420 lines from 2 reads)
 ```
 
-- File counts distinguish requested paths without checking filesystem aliases. When a relative path has no known working directory for that call, the group shows a call count instead. Measurable returned text still contributes to the line total.
-- Line totals add the returned text-body lines from each measured call. Repeated or overlapping reads count those lines again.
-- `3 reads` distinguishes repeated calls from distinct files.
-- `partial 2/3` means two of three calls contributed measurable counts. The denominator counts calls, not files.
-- Images, errors, unfinished calls and ambiguous output are not counted as zero. An individual read can show `(lines unknown)`; a group with no usable counts omits the line total.
+- A group reports distinct requested files when every read succeeded and all paths can be compared. This does not resolve filesystem aliases. If a call failed or a relative path has no known working directory, the heading gives the number of reads instead.
+- Line totals include only measurable text bodies. Repeated or overlapping reads count returned lines again. `420 lines from 2 reads` identifies the subset that contributed.
+- Images, errors, unfinished calls and ambiguous output are not counted as zero. Without a usable count, the line total is omitted.
 
 ### Write
 
@@ -122,13 +120,14 @@ Failed or unfinished writes do not show this count. Custom writers that cannot b
 
 ```text
 Edited src/config.ts (+2 -1)
+2 edits (+3 -2)
+Edited src/config.ts · 2 edits (+3 -2)
+1 write, 1 patch
 ```
 
 `+2 -1` means two added and one removed line in an available, complete single-file patch. When no reliable patch is available, the change count is omitted.
 
-Group change totals add the available per-call patch counts, including patches from writes. They are not the net change to the filesystem: editing the same line twice can count it twice. Full Write content sizes are never added to these patch totals.
-
-Recognized edit/write/patch groups use `Editing` while running and `Edited` once all calls settle; failures are marked separately. Groups count calls, not unique files. A partial total such as `(partial 1/2: +2 -1)` means only one of two calls supplied a usable result patch.
+An all-Edit or all-Write group can sum result patches. This measures changes per call, not the net change to the filesystem. A partial total such as `(partial 1/2: +2 -1)` identifies how many calls contributed a usable result patch. If every edit has a usable patch and the edits share a comparable target, the group can name the file. Mixed groups show each kind of work without combining measurements.
 
 ### Patch requests
 
@@ -139,13 +138,13 @@ Patched src/config.ts (requested +2 -1)
 Patched old.ts → new.ts (requested +0 -0)
 Patched 2 targets (requested +3 -1)
 Patched old.ts (requested)
-Edited 2 calls (requested 3 targets: +3 -1)
+2 patches (3 requested targets: +3 -1)
 Patched src/config.ts — error (requested +2 -1)
 ```
 
 **`requested` describes input, not confirmed filesystem changes.** Counts remain requests while running, after success or after failure; the native result determines the call's error marker. Context lines do not count as additions or removals. Deletions do not include the old contents, so a request containing a deletion omits the entire `+/-` total rather than reporting zero removed lines.
 
-A target is one requested file-operation entry. Repeated entries for the same path count separately; a move is one entry retaining both paths. Groups count calls, not target entries. Patch-only groups can sum requested counts. Mixed edit/write/patch groups never add requested counts to applied-result totals; expand the members to see individual requests.
+A target is one requested file-operation entry. Repeated entries for the same path count separately; a move is one entry retaining both paths. A patch-only group counts patch calls and can show a separate total of their requested targets and changes. Expand mixed groups to see each request.
 
 Transcript UI currently recognizes two request formats:
 
@@ -160,6 +159,7 @@ Compatible `exec_command` and `write_stdin` calls use request-oriented summaries
 
 ```text
 Ran npm test
+Started npm test
 Ran npm test (exit 7)
 Checked output
 Sent input
@@ -167,16 +167,18 @@ Sent input
 
 A declared shell selects the preview syntax; it does not tell Transcript UI which executable the provider ran. Compact recognizes a single executable whose basename is `bash`, `bash.exe`, `zsh` or `zsh.exe`. For example, `/opt/homebrew/bin/zsh` selects zsh syntax, but `zsh -fc` is not a single executable name. With no supported declaration, the preview uses the first line.
 
-An empty input string or omitted optional input checks for output; a nonempty string sends input without echoing it in the summary. Exit codes come from structured results for that call: `output` / `wall_time_seconds` / `exit_code`, `chunkId` / `wallTimeSeconds` / `exitCode`, or a matching `tool` with status `exited` and `output` / `durationMs` / `exitCode`. An exit code does not report the current state of a shell session. Expand the row to see the provider's original result.
+An empty input string or omitted optional input checks for output; a nonempty string sends input without echoing it. A final launch receipt that confirms a continuing session can show `Started`. A missing exit code alone does not establish that a process is still running. An exit code in the structured result applies only to that call. Expand the row to see the provider's original result.
+
+Recognized exit receipts supply `output` / `wall_time_seconds` / `exit_code`, `chunkId` / `wallTimeSeconds` / `exitCode`, or a matching `tool` with status `exited` and `output` / `durationMs` / `exitCode`.
 
 ### Codemode
 
 Pi's native `codemode` and compatible JavaScript `exec` calls show verified tool calls in the transcript by default. With **Separate (nested)** and **Call & script output: Show**, a Code card opens like this:
 
 ```text
-▾ Ran code read ×2, bash (3 calls) (1.2s)
+▾ Ran code · 2 reads, 1 command (1.2s)
   ▸ Call
-  ▸ Read 2 calls
+  ▸ 2 reads
   ▸ Ran npm test (0.4s)
   ▸ Script output
 ```
@@ -195,9 +197,9 @@ Complete JSON objects and arrays in Script output can be formatted with two-spac
 
 Choose **Tools & groups → Tool calls in Codemode → Original** to open the whole selected renderer. If **Call & script output** is set to **Hide** and there are no identifiable child calls, the Code row also opens the selected renderer, so print-only output stays available. A yielded row describes how that invocation returned. `wait` and unsupported compound calls keep their ordinary display.
 
-With **Related activities**, adjacent Bash or PowerShell launches, compatible shell-session launches, and single-row Code calls can form one group, for example **Ran 3 calls**. Each member opens independently. Checking output or sending input to a running shell session is not a launch.
+With **Related activities**, adjacent Bash or PowerShell launches, compatible shell-session launches, and single-row Code calls can form a group such as **2 commands, 1 script**. Each member opens independently. Checking output or sending input to a shell session is not a launch.
 
-`×2` counts calls with the same name, `so far` refers to the latest activity during execution, and a child error does not necessarily mean the parent failed. `0 calls` means the recording is empty; a missing total means the activity count was unavailable.
+A retained Code card names the child activities it can identify. It uses `recorded calls` when their kinds are unknown and marks incomplete records separately. `No tool calls` means the record is empty; a missing count means it is unavailable. A child failure is shown separately from a failure of the Code invocation itself.
 
 #### Flat layout
 
@@ -213,11 +215,9 @@ See the [Codemode setting](settings.md#codemode) and the [code invocation specif
 
 `— error` marks an individual failure; `— N failed` marks failures in a group. Failure status and partial measurement are separate: a successful call may still have no usable count.
 
-A measured zero can display as `0 lines`. An image can display as `(image)`, even with a text caption; missing output does not count as zero. A group can total generic text output only if every member has a usable text count. Read groups can show partial totals as described above. On narrow screens, some labels or totals may be clipped; expand the tool to inspect the original result.
+A measured zero can display as `0 lines`. An image can display as `(image)`, even with a text caption. Mixed and unrecognized groups count activities without combining line or change totals. Individual unrecognized calls can still show a text-output line count.
 
-When a rule groups calls without a shared recognized operation, the heading shows `Calling · 2 calls…` while a call is running or `Called · 2 calls` once both finish with known outcomes. A group that ends with a cancelled call shows `Tools · 2 calls — 1 cancelled`. These headings omit line and change totals.
-
-Bash, PowerShell, recognized shell-session calls and recognized Code invocations do not add output-line totals to their rows or groups.
+Group headings show pending, running, failed, cancelled or unconfirmed work when applicable. On narrow screens, the heading can show `2 edits (+4 -2)` without the file name, or `2 reads (24 lines)` without the distinct file count. If space is tighter, optional measurements and detailed breakdowns give way to the count and status. Expand a row to inspect its original result.
 
 ## Tool duration
 
@@ -226,7 +226,7 @@ Completed individual tool summaries show recorded execution time by default, aft
 ```text
 Read src/config.ts (12 lines) (0.1s)
 Ran npm test (exit 0) (2m 5s) — Verify changes
-Ran code read ×2 (2 calls) (1.2s)
+Ran code · 2 reads (1.2s)
 ```
 
 Time comes from Pi's recorded final `durationMs`, available for top-level calls from Pi 1.1.0. Codemode activities use their observed terminal duration, or their supplied recorded duration when only metadata is available. Missing or unusable values, partial results and older saved calls without timing omit it; they do not imply zero. A recorded zero displays as `0.0s`. There is no separate live clock or fallback to provider receipt text. Shell-session time describes that `exec_command` or `write_stdin` invocation, not the lifetime of the process it may leave running. Groups do not sum member times, which can overlap.

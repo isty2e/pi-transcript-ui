@@ -112,9 +112,9 @@ it("sums repeated/overlapping real reads, preserves native bodies, updates/remov
       member.setExpanded(false);
     }
     members[2]!.updateResult({ content: [{ type: "text", text: "untrusted update" }], isError: false }, true);
-    expect(render(chat)).toContain("Reading 1 file (partial 2/3: 3 reads, 280 lines)…");
+    expect(render(chat)).toContain("3 reads — 1 running (280 lines from 2 reads)");
     members[2]!.updateResult({ content: [{ type: "text", text: "failure" }], isError: true });
-    expect(render(chat)).toContain("Read 1 file — 1 failed (partial 2/3: 3 reads, 280 lines)");
+    expect(render(chat)).toContain("3 reads — 1 failed (280 lines from 2 reads)");
     expect(members[2]!.render(120).join("\n")).toContain("— error");
     expect(members[2]!.render(120).join("\n")).not.toContain("1 line");
     dispose(); dispose = undefined;
@@ -123,7 +123,7 @@ it("sums repeated/overlapping real reads, preserves native bodies, updates/remov
       for (const width of [1, 12, 35, 80, 120, 240]) {
         const header = chat.render(width)[1]!;
         expect(visibleWidth(header)).toBeLessThanOrEqual(Math.min(width, cap));
-        if (header.includes("280")) expect(header).toContain("partial 2/3:");
+        if (header.includes("280")) expect(header).toContain("from 2 reads");
       }
       dispose(); dispose = undefined;
     }
@@ -153,7 +153,7 @@ it("uses compatible renamed readers but not path-only lookalikes; respects saved
   chat.addChild(a); chat.addChild(opaque);
   const settings = defaultSettings(); settings.grouping.exploration.push("external_reader", "opaque");
   let dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: groupingPolicy(settings.grouping) });
-  expect(render(chat)).toContain("Explored 2 calls (partial 1/2: 2 lines)");
+  expect(render(chat)).toContain("1 read, 1 other tool call");
   dispose();
   settings.grouping.exploration = settings.grouping.exploration.filter((name) => name !== "external_reader");
   settings.grouping.standalone = ["external_reader"];
@@ -167,7 +167,7 @@ it("uses compatible renamed readers but not path-only lookalikes; respects saved
   chat.removeChild(opaque); chat.addChild(mutation);
   settings.grouping.standalone = []; settings.grouping.exploration.push("external_reader", "write"); settings.grouping.mutation = settings.grouping.mutation.filter((name) => name !== "write");
   dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: groupingPolicy(settings.grouping) });
-  expect(render(chat)).toContain("Explored 2 calls (partial 1/2: +1 -1)");
+  expect(render(chat)).toContain("1 read, 1 write");
   dispose();
 });
 
@@ -185,24 +185,24 @@ it("keeps pending/image/unknown members uncounted, knows empty zero, and snapsho
   const attach = () => attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
   let dispose = attach();
   expect(reads).toBe(2);
-  expect(render(chat)).toContain("Read 2 calls (partial 1/2: 0 lines)…");
+  expect(render(chat)).toContain("2 reads — 1 pending (0 lines from 1 read)");
   b.markExecutionStarted();
   b.updateResult({ content: [{ type: "text", text: "Read image file [image/png]" }], isError: false });
-  expect(render(chat)).toContain("Read 2 files (partial 1/2: 0 lines)");
+  expect(render(chat)).toContain("Read 2 files (0 lines from 1 read)");
   dispose.targets()[0]!.setExpanded(true);
-  expect(b.render(120).join("\n")).toContain("(lines unknown)");
+  expect(render(chat).split("\n")).toContain("  ▸ Read b");
   expect(a.render(120).join("\n")).toContain("(0 lines)");
   parameters = { type: "object", properties: { path: { type: "string" } }, required: ["path"] };
-  expect(render(chat)).toContain("Read 2 files (partial 1/2: 0 lines)");
+  expect(render(chat)).toContain("Read 2 files (0 lines from 1 read)");
   expect(reads).toBe(2);
   dispose(); dispose = attach();
   expect(reads).toBe(4);
   expect(render(chat)).toContain("Read 2 files");
   expect(render(chat)).not.toContain("(0 lines)");
   dispose(); parameters = original.parameters; dispose = attach();
-  expect(render(chat)).toContain("Read 2 files (partial 1/2: 0 lines)");
+  expect(render(chat)).toContain("Read 2 files (0 lines from 1 read)");
   a.updateResult({ content: [{ type: "text", text: "failed" }], isError: true });
-  expect(render(chat)).toContain("Read 2 files — 1 failed");
+  expect(render(chat)).toContain("2 reads — 1 failed");
   dispose();
 });
 
@@ -214,7 +214,7 @@ it("does not present output-line counts for excluded schema-unknown reads or lab
   const opaque = native(opaqueDef, "opaque", { path: "same" });
   opaque.updateResult({ content: [{ type: "text", text: "unproven\nbody\n" }], isError: false }); chat.addChild(opaque);
   let dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: relatedGroupingPolicy({ read: "standalone" }) });
-  expect(render(chat)).toContain("Read same (lines unknown)");
+  expect(render(chat)).toBe("\n▸ Read same");
   dispose(); chat.clear();
   const renamed = native({ ...def, name: "grep" }, "renamed", { path: "same" });
   renamed.updateResult({ content: [{ type: "text", text: "a\nb" }], isError: false });
@@ -222,8 +222,7 @@ it("does not present output-line counts for excluded schema-unknown reads or lab
   search.updateResult({ content: [{ type: "text", text: "match" }], isError: false });
   chat.addChild(renamed); chat.addChild(search);
   dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
-  expect(render(chat)).toContain("Explored 2 calls (partial 1/2: 2 lines)");
-  expect(render(chat)).not.toContain("patterns");
+  expect(render(chat)).toBe("\n▸ 1 read, 1 search");
   dispose();
 });
 

@@ -223,7 +223,7 @@ export default function codemodeFixture(pi: ExtensionAPI) {
       await finishParent("unsupported");
       render();
       const parentSummary = detach.targets()[0]!.label;
-      assert.ok(parentSummary.includes("Ran code fixture_child (1 call)"));
+      assert.ok(parentSummary.includes("Ran code · 1 recorded call"));
       runtime!.setRoot(new Container());
       render();
       assert.equal(detach.targets().length, 1);

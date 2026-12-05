@@ -44,7 +44,7 @@ it("applies the same saved appearance to messages and groups without refolding o
     expect(f.mode.chatContainer.handleMouse({ type: "click", button: "left", x: 0, y, width: 100, height: rows.length,
       screenX: 0, screenY: y, shift: false, alt: false, ctrl: false })?.handled).toBe(true);
   };
-  click(lines, line => /^▸ Explored 3 /.test(line));
+  click(lines, line => /^▸ 1 search, 2 reads/.test(line));
   const members = () => f.lines().filter(line => /first\.txt|second\.txt/.test(line));
   const openMembers = members();
   expect(openMembers).toHaveLength(2);
@@ -53,9 +53,9 @@ it("applies the same saved appearance to messages and groups without refolding o
   expect(f.lines()).toContain("› Compare the saved files");
   const codexMembers = openMembers.map(line => line.replace("▸ ", "• "));
   expect(members()).toEqual(codexMembers);
-  click(f.lines(), line => /^• Explored 3 /.test(line));
+  click(f.lines(), line => /^• 1 search, 2 reads/.test(line));
   const folded = f.lines();
-  expect(folded.some(line => /^• Explored 3 /.test(line))).toBe(true);
+  expect(folded.some(line => /^• 1 search, 2 reads/.test(line))).toBe(true);
   expect(folded).toContain('  └ Search "TODO"');
   expect(folded).toContain("    Read /fixture/first.txt");
   expect(folded).toContain("    Read /fixture/second.txt");
@@ -82,7 +82,7 @@ it("applies the same saved appearance to messages and groups without refolding o
 
   await change("Codex-like", "Claude-like");
   expect(f.lines()).toContain("❯ Compare the saved files");
-  const claudeHeading = (line: string) => line === "  Searched for 1 pattern, read 2 files (2 lines)";
+  const claudeHeading = (line: string) => line === "  1 search, 2 reads";
   expect(members()).toEqual([]);
   click(f.lines(), claudeHeading);
   expect(members()).toEqual(codexMembers);
@@ -106,7 +106,7 @@ it("applies the same saved appearance to messages and groups without refolding o
   failed.updateResult({ content: [{ type: "text", text: "Could not read the second file" }], isError: true });
   const failure = ctx.ui.theme.fg("error", "1 failed");
   const muted = ctx.ui.theme.getFgAnsi("thinkingText");
-  expect(f.mode.chatContainer.render(100).some(line => line.includes(failure + muted + " (partial "))).toBe(true);
+  expect(f.mode.chatContainer.render(100).some(line => line.includes(muted) && line.includes(failure))).toBe(true);
 
   await change("Claude-like", "Classic");
   expect(f.lines()).toContain(nativeUser);

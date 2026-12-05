@@ -14,7 +14,7 @@ it("distinguishes a known empty Read, unavailable Read evidence and an unrelated
   expect(summaryMetrics(input).read).toEqual({ kind: "known", value: { lines: 0, source: "body" } });
   const unavailable = summaryMetrics({ ...input, result: { ...input.result, content: [{ type: "text", text: "Read image file [image/png]" }] } });
   expect(unavailable.read).toEqual({ kind: "unavailable" });
-  expect(joinLine(settledLine({ toolName: "read", display: displayFor("read", input.args), outputLines: 0, isError: false, metrics: unavailable }))).toBe("▸ Read f (lines unknown)");
+  expect(joinLine(settledLine({ toolName: "read", display: displayFor("read", input.args), outputLines: 0, isError: false, metrics: unavailable }))).toBe("▸ Read f");
   expect(summaryMetrics({ ...input, operation: "search", capabilities: { read: undefined, mutation: undefined } }).read).toEqual({ kind: "not-applicable" });
 });
 
