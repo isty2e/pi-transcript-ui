@@ -44,7 +44,7 @@ it.each(definitions.flatMap(definition => [false, true].map(grouped => ({ defini
           const rows = tool.render(width), prefixCount = rows.length - native.length;
           expect(rows.slice(prefixCount)).toEqual(native);
           const summaries = rows.slice(0, prefixCount);
-          expect(summaries.every(row => visibleWidth(row) <= Math.min(width, 120))).toBe(true);
+          expect(summaries.every(row => visibleWidth(row) <= width)).toBe(true);
           if (width >= 80) {
             const summary = summaries.map(stripTerminalSequences).find(row => row.includes("index.ts"));
             expect(summary).toContain("packages/…/");

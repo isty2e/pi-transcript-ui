@@ -85,7 +85,7 @@ it("respects all target widths, complete graphemes and display control normaliza
   const sources = ["/workspace/" + "nested/".repeat(1000) + "file.test.ts", "~/프로젝트/" + "문서/".repeat(5) + "보고서👩‍🔬.ts", "a/" + "e\u0301".repeat(60) + ".test.ts", "C:\\workspace\\" + "🧑‍💻".repeat(40) + ".ts", "\x1b[31mpackages\x1b[0m/long\tname/deep/file.ts"];
   for (const source of sources) for (let width = 0; width <= 140; width++) {
     const result = preview(source, width);
-    expect(visibleWidth(result)).toBeLessThanOrEqual(Math.min(width, 120));
+    expect(visibleWidth(result)).toBeLessThanOrEqual(width);
     expect(result).toBe(stripTerminalSequences(result));
     expect(result).not.toMatch(/[\r\n\t\u001b]/);
     expect(result).not.toMatch(/[\uD800-\uDFFF]/u);

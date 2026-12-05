@@ -12,7 +12,7 @@ it("gives the command space before intent in running, completed and error rows",
   const command = "npm run integration -- " + "x".repeat(200);
   const display = displayFor("bash", { command })!;
   for (const width of [40, 64, 100, 180]) {
-    const layout = { width, limits: { commandMaxWidth: 120, intentMaxWidth: 24 } };
+    const layout = { width, limits: { rowMaxWidth: 120, commandMaxWidth: 120, intentMaxWidth: 24 } };
     for (const error of [false, true]) {
       const line = joinLine(settledLine({ toolName: "bash", display, outputLines: 3, isError: error, intent: "Purpose ".repeat(20), layout, metrics: NO_SUMMARY_METRICS }));
       expect(visibleWidth(line)).toBeLessThanOrEqual(width);
@@ -78,11 +78,11 @@ it("loads old files without rewriting or replacing explicit intent limits", asyn
     await writeFile(store.path, original);
     const loaded = await loadSelectedSettings(store);
     expect(loaded.settings.intent.maxLength).toBe(96);
-    expect(loaded.settings.display).toMatchObject({ rowMaxWidth: 120, commandMaxWidth: 120, intentMaxWidth: 48 });
+    expect(loaded.settings.display).toMatchObject({ rowMaxWidth: "auto", commandMaxWidth: 120, intentMaxWidth: 48 });
     expect(await readFile(store.path, "utf8")).toBe(original);
     expect(defaultSettings().intent.maxLength).toBe(48);
     expect(parseSettings({ ...legacy, display: { commandMaxWidth: 200 } }).display)
-      .toMatchObject({ rowMaxWidth: 120, commandMaxWidth: 200, intentMaxWidth: 48 });
+      .toMatchObject({ rowMaxWidth: "auto", commandMaxWidth: 200, intentMaxWidth: 48 });
     for (const width of [0, -1, 2.5, NaN, Infinity, "40", null]) {
       expect(() => parseSettings({ ...legacy, display: { commandMaxWidth: width } })).toThrow();
       expect(() => parseSettings({ ...legacy, display: { rowMaxWidth: width } })).toThrow();
@@ -101,7 +101,7 @@ it("saves generation and all display limits and discards cancelled width changes
     const ui = { custom: vi.fn(), select: vi.fn(), input: vi.fn(), editor: vi.fn(), notify: vi.fn() };
     ui.select.mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Command display width: 120").mockResolvedValueOnce("Purpose display width: 48").mockResolvedValueOnce("Back")
       .mockResolvedValueOnce("Tool purpose").mockResolvedValueOnce("Generation length: 48").mockResolvedValueOnce("Back")
-      .mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Total row width: 120").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
+      .mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Total row width: Auto").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
     ui.input.mockResolvedValueOnce("160").mockResolvedValueOnce("32").mockResolvedValueOnce("24").mockResolvedValueOnce("100");
     const saved = await editSettings(ui, store);
     expect(saved?.display).toEqual({ ...defaultSettings().display, rowMaxWidth: 100, commandMaxWidth: 160, intentMaxWidth: 32 });

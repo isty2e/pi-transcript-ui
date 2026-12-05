@@ -7,7 +7,8 @@ const display = displayFor("bash", { command: "echo " + "Z".repeat(400) })!;
 const countTarget = (line: string) => (stripTerminalSequences(line).match(/Z/g) ?? []).length;
 
 it("lets shorter and absent intent lend their unused columns to the description", () => {
-  const render = (intent?: string) => joinLine(settledLine({ toolName: "bash", display, outputLines: 34, isError: false, intent, layout: { width: 240 }, metrics: NO_SUMMARY_METRICS }));
+  const render = (intent?: string) => joinLine(settledLine({ toolName: "bash", display, outputLines: 34, isError: false,
+    intent, layout: { width: 240, limits: { rowMaxWidth: 120 } }, metrics: NO_SUMMARY_METRICS }));
   const long = render("i".repeat(48)), short = render("inspect"), absent = render();
   for (const line of [long, short, absent]) expect(visibleWidth(line)).toBe(120);
   expect(short).toContain(" — inspect");
@@ -36,7 +37,8 @@ it("allows short descriptions to leave space for longer intent", () => {
 
 it("applies the same budget to file, query and fallback summaries", () => {
   for (const [name, args] of [["read", { path: "/" + "한글/".repeat(60) }], ["grep", { pattern: "pattern".repeat(80) }], ["custom", {}]] as const) {
-    const line = joinLine(settledLine({ toolName: name, display: displayFor(name, args), outputLines: 34, isError: false, intent: "설치 확인 ".repeat(20), layout: { width: 240 }, metrics: NO_SUMMARY_METRICS }));
+    const line = joinLine(settledLine({ toolName: name, display: displayFor(name, args), outputLines: 34, isError: false,
+      intent: "설치 확인 ".repeat(20), layout: { width: 240, limits: { rowMaxWidth: 120 } }, metrics: NO_SUMMARY_METRICS }));
     expect(visibleWidth(line)).toBeLessThanOrEqual(120);
   }
 });

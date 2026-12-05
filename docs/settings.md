@@ -102,11 +102,11 @@ Generation length and display width are different limits. Generation length coun
 
 | Menu option | JSON key | Default | Values |
 | --- | --- | --- | --- |
-| Total row width | `display.rowMaxWidth` | 120 | `"auto"` or an integer, 1–4096 terminal columns |
+| Total row width | `display.rowMaxWidth` | Auto (`"auto"`) | `"auto"` or an integer, 1–4096 terminal columns |
 | Command display width | `display.commandMaxWidth` | 120 | Integer, 1–4096 terminal columns |
 | Purpose display width | `display.intentMaxWidth` | 48 | Integer, 1–4096 terminal columns |
 
-**Total row width** caps the whole tool summary, including indentation, the expansion marker, and status. Enter **Auto** to follow the available width instead of setting a cap. Both choices shrink with the window; neither limits expanded output.
+**Total row width** defaults to **Auto**, which fits tool summaries between Pi's left and right output padding. Group and Code indentation use space inside those margins and don't shift the right edge. Set a number to cap the whole summary, including its indentation, marker, and status. Existing numeric settings keep their caps. Neither choice limits expanded output.
 
 Command and purpose widths are separate caps, not reserved columns. As space runs out, summaries keep the action and failure status ahead of optional duration and purpose. Very narrow rows may show only a status.
 
@@ -222,7 +222,7 @@ The file is created only when you save. After editing it outside Pi, run `/reloa
     "maxLength": 48
   },
   "display": {
-    "rowMaxWidth": 120,
+    "rowMaxWidth": "auto",
     "commandMaxWidth": 120,
     "intentMaxWidth": 48,
     "commandPreview": "compact",

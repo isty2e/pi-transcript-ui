@@ -1,4 +1,5 @@
 import { Container, MouseRegion, type Component } from "@earendil-works/pi-tui";
+import { paintCaption } from "../caption-text.js";
 import { fitNoticeTitle, type PaintNoticeTitle } from "../notices/title.js";
 
 export interface CompactionViewInput {
@@ -8,6 +9,7 @@ export interface CompactionViewInput {
   readonly details: readonly Component[];
   readonly initialExpanded: boolean;
   readonly paintTitle?: PaintNoticeTitle;
+  outputPad?(): number | undefined;
   compactSpacing?(): boolean;
   hasRouteMismatch(): boolean;
   canInteract(view: CompactionView): boolean;
@@ -25,7 +27,8 @@ export class CompactionView extends Container {
     this.header = new MouseRegion({
       render: width => {
         const warning = input.hasRouteMismatch() ? " · ⚠ Current model cannot reuse checkpoint" : "";
-        return [fitNoticeTitle({prefix: this.open ? "▾ " : "▸ ", title: label, suffix: warning}, width, input.paintTitle)];
+        return paintCaption(width, input.outputPad?.(),
+          columns => [fitNoticeTitle({prefix: this.open ? "▾ " : "▸ ", title: label, suffix: warning}, columns, input.paintTitle)]);
       },
       invalidate() {},
     }, event => {

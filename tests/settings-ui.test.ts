@@ -31,7 +31,7 @@ const cases: readonly {
   { category: "Tool purpose", label: "Generation length: 48", input: "300", change: s => { s.intent.maxLength = 256; } },
   { category: "Summary details", label: "Command display width: 120", input: "91", change: s => { s.display.commandMaxWidth = 91; } },
   { category: "Summary details", label: "Purpose display width: 48", input: "31", change: s => { s.display.intentMaxWidth = 31; } },
-  { category: "Summary details", label: "Total row width: 120", input: "99", change: s => { s.display.rowMaxWidth = 99; } },
+  { category: "Summary details", label: "Total row width: Auto", input: "99", change: s => { s.display.rowMaxWidth = 99; } },
   { category: "Tools & groups", label: "Standalone tools (0)", editor: "external", change: s => { s.grouping.standalone = ["external"]; } },
   { category: "Summary details", label: "Command preview: Compact", submenu: "Raw", change: s => { s.display.commandPreview = "raw"; } },
   { category: "Summary details", label: "Tool duration: on", change: s => { s.display.toolDuration = false; } },
@@ -85,7 +85,7 @@ it("rejects an invalid draft edit without affecting the next selected field", as
   const file = await store();
   const ui = {
     custom: vi.fn(),
-    select: vi.fn().mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Command display width: 120").mockResolvedValueOnce("Total row width: 120").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save"),
+    select: vi.fn().mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Command display width: 120").mockResolvedValueOnce("Total row width: Auto").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save"),
     input: vi.fn().mockResolvedValueOnce("not a number").mockResolvedValueOnce("80"),
     editor: vi.fn(), notify: vi.fn(),
   };

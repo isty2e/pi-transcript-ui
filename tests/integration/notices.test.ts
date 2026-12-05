@@ -243,6 +243,7 @@ it("uses the padding selected in Pi while a notice is folded and a response is s
       return new MouseRegion(box, () => undefined);
     });
   }] });
+  f.checkpoint("CHECKPOINT BODY");
   f.manager.appendCustomMessageEntry(shellType, shellContent, true, { completionBatchId: "padding-test" });
   f.draw();
   const stream = new AssistantMessageComponent();
@@ -258,8 +259,10 @@ it("uses the padding selected in Pi while a notice is folded and a response is s
       list.selectItem("output-padding");
       list.handleInput("\r");
     });
+    expect(f.lines()).toContain("▸ Compacted from 42,123 tokens");
     f.mode.showSettingsSelector();
-    expect(clickLine(chat, f.lines(), "▸ Background shell completion")?.handled).toBe(true);
+    expect(f.lines()).toContain(" ▸ Compacted from 42,123 tokens");
+    expect(clickLine(chat, f.lines(), " ▸ Background shell completion")?.handled).toBe(true);
     expect(f.lines()).toContain(" PRODUCER BODY");
   } finally { f.mode.streamingComponent = undefined; }
 });

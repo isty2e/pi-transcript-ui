@@ -2,7 +2,7 @@
 
 import { visibleWidth } from "@earendil-works/pi-tui";
 
-import { captionRoom, captionText, captionWidth, compactCaption, DEFAULT_CAPTION_WIDTH, fitCaptionStatus,
+import { captionRoom, captionText, captionWidth, compactCaption, CAPTION_PREVIEW_WIDTH, DEFAULT_CAPTION_LIMIT, fitCaptionStatus,
   truncateCaption as clip, type CaptionWidth } from "./caption-text.js";
 import type { FileRead } from "./read-body.js";
 import type { SummaryMetrics } from "./tool-metrics.js";
@@ -59,7 +59,7 @@ export interface DisplayLimits {
   toolDuration: boolean;
 }
 export const DEFAULT_DISPLAY_LIMITS: Readonly<DisplayLimits> = {
-  rowMaxWidth: DEFAULT_CAPTION_WIDTH, commandMaxWidth: 120, intentMaxWidth: 48, commandPreview: "compact", toolDuration: true,
+  rowMaxWidth: DEFAULT_CAPTION_LIMIT, commandMaxWidth: 120, intentMaxWidth: 48, commandPreview: "compact", toolDuration: true,
 };
 export interface RowLayout {
   limits?: Readonly<Partial<DisplayLimits>>;
@@ -182,7 +182,8 @@ export function displayFor(toolName: unknown, args: unknown, capability?: FileMu
 export function targetText(target: DisplayTarget, limits: Readonly<Partial<DisplayLimits>> = DEFAULT_DISPLAY_LIMITS,
   width = Infinity): string {
   if (width <= 0) return "";
-  const targetWidth = limits.rowMaxWidth === "auto" && Number.isFinite(width) ? width : Math.min(DEFAULT_CAPTION_WIDTH, width);
+  const automatic = (limits.rowMaxWidth ?? DEFAULT_CAPTION_LIMIT) === "auto";
+  const targetWidth = automatic && Number.isFinite(width) ? width : Math.min(CAPTION_PREVIEW_WIDTH, width);
   switch (target.kind) {
     case "none":
       return "";
@@ -199,8 +200,8 @@ export function targetText(target: DisplayTarget, limits: Readonly<Partial<Displ
       return clip(`${pathPreview(source, half)} → ${pathPreview(destination, half)}`, targetWidth);
     }
     case "query":
-      return limits.rowMaxWidth === "auto" ? clip(`"${captionText(target.query)}"`, targetWidth)
-        : clip(`"${clip(captionText(target.query), DEFAULT_CAPTION_WIDTH)}"`, width);
+      return automatic ? clip(`"${captionText(target.query)}"`, targetWidth)
+        : clip(`"${clip(captionText(target.query), CAPTION_PREVIEW_WIDTH)}"`, width);
     case "opaque-command":
     case "command": {
       const available = Math.min(width, limits.commandMaxWidth ?? DEFAULT_DISPLAY_LIMITS.commandMaxWidth);

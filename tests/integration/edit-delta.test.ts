@@ -27,7 +27,7 @@ it.each(["dark", "light"])("uses actual edit results and %s theme without changi
     expect(lines[1]).toContain(theme.fg("toolDiffAdded", "+3"));
     expect(lines[1]).toContain(theme.fg("toolDiffRemoved", "-2"));
     expect(lines.slice(2)).toEqual(native);
-    for (const width of [12, 35, 80, 240]) expect(visibleWidth(tool.render(width)[1]!)).toBeLessThanOrEqual(Math.min(width, 120));
+    for (const width of [12, 35, 80, 240]) expect(visibleWidth(tool.render(width)[1]!)).toBeLessThanOrEqual(width);
     tool.updateResult({ ...result, isError: false }, true);
     expect(stripTerminalSequences(tool.render(100)[1]!)).not.toContain("(+3 -2)");
     tool.updateResult({ content: result.content, isError: false });
@@ -42,6 +42,6 @@ it.each(["dark", "light"])("uses actual edit results and %s theme without changi
     expect(stripTerminalSequences(tool.render(100)[2]!)).toContain("  ▾ Edited sample.txt (+3 -2)");
     expect(tool.render(100).slice(3)).toEqual(native);
     expect(stripTerminalSequences(second.render(100)[0]!)).not.toContain("(1 line)");
-    for (const width of [12, 35, 80, 240]) expect(visibleWidth(tool.render(width)[2]!)).toBeLessThanOrEqual(Math.min(width, 120));
+    for (const width of [12, 35, 80, 240]) expect(visibleWidth(tool.render(width)[2]!)).toBeLessThanOrEqual(width);
   } finally { dispose?.(); await rm(dir, { recursive: true, force: true }); }
 });

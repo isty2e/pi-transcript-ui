@@ -43,7 +43,7 @@ it.each(["dark", "light"])("labels mixed renamed native edit/write operations, p
     for (const width of widths) for (const [index, tool] of [edit, write].entries()) {
       const lines = tool.render(width), prefix = index === 0 ? 3 : 1;
       expect(lines.slice(prefix)).toEqual(bodies[index]!.get(width));
-      expect(lines.slice(0, prefix).every((line) => visibleWidth(line) <= Math.min(width, 120))).toBe(true);
+      expect(lines.slice(0, prefix).every((line) => visibleWidth(line) <= width)).toBe(true);
     }
     expect((edit as any).toolDefinition).toBe(originalDefinition);
     dispose();

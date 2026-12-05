@@ -108,7 +108,7 @@ it.each(["dark", "light"])("keeps the native body, identities, optional intent a
     for (const width of widths) {
       const rows = component.render(width);
       expect(rows.slice(2)).toEqual(native.get(width));
-      expect(rows.slice(0, 2).every(row => visibleWidth(row) <= Math.min(width, 120))).toBe(true);
+      expect(rows.slice(0, 2).every(row => visibleWidth(row) <= width)).toBe(true);
     }
     expect(component.args).toBe(args);
     expect(component.result).toBe(receipt);

@@ -48,7 +48,7 @@ it.each(["dark", "light"])("preserves native bodies, status and object identitie
       for (const width of widths) {
         const rows = component.render(width);
         expect(rows.slice(2)).toEqual(nativeRows.get(width));
-        expect(rows.slice(0, 2).every(row => visibleWidth(row) <= Math.min(width, 120))).toBe(true);
+        expect(rows.slice(0, 2).every(row => visibleWidth(row) <= width)).toBe(true);
       }
       const native = component as unknown as NativeToolComponent;
       expect(native.args).toBe(args);

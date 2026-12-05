@@ -1,12 +1,24 @@
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
-export const DEFAULT_CAPTION_WIDTH = 120;
 export type CaptionWidth = number | "auto";
+export const DEFAULT_CAPTION_LIMIT = "auto";
+export const CAPTION_PREVIEW_WIDTH = 120;
 
 /** Without a viewport (e.g. a navigator label), Auto uses the normal label budget. */
-export function captionWidth(available: number | undefined, limit: CaptionWidth = DEFAULT_CAPTION_WIDTH): number {
-  const width = available ?? (limit === "auto" ? DEFAULT_CAPTION_WIDTH : limit);
+export function captionWidth(available: number | undefined, limit: CaptionWidth = DEFAULT_CAPTION_LIMIT): number {
+  const width = available ?? (limit === "auto" ? CAPTION_PREVIEW_WIDTH : limit);
   return Math.max(0, limit === "auto" ? width : Math.min(width, limit));
+}
+
+export function paintCaption(width: number, outputPad: number | undefined, fit: (columns: number) => readonly string[]): string[] {
+  const padding = outputPad !== undefined && Number.isSafeInteger(outputPad) && outputPad > 0 ? outputPad : 0;
+  // Keep one content column when possible, even if both host insets would consume the pane.
+  const inset = Math.min(padding, Math.max(0, Math.floor((width - 1) / 2)));
+  const lines = fit(Math.max(0, width - 2 * inset));
+  if (inset === 0) return [...lines];
+
+  const left = " ".repeat(inset);
+  return lines.map(line => line ? left + line : line);
 }
 
 export function captionRoom(width: number, occupied: string): number {

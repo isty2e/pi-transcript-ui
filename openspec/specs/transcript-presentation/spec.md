@@ -15,6 +15,20 @@ Compact presentation SHALL preserve Pi's execution, permissions and execution re
 - **WHEN** a user opens a compact call
 - **THEN** the selected native body is available without calling the tool again or activating a renderer-local control
 
+### Requirement: Align generated captions with the transcript content area
+
+Generated tool, group, Code, notice and checkpoint captions SHALL fit the width assigned by the host after reserving its output padding on both sides when available. Indentation SHALL be inside that shared area and SHALL NOT change its right boundary. When the assigned width is positive, the inset SHALL leave at least one usable column. Native bodies and message backgrounds SHALL keep their own layout.
+
+#### Scenario: Render captions at different indentation levels
+
+- **WHEN** standalone summaries, groups or Code members are drawn in a pane with output padding
+- **THEN** they have the same rightmost usable column, regardless of the left indentation within the content area
+
+#### Scenario: Change Pi's output padding
+
+- **WHEN** the host output padding changes without a resize
+- **THEN** generated captions use the updated content boundary on the next draw
+
 ### Requirement: Compose through Pi rather than a peer extension
 
 Transcript UI SHALL work without any optional renderer extension and SHALL NOT import, require, detect, or special-case one. Renderer extensions remain independent. For actual calls, Transcript UI SHALL use the renderer selected by Pi, not invoke a peer-specific integration. It SHALL NOT fabricate calls, events, arguments or results to obtain a renderer.

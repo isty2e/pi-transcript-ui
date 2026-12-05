@@ -30,7 +30,7 @@ it.each([
     for (const [index, tool] of tools.entries()) for (const width of widths) {
       const rows = tool.render(width), prefix = grouped ? index === 0 ? 3 : 1 : 2;
       expect(rows.slice(prefix)).toEqual(bodies[index]!.get(width));
-      expect(rows.slice(0, prefix).every(row => visibleWidth(row) <= Math.min(width, 120))).toBe(true);
+      expect(rows.slice(0, prefix).every(row => visibleWidth(row) <= width)).toBe(true);
       if (width >= 120) {
         const summary = stripTerminalSequences(rows[prefix - 1]!);
         if (multiline) {

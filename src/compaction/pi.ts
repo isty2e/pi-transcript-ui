@@ -236,6 +236,7 @@ export class CompactionAttachment {
       billing: row.billing, details,
       initialExpanded: this.folds.get(row.key) ?? Boolean(this.mode.toolOutputExpanded),
       compactSpacing: this.compactSpacing,
+      outputPad: () => this.mode.outputPad,
       paintTitle: title => this.paintTitle("compaction", title),
       hasRouteMismatch: () => {
         if (!this.active || row.key !== this.key(row.entry.id)) return false;

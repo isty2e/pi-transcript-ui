@@ -1,4 +1,5 @@
 import { Box, Container, MouseRegion, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { paintCaption } from "../caption-text.js";
 import { isRecord } from "../intent.js";
 import type { NoticeHeading } from "./source.js";
 import { fitNoticeTitle, type PaintNoticeTitle } from "./title.js";
@@ -61,7 +62,9 @@ export class OrdinaryNoticeView extends Container {
   private constructor(private readonly native: NativeNoticeBody, heading: NoticeHeading, private readonly host: NoticeHost) {
     super();
     this.header = new MouseRegion({
-      render: width => [titleLine(heading, this.native._expanded, width, host.paintTitle)], invalidate() {},
+      render: width => paintCaption(width, host.outputPad(),
+        columns => [titleLine(heading, this.native._expanded, columns, host.paintTitle)]),
+      invalidate() {},
     }, event => {
       if (event.type !== "click" || event.button !== "left" || !this.compact || !host.isMounted(this)) return undefined;
 

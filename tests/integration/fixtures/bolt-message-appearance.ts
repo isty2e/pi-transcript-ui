@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { AgentSessionRuntime, AssistantMessageComponent, InteractiveMode, ModelRuntime, SessionManager, SettingsManager,
+import { AgentSessionRuntime, AssistantMessageComponent, InteractiveMode, ModelRuntime, SessionManager, SettingsManager, SettingsSelectorComponent,
   createAgentSessionFromServices, createAgentSessionServices, type ExtensionAPI, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { Box, Container, MouseRegion, Text, stripTerminalSequences, visibleWidth, type Component, type Terminal } from "@earendil-works/pi-tui";
 import product from "../../../src/index.js";
@@ -24,6 +24,8 @@ interface ModeFixture {
   bindCurrentSessionExtensions(): Promise<void>;
   renderSessionEntries(entries: ReturnType<SessionManager["buildContextEntries"]>): void;
   handleEvent(event: {type: "entry_appended"; entry: SessionEntry}): Promise<void> | void;
+  showSettingsSelector(): void;
+  showSelector(create: (done: () => void) => {component: Component}): void;
   stop(): void;
 }
 
@@ -223,8 +225,6 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
     const replay = draw();
     assert.ok(replay.includes("▸ " + bindingTitle) && replay.includes("▸ " + shellTitle), "Restored notices were left native");
 
-    ctx.ui.input = async () => "auto";
-    await save("Summary details", "Total row width: 120");
     manager.appendMessage({ ...assistant, timestamp: 5, stopReason: "toolUse", content: [
       {type: "toolCall", id: "resize", name: "read", arguments: {path: "narrow-" + "한글é".repeat(31) + ".txt"}},
     ]});
@@ -232,12 +232,31 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
       content: [{type: "text", text: "Native read failed"}], isError: true});
     chat.clear();
     mode.renderSessionEntries(manager.buildContextEntries());
-    for (const columns of [60, 40, 24, 220, 40]) {
-      const row = draw(columns).findLast(line => line.startsWith("▸ Read "));
-      assert.ok(row && row.endsWith(" — error"), `A resized failure row lost its state at ${columns} columns: ${row}`);
-      assert.ok(visibleWidth(row) <= columns);
-      if (columns === 220) assert.ok(visibleWidth(row) > 120, "Auto still applied the fixed row cap");
-    }
+    const failedRead = (columns: number) => draw(columns).findLast(line => line.trimStart().startsWith("▸ Read "));
+    assert.ok(failedRead(40)?.startsWith("▸ Read "));
+
+    // Change Pi's output padding at the same width, without remounting the transcript.
+    const showSelector = mode.showSelector;
+    mode.showSelector = create => {
+      const {component} = create(() => {});
+      assert.ok(component instanceof SettingsSelectorComponent);
+      const list = component.getSettingsList();
+      list.selectItem("output-padding");
+      list.handleInput("\r");
+    };
+    try {
+      mode.showSettingsSelector();
+      for (const columns of [40, 60, 24, 220, 40]) {
+        const row = failedRead(columns);
+        assert.ok(row && row.startsWith(" ▸ Read ") && row.endsWith(" — error"), `Pi-Bolt lost the heading inset or state at ${columns} columns: ${row}`);
+        assert.ok(visibleWidth(row) <= columns - 1);
+        if (columns === 220) assert.ok(visibleWidth(row) > 120, "The default still capped the summary at 120");
+      }
+      assert.ok(draw().includes(" ▸ " + bindingTitle));
+
+      mode.showSettingsSelector();
+      assert.ok(failedRead(40)?.startsWith("▸ Read "));
+    } finally { mode.showSelector = showSelector; }
   } finally {
     try { mode?.stop(); } finally { session.dispose(); }
   }

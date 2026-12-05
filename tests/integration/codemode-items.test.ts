@@ -115,7 +115,7 @@ function fixture(options: { expanded?: boolean; containerExpanded?: boolean; col
   const presentation = new CodemodePresentation(runtime);
   const attach = () => attachTranscriptPresentation(root, {
     getTheme: () => options.colored ? theme : ({ bold: (s: string) => s, fg: (_kind, s: string) => s }), requestRender: requests,
-    codemode: presentation, showCodeSections: true,
+    codemode: presentation, showCodeSections: true, outputPad: () => mode.outputPad,
     grouping: options.grouping ?? relatedGroupingPolicy(options.rules ?? (options.groupCodemode ? {codemode: "read"} : undefined)),
     ...(options.resolveIntent ? {resolveIntent: options.resolveIntent} : {}),
     ...(options.displayLimits ? {displayLimits: options.displayLimits} : {}),
@@ -352,11 +352,15 @@ it.each(["items", "flat"] as const)("resizes a failed Code child without clippin
   });
   h.parent.updateResult(result([{...call("p/1", "read", "error"), args: JSON.stringify(args)}]), false);
 
-  for (const width of [200, 60, 40, 24, 60]) {
+  const withoutPadding = h.chat.render(60).map(stripTerminalSequences).find(line => line.trimStart().startsWith("▸ Read"))!;
+  const indent = withoutPadding.length - withoutPadding.trimStart().length;
+  h.padding(1);
+  for (const width of [60, 200, 40, 24, 60]) {
     const lines = h.chat.render(width).map(stripTerminalSequences);
     const child = lines.find(line => line.trimStart().startsWith("▸ Read"))!;
     expect(child).toContain(" — error");
-    expect(visibleWidth(child)).toBeLessThanOrEqual(width);
+    expect(child.length - child.trimStart().length).toBe(indent + 1);
+    expect(visibleWidth(child)).toBeLessThanOrEqual(width - 1);
     if (width === 200) expect(visibleWidth(child)).toBeGreaterThan(120);
     expect(lines).not.toContain("NATIVE CHILD BODY");
   }
@@ -364,8 +368,9 @@ it.each(["items", "flat"] as const)("resizes a failed Code child without clippin
   const width = 40;
   const folded = h.chat.render(width).map(stripTerminalSequences);
   const y = folded.findIndex(line => line.trimStart().startsWith("▸ Read"));
-  expect(h.chat.handleMouse({type: "click", button: "left", x: 4, y, width, height: folded.length,
-    screenX: 4, screenY: y, shift: false, alt: false, ctrl: false})?.handled).toBe(true);
+  const x = indent + 1;
+  expect(h.chat.handleMouse({type: "click", button: "left", x, y, width, height: folded.length,
+    screenX: x, screenY: y, shift: false, alt: false, ctrl: false})?.handled).toBe(true);
   const expanded = h.chat.render(60).map(stripTerminalSequences).map(line => line.trimEnd());
   expect(expanded.some(line => line.trimStart().startsWith("▾ Read") && line.includes(" — error"))).toBe(true);
   expect(expanded).toContain("NATIVE CHILD BODY");
