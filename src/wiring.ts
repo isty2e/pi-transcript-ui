@@ -743,7 +743,6 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   let activityFrame = 0, paintedActivityFrame = -1;
   const changedFrame = () => { if (showsActivity()) activityFrame++; };
   const sources = new Map<Component, NativeToolComponent>();
-  const childParameters = new Map<string, unknown>();
   const {select: selectGroup, headings}: GroupingPolicy = options.grouping ?? relatedGroupingPolicy();
   const sourceOf = (child: Component): Component => sources.get(child) ?? child;
   const sourceChildren = () => container.children.map(sourceOf);
@@ -796,12 +795,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     activityChanged(scope) {
       if (showsActivity() || scope.hasNestedToolActivity !== retainedCode.has(scope.original)) activityDirty = true;
     },
-    describe(record, matched, source, parentFinal, activity) {
-      const input = activity?.input ?? (matched ? options.codemode?.runtime.input(matched) : undefined);
-      const historical = !input && source?.kind === "history";
-      if (!historical && !childParameters.has(record.name)) childParameters.set(record.name, options.resolveParameters?.(record.name));
-      const schema = historical ? source.parameters : childParameters.get(record.name);
-      const request = input ? {args: input.args, complete: true, source: "live" as const} : source?.request;
+    describe(record, {input, request, parameters: schema}, parentFinal, activity) {
       const args = request?.args;
       const result = activity?.code
         ? input && record.status !== "running" ? {...input.result, isError: record.status === "error"} : undefined
