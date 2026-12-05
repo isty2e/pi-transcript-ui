@@ -45,7 +45,7 @@ For a local checkout, run `pi install` with the checkout's absolute path. Pi kee
 
 ## Appearance
 
-All six screenshots show the same example transcript in Pi's light and dark themes. Click an image to see it at full size.
+All six screenshots show the same example transcript in Pi's light and dark themes. The read group is folded; the edit group and test output are open. Click an image to see it at full size.
 The gallery shows the current repository version. If your installed release predates these presets, use the local checkout option above to try them.
 
 | Appearance | Light | Dark |
