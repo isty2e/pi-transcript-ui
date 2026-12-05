@@ -419,10 +419,11 @@ export class CodemodeScope implements Component, CodemodeProjection {
       const value = this.binding.runtime.appearance();
       appearance = `${value.showImages}:${value.imageWidthCells}:${value.outputPad}`;
     } catch { /* A missing host resolves to original rendering. */ }
-    const { preset, toolRows } = this.toolkit.appearance;
-    if (this.activitySource) return `activity:${appearance}:${preset}:${toolRows.style}:${failureEmphasisKey(toolRows.failureEmphasis)}:${
+    const { preset, toolRows, layout } = this.toolkit.appearance;
+    const style = `${preset}:${toolRows.style}:${failureEmphasisKey(toolRows.failureEmphasis)}:${layout.blockSpacing}:${layout.toolOutputSpacing}`;
+    if (this.activitySource) return `activity:${appearance}:${style}:${
       this.promoted.map(row => row.group ? `${row.group.revision}:${row.group.expanded}` : "-").join(",")}`;
-    return `${this.binding.runtime.requested()}:${this.headingIndent}:${this.parentVisible()}:${this.parentTarget.expanded}:${this.sourceRow?.expanded}:${this.outputSection?.expanded}:${appearance}:${preset}:${toolRows.style}:${failureEmphasisKey(toolRows.failureEmphasis)}:${[...this.groups.values()].map(group => group.expanded).join(",")}`;
+    return `${this.binding.runtime.requested()}:${this.headingIndent}:${this.parentVisible()}:${this.parentTarget.expanded}:${this.sourceRow?.expanded}:${this.outputSection?.expanded}:${appearance}:${style}:${[...this.groups.values()].map(group => group.expanded).join(",")}`;
   }
   get items(): boolean {
     if (this.binding.runtime.requested() === "native") { this.wasNative = true; return false; }
@@ -558,10 +559,11 @@ export class CodemodeScope implements Component, CodemodeProjection {
   }
 
   private promotedChildren(): Component[] {
+    const separation = this.toolkit.appearance.layout.blockSpacing === "normal" ? [this.activitySpacer] : [];
     return this.promoted.flatMap<Component>(row => {
       const content = [row, ...(this.scriptSections.get(row) ?? [])];
-      if (!row.group) return [this.activitySpacer, ...content];
-      const heading: Component[] = row.firstInGroup ? [this.activitySpacer, row.group] : [];
+      if (!row.group) return [...separation, ...content];
+      const heading: Component[] = row.firstInGroup ? [...separation, row.group] : [];
       return row.group.expanded ? [...heading, ...content] : heading;
     });
   }

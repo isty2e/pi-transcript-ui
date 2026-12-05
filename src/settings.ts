@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { INTENT_MAX_LENGTH, clampIntentLength, isRecord, type IntentPolicy } from "./intent.js";
 import { isOperationSelector, type GroupingRule, type GroupingSettings, type RuleHeading } from "./grouping-policy.js";
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits } from "./display.js";
-import { APPEARANCE_PRESETS, FAILURE_HIGHLIGHT_PARTS, NOTICE_TITLE_COLORS, TOOL_FAILURE_EMPHASES, WORKING_INDICATOR_OVERRIDES,
+import { APPEARANCE_LAYOUT_CHOICES, APPEARANCE_PRESETS, FAILURE_HIGHLIGHT_PARTS, NOTICE_TITLE_COLORS, TOOL_FAILURE_EMPHASES, WORKING_INDICATOR_OVERRIDES,
   type AppearancePreset, type AppearanceSettings } from "./transcript-appearance.js";
 
 export type CodeLayout = "items" | "flat" | "native";
@@ -124,7 +124,7 @@ export function parseSettings(value: unknown): Settings {
   if (Object.hasOwn(value, "display")) {
     const displayKeys = ["rowMaxWidth", "commandMaxWidth", "intentMaxWidth", "commandPreview", "toolDuration", "codemode",
       "showCodeSections", "messageAppearance", "toolRowStyle", "toolFailureEmphasis", "workingIndicator",
-      "noticeTitleColor", "compactionTitleColor"];
+      "noticeTitleColor", "compactionTitleColor", ...Object.keys(APPEARANCE_LAYOUT_CHOICES)];
     if (!isRecord(value.display) || Object.keys(value.display).some(key => !displayKeys.includes(key)))
       throw new Error("Invalid display settings or unknown display key");
 
@@ -145,6 +145,13 @@ export function parseSettings(value: unknown): Settings {
       const choice = WORKING_INDICATOR_OVERRIDES.find(option => option === workingIndicator);
       if (!choice) throw new Error("Working indicator must be pi or static");
       display.workingIndicator = choice;
+    }
+    for (const [key, choices] of Object.entries(APPEARANCE_LAYOUT_CHOICES)) {
+      if (!Object.hasOwn(value.display, key)) continue;
+      const stored = value.display[key];
+      const choice = choices.find(option => option === stored);
+      if (!choice) throw new Error(key + " must be " + choices.join(", "));
+      Object.assign(display, {[key]: choice});
     }
     for (const key of ["noticeTitleColor", "compactionTitleColor"] as const) {
       if (!Object.hasOwn(value.display, key)) continue;

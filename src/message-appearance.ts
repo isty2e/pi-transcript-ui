@@ -1,5 +1,6 @@
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import type { AppearancePreset } from "./transcript-appearance.js";
+import type { RowTheme } from "./summary-style.js";
+import type { AppearanceLayout, AppearancePreset } from "./transcript-appearance.js";
 
 export type MessageRole = "user" | "assistant";
 
@@ -21,38 +22,57 @@ export function messageGutter(appearance: AppearancePreset, role: MessageRole, w
 }
 
 const LEADING_SHELL_ZONES = /^(?:\x1b\]133;[ABC]\x07)*/;
-const USER_ZONE_END = "\x1b]133;B\x07\x1b]133;C\x07";
+const TRAILING_SHELL_ZONES = /(?:\x1b\]133;[BC]\x07)+$/;
 const BACKGROUND_RESET = "\x1b[49m";
 
-export function omitUserBottomPadding(lines: string[]): string[] {
-  const footer = lines.at(-1);
-  if (lines.length < 2 || !footer?.startsWith(USER_ZONE_END) ||
-      stripTerminalSequences(footer.slice(USER_ZONE_END.length)).trim() !== "") return lines;
+export function leadingShellZones(line: string): string {
+  return LEADING_SHELL_ZONES.exec(line)?.[0] ?? "";
+}
 
-  // Pi puts the closing shell markers on the bottom padding row.
-  const content = lines.slice(0, -1);
-  content[content.length - 1] += USER_ZONE_END;
+/** The caller verifies that the mounted card supplies exactly one pad row at each edge. */
+export function omitUserPadding(lines: readonly string[]): string[] | undefined {
+  const first = lines[0], last = lines.at(-1);
+  if (lines.length < 3 || first === undefined || last === undefined ||
+      stripTerminalSequences(first).trim() || stripTerminalSequences(last).trim()) return undefined;
+
+  const content = lines.slice(1, -1);
+  content[0] = leadingShellZones(first) + content[0]!;
+  content[content.length - 1] += leadingShellZones(last);
   return content;
 }
 
-export function addMessageGutter(lines: readonly string[], gutter: MessageGutter, background?: string): string[] {
-  const output: string[] = [];
-  const continuation = " ".repeat(gutter.columns);
-  let prefix = gutter.marker;
+export function userMessageBackground(theme: RowTheme, choice: AppearanceLayout["userMessageBackground"]): string {
+  if (choice === "none") return "";
+  return theme.getBgAnsi?.(choice === "theme" ? "userMessageBg" : "toolPendingBg") ?? "";
+}
 
-  for (const line of lines) {
-    const zones = LEADING_SHELL_ZONES.exec(line)?.[0] ?? "";
-    let content = line.slice(zones.length);
-    // Remove Pi's outer message fill without changing the Markdown body's colors.
-    if (background && content.startsWith(background) && content.endsWith(BACKGROUND_RESET))
-      content = content.slice(background.length, -BACKGROUND_RESET.length);
+interface MessageFill {
+  readonly width: number;
+  readonly native: string;
+  readonly color: string;
+}
 
-    if (stripTerminalSequences(content).trim().length === 0) {
-      output.push(zones + content);
-    } else {
-      output.push(zones + prefix + content);
+export function addMessageGutter(lines: readonly string[], gutter?: MessageGutter, fill?: MessageFill): string[] {
+  const continuation = " ".repeat(gutter?.columns ?? 0);
+  let prefix = gutter?.marker ?? "";
+
+  return lines.map(line => {
+    if (line.includes("\x1b_G") || line.includes("\x1b]1337;File=")) return line;
+
+    const start = leadingShellZones(line);
+    const end = TRAILING_SHELL_ZONES.exec(line.slice(start.length))?.[0] ?? "";
+    let content = line.slice(start.length, line.length - end.length);
+    if (fill?.native && content.startsWith(fill.native) && content.endsWith(BACKGROUND_RESET))
+      content = content.slice(fill.native.length, -BACKGROUND_RESET.length);
+
+    if (prefix && stripTerminalSequences(content).trim()) {
+      content = prefix + content;
       prefix = continuation;
     }
-  }
-  return output;
+    if (fill?.color) {
+      const padding = " ".repeat(Math.max(0, fill.width - visibleWidth(content)));
+      content = fill.color + content + padding + BACKGROUND_RESET;
+    }
+    return start + content + end;
+  });
 }

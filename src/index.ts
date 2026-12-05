@@ -71,7 +71,8 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   let pendingDiscoveryCleanup: (() => void) | undefined;
   let nativeContext: ExtensionContext | undefined;
   const compaction = new CompactionRuntime((kind, title) =>
-    paintNoticeTitle(nativeContext?.ui.theme, resolveNoticeTitleColors(runningProfile.settings.display)[kind], title));
+    paintNoticeTitle(nativeContext?.ui.theme, resolveNoticeTitleColors(runningProfile.settings.display)[kind], title),
+    () => resolveAppearance(runningProfile.settings.display).layout.blockSpacing === "compact");
   let detach: PresentationAttachment | undefined;
   let closeNavigator: (() => void) | undefined;
   let reconfigure: (() => void) | undefined;
@@ -277,7 +278,8 @@ export default function transcriptUi(pi: ExtensionAPI): void {
           const previous = runningProfile.settings;
           const updated = profile.settings;
           const withoutAppearance = ({display: {messageAppearance, toolRowStyle, toolFailureEmphasis, workingIndicator,
-            noticeTitleColor, compactionTitleColor, ...display}, ...other}: Settings) =>
+            noticeTitleColor, compactionTitleColor, userMessageBackground, userMessagePadding, blockSpacing,
+            toolOutputSpacing, ...display}, ...other}: Settings) =>
             ({...other, display});
           runningProfile = profile;
           applyWorkingIndicator(ctx, resolveWorkingIndicator(updated.display), resolveWorkingIndicator(previous.display));

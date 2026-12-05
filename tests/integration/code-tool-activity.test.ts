@@ -180,7 +180,19 @@ it("lets flat script details open independently inside the same group", async ()
   expect(grouped.filter(line => line.includes("Script details"))).toHaveLength(2);
   expect(grouped.join("\n")).not.toMatch(/OUTER PRINT ONLY|INNER OUTPUT ONLY|FILE [a-e]/);
 
-  expect(click(host, grouped, /Script details — exec/)?.handled).toBe(true);
+  const runner = host.owner.session.extensionRunner, context = runner.createCommandContext();
+  vi.spyOn(context.ui, "custom").mockResolvedValue(undefined);
+  const select = vi.spyOn(context.ui, "select");
+  for (const choice of ["Appearance", "Block spacing: Preset (Normal)", "Compact", "Back", "Save"]) select.mockResolvedValueOnce(choice);
+  await runner.getCommand("transcript-ui")!.handler("settings", context);
+  const applied = parseSettingsDocument(JSON.parse(await readFile(join(host.directory, "transcript-settings.json"), "utf8")));
+  expect(selectedProfile(applied).settings.display.blockSpacing).toBe("compact");
+  const compact = host.lines();
+  const heading = (rows: readonly string[]) => rows.findIndex(line => line.includes("Read 5 files"));
+  expect(heading(compact)).toBe(heading(grouped) - 1);
+  const transcript = (rows: readonly string[]) => rows.slice(0, rows.indexOf("Done") + 1).filter(Boolean);
+  expect(transcript(compact)).toEqual(transcript(grouped));
+  expect(click(host, compact, /Script details — exec/)?.handled).toBe(true);
   const innerOpen = host.lines();
   expect(innerOpen.join("\n")).toContain("INNER OUTPUT ONLY");
   expect(innerOpen.join("\n")).not.toContain("OUTER PRINT ONLY");

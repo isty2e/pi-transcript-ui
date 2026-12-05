@@ -256,7 +256,7 @@ An individual component whose structure cannot be safely adapted SHALL stay nati
 
 ### Requirement: Style native user and assistant transcript messages
 
-Classic SHALL be the default and leave role markers, text alignment, and the user card background to Pi. Codex-like and Claude-like SHALL mark compatible native user and assistant messages, align wrapped text, and use the terminal background for user cards. Appearances SHALL preserve message content and controls without changing Pi’s theme or padding settings. On compatible Pi-Bolt hosts, completed replies SHALL remain eligible for native memory compaction.
+Classic SHALL remain the default appearance. Codex-like and Claude-like SHALL mark compatible user and assistant text and align wrapped text. Compatible user cards SHALL follow the selected theme fill and vertical padding independently of role markers. Preserve message content, shell integration markers and native controls without changing Pi’s theme or renderer settings. Compatible Pi-Bolt hosts retain native memory compaction.
 
 #### Scenario: A transcript is restored or a reply streams
 
@@ -280,9 +280,23 @@ Classic SHALL be the default and leave role markers, text alignment, and the use
 
 #### Scenario: Keep outer spacing compact in Codex-like appearance
 
-- **WHEN** compatible native user messages or expanded tool bodies have recognizable outer padding in Codex-like appearance
-- **THEN** the user card omits its bottom padding and the expanded tool omits its native leading separator
-- **AND** message and renderer content, shell integration markers, and native controls remain available
+- **WHEN** Codex-like follows its defaults on a compatible transcript
+- **THEN** the user card shades its message rows and vertical padding, and expanded tools omit the separate leading body gap when it is recognizable
+- **AND** Claude-like instead leaves out the user card padding while shading the message rows
+
+### Requirement: Adjust decorative gaps without changing content
+
+Compact block spacing SHALL omit recognized decorative separators around transcript blocks, including ordinary tool groups, promoted Code activity, compatible native messages and projected checkpoints. Expanded tool output spacing SHALL independently retain or omit the separately identified leading gap of a compatible tool body. Unrecognized host and renderer layouts retain their native spacing.
+
+#### Scenario: Compact spacing and an expanded tool
+
+- **WHEN** the user compacts blocks but retains the gap before tool output
+- **THEN** known outer gaps are omitted while the tool body retains its leading gap and controls
+
+#### Scenario: Body content contains blank lines
+
+- **WHEN** decorative user padding, block separators or the leading tool gap are omitted
+- **THEN** message and tool output content, internal renderer layout and the blank row that separates prose from thinking remain intact
 
 ### Requirement: Separate prose from following thinking within a reply
 

@@ -166,6 +166,16 @@ Appearance SHALL offer Classic, Codex-like and Claude-like presets for messages,
 - **THEN** individual tool calls retain the selected style until the user chooses Preset
 - **AND** the changes do not reset disclosure
 
+### Requirement: Choose transcript spacing and user card fill independently
+
+Appearance SHALL offer separate choices for user message background, user message padding, transcript block spacing, and the gap before expanded tool output. Each MAY follow the appearance preset or use an explicit value, and a profile SHALL retain explicit values even when they match the preset. Theme choices select roles in the active Pi theme, not saved colors.
+
+#### Scenario: Combine choices from different presets
+
+- **WHEN** a profile uses one appearance with explicit background and spacing choices
+- **THEN** its preview and saved transcript use those choices without replacing unrelated settings or resetting disclosure
+- **AND** those choices survive loading the profile and switching its appearance until reset to Preset
+
 ### Requirement: Choose failure emphasis independently of the tool row style
 
 Error highlight SHALL offer Style default or Custom selection of the icon, tool name, arguments and error text. Custom SHALL start with the currently effective selection. Explicit choices SHALL survive changes of preset or row style. Existing version-1 choices SHALL remain accepted. Saving only appearance SHALL apply in place without resetting disclosure.

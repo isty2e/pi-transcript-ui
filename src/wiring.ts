@@ -18,11 +18,11 @@ import { codemodeSummary, type CodeInvocationSummary } from "./codemode/summary.
 import { recordMountedParent, type CodemodeParent } from "./codemode/pi.js";
 import { toolDurationMs } from "./tool-duration.js";
 import { toolPhase, type ToolPhase } from "./tool-phase.js";
-import { addMessageGutter, messageGutter, omitUserBottomPadding, type MessageRole } from "./message-appearance.js";
+import { addMessageGutter, leadingShellZones, messageGutter, omitUserPadding, userMessageBackground, type MessageRole } from "./message-appearance.js";
 import { inlineNativeToolBody } from "./native-tool-body.js";
 import { failureEmphasisKey, resolveAppearance, type AppearancePreset, type TranscriptAppearance } from "./transcript-appearance.js";
 import { boltMessageRendering, type BoltLiveLines } from "./bolt-message-render.js";
-import { BoltThinkingSpacing, gapsBeforeThinking, spaceThinking } from "./assistant-spacing.js";
+import { BoltAssistantSpacing, assistantSpacing, spaceThinking } from "./assistant-spacing.js";
 import { shellSessionSummary } from "./shell-session-summary.js";
 
 /** Structural boundary for the actual Pi instance, not a locally imported class. */
@@ -272,7 +272,11 @@ interface MessageAppearanceBinding {
   release(): CleanupOutcome;
 }
 
-function hasNativeUserBottomPadding(component: Component): boolean {
+function stylesUserCard({preset, layout}: TranscriptAppearance): boolean {
+  return preset !== "pi" || layout.userMessageBackground !== "theme" || layout.userMessagePadding !== "padded";
+}
+
+function hasNativeUserPadding(component: Component): boolean {
   if (!(component instanceof Container) || component.children.length !== 1) return false;
   const child = component.children[0]!;
   const prototype = Reflect.getPrototypeOf(child);
@@ -280,8 +284,8 @@ function hasNativeUserBottomPadding(component: Component): boolean {
     prototype === Box.prototype && child.render === boxRender) && Reflect.get(child, "paddingY") === 1;
 }
 
-function bindMessageAppearance(component: Component, role: MessageRole, appearance: () => AppearancePreset,
-    getTheme: PresentationOptions["getTheme"], thinkingSpacing: BoltThinkingSpacing,
+function bindMessageAppearance(component: Component, role: MessageRole, appearance: () => TranscriptAppearance,
+    getTheme: PresentationOptions["getTheme"], spacing: BoltAssistantSpacing,
     onFailure: (failure: CleanupOutcome) => void): MessageAppearanceBinding | undefined {
   const prototype = role === "user" ? userPrototype : assistantPrototype;
   const render = role === "user" ? userRender : assistantRender;
@@ -301,37 +305,65 @@ function bindMessageAppearance(component: Component, role: MessageRole, appearan
     component.render === paint && component.handleMouse === handleMouse && hasNativeLiveRender();
   const gutter = (width: number) => {
     const padding = (component as Component & { outputPad?: unknown }).outputPad;
-    return typeof padding === "number" ? messageGutter(appearance(), role, width, padding) : undefined;
+    return typeof padding === "number" ? messageGutter(appearance().preset, role, width, padding) : undefined;
   };
 
-  let paintedGaps: { width: number; height: number; before: readonly number[] } | undefined;
-  const space = (lines: readonly string[], gaps: readonly number[], width: number) => {
-    paintedGaps = gaps.length ? { width, height: lines.length + gaps.length, before: gaps } : undefined;
-    return spaceThinking(lines, gaps);
+  let painted: { width: number; height: number; columns: number; nativeHeight: number; top: number; gaps: readonly number[] } | undefined;
+  const paintRows = (native: readonly string[], width: number, layout: ReturnType<typeof gutter>,
+    facts?: ReturnType<typeof assistantSpacing>): string[] | undefined => {
+    const {userMessageBackground: background, userMessagePadding, blockSpacing} = appearance().layout;
+    const gaps = facts?.beforeThinking ?? [];
+    let top = blockSpacing === "compact" ? facts?.leading ?? 0 : 0;
+    let lines = spaceThinking(native, gaps);
+    if (top) {
+      const padded = lines ?? native;
+      const content = padded.slice(top);
+      content[0] = leadingShellZones(padded[0]!) + content[0]!;
+      lines = content;
+    }
+
+    if (role === "user") {
+      if (userMessagePadding === "flush" && hasNativeUserPadding(component)) {
+        const unpadded = omitUserPadding(native);
+        if (unpadded) { lines = unpadded; top = 1; }
+      }
+      if (layout || background !== "theme") {
+        const theme = getTheme();
+        lines = addMessageGutter(lines ?? native, layout, {
+          width, native: userMessageBackground(theme, "theme"), color: userMessageBackground(theme, background),
+        });
+      }
+    } else if (layout && (lines ?? native).length) {
+      lines = addMessageGutter(lines ?? native, layout);
+    }
+
+    painted = {width, height: (lines ?? native).length, columns: layout?.columns ?? 0, nativeHeight: native.length, top, gaps};
+    return lines;
   };
 
-  let frame: { source: BoltLiveLines; revision: number; marker: string | undefined; width: number; styled: BoltLiveLines } | undefined;
+  let frame: { source: BoltLiveLines; revision: number; marker: string | undefined; compact: boolean; width: number; styled: BoltLiveLines } | undefined;
   const live = bolt && assistant && function (this: Component, width: number): BoltLiveLines | undefined {
     if (this !== component || !compatible()) {
       frame = undefined;
-      paintedGaps = undefined;
+      painted = undefined;
       return undefined;
     }
     const layout = gutter(width);
     const innerWidth = width - (layout?.columns ?? 0);
     const source = bolt.renderLive.call(component, innerWidth);
-    if (frame?.source === source && frame.revision === source.revision && frame.marker === layout?.marker && frame.width === width)
+    const compact = appearance().layout.blockSpacing === "compact";
+    if (frame?.source === source && frame.revision === source.revision &&
+        frame.marker === layout?.marker && frame.compact === compact && frame.width === width)
       return frame.styled;
 
-    const spaced = space(source.lines, thinkingSpacing.fromLive(assistant, innerWidth, source), width);
-    const rows = layout && source.lines.length ? addMessageGutter(spaced ?? source.lines, layout) : spaced;
+    const rows = paintRows(source.lines, width, layout, spacing.fromLive(assistant, innerWidth, source));
     let styled = source;
     if (rows) {
       const projected = new bolt.Lines();
       projected.lines = rows;
       styled = projected;
     }
-    frame = { source, revision: source.revision, marker: layout?.marker, width, styled };
+    frame = { source, revision: source.revision, marker: layout?.marker, compact, width, styled };
     return styled;
   };
   const paint: Component["render"] = function (this: Component, width) {
@@ -340,42 +372,35 @@ function bindMessageAppearance(component: Component, role: MessageRole, appearan
       return result ? result.lines : Reflect.apply(active ? prototype.render : render, this, [width]);
     }
     if (this !== component || !compatible()) {
-      paintedGaps = undefined;
+      painted = undefined;
       return Reflect.apply(active ? prototype.render : render, this, [width]);
     }
     const layout = gutter(width);
     const innerWidth = width - (layout?.columns ?? 0);
     const lines = Reflect.apply(render, this, [innerWidth]);
-    const spaced = (assistant && space(lines, gapsBeforeThinking(assistant, innerWidth, lines), width)) ?? lines;
-    if (!layout) return spaced;
-    const background = role === "user" ? getTheme().getBgAnsi?.("userMessageBg") : undefined;
-    const styled = addMessageGutter(spaced, layout, background);
-    return role === "user" && appearance() === "codex" && hasNativeUserBottomPadding(component)
-      ? omitUserBottomPadding(styled) : styled;
+    return paintRows(lines, width, layout, assistant ? assistantSpacing(assistant, innerWidth, lines) : undefined) ?? lines;
   };
   const handleMouse: typeof containerMouse = function (this: Component, event) {
     if (this !== component || !compatible()) return (active ? prototype.handleMouse : mouse)?.call(this, event);
-    const columns = gutter(event.width)?.columns ?? 0;
-    if (columns && event.x < columns) return undefined;
+    const layout = painted;
+    if (!layout) return mouse.call(this, event);
+    if (layout.width !== event.width || layout.height !== event.height) return undefined;
+    if (event.x < layout.columns) return undefined;
 
-    let { y, height } = event;
-    const gaps = paintedGaps;
-    if (gaps?.width === event.width && gaps.height === height) {
-      for (const before of gaps.before) {
-        if (y < before) break;
-        if (y === before) return undefined;
-        y--;
-      }
-      height -= gaps.before.length;
+    let y = event.y + layout.top;
+    for (const before of layout.gaps) {
+      if (y < before) break;
+      if (y === before) return undefined;
+      y--;
     }
-    return mouse.call(this, { ...event, x: event.x - columns, width: event.width - columns, y, height });
+    return mouse.call(this, {...event, x: event.x - layout.columns, width: event.width - layout.columns, y, height: layout.nativeHeight});
   };
   const ownRender = { value: paint, writable: true, configurable: true, enumerable: false };
   const ownMouse = { value: handleMouse, writable: true, configurable: true, enumerable: false };
   const release = () => {
     active = false;
     frame = undefined;
-    paintedGaps = undefined;
+    painted = undefined;
     return combineCleanup([
       restoreIfOwned(component, "handleMouse", ownMouse, () => restoreDescriptor(component, "handleMouse", undefined)),
       restoreIfOwned(component, "render", ownRender, () => restoreDescriptor(component, "render", undefined)),
@@ -561,10 +586,11 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     const current = group;
     const grouped = current !== null && current.members.length > 1;
     const first = !grouped || current.members[0] === binding;
-    const header: Component[] = first ? [spacer, ...(grouped ? [current] : [])] : [];
+    const {layout} = appearance();
+    const header: Component[] = first ? [...(layout.blockSpacing === "normal" ? [spacer] : []), ...(grouped ? [current] : [])] : [];
     if (grouped && !current.expanded) return header;
     if (projection?.items || !tool.expanded) return [...header, row];
-    return [...header, row, appearance().preset === "codex" ? inlineBody : body];
+    return [...header, row, layout.toolOutputSpacing === "inline" ? inlineBody : body];
   };
   const target: DisclosureTarget = {
     kind: "item",
@@ -690,7 +716,7 @@ export class UnsupportedTranscriptContainerError extends Error {
 interface AssistantPresentationHandoff {
   readonly chat: ChatContainer;
   readonly bridges: WeakSet<Component>;
-  readonly thinkingSpacing: BoltThinkingSpacing;
+  readonly spacing: BoltAssistantSpacing;
 }
 
 interface AssistantObservation {
@@ -730,7 +756,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const groupingRoles = new Map<NativeToolComponent, ToolGroupingRole>();
   const assistantObservations = new Map<Component, AssistantObservation>();
   const pendingAssistantBridges = handoff?.chat === container ? handoff.bridges : new WeakSet<Component>();
-  const thinkingSpacing = handoff?.chat === container ? handoff.thinkingSpacing : new BoltThinkingSpacing();
+  const spacing = handoff?.chat === container ? handoff.spacing : new BoltAssistantSpacing();
   const messageLooks = new Map<Component, MessageAppearanceBinding>();
   let appearance = options.appearance ?? resolveAppearance();
   const parameters = new Map<NativeToolComponent, unknown>();
@@ -833,9 +859,9 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     if (messageLooks.has(child)) return;
     try {
       const role = isAssistant(child) ? "assistant"
-        : appearance.preset !== "pi" && userPrototype && Reflect.getPrototypeOf(child) === userPrototype ? "user" : undefined;
+        : stylesUserCard(appearance) && userPrototype && Reflect.getPrototypeOf(child) === userPrototype ? "user" : undefined;
       if (!role) return;
-      const binding = bindMessageAppearance(child, role, () => appearance.preset, options.getTheme, thinkingSpacing,
+      const binding = bindMessageAppearance(child, role, () => appearance, options.getTheme, spacing,
         failure => reportCleanup({ kind: "attachment" }, failure));
       if (binding) messageLooks.set(child, binding);
     } catch (error) {
@@ -900,7 +926,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
               if (this === child && observing && active && child.updateContent === update) {
                 try {
                   if (isAssistant(copy) && bolt.isCompacted.call(copy)) {
-                    thinkingSpacing.followCopy(child, copy);
+                    spacing.followCopy(child, copy);
                     if (bolt.isCompacted.call(child) && readAssistantRole(child) === GROUP_BRIDGE) pendingAssistantBridges.add(copy);
                   }
                 } catch (error) { reportUnsupported("assistant compaction", error); }
@@ -1335,17 +1361,19 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
           bridges.add(child);
       }
       const cleanup = release();
-      return bindTranscriptPresentation(root, next, cleanup.kind === "complete" ? { chat: container, bridges, thinkingSpacing } : undefined);
+      return bindTranscriptPresentation(root, next, cleanup.kind === "complete" ? { chat: container, bridges, spacing } : undefined);
     },
     setAppearance(next: TranscriptAppearance): void {
-      const messagesChanged = next.preset !== appearance.preset;
-      if (!active || !messagesChanged && next.toolRows.style === appearance.toolRows.style &&
+      const before = appearance.layout, after = next.layout;
+      const messagesChanged = next.preset !== appearance.preset || before.userMessageBackground !== after.userMessageBackground ||
+        before.userMessagePadding !== after.userMessagePadding || before.blockSpacing !== after.blockSpacing;
+      if (!active || !messagesChanged && before.toolOutputSpacing === after.toolOutputSpacing && next.toolRows.style === appearance.toolRows.style &&
         failureEmphasisKey(next.toolRows.failureEmphasis) === failureEmphasisKey(appearance.toolRows.failureEmphasis)) return;
       appearance = next;
       if (messagesChanged) {
         for (const child of sourceChildren()) {
           if (!messageLooks.has(child)) observeMessageAppearance(child);
-          else if (next.preset === "pi" && !isAssistant(child))
+          else if (!stylesUserCard(next) && !isAssistant(child))
             reportCleanup({ kind: "attachment" }, releaseMessageAppearance(child));
           else boltMessageRendering?.notify(child);
         }
