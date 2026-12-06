@@ -18,7 +18,7 @@ model {
       description 'Presentation keyed by session and checkpoint entry. Compares the declared provider/API of the active provider-native checkpoint with the current model route. The route diagnostic is not checkpoint validation or a reuse decision.'
     }
     intent = fact 'Call purpose record' {
-      description 'A normalized purpose stored as a Pi custom entry and indexed by call ID on the active branch. Provider-schema ownership distinguishes Transcript UI metadata from an identically named tool-owned field.'
+      description 'Purpose acquired by the extension and indexed by call ID on the active branch. The transport saves and restores it through Pi custom entries. A tool-owned argument with the same name does not supply caption purpose.'
     }
     profiles = fact 'Settings document' {
       description 'One versioned file with complete profiles and one next-session selection. A version-1 file supplies the implicit Default profile on read.'
@@ -30,7 +30,7 @@ model {
       description 'The settings in use in one Pi window. The file selection is consulted at session start, not pushed into open windows.'
     }
     settings = fact 'Validated settings' {
-      description 'The product of grouping, intent and display policies. Appearance presets supply row defaults. A failure highlight inherits the row style or specifies independent parts.'
+      description 'Grouping, intent and display policies validated together. Width policy retains a column cap or Auto, not a measured viewport. Appearance presets supply row defaults, with an independent failure highlight override.'
     }
     draft = projection 'Settings draft and source snapshot' {
       description 'One detached draft targets this window’s profile. The sample renders its effective appearance. Save and Use check the source snapshot before replacing the file and applying a profile.'

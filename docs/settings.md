@@ -102,15 +102,15 @@ Generation length and display width are different limits. Generation length coun
 
 | Menu option | JSON key | Default | Values |
 | --- | --- | --- | --- |
-| Total row width | `display.rowMaxWidth` | 120 | Integer, 1–4096 terminal columns |
+| Total row width | `display.rowMaxWidth` | Auto (`"auto"`) | `"auto"` or an integer, 1–4096 terminal columns |
 | Command display width | `display.commandMaxWidth` | 120 | Integer, 1–4096 terminal columns |
 | Purpose display width | `display.intentMaxWidth` | 48 | Integer, 1–4096 terminal columns |
 
-**Total row width** caps the whole tool summary, including indentation, the expansion marker, description, status, counts and purpose. The viewport can impose a smaller limit. Expanded output is not subject to this summary cap.
+**Total row width** defaults to **Auto**, which fits tool summaries between Pi's left and right output padding. Group and Code indentation use space inside those margins and don't shift the right edge. Set a number to cap the whole summary, including its indentation, marker, and status. Existing numeric settings keep their caps. Neither choice limits expanded output.
 
-Command and intent widths are additional ceilings, not reserved allocations. Space is shared: short or absent purpose text leaves more room for the description. Increasing command width alone may have no effect if the total row or terminal is already the limiting factor.
+Command and purpose widths are separate caps, not reserved columns. As space runs out, summaries keep the action and failure status ahead of optional duration and purpose. Very narrow rows may show only a status.
 
-To show longer commands, increase the total row and command limits as needed, widen the terminal, or reduce the intent display limit. Purpose text remains at the end of the row.
+Before downgrading to a release without **Auto**, replace `"auto"` with a number in every profile's `display.rowMaxWidth`.
 
 ## Tool duration
 
@@ -130,7 +130,7 @@ This option does not alter group headers or the original expanded rendering. Nat
 
 **Compact** shortens supported Bash syntax and recognized zsh requests to keep command names and separators visible. See the [preview rules and markers](usage.md#command-previews).
 
-**Raw** shows the original first line within the same width limits, without compact structure, path, environment or substitution transformations. `[…]` marks omitted lines containing non-whitespace source; trailing blank or whitespace-only lines do not add the marker. CRLF separators are not shown; tabs and literal carriage returns are normalized for display. Raw does not mean unbounded or byte-for-byte output. See the [preview details](usage.md#command-previews).
+**Raw** shows the first line within the same width limits, without compact structure, path, environment or substitution transformations. `[…]` marks omitted lines containing non-whitespace source; trailing blank or whitespace-only lines do not add the marker. Both modes remove terminal formatting and normalize line controls for display. See the [preview details](usage.md#command-previews).
 
 PowerShell uses the raw first-line form in either mode. Neither mode changes execution or expanded output.
 
@@ -222,7 +222,7 @@ The file is created only when you save. After editing it outside Pi, run `/reloa
     "maxLength": 48
   },
   "display": {
-    "rowMaxWidth": 120,
+    "rowMaxWidth": "auto",
     "commandMaxWidth": 120,
     "intentMaxWidth": 48,
     "commandPreview": "compact",

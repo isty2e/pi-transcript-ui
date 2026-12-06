@@ -78,11 +78,13 @@ it("keeps original schema ownership while adding purpose instructions", () => {
   expect(handlers.has("tool_call")).toBe(false);
 });
 
-it("filters historical fallback in actual rows and restores genuine branch intent without new records", async () => {
+it("renders only acquired branch intent, not fallback records or tool-owned arguments", async () => {
   initTheme();
   const handlers = new Map<string, (...args: any[]) => any>();
   const appendEntry = vi.fn();
-  transcriptUi({ on: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn), registerCommand: vi.fn(), registerShortcut: vi.fn(), appendEntry } as never);
+  const parameters = {type: "object", properties: {command: {type: "string"}, displaySummary: {type: "string"}}};
+  transcriptUi({ on: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn), registerCommand: vi.fn(), registerShortcut: vi.fn(),
+    getAllTools: () => [{name: "bash", parameters}], getActiveTools: () => ["bash"], appendEntry } as never);
   const chat = new Container(), root = new Container(); root.addChild(chat);
   const tool = new ToolExecutionComponent("bash", "id", { command: "printf 'original command'" }, {}, undefined, { requestRender: vi.fn() } as never, "/tmp");
   tool.updateResult({ content: [{ type: "text", text: "ok" }], isError: false }); chat.addChild(tool);
@@ -98,8 +100,14 @@ it("filters historical fallback in actual rows and restores genuine branch inten
   expect(tool.render(120).join("\n")).toContain("— Run command");
   source = "fallback"; handlers.get("session_tree")!({}, ctx);
   expect(tool.render(120).join("\n")).not.toContain("— Run command");
-  tool.updateArgs({ command: "printf 'original command'", displaySummary: "Genuine new legacy purpose" });
-  expect(tool.render(120).join("\n")).toContain("— Genuine new legacy purpose");
+  const payload = {tools: [{name: "bash", parameters}]};
+  expect(handlers.get("before_provider_request")!({payload}, ctx)).toEqual(payload);
+  const args = { command: "printf 'original command'", displaySummary: "Tool-owned argument" };
+  const message = {role: "assistant", content: [{type: "toolCall", id: "id", name: "bash", arguments: args}]};
+  expect(handlers.get("message_end")!({message})).toBeUndefined();
+  tool.updateArgs(args);
+  expect(tool.render(120).join("\n")).not.toContain("— Tool-owned argument");
+  expect(Reflect.get(tool, "args")).toEqual(args);
   expect(appendEntry).not.toHaveBeenCalled();
   expect(handlers.get("before_agent_start")!({ systemPrompt: "original" }).systemPrompt).toContain("Omit intent when redundant");
   expect(handlers.get("before_agent_start")!({ systemPrompt: "original" }).systemPrompt).not.toContain("every call");

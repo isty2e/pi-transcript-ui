@@ -1,4 +1,5 @@
 import { Box, Container, MouseRegion, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { paintCaption } from "../caption-text.js";
 import { isRecord } from "../intent.js";
 import type { NoticeHeading } from "./source.js";
 import { fitNoticeTitle, type PaintNoticeTitle } from "./title.js";
@@ -17,8 +18,13 @@ function boxedNotice(value: unknown): boolean {
   const box: unknown = value instanceof MouseRegion ? Object.getOwnPropertyDescriptor(value, "child")?.value : undefined;
   if (!(box instanceof Box)) return false;
   const padding: unknown = Object.getOwnPropertyDescriptor(box, "paddingY")?.value;
-  const children: unknown = Object.getOwnPropertyDescriptor(box, "children")?.value;
-  return typeof padding === "number" && padding > 0 && Array.isArray(children) && children.length > 0;
+  if (!(typeof padding === "number" && padding > 0)) return false;
+  try {
+    const children: unknown = box.children;
+    return Array.isArray(children) && children.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 function isNativeNotice(native: Component): native is NativeNoticeBody {
@@ -56,7 +62,9 @@ export class OrdinaryNoticeView extends Container {
   private constructor(private readonly native: NativeNoticeBody, heading: NoticeHeading, private readonly host: NoticeHost) {
     super();
     this.header = new MouseRegion({
-      render: width => [titleLine(heading, this.native._expanded, width, host.paintTitle)], invalidate() {},
+      render: width => paintCaption(width, host.outputPad(),
+        columns => [titleLine(heading, this.native._expanded, columns, host.paintTitle)]),
+      invalidate() {},
     }, event => {
       if (event.type !== "click" || event.button !== "left" || !this.compact || !host.isMounted(this)) return undefined;
 

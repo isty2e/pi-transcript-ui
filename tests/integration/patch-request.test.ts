@@ -43,11 +43,12 @@ it.each(["dark", "light"])("preserves native bodies, status and object identitie
     chat.addChild(component);
     const dispose = attach(root);
     try {
-      expect(text(chat)).toContain("Patched src/a.ts (requested +1 -1) — Adjust configuration");
+      expect(text(chat)).toContain("Patched src/a.ts (requested +1 -1)");
+      expect(text(chat)).not.toContain("— Adjust configuration");
       for (const width of widths) {
         const rows = component.render(width);
         expect(rows.slice(2)).toEqual(nativeRows.get(width));
-        expect(rows.slice(0, 2).every(row => visibleWidth(row) <= Math.min(width, 120))).toBe(true);
+        expect(rows.slice(0, 2).every(row => visibleWidth(row) <= width)).toBe(true);
       }
       const native = component as unknown as NativeToolComponent;
       expect(native.args).toBe(args);

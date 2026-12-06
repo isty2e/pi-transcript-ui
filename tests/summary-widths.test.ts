@@ -12,7 +12,7 @@ it("gives the command space before intent in running, completed and error rows",
   const command = "npm run integration -- " + "x".repeat(200);
   const display = displayFor("bash", { command })!;
   for (const width of [40, 64, 100, 180]) {
-    const layout = { width, limits: { commandMaxWidth: 120, intentMaxWidth: 24 } };
+    const layout = { width, limits: { rowMaxWidth: 120, commandMaxWidth: 120, intentMaxWidth: 24 } };
     for (const error of [false, true]) {
       const line = joinLine(settledLine({ toolName: "bash", display, outputLines: 3, isError: error, intent: "Purpose ".repeat(20), layout, metrics: NO_SUMMARY_METRICS }));
       expect(visibleWidth(line)).toBeLessThanOrEqual(width);
@@ -39,6 +39,21 @@ it("honors independently configured command and intent ceilings", () => {
   expect(visibleWidth(targetText(display.target))).toBe(120);
 });
 
+it("uses extra viewport columns for Auto targets without reserving them for commands or purpose", () => {
+  const path = "/package/" + "긴".repeat(78) + "/index.ts";
+  const pattern = "한글é🧪".repeat(64);
+  for (const [toolName, display] of [["read", displayFor("read", {path})], ["grep", displayFor("grep", {pattern})]] as const) {
+    const render = (width: number, rowMaxWidth: 120 | "auto") => joinLine(runningLine(toolName, display, undefined, {
+      width, limits: {rowMaxWidth},
+    }));
+    expect(visibleWidth(render(220, 120))).toBeLessThanOrEqual(120);
+    expect(visibleWidth(render(220, "auto"))).toBeGreaterThan(120);
+    expect(render(40, "auto")).toBe(render(40, 120));
+  }
+  const display = displayFor("bash", {command: "printf " + "x".repeat(230)})!;
+  expect(visibleWidth(targetText(display.target, {rowMaxWidth: "auto", commandMaxWidth: 36}, 220))).toBe(36);
+});
+
 it("clips CJK, combining characters and emoji at grapheme boundaries", () => {
   const command = "한글 é 👨‍👩‍👧‍👦 🧪 done";
   const prefixes = new Set([""]);
@@ -63,14 +78,17 @@ it("loads old files without rewriting or replacing explicit intent limits", asyn
     await writeFile(store.path, original);
     const loaded = await loadSelectedSettings(store);
     expect(loaded.settings.intent.maxLength).toBe(96);
-    expect(loaded.settings.display).toMatchObject({ rowMaxWidth: 120, commandMaxWidth: 120, intentMaxWidth: 48 });
+    expect(loaded.settings.display).toMatchObject({ rowMaxWidth: "auto", commandMaxWidth: 120, intentMaxWidth: 48 });
     expect(await readFile(store.path, "utf8")).toBe(original);
     expect(defaultSettings().intent.maxLength).toBe(48);
     expect(parseSettings({ ...legacy, display: { commandMaxWidth: 200 } }).display)
-      .toMatchObject({ rowMaxWidth: 120, commandMaxWidth: 200, intentMaxWidth: 48 });
+      .toMatchObject({ rowMaxWidth: "auto", commandMaxWidth: 200, intentMaxWidth: 48 });
     for (const width of [0, -1, 2.5, NaN, Infinity, "40", null]) {
       expect(() => parseSettings({ ...legacy, display: { commandMaxWidth: width } })).toThrow();
       expect(() => parseSettings({ ...legacy, display: { rowMaxWidth: width } })).toThrow();
+    }
+    for (const key of ["commandMaxWidth", "intentMaxWidth"]) {
+      expect(() => parseSettings({...legacy, display: {[key]: "auto"}})).toThrow();
     }
     for (const display of [null, [], { typo: 80 }]) expect(() => parseSettings({ ...legacy, display })).toThrow();
   } finally { await rm(dir, { recursive: true, force: true }); }
@@ -83,7 +101,7 @@ it("saves generation and all display limits and discards cancelled width changes
     const ui = { custom: vi.fn(), select: vi.fn(), input: vi.fn(), editor: vi.fn(), notify: vi.fn() };
     ui.select.mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Command display width: 120").mockResolvedValueOnce("Purpose display width: 48").mockResolvedValueOnce("Back")
       .mockResolvedValueOnce("Tool purpose").mockResolvedValueOnce("Generation length: 48").mockResolvedValueOnce("Back")
-      .mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Total row width: 120").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
+      .mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Total row width: Auto").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
     ui.input.mockResolvedValueOnce("160").mockResolvedValueOnce("32").mockResolvedValueOnce("24").mockResolvedValueOnce("100");
     const saved = await editSettings(ui, store);
     expect(saved?.display).toEqual({ ...defaultSettings().display, rowMaxWidth: 100, commandMaxWidth: 160, intentMaxWidth: 32 });

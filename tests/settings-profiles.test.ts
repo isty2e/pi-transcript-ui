@@ -66,6 +66,40 @@ it("copies a complete unsaved draft and switches back to the unchanged saved set
   expect(restored.profiles.find(profile => profile.id === trial.id)).toEqual(trial);
 });
 
+it.each([1, 2])("round-trips both Auto and an explicit cap for the selected profile in settings v%s", async version => {
+  const file = await store();
+  const document = version === 1 ? singleProfileSettings() : twoProfiles();
+  const profile = selectedProfile(document);
+  const edit = await editSettings(dialog(["Summary details", "Total row width: Auto", "Back", "Save"], "120"),
+    document, profile);
+  await file.save(edit!.document, undefined);
+
+  const loaded = await file.load();
+  expect(JSON.parse(loaded.original!).version).toBe(version);
+  expect(selectedProfile(loaded.document).settings.display).toEqual({...profile.settings.display, rowMaxWidth: 120});
+  expect(loaded.document.profiles.slice(1)).toEqual(document.profiles.slice(1));
+
+  const reset = await editSettings(dialog(["Summary details", "Total row width: 120", "Back", "Save"], "Auto"),
+    loaded.document, selectedProfile(loaded.document));
+  await file.save(reset!.document, loaded.original);
+  expect(selectedProfile((await file.load()).document).settings.display).toEqual(profile.settings.display);
+});
+
+it.each([1, 2])("rejects a non-string intent language without rewriting settings v%s", async version => {
+  const file = await store();
+  const base = defaultSettings();
+  const invalid = {...base, intent: {...base.intent, language: ["en"]}};
+  const document = version === 1 ? {version, ...invalid} : {version, activeProfile: "default", profiles: [
+    {id: "default", name: "Default", settings: base},
+    {id: "invalid", name: "Invalid", settings: invalid},
+  ]};
+  const original = JSON.stringify(document);
+  await writeFile(file.path, original);
+
+  await expect(file.load()).rejects.toThrow(/intent/i);
+  expect(await readFile(file.path, "utf8")).toBe(original);
+});
+
 it.each([
   ["Classic", undefined], ["Codex-like", "codex"], ["Claude-like", "claude"],
 ] as const)("creates a %s profile with the new layout, independent of the saved profile", async (appearance, preset) => {

@@ -37,7 +37,16 @@ it.each([
   "echo x |& grep x", "echo x \\",
 ])("falls back without pretending to understand unsupported syntax: %s", (command) => {
   const first = command.split("\n")[0]!;
-  expect(commandPreview(command, 12)).toBe(truncateToWidth(first, 12, "…"));
+  expect(commandPreview(command, 12)).toBe(stripTerminalSequences(truncateToWidth(first, 12, "…")));
+});
+
+it.each(["raw", "compact"] as const)("fits a plain %s command preview", mode => {
+  const command = "printf '\x1b[1mexample\x1b[22m\u2028output'";
+  const wide = commandPreview(command, 80, "bash", mode);
+  const narrow = commandPreview(command, 20, "bash", mode);
+  expect(wide).toBe("printf 'example output'");
+  expect(narrow).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u);
+  expect(visibleWidth(narrow)).toBeLessThanOrEqual(20);
 });
 
 it("marks multiline omissions instead of silently showing only the first line", () => {
@@ -52,7 +61,7 @@ it.each(["echo $(date) && git status", "echo $HOME && git status", 'echo "$HOME"
 
 it("does not apply Bash interpretation to PowerShell", () => {
   const command = "Set-Location /Users/example/long/project; Get-ChildItem | Select-Object Name";
-  expect(commandPreview(command, 35, "powershell")).toBe(truncateToWidth(command, 35, "…"));
+  expect(commandPreview(command, 35, "powershell")).toBe(stripTerminalSequences(truncateToWidth(command, 35, "…")));
   const display = displayFor("powershell", { command })!;
   expect(display.target.kind === "command" && display.target.shell).toBe("powershell");
 });
@@ -75,18 +84,19 @@ it("keeps Unicode previews inside the allocated terminal columns", () => {
 
 it("enforces the token bound at an operator without preceding whitespace", () => {
   const command = `echo ${Array.from({ length: 256 }, () => "x").join(" ")}&&git status`;
-  expect(commandPreview(command, 40)).toBe(truncateToWidth(command, 40, "…"));
+  expect(commandPreview(command, 40)).toBe(stripTerminalSequences(truncateToWidth(command, 40, "…")));
 });
 
 it("falls back for input beyond the scanner budget", () => {
   const command = `echo ${"x".repeat(16384)} && git status`;
-  expect(commandPreview(command, 40)).toBe(truncateToWidth(command, 40, "…"));
+  expect(commandPreview(command, 40)).toBe(stripTerminalSequences(truncateToWidth(command, 40, "…")));
 });
 
 it("allocates stages at the final row target width and retains original arguments", () => {
   const command = `cd /Users/example/Desktop/very/long/project && npm test -- ${"x".repeat(200)} | grep error && git diff --check`;
   const display = displayFor("bash", { command })!;
-  const row = joinLine(settledLine({ toolName: "bash", display, outputLines: 1, isError: false, intent: "Check tests", layout: { width: 240 }, metrics: NO_SUMMARY_METRICS }));
+  const row = joinLine(settledLine({ toolName: "bash", display, outputLines: 1, isError: false, intent: "Check tests",
+    layout: { width: 240, limits: { rowMaxWidth: 120 } }, metrics: NO_SUMMARY_METRICS }));
   expect(visibleWidth(row)).toBeLessThanOrEqual(120);
   for (const head of ["npm test", "grep", "git diff"]) expect(row).toContain(head);
   expect(display.target).toEqual({ kind: "command", command });

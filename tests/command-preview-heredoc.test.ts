@@ -111,8 +111,9 @@ it("counts only known outer stages and preserves width and mode contracts", () =
     expect(stripTerminalSequences(preview)).toBe(commandPreviewPlan(source, width).text);
     const first = width <= markerWidth ? truncateToWidth('[…]', width, '…')
       : truncateToWidth(source.split('\n')[0]!, width - markerWidth, '…') + ' […]';
-    expect(commandPreview(source, width, 'bash', 'raw')).toBe(first);
-    expect(commandPreview(source, width, 'powershell')).toBe(first);
+    const expected = stripTerminalSequences(first);
+    expect(commandPreview(source, width, 'bash', 'raw')).toBe(expected);
+    expect(commandPreview(source, width, 'powershell')).toBe(expected);
   }
 });
 

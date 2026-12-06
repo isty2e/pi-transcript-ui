@@ -1,5 +1,6 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { captionWidth } from "./caption-text.js";
 import { addMessageGutter, messageGutter, userMessageBackground } from "./message-appearance.js";
 import { fitNoticeTitle, paintNoticeTitle } from "./notices/title.js";
 import type { TranscriptDisplaySettings } from "./settings.js";
@@ -193,7 +194,7 @@ function appearanceSample(draft: TranscriptDisplaySettings, width: number, theme
   const assistant = "I’ll inspect the files first.";
   const userGutter = messageGutter(preset, "user", width, 0);
   const assistantGutter = messageGutter(preset, "assistant", width, 0);
-  const groupWidth = Math.min(width, draft.rowMaxWidth);
+  const groupWidth = captionWidth(width, draft.rowMaxWidth);
   const group = styleGroup(theme, {members: sampleGroup, expanded: false,
     width: groupWidth, appearance: preset, limits: draft}).map(line => truncateToWidth(line, groupWidth));
   const userRows = appearanceLayout.userMessagePadding === "padded" ? ["", user, ""] : [user];

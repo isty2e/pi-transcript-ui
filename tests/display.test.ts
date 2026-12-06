@@ -109,14 +109,14 @@ describe("row lines", () => {
     expect(summary("claude")).toBe("⏺ Bash(git status --short) — error (1.2s) — Check for local changes");
   });
 
-  it("fits Claude-like call delimiters before assigning command and intent spans", () => {
+  it("keeps the narrow Claude-like command instead of reserving space for duration and purpose", () => {
     const layout = {width: 33, toolRow: claudeRow};
     const display = displayFor("bash", {command: "git status --short --untracked-files=no"});
     const parts = settledLine({toolName: "bash", display, outputLines: undefined, isError: false, durationMs: 1200,
       intent: "Inspect 작업 tree for changes", metrics: NO_SUMMARY_METRICS, layout});
 
     expect(visibleWidth(joinLine(parts))).toBeLessThanOrEqual(layout.width);
-    expect(parts.rest).toMatch(/^\(git .*…\) \(1\.2s\)/);
+    expect(parts.rest).toMatch(/^\(git status .*…\)$/);
     const command = parts.command!;
     expect(parts.rest.slice(0, command.offset)).toBe("(");
     expect(parts.rest[command.offset + command.length]).toBe(")");
@@ -194,6 +194,19 @@ describe("long commands", () => {
     expect(visibleWidth(summary)).toBeLessThanOrEqual(120);
     expect(display.target.kind === "command" && display.target.command).toContain("plus retries");
   });
+});
+
+it.each(["pi", "codex", "claude"] as const)("fits a plain query caption in %s", style => {
+  const pattern = "\x1b[1mneedle\x1b[22m\tline\u2028two";
+  const display = displayFor("grep", {pattern});
+  const row = (width: number) => joinLine(runningLine("grep", display, undefined, {
+    width, toolRow: {...resolveAppearance({toolRowStyle: style}).toolRows, expanded: false},
+  }));
+
+  expect(row(80)).toContain("needle line two");
+  expect(row(28)).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u);
+  expect(visibleWidth(row(28))).toBeLessThanOrEqual(28);
+  expect(display?.target).toEqual({kind: "query", query: pattern});
 });
 
 describe("intent suffix", () => {

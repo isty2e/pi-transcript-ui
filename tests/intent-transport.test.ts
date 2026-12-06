@@ -269,21 +269,20 @@ it("hides historical fallback, upgrades retries to genuine intent, and restores 
   const fallback = { toolCallId: "c1", text: "Run custom", source: "fallback" };
   const entries = [{ type: "custom", customType: INTENT_ENTRY, data: [fallback] }];
   transport.restore(entries);
-  expect(transport.resolve("c1", {}, 48)).toBeUndefined();
-  expect(transport.resolve("c1", { displaySummary: "Genuine later args" }, 48)).toBe("Genuine later args");
+  expect(transport.resolve("c1", 48)).toBeUndefined();
   transport.preparePayload(envelopes[0]!(schema), tools, policy, vi.fn());
   transport.prepareMessage(call({ value: "native", displaySummary: "Run custom" }));
   expect(transport.get("c1")).toEqual({ ...fallback, source: "model" });
-  expect(transport.resolve("c1", {}, 48)).toBe("Run custom");
+  expect(transport.resolve("c1", 48)).toBe("Run custom");
   transport.prepareMessage(call({ value: "native" }));
   expect(persist).toHaveBeenCalledOnce();
   expect(entries[0]!.data[0]).toBe(fallback);
   transport.restore([...entries, { type: "custom", customType: INTENT_ENTRY, data: persist.mock.calls[0]![0] }, ...entries]);
-  expect(transport.resolve("c1", {}, 48)).toBe("Run custom");
+  expect(transport.resolve("c1", 48)).toBe("Run custom");
   transport.restore(entries);
-  expect(transport.resolve("c1", {}, 48)).toBeUndefined();
+  expect(transport.resolve("c1", 48)).toBeUndefined();
   transport.restore([]);
-  expect(transport.resolve("c1", {}, 48)).toBeUndefined();
+  expect(transport.resolve("c1", 48)).toBeUndefined();
 });
 
 it("executes validation of optional/nullable purpose for actual Completions and Responses strict variants", async () => {
@@ -335,7 +334,7 @@ it("reclaims the actual description budget when intent is omitted or a restored 
   transport.restore([{ type: "custom", customType: INTENT_ENTRY, data: [{ toolCallId: "c1", text: "Run command", source: "fallback" }] }]);
   const args = { command: "printf abcdefghijklmnopqrstuvwxyz0123456789" };
   const row = (intent: string | undefined) => joinLine(settledLine({ toolName: "bash", display: displayFor("bash", args), outputLines: 1, isError: false, intent, layout: { width: 60 }, metrics: NO_SUMMARY_METRICS }));
-  const absent = row(transport.resolve("c1", args, 48));
+  const absent = row(transport.resolve("c1", 48));
   expect(absent).toBe(row(undefined));
   expect(absent).toContain("abcdefghijklmnopqrstuvwxyz0123456789");
   expect(row("Explain the specific investigation")).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");

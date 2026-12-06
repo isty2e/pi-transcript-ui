@@ -119,7 +119,7 @@ it.each(["data", "accessor"])("%s children: live settings, reload and session na
     expect(Reflect.get(bash, 'args')).toBe(bashArgs);
     for (const [width, body] of bashBodies) {
       expect(bash.render(width).slice(2)).toEqual(body);
-      expect(bash.render(width).slice(0, 2).every(line => visibleWidth(line) <= Math.min(width, 120))).toBe(true);
+      expect(bash.render(width).slice(0, 2).every(line => visibleWidth(line) <= width)).toBe(true);
     }
     ui.select.mockResolvedValueOnce('Summary details').mockResolvedValueOnce('Command preview: Raw').mockResolvedValueOnce('Compact').mockResolvedValueOnce('Back').mockResolvedValueOnce('Cancel');
     await commands.get('transcript-ui')!.handler('settings', ctx);
@@ -135,7 +135,7 @@ it.each(["data", "accessor"])("%s children: live settings, reload and session na
     await commands.get('transcript-ui')!.handler('settings', ctx);
     expect(bash.render(80)[1]).toContain('git status');
     expect(bash.render(80).slice(2)).toEqual(nativeBash);
-    ui.select.mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Total row width: 120").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
+    ui.select.mockResolvedValueOnce("Summary details").mockResolvedValueOnce("Total row width: Auto").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save");
     ui.input.mockResolvedValueOnce("24");
     await commands.get("transcript-ui")!.handler("settings", ctx);
     expect(visibleWidth(tool.render(80)[1]!)).toBeLessThanOrEqual(24);

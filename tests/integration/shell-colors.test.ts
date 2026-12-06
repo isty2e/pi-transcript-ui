@@ -36,7 +36,7 @@ it.each([false, true].flatMap(grouped => ["running", "success", "error"].map(sta
           const prefix = grouped ? i === 0 ? 3 : 1 : 2;
           expect(actual.map(stripTerminalSequences)).toEqual(expected.map(stripTerminalSequences));
           expect(actual.slice(prefix)).toEqual(expected.slice(prefix));
-          expect(actual.slice(0, prefix).every(line => visibleWidth(line) <= Math.min(width, 120))).toBe(true);
+          expect(actual.slice(0, prefix).every(line => visibleWidth(line) <= width)).toBe(true);
           expect(Reflect.get(tool, "args")).toBe(args);
           if (width === 180 && command.includes("| grep bar")) {
             const summary = stripTerminalSequences(actual[prefix - 1]!);

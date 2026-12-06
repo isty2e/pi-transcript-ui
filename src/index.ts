@@ -67,6 +67,10 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   const codemode = new CodemodeRuntime(pi, () => runningProfile.settings.display.codemode);
   const codemodePresentation = new CodemodePresentation(codemode);
   let nativeObservation: NativeModeObservation | undefined;
+  const outputPad = () => {
+    const mode = nativeObservation?.mode;
+    return isRecord(mode) && typeof mode.outputPad === "number" ? mode.outputPad : undefined;
+  };
   let nativeFailure: unknown;
   let pendingDiscoveryCleanup: (() => void) | undefined;
   let nativeContext: ExtensionContext | undefined;
@@ -146,11 +150,11 @@ export default function transcriptUi(pi: ExtensionAPI): void {
           const {settings} = runningProfile;
           const options: PresentationOptions = {
             getTheme: () => ctx.ui.theme, requestRender: () => tui.requestRender(), grouping: groupingPolicy(settings.grouping), displayLimits: settings.display,
-            appearance: resolveAppearance(settings.display),
+            appearance: resolveAppearance(settings.display), outputPad,
             codemode: codemodePresentation,
             showCodeSections: settings.display.showCodeSections,
             resolveParameters: name => pi.getAllTools().find(tool => tool.name === name)?.parameters,
-            resolveIntent: (id, args) => settings.intent.enabled ? intents.resolve(id, args, settings.intent.maxLength) : undefined,
+            resolveIntent: id => settings.intent.enabled ? intents.resolve(id, settings.intent.maxLength) : undefined,
             onUnsupported: (name, error) => ctx.ui.notify(`transcript-ui kept ${name} native: ${String(error)}`, "warning"),
             onCleanupIncomplete: (source, failure) => {
               const context = source.kind === "tool" ? source.toolName : "attachment";

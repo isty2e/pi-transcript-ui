@@ -16,11 +16,11 @@ for (const limit of [16, 48, 256]) {
       expect(prepared).toEqual({ role: "assistant", content: [
         { type: "toolCall", id: "call", name: "read", arguments: { path: "source.ts" } },
       ] });
-      expect(transport.resolve("call", {}, limit)).toBe(text);
+      expect(transport.resolve("call", limit)).toBe(text);
 
       const restored = new IntentTransport(() => {});
       restored.restore(JSON.parse(JSON.stringify(entries)));
-      expect(restored.resolve("call", {}, limit)).toBe(text);
+      expect(restored.resolve("call", limit)).toBe(text);
     });
   }
 }
@@ -28,5 +28,5 @@ for (const limit of [16, 48, 256]) {
 it.each(["x".repeat(257), "🔎".repeat(257), "x".repeat(1_000_000)])("rejects over-limit persisted records (%#)", text => {
   const transport = new IntentTransport(() => {});
   transport.restore([{ type: "custom", customType: INTENT_ENTRY, data: [{ toolCallId: "call", text, source: "model" }] }]);
-  expect(transport.resolve("call", {}, 256)).toBeUndefined();
+  expect(transport.resolve("call", 256)).toBeUndefined();
 });

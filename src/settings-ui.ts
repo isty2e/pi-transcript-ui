@@ -148,7 +148,7 @@ export async function editSettings(ui: SettingsUI, document: SettingsDocument, c
       { category: "Tool purpose", id: "intent-length", label: `Generation length: ${draft.intent.maxLength}` },
       { category: "Summary details", id: "commandMaxWidth", label: `Command display width: ${draft.display.commandMaxWidth}` },
       { category: "Summary details", id: "intentMaxWidth", label: `Purpose display width: ${draft.display.intentMaxWidth}` },
-      { category: "Summary details", id: "rowMaxWidth", label: `Total row width: ${draft.display.rowMaxWidth}` },
+      { category: "Summary details", id: "rowMaxWidth", label: `Total row width: ${draft.display.rowMaxWidth === "auto" ? "Auto" : draft.display.rowMaxWidth}` },
       { category: "Summary details", id: "command-preview", label: `Command preview: ${draft.display.commandPreview === "raw" ? "Raw" : "Compact"}` },
       { category: "Summary details", id: "tool-duration", label: `Tool duration: ${draft.display.toolDuration ? "on" : "off"}` },
     ] as const satisfies readonly { category: SettingsCategory; id: string; label: string }[];
@@ -209,12 +209,17 @@ export async function editSettings(ui: SettingsUI, document: SettingsDocument, c
         break;
       }
       case "commandMaxWidth":
-      case "intentMaxWidth":
-      case "rowMaxWidth": {
+      case "intentMaxWidth": {
         const key = selection.id;
         const value = await ui.input("Display width in terminal columns (1–4096)", String(draft.display[key]));
         if (value === undefined || !value.trim()) continue;
         candidate.display[key] = Number(value);
+        break;
+      }
+      case "rowMaxWidth": {
+        const value = (await ui.input("Total row width (auto or 1–4096 terminal columns)", String(draft.display.rowMaxWidth)))?.trim();
+        if (!value) continue;
+        candidate.display.rowMaxWidth = value.toLowerCase() === "auto" ? "auto" : Number(value);
         break;
       }
       case "command-preview": {

@@ -77,7 +77,7 @@ Shortening does not change the path sent to the tool or Read file counts. Differ
 
 ## Purpose text
 
-A short purpose may appear at the end of a row, after `—`. It is optional: the model may omit it when the command or path already explains the work. Missing purpose text does not produce a generic substitute and leaves more room for the description.
+A short purpose may appear at the end of a row, after `—`. It is optional: the model may omit it when the command or path already explains the work. Missing purpose text leaves more room for the description. A tool's own `displaySummary` argument is not used as purpose.
 
 The purpose and its preceding `—` use the theme's `thinkingText` color, the same token as thinking blocks. Their appearance follows the selected theme; command and status colors remain separate.
 

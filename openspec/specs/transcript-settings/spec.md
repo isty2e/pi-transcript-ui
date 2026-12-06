@@ -122,7 +122,7 @@ A rule MAY include heading with inProgress and completed overrides. Each supplie
 
 ### Requirement: Use the supported display and intent options
 
-Intent SHALL default to enabled, auto and 48 Unicode code points; en and zh-CN are also supported. Integer generation length SHALL clamp to 16–256. The row, command and intent widths SHALL be 1–4,096 terminal columns, defaulting to 120, 120 and 48. Duration SHALL default on. Command preview SHALL offer compact (default) and raw. Tool calls in Codemode SHALL offer Separate (nested) (`items`), Separate (flat) (`flat`) and Original (`native`).
+Intent SHALL default to enabled, language auto and a 48-code-point limit. It SHALL support en and zh-CN and clamp this limit to 16–256. Total row width SHALL accept a numeric cap or Auto (content width, default). All numeric width caps SHALL be 1–4096 terminal columns; command and purpose defaults are 120 and 48. Duration SHALL default on. Command preview SHALL offer Compact (default) and Raw. Codemode SHALL support Separate (nested) (`items`), Separate (flat) (`flat`) and Original (`native`).
 
 #### Scenario: An option exceeds its upper bound
 
@@ -139,6 +139,17 @@ Intent SHALL default to enabled, auto and 48 Unicode code points; en and zh-CN a
 
 - **WHEN** a profile has `display.codemode` set to `flat`
 - **THEN** it uses Separate (flat) even if the file was saved by a release where flat only removed indentation
+
+#### Scenario: Save an automatic row width
+
+- **WHEN** the user chooses Auto for Total row width in one profile
+- **THEN** that profile saves `display.rowMaxWidth` as `"auto"` in either supported settings version and follows the content width allocated at render time, including after resize
+- **AND** other profiles, native expanded output, and the command and purpose caps are unchanged
+
+#### Scenario: Load profiles with and without a saved row width
+
+- **WHEN** a profile is loaded in either supported settings version
+- **THEN** an omitted row width uses Auto, and an explicit numeric width retains its cap
 
 ### Requirement: Configure script sections independently of Code placement
 

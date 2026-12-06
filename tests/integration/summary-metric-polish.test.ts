@@ -28,7 +28,7 @@ it("uses real Write contents, keeps native bodies, and handles partial/error/rec
     expect(summary()).toContain('Wrote file.txt (3 lines)');
     for (const width of widths) {
       expect(tool.render(width).slice(2)).toEqual(native.get(width));
-      expect(tool.render(width).slice(0, 2).every(s => visibleWidth(s) <= Math.min(width, 120))).toBe(true);
+      expect(tool.render(width).slice(0, 2).every(s => visibleWidth(s) <= width)).toBe(true);
     }
     tool.updateResult({ ...output, isError: true });
     expect(summary()).toContain('— error'); expect(summary()).not.toContain('3 lines');

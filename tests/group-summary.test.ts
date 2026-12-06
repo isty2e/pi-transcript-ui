@@ -129,7 +129,14 @@ it("drops measurements and long breakdowns before failure or count under width p
   const mixed = [completed, member({activity: "Search"}), {...failed, activity: "Find"} as const];
   const fallback = "▸ 3 tool calls — 1 failed";
   expect(summary(mixed, {width: visibleWidth(fallback)})).toBe(fallback);
+  expect(summary(mixed, {width: 10})).toBe("▸ 1 failed");
+  expect(summary(mixed, {width: 1})).toBe("!");
+  const statusOnly = groupView({members: mixed, expanded: false, width: 10, appearance: "codex"});
+  expect(joinLine(statusOnly.title)).toBe("• 1 failed");
+  expect(statusOnly.preview).toEqual([]);
   for (let width = 0; width < 50; width++) {
-    expect(visibleWidth(summary(mixed, {heading, width}))).toBeLessThanOrEqual(width);
+    const row = summary(mixed, {heading, width});
+    expect(visibleWidth(row)).toBeLessThanOrEqual(width);
+    if (width >= visibleWidth("1 failed")) expect(row).toContain("1 failed");
   }
 });

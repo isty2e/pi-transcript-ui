@@ -1,0 +1,58 @@
+import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+
+export type CaptionWidth = number | "auto";
+export const DEFAULT_CAPTION_LIMIT = "auto";
+export const CAPTION_PREVIEW_WIDTH = 120;
+
+/** Without a viewport (e.g. a navigator label), Auto uses the normal label budget. */
+export function captionWidth(available: number | undefined, limit: CaptionWidth = DEFAULT_CAPTION_LIMIT): number {
+  const width = available ?? (limit === "auto" ? CAPTION_PREVIEW_WIDTH : limit);
+  return Math.max(0, limit === "auto" ? width : Math.min(width, limit));
+}
+
+export function paintCaption(width: number, outputPad: number | undefined, fit: (columns: number) => readonly string[]): string[] {
+  const padding = outputPad !== undefined && Number.isSafeInteger(outputPad) && outputPad > 0 ? outputPad : 0;
+  // Keep one content column when possible, even if both host insets would consume the pane.
+  const inset = Math.min(padding, Math.max(0, Math.floor((width - 1) / 2)));
+  const lines = fit(Math.max(0, width - 2 * inset));
+  if (inset === 0) return [...lines];
+
+  const left = " ".repeat(inset);
+  return lines.map(line => line ? left + line : line);
+}
+
+export function captionRoom(width: number, occupied: string): number {
+  return Math.max(0, width - visibleWidth(occupied));
+}
+
+export function captionIndent(width: number, indent: number): number {
+  return Math.min(indent, Math.max(0, width - 1));
+}
+
+/** Project source text into a single-line caption before measuring or applying theme styles. */
+export function captionText(text: string): string {
+  return stripTerminalSequences(text).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ");
+}
+
+export function truncateCaption(text: string, width: number, ellipsis = "…"): string {
+  const fitted = truncateToWidth(text, Math.max(0, width), ellipsis);
+  // Pi may emit resets around a width ellipsis even for plain input.
+  return fitted === text ? text : stripTerminalSequences(fitted);
+}
+
+/** Keep a prefix of complete, prioritized status phrases, without a dangling separator. */
+export function fitCaptionStatus(labels: readonly string[], width: number, prefix = " — "): string {
+  let status = "";
+  for (const label of labels) {
+    const next = status ? status + ", " + label : prefix + label;
+    if (visibleWidth(next) > width) break;
+    status = next;
+  }
+  return status;
+}
+
+export function compactCaption(width: number, marker: string, status: string, short = marker): string {
+  const marked = marker + " " + status;
+  if (visibleWidth(marked) <= width) return marked;
+  return visibleWidth(status) <= width ? status : truncateCaption(short, width);
+}

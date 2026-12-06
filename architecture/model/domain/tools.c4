@@ -21,7 +21,7 @@ model {
       description 'Returned Read text, successful Write input size and applied result diff are separate measurements. Generic output distinguishes text, image and unavailable output. A known zero is not an absent measurement. Requested quantities describe inputs, not application.'
     }
     toolSummary = projection 'Tool summary' {
-      description 'ToolSummary joins the evidenced operation, selected request facts, independent outcome and derived metrics without retaining the result body. The row and group use those same facts. Width and optional purpose are applied when laying out the row.'
+      description 'ToolSummary joins the evidenced operation, selected request facts, independent outcome and derived metrics without retaining the result body. Rows and groups use those same facts. Caption layout fits the available columns and adds any acquired purpose without changing the facts.'
     }
     runs = projection 'Adjacent runs' {
       description 'A common rule joins neighboring members with the same key. A transparent boundary passes without becoming a member; any other intervening item ends the run. A run can contain one member.'

@@ -56,7 +56,7 @@ it.each(cases)("uses the same timing option for native $name without changing it
       for (const width of widths) {
         const rendered = tool.render(width);
         expect(rendered.slice(2)).toEqual(native.get(width));
-        expect(rendered.slice(0, 2).every(line => visibleWidth(line) <= Math.min(width, 120))).toBe(true);
+        expect(rendered.slice(0, 2).every(line => visibleWidth(line) <= width)).toBe(true);
       }
       expect(Reflect.get(tool, "args")).toBe(entry.args);
       expect(Reflect.get(tool, "result")).toBe(result);

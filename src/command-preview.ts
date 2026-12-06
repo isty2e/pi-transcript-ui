@@ -1,4 +1,5 @@
-import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import { captionText, truncateCaption } from "./caption-text.js";
 
 export type CommandPreviewMode = "compact" | "raw";
 export const COMMAND_SOURCE_LIMIT = 16384;
@@ -17,6 +18,7 @@ const reserved = new Set(["if", "then", "else", "elif", "fi", "for", "while", "u
 const zshOpaqueHeads = new Set([...reserved, "repeat", "foreach", "end", "always", "nocorrect", "noglob", "-"]);
 const subcommands = new Set(["git", "npm", "pnpm", "yarn", "bun", "uv", "pip", "cargo", "go", "docker", "kubectl", "kata"]);
 const assignment = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const canScan = (source: string) => source.length <= COMMAND_SOURCE_LIMIT && !/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/.test(source);
 const widthOf = (value: CommandPreviewPlan) => visibleWidth(value.text);
 const plain = (text: string): CommandPreviewPlan => ({ text, spans: undefined });
 
@@ -52,9 +54,8 @@ function slice(value: CommandPreviewPlan, start: number, end = value.text.length
 }
 
 function clip(value: CommandPreviewPlan, width: number): CommandPreviewPlan {
-  const raw = truncateToWidth(value.text, Math.max(0, width), "…");
-  if (!value.spans) return plain(raw);
-  const text = stripTerminalSequences(raw);
+  const text = truncateCaption(value.text, width);
+  if (!value.spans) return plain(text);
   if (text === value.text) return value;
   if (!text) return literal("", true);
   const length = text.length - 1;
@@ -148,7 +149,7 @@ function heredocEnd(source: string, start: number, document: Heredoc): number | 
 
 /** Bounded Bash/zsh preview with a known prefix and, at most, one unparsed remainder. */
 function stages(command: string, tracing: boolean, opaqueHeads: ReadonlySet<string>): Stage[] | undefined {
-  if (command.length > COMMAND_SOURCE_LIMIT || /[\r\x00-\x08\x0b-\x1f\x7f]/.test(command)) return undefined;
+  if (!canScan(command)) return undefined;
   const result: Stage[] = [];
   let words: CommandPreviewPlan[] = [], word = "", before: Before, start = 0;
   let wordSpans: PreviewSpan[] | undefined = tracing ? [] : undefined;
@@ -304,9 +305,11 @@ function stageText(stage: Stage, tracing: boolean, opaqueHeads: ReadonlySet<stri
 }
 
 function preview(command: string, width: number, shell: "bash" | "powershell" | "zsh", mode: CommandPreviewMode, tracing: boolean): CommandPreviewPlan {
+  if (width <= 0) return literal("", tracing);
+
   const newline = command.indexOf("\n");
   const first = newline < 0 ? command : command.slice(0, newline).replace(/\r$/, "");
-  let firstLine = plain(first.replace(/[\r\t]/g, " "));
+  let firstLine = plain(captionText(first));
   if (tracing) {
     const spans: PreviewSpan[] = [];
     let start = 0;
@@ -331,39 +334,46 @@ function preview(command: string, width: number, shell: "bash" | "powershell" | 
     const before = parsed[i]!.before;
     const separator = !i ? literal("", tracing) : before?.operator === "\n" ? literal(" ↵ ", tracing, "marker")
       : concat(literal(" ", tracing), literal(before!.operator, tracing, before!.start), literal(" ", tracing));
-    return { ...value!, separator };
+    const {head, full} = value!;
+    const headWidth = widthOf(head);
+    const minimum = Math.min(24, headWidth);
+    return { head, full, separator, headWidth, fullWidth: widthOf(full), minimum, footprint: minimum + widthOf(separator) };
   });
+
   let count = parts.length;
+  let minimum = parts.reduce((sum, part) => sum + part.footprint, 0);
   let marker = literal("", tracing);
-  const minimum = (n: number) => parts.slice(0, n).reduce((sum, part) => sum + widthOf(part.separator) + Math.min(24, widthOf(part.head)), 0);
-  while (count > 1 && minimum(count) + widthOf(marker) > width) {
+  let markerWidth = 0;
+  while (count > 1 && minimum + markerWidth > width) {
     count--;
+    minimum -= parts[count]!.footprint;
     marker = literal(parsed.at(-1)?.kind === "tail" ? " [more]" : ` [+${parts.length - count}]`, tracing, "marker");
+    markerWidth = widthOf(marker);
   }
-  if (minimum(count) + widthOf(marker) > width) {
-    if (widthOf(marker) + 1 > width) return clip(parts[0]!.head, width);
-    return concat(clip(parts[0]!.head, width - widthOf(marker)), marker);
+  if (minimum + markerWidth > width) {
+    if (markerWidth + 1 > width) return clip(parts[0]!.head, width);
+    return concat(clip(parts[0]!.head, width - markerWidth), marker);
   }
   const shown = parts.slice(0, count);
-  const budgets = shown.map(part => Math.min(24, widthOf(part.head)));
-  let extra = width - minimum(count) - widthOf(marker);
+  const budgets = shown.map(part => part.minimum);
+  let extra = width - minimum - markerWidth;
   // Finish short stages before creating more fragments of long arguments.
-  const finishOrder = shown.map((part, i) => ({ i, needed: widthOf(part.full) - budgets[i]! })).sort((a, b) => a.needed - b.needed);
+  const finishOrder = shown.map((part, i) => ({ i, needed: part.fullWidth - budgets[i]! })).sort((a, b) => a.needed - b.needed);
   for (const { i, needed } of finishOrder) {
     if (needed > extra) break;
     budgets[i] = budgets[i]! + needed; extra -= needed;
   }
   while (extra > 0) {
-    const hungry = shown.map((part, i) => widthOf(part.full) > budgets[i]! ? i : -1).filter(i => i >= 0);
+    const hungry = shown.map((part, i) => part.fullWidth > budgets[i]! ? i : -1).filter(i => i >= 0);
     if (!hungry.length) break;
     const share = Math.max(1, Math.floor(extra / hungry.length));
     for (const i of hungry) {
-      const add = Math.min(share, extra, widthOf(shown[i]!.full) - budgets[i]!);
+      const add = Math.min(share, extra, shown[i]!.fullWidth - budgets[i]!);
       budgets[i] = budgets[i]! + add; extra -= add;
     }
   }
   return concat(...shown.map((part, i) => {
-    const budget = budgets[i]!, headWidth = widthOf(part.head), detailWidth = budget - headWidth;
+    const budget = budgets[i]!, headWidth = part.headWidth, detailWidth = budget - headWidth;
     const detail = slice(part.full, part.head.text.length);
     const fragment = detailWidth <= 3 && widthOf(detail) > detailWidth ? literal(" …", tracing, "marker") : detail;
     const text = budget < headWidth ? clip(part.head, budget) : concat(part.head, clip(fragment, detailWidth));
@@ -378,6 +388,5 @@ export function commandPreview(command: string, width: number, shell: "bash" | "
 
 /** Optional Bash source spans share the plain preview's scanner and allocation rules. */
 export function commandPreviewPlan(command: string, width: number): CommandPreviewPlan {
-  const tracing = command.length <= COMMAND_SOURCE_LIMIT && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(command);
-  return preview(command, width, "bash", "compact", tracing);
+  return preview(command, width, "bash", "compact", width > 0 && canScan(command));
 }
