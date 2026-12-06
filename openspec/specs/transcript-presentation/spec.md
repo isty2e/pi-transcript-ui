@@ -300,7 +300,18 @@ Classic SHALL remain the default appearance. Codex-like and Claude-like SHALL ma
 
 ### Requirement: Adjust decorative gaps without changing content
 
-Compact block spacing SHALL omit recognized decorative separators around transcript blocks, including ordinary tool groups, promoted Code activity, compatible native messages and projected checkpoints. Expanded tool output spacing SHALL independently retain or omit the separately identified leading gap of a compatible tool body. Unrecognized host and renderer layouts retain their native spacing.
+Normal block spacing SHALL show one decorative leading row at each managed block start, including projected notices with a recognized native separator. Compact SHALL omit that row. Group continuations SHALL NOT add a block separator. Expanded tool output spacing SHALL independently control the gap of a compatible tool body. Unrecognized host and renderer layouts retain their native spacing.
+
+#### Scenario: A notice separates two tools
+
+- **WHEN** a supported ordinary notice is displayed between tool calls
+- **THEN** the calls remain separate in both spacing modes, and Normal shows one decorative row before the notice while Compact shows none
+- **AND** opening, folding or restoring the notice does not move its outer separator into the body or change renderer-owned spacing
+
+#### Scenario: An ordinary notice renderer declines to expand
+
+- **WHEN** the notice falls back to a native folded card with a recognized outer separator
+- **THEN** the same block spacing applies without duplicating the separator or changing the native card
 
 #### Scenario: Compact spacing and an expanded tool
 

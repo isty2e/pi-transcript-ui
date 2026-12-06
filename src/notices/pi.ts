@@ -1,4 +1,5 @@
 import { Box, Container, MouseRegion, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { BlockBoundary, isNativeBlockSpacer, type BlockSpacing } from "../block-boundary.js";
 import { paintCaption } from "../caption-text.js";
 import { isRecord } from "../intent.js";
 import type { NoticeHeading } from "./source.js";
@@ -31,7 +32,18 @@ function isNativeNotice(native: Component): native is NativeNoticeBody {
   return isRecord(native) && typeof native._expanded === "boolean" && typeof native.setExpanded === "function" &&
     (native.hasContent === undefined || typeof native.hasContent === "function") &&
     (native.outputPad === undefined || typeof native.outputPad === "number") &&
-    (native.setOutputPad === undefined || typeof native.setOutputPad === "function") && boxedNotice(native.customComponent);
+    (native.setOutputPad === undefined || typeof native.setOutputPad === "function");
+}
+
+const containerRender = Container.prototype.render;
+const containerMouse = Container.prototype.handleMouse;
+
+function separateNoticeBody(native: NativeNoticeBody): Component | undefined {
+  if (!(native instanceof Container) || native.render !== containerRender || native.handleMouse !== containerMouse) return undefined;
+
+  const children = native.children;
+  const [outer, body] = children;
+  return children.length === 2 && isNativeBlockSpacer(outer) && body === native.customComponent ? body : undefined;
 }
 
 function titleLine({title, status}: NoticeHeading, open: boolean, width: number, paint: PaintNoticeTitle): string {
@@ -46,33 +58,40 @@ function titleLine({title, status}: NoticeHeading, open: boolean, width: number,
 
 interface NoticeHost {
   isMounted(view: OrdinaryNoticeView): boolean;
+  blockSpacing(): BlockSpacing;
   outputPad(): number | undefined;
   requestRender(): void;
   paintTitle: PaintNoticeTitle;
 }
 
 export class OrdinaryNoticeView extends Container {
-  private compact = true;
+  private useHeading = true;
   private readonly header: MouseRegion;
+  private readonly boundary: BlockBoundary;
 
   static forNative(native: Component, heading: NoticeHeading, host: NoticeHost): OrdinaryNoticeView | undefined {
-    return isNativeNotice(native) ? new OrdinaryNoticeView(native, heading, host) : undefined;
+    if (!isNativeNotice(native)) return undefined;
+
+    const body = separateNoticeBody(native);
+    return body && boxedNotice(body) ? new OrdinaryNoticeView(native, heading, host, body) : undefined;
   }
 
-  private constructor(private readonly native: NativeNoticeBody, heading: NoticeHeading, private readonly host: NoticeHost) {
+  private constructor(private readonly native: NativeNoticeBody, heading: NoticeHeading, private readonly host: NoticeHost,
+    body: Component) {
     super();
+    this.boundary = new BlockBoundary(() => host.blockSpacing());
     this.header = new MouseRegion({
       render: width => paintCaption(width, host.outputPad(),
         columns => [titleLine(heading, this.native._expanded, columns, host.paintTitle)]),
       invalidate() {},
     }, event => {
-      if (event.type !== "click" || event.button !== "left" || !this.compact || !host.isMounted(this)) return undefined;
+      if (event.type !== "click" || event.button !== "left" || !this.useHeading || !host.isMounted(this)) return undefined;
 
       this.setExpanded(!this.native._expanded);
       host.requestRender();
       return { handled: true };
     });
-    this.rebuild();
+    this.rebuild(body);
   }
 
   setExpanded(value: boolean): void {
@@ -81,7 +100,7 @@ export class OrdinaryNoticeView extends Container {
 
     // Keep the existing card if expansion would erase it. Detach restores Pi's own bulk state.
     if (openingFoldedEntry && this.native.hasContent?.() === false && this.host.isMounted(this)) {
-      this.compact = false;
+      this.useHeading = false;
       this.native.setExpanded(false);
     }
     this.rebuild();
@@ -105,10 +124,13 @@ export class OrdinaryNoticeView extends Container {
     return super.render(width);
   }
 
-  private rebuild(): void {
-    if (this.compact && !boxedNotice(this.native.customComponent)) this.compact = false;
+  private rebuild(body = separateNoticeBody(this.native)): void {
+    if (this.useHeading && (!body || !boxedNotice(body))) this.useHeading = false;
+
+    const rows: Component[] = this.useHeading ? [this.header] : [];
+    if (!this.useHeading || this.native._expanded) rows.push(body ?? this.native);
+
     this.clear();
-    if (this.compact) this.addChild(this.header);
-    if (!this.compact || this.native._expanded) this.addChild(this.native);
+    for (const row of body ? this.boundary.before("start", rows) : rows) this.addChild(row);
   }
 }

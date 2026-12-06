@@ -46,7 +46,7 @@ it("keeps one collapsed line and renders the complete original detail on expansi
   const changed = vi.fn();
   const view = new CompactionView({ tokensBefore: 42123, body: new Text("ORIGINAL SUMMARY", 0, 0),
     billing: [new Text("NATIVE BILLING", 0, 0)], details: [new Text("PRODUCER DETAIL", 0, 0)],
-    initialExpanded: false, hasRouteMismatch: () => mismatch, canInteract: () => current, onChange: changed });
+    initialExpanded: false, blockSpacing: () => "normal", hasRouteMismatch: () => mismatch, canInteract: () => current, onChange: changed });
   expect(view.render(120)).toEqual(["", "▸ Compacted from 42,123 tokens"]);
   mismatch = true;
   expect(view.render(120)).toEqual(["", "▸ Compacted from 42,123 tokens · ⚠ Current model cannot reuse checkpoint"]);
@@ -68,22 +68,27 @@ it("keeps one collapsed line and renders the complete original detail on expansi
   expect(changed).not.toHaveBeenCalled();
 });
 
-it("separates the checkpoint from preceding activity without adding space below it", () => {
+it("changes only the outer checkpoint gap when block spacing changes", () => {
+  let spacing: "normal" | "compact" = "normal";
   const view = new CompactionView({ tokensBefore: 42123, body: new Text("ORIGINAL SUMMARY", 0, 0),
     billing: [new Text("NATIVE BILLING", 0, 0)], details: [new Text("PRODUCER DETAIL", 0, 0)],
-    initialExpanded: false, hasRouteMismatch: () => false, canInteract: () => true, onChange() {} });
+    initialExpanded: false, blockSpacing: () => spacing, hasRouteMismatch: () => false, canInteract: () => true, onChange() {} });
   const transcript = new Container();
   transcript.addChild(new Text("PRECEDING ACTIVITY", 0, 0));
   transcript.addChild(view);
   transcript.addChild(new Text("FOLLOWING MESSAGE", 0, 0));
   const collapsed = ["PRECEDING ACTIVITY", "", "▸ Compacted from 42,123 tokens", "FOLLOWING MESSAGE"];
+  const rows = () => transcript.render(120).map(line => line.trimEnd());
 
-  expect(transcript.render(120).map(line => line.trimEnd())).toEqual(collapsed);
+  expect(rows()).toEqual(collapsed);
   view.setExpanded(true);
-  expect(transcript.render(120).map(line => line.trimEnd())).toEqual([
+  const expanded = [
     "PRECEDING ACTIVITY", "", "▾ Compacted from 42,123 tokens",
     "ORIGINAL SUMMARY", "NATIVE BILLING", "PRODUCER DETAIL", "FOLLOWING MESSAGE",
-  ]);
+  ];
+  expect(rows()).toEqual(expanded);
+  spacing = "compact";
+  expect(rows()).toEqual(expanded.filter((_, index) => index !== 1));
   view.setExpanded(false);
-  expect(transcript.render(120).map(line => line.trimEnd())).toEqual(collapsed);
+  expect(rows()).toEqual(collapsed.filter((_, index) => index !== 1));
 });

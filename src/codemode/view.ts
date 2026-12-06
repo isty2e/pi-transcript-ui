@@ -1,5 +1,6 @@
-import { Container, Spacer, Text, stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { Container, Text, stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { adjacentRuns, GROUP_BARRIER } from "../adjacent-runs.js";
+import { BlockBoundary } from "../block-boundary.js";
 import { captionIndent } from "../caption-text.js";
 import type { DisclosureTarget } from "../navigation.js";
 import type { GroupingKey, ToolGroupingRole } from "../grouping-policy.js";
@@ -356,7 +357,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
   private scriptSections = new Map<ItemRow, SectionRow[]>();
   private activitySource: CodeActivityPublication | undefined;
   private prepareRetained = false;
-  private readonly activitySpacer = new Spacer(1);
+  private readonly activityBoundary = new BlockBoundary(() => this.toolkit.appearance.layout.blockSpacing);
   private rowSerial = 0;
   private outputRow: ItemRow | undefined;
   private outputSection: SectionRow | undefined;
@@ -563,12 +564,12 @@ export class CodemodeScope implements Component, CodemodeProjection {
   }
 
   private promotedChildren(): Component[] {
-    const separation = this.toolkit.appearance.layout.blockSpacing === "normal" ? [this.activitySpacer] : [];
     return this.promoted.flatMap<Component>(row => {
       const content = [row, ...(this.scriptSections.get(row) ?? [])];
-      if (!row.group) return [...separation, ...content];
-      const heading: Component[] = row.firstInGroup ? [...separation, row.group] : [];
-      return row.group.expanded ? [...heading, ...content] : heading;
+      if (!row.group) return this.activityBoundary.before("start", content);
+      const heading: Component[] = row.firstInGroup ? [row.group] : [];
+      return this.activityBoundary.before(row.firstInGroup ? "start" : "continuation",
+        row.group.expanded ? [...heading, ...content] : heading);
     });
   }
 
@@ -712,7 +713,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
   }
   targets(): readonly DisclosureTarget[] {
     if (this.activitySource) return this.promotedChildren().flatMap<DisclosureTarget>(child =>
-      child === this.activitySpacer ? [] : [child as DisclosureTarget & Component]);
+      child === this.activityBoundary ? [] : [child as DisclosureTarget & Component]);
     if (this.binding.runtime.requested() === "flat" && this.items) {
       try { this.sync(); return this.detailChildren(); }
       catch { this.fault = true; this.releaseRows(); }

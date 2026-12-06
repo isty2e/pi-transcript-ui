@@ -3,6 +3,7 @@ import * as Pi from "@earendil-works/pi-coding-agent";
 import { isRecord } from "./intent.js";
 import { Box, Container, Markdown, Spacer, stripTerminalSequences, truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import { GROUP_BARRIER, GROUP_BRIDGE, stepAdjacentRun, type GroupingRole } from "./adjacent-runs.js";
+import { BlockBoundary, hasBlockGap } from "./block-boundary.js";
 import { recognizedToolOperation, type FileCapabilities } from "./classify.js";
 import { relatedGroupingPolicy, type GroupingKey, type GroupingPolicy, type ToolGroupingRole } from "./grouping-policy.js";
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts } from "./display.js";
@@ -317,7 +318,7 @@ function bindMessageAppearance(component: Component, role: MessageRole, appearan
     facts?: ReturnType<typeof assistantSpacing>): string[] | undefined => {
     const {userMessageBackground: background, userMessagePadding, blockSpacing} = appearance().layout;
     const gaps = facts?.beforeThinking ?? [];
-    let top = blockSpacing === "compact" ? facts?.leading ?? 0 : 0;
+    let top = hasBlockGap(blockSpacing) ? 0 : facts?.leading ?? 0;
     let lines = spaceThinking(native, gaps);
     if (top) {
       const padded = lines ?? native;
@@ -355,7 +356,7 @@ function bindMessageAppearance(component: Component, role: MessageRole, appearan
     const layout = gutter(width);
     const innerWidth = width - (layout?.columns ?? 0);
     const source = bolt.renderLive.call(component, innerWidth);
-    const compact = appearance().layout.blockSpacing === "compact";
+    const compact = !hasBlockGap(appearance().layout.blockSpacing);
     if (frame?.source === source && frame.revision === source.revision &&
         frame.marker === layout?.marker && frame.compact === compact && frame.width === width)
       return frame.styled;
@@ -585,16 +586,18 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     handleMouse: (event) => native(() => originalMouse?.call(tool, event)),
   };
   const inlineBody = body.children[0]?.render === spacerRender ? inlineNativeToolBody(tool, body) : body;
-  const spacer = new Spacer(1);
+  const boundary = new BlockBoundary(() => appearance().layout.blockSpacing);
   const projectedChildren = (): Component[] => {
     const current = group;
     const grouped = current !== null && current.members.length > 1;
     const first = !grouped || current.members[0] === binding;
     const {layout} = appearance();
-    const header: Component[] = first ? [...(layout.blockSpacing === "normal" ? [spacer] : []), ...(grouped ? [current] : [])] : [];
-    if (grouped && !current.expanded) return header;
-    if (projection?.items || !tool.expanded) return [...header, row];
-    return [...header, row, layout.toolOutputSpacing === "inline" ? inlineBody : body];
+    const rows: Component[] = grouped && first ? [current] : [];
+    if (!grouped || current.expanded) {
+      rows.push(row);
+      if (!projection?.items && tool.expanded) rows.push(layout.toolOutputSpacing === "inline" ? inlineBody : body);
+    }
+    return boundary.before(first ? "start" : "continuation", rows);
   };
   const target: DisclosureTarget = {
     kind: "item",
@@ -645,7 +648,7 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
       const height = child.render(event.width).length;
       if (event.y >= offset && event.y < offset + height) {
         if (child === body || child === inlineBody) return child.handleMouse?.({ ...event, y: event.y - offset, height });
-        if (child === spacer) return undefined;
+        if (child === boundary) return undefined;
         if (event.type === "press" && event.button === "left") return { handled: true };
         if (event.type === "click" && event.button === "left") {
           const selected = child === group ? group : target;

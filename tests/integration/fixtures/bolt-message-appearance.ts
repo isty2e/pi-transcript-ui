@@ -233,6 +233,27 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
     chat.clear();
     mode.renderSessionEntries(manager.buildContextEntries());
     const failedRead = (columns: number) => draw(columns).findLast(line => line.trimStart().startsWith("▸ Read "));
+    const spacing = (gap: readonly string[]) => {
+      const rows = draw();
+      const bindingRow = rows.indexOf("▸ " + bindingTitle);
+      const shellRow = rows.indexOf("▸ " + shellTitle);
+      const nextTool = rows.findIndex(line => line.includes("narrow-"));
+      assert.ok(bindingRow >= 0 && shellRow > bindingRow && nextTool > shellRow, "Notice boundaries lost their visible neighbors");
+      assert.deepEqual(rows.slice(bindingRow + 1, shellRow), gap, "Notice leading boundary");
+      assert.deepEqual(rows.slice(shellRow + 1, nextTool), gap, "Tool leading boundary after Notice");
+      return rows;
+    };
+    spacing([""]);
+    await save("Appearance", "Block spacing: Preset (Normal)", "Compact");
+    const compact = spacing([]);
+    click(compact, compact.indexOf("▸ " + shellTitle), 0);
+    const openNotice = draw();
+    const openShell = openNotice.indexOf("▾ " + shellTitle);
+    assert.deepEqual(openNotice.slice(openShell + 1, openShell + 3), ["", "NATIVE SHELL CONTENT"]);
+    click(openNotice, openShell, 0);
+    await save("Appearance", "Block spacing: Compact", "Normal");
+    spacing([""]);
+
     assert.ok(failedRead(40)?.startsWith("▸ Read "));
 
     // Change Pi's output padding at the same width, without remounting the transcript.

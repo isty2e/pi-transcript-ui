@@ -15,6 +15,9 @@ model {
     grouping = component 'Adjacent tool membership' {
       description 'Resolves rules and fallback keys from normalized tool facts. Computes local runs from keys and boundary roles without owning mounted components, bodies or folds. Source: src/grouping-policy.ts and src/adjacent-runs.ts.'
     }
+    blockBoundaries = component 'Outer block boundaries' {
+      description 'Applies the spacing setting at declared block starts. Host adapters identify supported native separators and keep ownership of their bodies, group membership and click geometry. Source: src/block-boundary.ts.'
+    }
     summaries = component 'Summary interpretation' {
       description 'Interprets request, phase and result evidence, counts recognized activities and aggregates scoped measurements. Direct tools, groups, Code activity and the appearance sample share caption fitting: normalize source text before styling and budget for status within the columns supplied by the host. Sources: src/tool-summary.ts, src/group-summary.ts, src/display.ts, src/caption-text.ts and src/summary-style.ts.'
     }
@@ -59,12 +62,14 @@ model {
     rows -[hostSeam]-> pi.tui 'Decorates mounted chat and tool components and reads the native assistant block layout'
     rows -[publicApi]-> pi.tui 'Uses native text, theme and Bash syntax highlighting'
     rows -> grouping 'Supplies normalized call facts and mounted order with boundary roles'
+    rows -> blockBoundaries 'Declares direct block starts and group continuations'
     rows -> summaries 'Supplies tool evidence, display policy and columns inside the shared transcript inset'
     rows -> code.items 'Attaches Code scopes and supplies the row and grouping toolkit'
     rows -> code.sources 'Reports published mount changes and supplies a native observation callback'
     code.items -> code.sources 'Binds the mounted parent and reads the same selected child evidence as the parent caption'
     code.items -> code.facts 'Reads recorded activity, output and admitted evidence'
     code.items -> grouping 'Partitions ordered siblings with the same adjacency rule'
+    code.items -> blockBoundaries 'Declares block starts for promoted activity'
     code.items -> summaries 'Uses common summary interpretation through the row toolkit'
     code.items -> code.bodies 'Opens a child body, saved preview or Script output'
     code.items -> rows 'Calls the injected row toolkit for summaries and requested patch bodies'
@@ -84,10 +89,12 @@ model {
 
     compaction -[format]-> pi.session 'Reads checkpoints and recognized notice sources'
     compaction -[hostSeam]-> pi.tui 'Binds native entries and their witnessed separators; uses native output padding for generated titles'
+    compaction -> blockBoundaries 'Uses the same outer gap for supported checkpoints, notices and user message separators'
     intent -[publicApi]-> pi.agent 'Adapts supported provider requests and extracts extension-owned purpose'
     intent -[publicApi]-> pi.session 'Appends and restores presentation-only purpose entries'
     settings -[publicApi]-> pi.tui 'Presents the editor and an inline appearance sample'
     settings -> summaries 'Fits the same caption projection to the preview area using the draft policy'
+    settings -> blockBoundaries 'Previews the draft block spacing'
     settings -> compaction 'Previews notice and checkpoint titles through the shared title formatter'
     settings -> settingsFile 'Reads a profile document and replaces it on an explicit save or selection'
   }
