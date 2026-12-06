@@ -40,6 +40,53 @@ it("requires known membership and keeps recorded order when only arguments were 
   expect(readCodeActivity("code", true, {...source, details: {...source.details, deliveryPending: true}}, undefined)).toBeUndefined();
 });
 
+it("projects the same recorded native call sequence when only the root outcome changes", () => {
+  const source = delivery([call("code/1", "first.txt"), call("code/2", "second.txt")]);
+  const success = readCodeActivity("code", true, source, undefined);
+  const failure = readCodeActivity("code", true, {...source, isError: true}, undefined);
+
+  expect(failure?.rows.map(row => row.record.id)).toEqual(["code/1", "code/2"]);
+  expect(failure?.rows).toEqual(success?.rows);
+  expect(failure?.outcome.isError).toBe(true);
+  expect(success?.outcome.isError).toBe(false);
+});
+
+it("keeps deep witnessed activity without exposing output omitted by an enclosing delivery", () => {
+  const middleCall = {id: "code/1", name: "exec", status: "ok", arguments: {code: "middle"}};
+  const deepCall = {id: "code/1/1", name: "exec", status: "ok", arguments: {code: "deep"}};
+  const leaf = call("code/1/1/1", "leaf.txt");
+  const leafResult = {content: [chunk("leaf output")]};
+  const exec = (cellId: string, child: typeof middleCall | typeof leaf, result: {content: unknown}, error?: string) => ({
+    content: [chunk(error ?? cellId)],
+    details: {codeMode: true, status: "result", cellId, statusPrefix: error !== undefined,
+      ...(error === undefined ? {} : {scriptError: error}),
+      traces: [{id: child.id, name: child.name, status: "done", nativeCallIds: [child.id], result}]},
+  });
+  const deep = exec("deep", leaf, leafResult, "omitted failure details");
+  const middle = exec("middle", deepCall, deep);
+  const source = {...exec("root", middleCall, {content: [chunk("limited delivery")]}),
+    nestedCalls: {complete: true, calls: [middleCall, deepCall, leaf]}};
+  const capture = new CodeActivityCapture("code");
+  capture.start("code", middleCall.id, middleCall.name, middleCall.arguments, "/fixture");
+  capture.start(middleCall.id, deepCall.id, deepCall.name, deepCall.arguments, "/fixture");
+  capture.start(deepCall.id, leaf.id, leaf.name, leaf.arguments, "/fixture");
+  capture.end(deepCall.id, leaf.id, leaf.name, leafResult, false);
+  capture.end(middleCall.id, deepCall.id, deepCall.name, deep, false);
+  capture.end("code", middleCall.id, middleCall.name, middle, false);
+  capture.finish(source, false);
+  capture.publish(source);
+
+  const live = readCodeActivity("code", false, source, capture);
+  expect(live?.rows.map(row => row.record.id)).toEqual([leaf.id]);
+  expect(live?.scripts.find(script => script.id === deepCall.id)?.failure).toEqual({output: undefined, error: undefined});
+  expect(live?.rows[0]?.preview).toBeUndefined();
+
+  const saved = readCodeActivity("code", false, {...exec("root", middleCall, middle), nestedCalls: source.nestedCalls}, undefined);
+  expect(saved?.rows.map(row => row.record.id)).toEqual([leaf.id]);
+  expect(saved?.scripts.find(script => script.id === deepCall.id)?.failure?.output?.content).toEqual(deep.content);
+  expect(saved?.rows[0]?.preview?.content).toContainEqual(leafResult.content[0]);
+});
+
 it("does not assume that a saved ordinary call accepting code was an exec cell", () => {
   const source = delivery([
     {...call("code/1", "first.txt"), name: "python", arguments: {path: "first.txt", code: "print(1)"}},

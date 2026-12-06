@@ -204,11 +204,11 @@ A retained Code card names the child activities it can identify. It uses `record
 
 #### Flat layout
 
-**Separate (flat)** shows verified calls from the script alongside ordinary tools. A Read, a successful Code invocation with two Reads, and another Read can form one four-call group. With **No grouping**, they appear as four separate rows. Expand individual rows as usual.
+**Separate (flat)** shows verified calls from the script alongside ordinary tools. A Read, a Code invocation with two verified Reads, and another Read can form one four-call group. With **No grouping**, they appear as four separate tool rows.
 
-With **Call & script output** set to **Show**, open **Script details** after the script's calls; if those calls are grouped, expand the group first. The details do not change the group or its call count. With **Hide**, a replaced script has no detail row.
+With **Call & script output** set to **Show**, open **Script details** or **Script failed** after the script's last displayed call. If that call is grouped, expand the group first. Nested scripts show their call path: `call 2.1` is the first call inside the outer script's second call. **Hide** omits these detail rows. Tool failures and retained Code cards still show their own status.
 
-A running, failed, yielded or unverified scope keeps an inspectable row. When Pi rebuilds the transcript, for example after reopening a session, switching branches, or compacting history, a nested script may stay separate because Pi did not save its outcome. An individual call can still appear even if only a preview or status is available.
+A scope that is still running, yielded or cannot be placed from the available evidence keeps its own card. A rebuilt transcript may show fewer flat calls if the saved record does not contain the inner script's result or establish the order of its calls.
 
 See the [Codemode setting](settings.md#codemode) and the [code invocation specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/code-invocation-presentation/spec.md).
 

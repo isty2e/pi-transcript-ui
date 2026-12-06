@@ -193,7 +193,7 @@ To restore the default appearance, select **Classic** and reset the independent 
 | Tool calls in Codemode | `display.codemode` | Separate (flat) (`"flat"`) | Separate (nested) (`"items"`) / Separate (flat) (`"flat"`) / Original (`"native"`) |
 | Call & script output | `display.showCodeSections` | Hide (`false`) | Show (`true`) / Hide (`false`) |
 
-In **Tools & groups**, **Separate (nested)** keeps tool calls inside the Code card. **Separate (flat)** replaces an eligible card with its verified calls, which can join neighboring tool groups. **Call & script output** controls separate script details in either layout. **Original** opens the whole renderer Pi selects and leaves the saved Show/Hide choice in place. Both settings are per profile. They apply to Pi Codemode and compatible JavaScript `exec` calls. See [browsing Codemode and exec](usage.md#codemode).
+In **Tools & groups**, **Separate (nested)** keeps tool calls inside the Code card. **Separate (flat)** replaces an eligible card with its verified calls, which can join neighboring tool groups. **Call & script output** controls script details, including failures of scripts whose cards Flat replaces. **Original** opens the whole renderer Pi selects and leaves the saved Show/Hide choice in place. Both settings are per profile. They apply to Pi Codemode and compatible JavaScript `exec` calls. See [browsing Codemode and exec](usage.md#codemode).
 
 These defaults apply to all starting appearances and to omitted fields in existing settings. If your file used the old Show default by omitting the key, select **Show** to save it explicitly.
 

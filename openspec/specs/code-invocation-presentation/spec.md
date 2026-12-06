@@ -8,7 +8,7 @@ Present activity and output from supported code invocations consistently while p
 
 ### Requirement: Project verified Code scopes as tool activity
 
-In Separate (flat), a supported Code scope SHALL contribute its actual tool activity in place of its card when it has a confirmed successful end and a nonempty, verifiably ordered activity sequence. A Code scope that cannot be replaced SHALL remain inspectable. The placement choice SHALL NOT determine whether separate script details are offered.
+In Separate (flat), a supported Code scope with a confirmed completed script result and nonempty, verifiably ordered activity SHALL publish its verified calls regardless of success. A scope that cannot be replaced SHALL stay inspectable. A replaced script's outcome SHALL NOT add a tool call or change call order, grouping, nesting or tool failure counts.
 
 #### Scenario: Show known nested activity
 
@@ -18,9 +18,15 @@ In Separate (flat), a supported Code scope SHALL contribute its actual tool acti
 
 #### Scenario: Keep an unresolved scope visible
 
-- **WHEN** a scope is pending, yielded, terminated, failed, empty, opaque, protected, or its sequence or own outcome cannot be established
+- **WHEN** a scope is pending, yielded, terminated, empty, opaque, protected, or its sequence or own outcome cannot be established
 - **THEN** it remains a separate row with the available outcome and inspection; its unpromoted descendants do not also appear as peer rows
-- **AND** a failed script remains visible even when its tools succeeded
+
+#### Scenario: Keep verified activity flat when a script fails
+
+- **WHEN** a root or nested script with verified activity fails, including after successful child calls
+- **THEN** its verified calls keep their flat order, depth and grouping
+- **AND** the tool summary reports only failures of its member calls
+- **AND** Call & script output set to Hide omits script disclosures for replaced scopes, not tool failures or retained Code rows
 
 #### Scenario: A retained scope cannot be placed without losing order
 
@@ -36,7 +42,15 @@ In Separate (flat), a supported Code scope SHALL contribute its actual tool acti
 
 - **WHEN** Call & script output is Show and the current publication supplies details for a replaced scope
 - **THEN** the details are available under a separate disclosure, once at the scope's last member, inside its group if applicable
+- **AND** folding that tool group hides both its members and the script disclosures they anchor
 - **AND** showing or expanding the details does not add a call or change membership
+
+#### Scenario: Distinguish nested scripts by call path
+
+- **WHEN** Show offers details for multiple nested scopes, including those that share a tool name
+- **THEN** each nested disclosure identifies its own path of one-based direct call positions from the outer script
+- **AND** each disclosure reflects only that scope's outcome and opens its available result, without opening or relabeling other calls
+- **AND** a successful intermediate script remains part of the path without being shown as failed
 
 #### Scenario: Hide script sections when child calls cannot be identified
 
@@ -59,6 +73,18 @@ Separate (flat) SHALL use only the current, linked evidence for each scope. When
 - **WHEN** a rebuilt invocation has a nested exec record but does not establish the exec cell's own outcome
 - **THEN** that scope is retained and the adjacent group does not cross it
 - **AND** its recorded descendants are not promoted a second time
+
+#### Scenario: A saved nested scope retains its own script result
+
+- **WHEN** the saved outer delivery links an inner script's own final result and its direct calls match the recorded sequence
+- **THEN** the inner scope can contribute those calls and its confirmed outcome without a live observation
+- **AND** only retained content or separately verified renderer evidence is used for its details
+
+#### Scenario: An enclosing delivery omits a nested script’s result
+
+- **WHEN** live evidence confirms the inner script and its calls but an enclosing result omits its output
+- **THEN** the verified calls can stay visible and Show can still report the script failure
+- **AND** opening that failure does not recover content omitted by the enclosing delivery
 
 #### Scenario: A saved tool call lacks a renderer result
 

@@ -6,7 +6,7 @@ import { retainJson, RETAINED_CHILD_BYTES } from "./retained-json.js";
 import { codeRequest, hasSavedCodeResult, isExecCodeRequest, readExecDelivery, readRecordedActivity, type RecordedActivity } from "./saved-invocation.js";
 import { summarizeActivity, type CodeInvocationSummary } from "./summary.js";
 import type { CompletedInput } from "./activity-body.js";
-import type { ScriptOutput } from "./output.js";
+import { scriptOutput, type ScriptOutput } from "./output.js";
 
 // Pi's nested-call recorder drops entries beyond this limit.
 export const MAX_RECORDED_ACTIVITY = 256;
@@ -18,7 +18,7 @@ interface Observation {
   readonly cwd: string;
   readonly children: RecordedActivity[];
   terminal?: {readonly isError: boolean; readonly result: Record<string, unknown> | undefined};
-  scope?: {readonly proof: Receipt | undefined};
+  scope?: {readonly proof: ScopeFacts | undefined};
 }
 
 /** Mutable only while one model-issued call owns the nested events. */
@@ -49,8 +49,7 @@ export class CodeActivityCapture {
         const native = name === "codemode";
         const proof = receipt(native, {...result, isError}, call.children);
         // Keep the terminal scope proof even when its renderer input exceeds the payload budget.
-        call.scope = {proof: proof && {outcome: proof.outcome, records: proof.records,
-          previews: undefined, deliveries: native ? undefined : new Map()}};
+        call.scope = {proof: proof && {outcome: proof.outcome, records: proof.records}};
       }
     } catch { /* Unreadable scope evidence must not affect the tool. */ }
     const retained = retainJson(result, this.budget);
@@ -108,14 +107,18 @@ export interface CodeActivityRow extends RecordedActivity {
 
 export interface CodeActivityScript {
   readonly id: string;
+  readonly name: string;
+  readonly callPath: readonly number[];
   readonly after: string;
   readonly input: CompletedInput | undefined;
   readonly preview: SavedActivityPreview | undefined;
+  readonly failure: {readonly output: ScriptOutput | undefined; readonly error: string | undefined} | undefined;
 }
 
 export interface CodeActivity {
   readonly rows: readonly CodeActivityRow[];
   readonly scripts: readonly CodeActivityScript[];
+  readonly outcome: ParentOutcome;
   readonly output: ScriptOutput | undefined;
 }
 
@@ -125,9 +128,12 @@ interface Node extends RecordedActivity {
   last: number;
 }
 
-interface Receipt {
+interface ScopeFacts {
   readonly outcome: ParentOutcome;
   readonly records: readonly RecordedActivity["record"][];
+}
+
+interface Receipt extends ScopeFacts {
   readonly previews: ReadonlyMap<ActivityRecord, SavedActivityPreview> | undefined;
   /** Undefined only for a native scope, whose renderer can use matched live events. */
   readonly deliveries: ReadonlyMap<ActivityRecord, {readonly args: unknown; readonly result: unknown}> | undefined;
@@ -163,7 +169,7 @@ function receipt(native: boolean, source: Record<string, unknown>, direct: reado
     records: direct.map(node => node.record), previews: undefined, deliveries: undefined};
 }
 
-function confirmedScope(proof: Receipt | undefined, direct: readonly Node[]): Receipt | undefined {
+function confirmedScope(proof: ScopeFacts | undefined, direct: readonly Node[]): ScopeFacts | undefined {
   if (!proof || proof.records.length !== direct.length) return undefined;
   const expected = new Map(proof.records.map(record => [record.id, record]));
   return direct.every(({record}) => {
@@ -215,35 +221,53 @@ function rendererInput(node: Node, proof: Receipt): CompletedInput | undefined {
 
 interface PlacedRow {readonly row: CodeActivityRow; readonly last: number}
 interface PlacedActivity {readonly rows: PlacedRow[]; readonly scripts: CodeActivityScript[]}
+interface ScopeDelivery {readonly receipt: Receipt; readonly allowRendererInputs: boolean}
 type DescribeChild = (child: RecordedActivity, input: CompletedInput | undefined) => ToolActivity | undefined;
 
-function projectScope(proof: Receipt, children: readonly Node[], bodies: boolean, describe?: DescribeChild): PlacedActivity | undefined {
-  if (proof.outcome.isError || proof.outcome.cell || children.length === 0) return undefined;
+function projectScope(outcome: ParentOutcome, children: readonly Node[], delivery: ScopeDelivery | undefined,
+  path: readonly number[], describe?: DescribeChild): PlacedActivity | undefined {
+  if (outcome.cell || children.length === 0) return undefined;
   const rows: PlacedRow[] = [], scripts: CodeActivityScript[] = [];
-  for (const node of children) {
+  for (const [index, node] of children.entries()) {
     const {record, args, observed} = node;
-    const terminal = observed?.terminal, result = terminal?.result;
-    const input = bodies ? rendererInput(node, proof) : undefined;
+    const result = observed?.terminal?.result;
+    const input = delivery?.allowRendererInputs ? rendererInput(node, delivery.receipt) : undefined;
     const native = record.name === "codemode";
     const request = args ?? observed?.args;
-    const identified = native || observed?.scope !== undefined || hasSavedCodeResult(result);
+    const savedResult = delivery?.receipt.deliveries?.get(record)?.result;
+    const deliveredResult = input?.result ?? (isRecord(savedResult) ? {...savedResult, isError: record.status === "error"} : undefined);
+    const candidate = deliveredResult && (native || hasSavedCodeResult(deliveredResult))
+      ? receipt(native, deliveredResult, node.children) : undefined;
+    const identified = native || observed?.scope !== undefined || hasSavedCodeResult(result) || candidate !== undefined;
     const possibleScript = identified ||
       (!result && (isExecCodeRequest(record.name, request) || node.children.length > 0 && codeRequest(request) !== undefined));
-    const known = identified && result ? receipt(native, {...result, isError: terminal?.isError}, node.children)
-      : confirmedScope(observed?.scope?.proof, node.children);
-    const preview = bodies ? proof.previews?.get(record) : undefined;
-    const descendants = known && projectScope(known, node.children, input !== undefined, describe);
-    if (descendants) {
+
+    // An observation can establish what ran even when an enclosing delivery omitted its result.
+    const witnessed = confirmedScope(observed?.scope?.proof, node.children);
+    const deliveredScope = candidate && (!witnessed ||
+      (candidate.outcome.isError === witnessed.outcome.isError && candidate.outcome.cell === witnessed.outcome.cell))
+      ? candidate : undefined;
+    const known = deliveredScope ?? witnessed;
+    const nestedDelivery = deliveredScope && {receipt: deliveredScope, allowRendererInputs: input !== undefined};
+    const preview = delivery?.receipt.previews?.get(record);
+    const callPath = [...path, index + 1];
+    const descendants = known && projectScope(known.outcome, node.children, nestedDelivery, callPath, describe);
+    if (known && descendants) {
       rows.push(...descendants.rows);
       scripts.push(...descendants.scripts);
-      if (input || preview) scripts.push({id: record.id, after: descendants.rows.at(-1)!.row.record.id, input, preview});
+      const failure = known.outcome.isError
+        ? {output: deliveredScope?.output ?? (input && deliveredScope ? scriptOutput(input.result) : undefined), error: record.error}
+        : undefined;
+      if (input || preview || failure) scripts.push({
+        id: record.id, name: record.name, callPath, after: descendants.rows.at(-1)!.row.record.id, input, preview, failure,
+      });
       continue;
     }
 
     const status = known?.outcome.isError ? "error" :
       possibleScript && !known && record.status === "ok" ? "running" : record.status;
     const kinds = known && describe && new Map(node.children.map(child =>
-      [child.record.id, describe(child, input ? rendererInput(child, known) : undefined)] as const));
+      [child.record.id, describe(child, nestedDelivery?.allowRendererInputs ? rendererInput(child, nestedDelivery.receipt) : undefined)] as const));
     const availableCode = possibleScript ? {activity: {
       ...summarizeActivity(known?.records, "settled", undefined, child => child.id ? kinds?.get(child.id) : undefined),
       cell: known?.outcome.cell},
@@ -280,8 +304,8 @@ export function readCodeActivity(id: string, native: boolean, source: Record<str
 
   const children = makeInventory(id, recorded, live);
   const proof = children && receipt(native, source, children);
-  const activity = proof && projectScope(proof, children, true, describe);
-  if (!activity) return undefined;
+  const activity = proof && projectScope(proof.outcome, children, {receipt: proof, allowRendererInputs: true}, [], describe);
+  if (!proof || !activity) return undefined;
   return {rows: activity.rows.map(({row}) => row), scripts: activity.scripts,
-    output: proof?.output};
+    outcome: proof.outcome, output: proof.output};
 }
