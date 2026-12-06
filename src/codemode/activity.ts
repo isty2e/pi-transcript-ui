@@ -108,6 +108,7 @@ export interface CodeActivityRow extends RecordedActivity {
 export interface CodeActivityScript {
   readonly id: string;
   readonly name: string;
+  readonly callPath: readonly number[];
   readonly after: string;
   readonly input: CompletedInput | undefined;
   readonly preview: SavedActivityPreview | undefined;
@@ -224,10 +225,10 @@ interface ScopeDelivery {readonly receipt: Receipt; readonly allowRendererInputs
 type DescribeChild = (child: RecordedActivity, input: CompletedInput | undefined) => ToolActivity | undefined;
 
 function projectScope(outcome: ParentOutcome, children: readonly Node[], delivery: ScopeDelivery | undefined,
-  describe?: DescribeChild): PlacedActivity | undefined {
+  path: readonly number[], describe?: DescribeChild): PlacedActivity | undefined {
   if (outcome.cell || children.length === 0) return undefined;
   const rows: PlacedRow[] = [], scripts: CodeActivityScript[] = [];
-  for (const node of children) {
+  for (const [index, node] of children.entries()) {
     const {record, args, observed} = node;
     const result = observed?.terminal?.result;
     const input = delivery?.allowRendererInputs ? rendererInput(node, delivery.receipt) : undefined;
@@ -249,7 +250,8 @@ function projectScope(outcome: ParentOutcome, children: readonly Node[], deliver
     const known = deliveredScope ?? witnessed;
     const nestedDelivery = deliveredScope && {receipt: deliveredScope, allowRendererInputs: input !== undefined};
     const preview = delivery?.receipt.previews?.get(record);
-    const descendants = known && projectScope(known.outcome, node.children, nestedDelivery, describe);
+    const callPath = [...path, index + 1];
+    const descendants = known && projectScope(known.outcome, node.children, nestedDelivery, callPath, describe);
     if (known && descendants) {
       rows.push(...descendants.rows);
       scripts.push(...descendants.scripts);
@@ -257,7 +259,7 @@ function projectScope(outcome: ParentOutcome, children: readonly Node[], deliver
         ? {output: deliveredScope?.output ?? (input && deliveredScope ? scriptOutput(input.result) : undefined), error: record.error}
         : undefined;
       if (input || preview || failure) scripts.push({
-        id: record.id, name: record.name, after: descendants.rows.at(-1)!.row.record.id, input, preview, failure,
+        id: record.id, name: record.name, callPath, after: descendants.rows.at(-1)!.row.record.id, input, preview, failure,
       });
       continue;
     }
@@ -302,7 +304,7 @@ export function readCodeActivity(id: string, native: boolean, source: Record<str
 
   const children = makeInventory(id, recorded, live);
   const proof = children && receipt(native, source, children);
-  const activity = proof && projectScope(proof.outcome, children, {receipt: proof, allowRendererInputs: true}, describe);
+  const activity = proof && projectScope(proof.outcome, children, {receipt: proof, allowRendererInputs: true}, [], describe);
   if (!proof || !activity) return undefined;
   return {rows: activity.rows.map(({row}) => row), scripts: activity.scripts,
     outcome: proof.outcome, output: proof.output};

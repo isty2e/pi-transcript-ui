@@ -90,7 +90,7 @@ class SectionRow implements Component, DisclosureTarget {
     this.headerValue = this.makeHeader();
   }
   private get flat(): ScriptSection | undefined { return typeof this.role === "object" ? this.role : undefined; }
-  get failedScript(): boolean {
+  private get failedScript(): boolean {
     const flat = this.flat;
     return flat !== undefined && (flat.script ? flat.script.failure !== undefined : flat.publication.outcome.isError);
   }
@@ -105,9 +105,9 @@ class SectionRow implements Component, DisclosureTarget {
       const flat = this.flat, indent = captionIndent(width, flat ? flat.anchor.group ? 2 : 0 : this.scope.headingIndent);
       const failed = this.failedScript;
       const action = failed ? "Script failed" : flat ? "Script details" : this.role === "source" ? "Call" : "Script output";
-      const scriptName = captionText((failed ? flat?.script?.name : flat?.script?.input?.name) ?? "").trim();
+      const script = flat?.script;
       const rest = this.role === "output" ? ` (${this.scope.outputCount} ${this.scope.formattedOutput ? "sections" : "items"})`
-        : scriptName ? ` — ${scriptName}` : "";
+        : script ? ` — ${captionText(script.name).trim()} (call ${script.callPath.join(".")})` : "";
       return " ".repeat(indent) + format({ marker: this.expanded ? "▾" : "▸", action, rest,
         ...(failed ? {accent: {kind: "failed-summary"}} : {}) });
     });
@@ -125,13 +125,12 @@ class SectionRow implements Component, DisclosureTarget {
     const {binding} = this.scope;
     if (!binding.ownsPublication(flat.publication)) return [];
     const controls = {setExpanded: (expanded: boolean) => this.setExpanded(expanded), invalidate: () => this.scope.changed()};
-    const show = this.scope.toolkit.showScriptSections;
     const script = flat.script;
-    this.body ??= show && script && (script.input || script.preview?.content.length)
+    this.body ??= script && (script.input || script.preview?.content.length)
       ? binding.createActivityBody(script, true, {...controls, inlineOutput: this.scope.inlineToolOutput, status: () => this.unavailable()})
-      : binding.createActivityOutput(flat.publication, controls, script, show);
+      : binding.createActivityOutput(flat.publication, controls, script);
     this.body?.appearance(binding.runtime.appearance());
-    if (script || !show) return [this.body ?? this.unavailable()];
+    if (script) return [this.body ?? this.unavailable()];
     return this.body ? [this.scope.sourceBody, this.body] : [this.scope.sourceBody];
   }
   private unavailable(): Text {
@@ -549,6 +548,11 @@ export class CodemodeScope implements Component, CodemodeProjection {
   }
 
   private addScriptSections(publication: CodeActivityPublication, sameEntry = false): void {
+    if (!this.toolkit.showScriptSections) {
+      this.releaseScriptSections();
+      return;
+    }
+
     const reusable = new Map<string, SectionRow>();
     if (sameEntry) {
       for (const sections of this.scriptSections.values()) for (const section of sections) reusable.set(section.scriptId, section);
@@ -568,10 +572,10 @@ export class CodemodeScope implements Component, CodemodeProjection {
     };
     for (const script of publication.scripts) {
       const anchor = anchors.get(script.after);
-      if (anchor && (script.failure || this.toolkit.showScriptSections)) append(anchor, script);
+      if (anchor) append(anchor, script);
     }
     const last = this.promoted.at(-1);
-    if (last && (publication.outcome.isError || this.toolkit.showScriptSections)) append(last);
+    if (last) append(last);
     for (const section of reusable.values()) section.dispose();
   }
 
@@ -587,7 +591,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
       if (!row.group) return this.activityBoundary.before("start", content);
       const heading: Component[] = row.firstInGroup ? [row.group] : [];
       return this.activityBoundary.before(row.firstInGroup ? "start" : "continuation",
-        [...heading, ...(row.group.expanded ? content : scripts.filter(section => section.failedScript))]);
+        [...heading, ...(row.group.expanded ? content : [])]);
     });
   }
 

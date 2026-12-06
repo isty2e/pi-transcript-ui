@@ -120,11 +120,11 @@ model {
     output -> bodyAdapter 'Supplies separate text and media'
     bodyAdapter -> items 'Realizes bodies during scope preparation'
     activitySlots = projection 'Flattened Code slot contribution' {
-      description 'In Separate (flat), a native slot retains the Code row or contributes verified tool rows in observed order. A replaced scope anchors its script disclosure at its last member. A failure remains visible independent of tool grouping and optional sections; it adds no tool member. The attachment owns cross-slot grouping; Code owns each scoped renderer or preview.'
+      description 'In Separate (flat), a native slot retains the Code row or contributes verified tool rows in observed order. With Show, a replaced scope anchors its script disclosure at its last member, inside the group when applicable. A nested disclosure identifies the call path in the verified inventory. Script outcomes do not enter tool grouping. The attachment owns cross-slot grouping; Code owns each scoped renderer or preview.'
     }
   }
   codeDomain.invocation -> codeDomain.activitySlots 'Supplies current scope bindings'
   codeDomain.activity -> codeDomain.activitySlots 'Supplies verified tool order'
-  codeDomain.outcome -> codeDomain.activitySlots 'Supplies confirmed failures separately from verified tool placement'
+  codeDomain.outcome -> codeDomain.activitySlots 'Supplies script status for optional details independently of tool placement'
   codeDomain.activitySlots -> toolsDomain.ordering 'Supplies promoted members and retained boundaries'
 }

@@ -1027,15 +1027,12 @@ export class CodemodeParent {
   }
 
   createActivityOutput(publication: CodeActivityPublication, controls: BodyControls,
-    script: CodeActivityScript | undefined, showDetails: boolean): CompletedBody | undefined {
+    script: CodeActivityScript | undefined): CompletedBody | undefined {
     const owned = () => this.ownsPublication(publication) && (script === undefined || this.ownsActivity(script));
     if (!owned()) return undefined;
     const output = script ? script.failure?.output
       : publication.output ?? (this.native ? scriptOutput(this.activityView?.entry.message) : undefined);
-    // An exec receipt identifies the script status block. Native output may be combined.
-    const content = output ? (!showDetails && output.leadingInformationBlocks
-      ? output.content.slice(0, 1) : formattedOutput(output)?.get(output) ?? output.content)
-      : showDetails ? script?.preview?.content : undefined;
+    const content = output ? formattedOutput(output)?.get(output) ?? output.content : undefined;
     const error = script?.failure?.error;
     const visible = content?.length ? content : error ? [{type: "text", text: error}] : undefined;
     if (!visible) return undefined;

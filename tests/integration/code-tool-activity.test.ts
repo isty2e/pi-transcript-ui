@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { findPackageJSON } from "node:module";
 import { readFile, writeFile } from "node:fs/promises";
 import { getPackageDir, ToolExecutionComponent, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { Container, MouseRegion, Text, stripTerminalSequences } from "@earendil-works/pi-tui";
+import { Container, MouseRegion, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { compactionFixture, usage } from "./fixtures/compaction.js";
 import { parseSettingsDocument, selectedProfile, type CodeLayout } from "../../src/settings.js";
 
@@ -21,9 +21,10 @@ function click(host: TestHost, rows: readonly string[], pattern: RegExp) {
 
 async function runNestedActivity(failed: boolean, codeLayout?: CodeLayout,
   {outerExec = false, outerFailed = false, oversized = false, redact = false, yielded = false, omitFirst = false, onlyRead = false, noGrouping = false,
-    showCodeSections, commandsAround = false, printOnly = false, redactFailure = false, inspectWhileReading}:
+    showCodeSections, commandsAround = false, printOnly = false, redactFailure = false, grandchildFailure = false, inspectWhileReading}:
   {outerExec?: boolean; outerFailed?: boolean; oversized?: boolean; redact?: boolean; yielded?: boolean; omitFirst?: boolean; onlyRead?: boolean;
     noGrouping?: boolean; showCodeSections?: boolean; commandsAround?: boolean; printOnly?: boolean; redactFailure?: boolean;
+    grandchildFailure?: boolean;
     inspectWhileReading?(host: TestHost): void} = {}) {
   const starts: {id: string; parent: string | undefined; name: string}[] = [];
   const ends: {id: string; parent: string | undefined; error: boolean; result: unknown}[] = [];
@@ -77,11 +78,22 @@ async function runNestedActivity(failed: boolean, codeLayout?: CodeLayout,
               trace(c.toolCall.id, "read", {content: c.result.content})]}};
         }
         if (!outerExec) await sibling;
+        if (grandchildFailure && args.code === "fixture") {
+          const grandchild = await ctx.executeTool("exec", {code: "grandchild"});
+          const child = {content: grandchild.result.content, details: grandchild.result.details};
+          return {content: [text(failed ? "Script error: INNER FAILURE" : "INNER OUTPUT ONLY")], details: {
+            codeMode: true, status: "result", statusPrefix: failed, cellId: "inner",
+            ...(failed ? {scriptError: "INNER FAILURE"} : {}),
+            traces: [trace(grandchild.toolCall.id, "exec", child)],
+          }};
+        }
         const leaf = await ctx.executeTool("read", {path: "d.txt"});
-        const output = failed ? "Script error: INNER FAILURE" : yielded ? "CELL YIELDED" : "INNER OUTPUT ONLY";
+        const error = args.code === "grandchild" ? "DEEPEST FAILURE" : failed ? "INNER FAILURE" : undefined;
+        const output = error ? "Script error: " + error : yielded ? "CELL YIELDED" : "INNER OUTPUT ONLY";
         return {content: [text(oversized ? output + " ".repeat(600_000) : output)], details: {
-          codeMode: true, status: yielded ? "yielded" : "result", statusPrefix: failed || yielded, cellId: "inner",
-          ...(failed ? {scriptError: "INNER FAILURE"} : {}),
+          codeMode: true, status: yielded ? "yielded" : "result", statusPrefix: !!error || yielded,
+          cellId: args.code === "grandchild" ? "grandchild" : "inner",
+          ...(error ? {scriptError: error} : {}),
           traces: [trace(leaf.toolCall.id, "read", {content: leaf.result.content})],
         }};
       }});
@@ -254,17 +266,22 @@ it("does not group Code as an atomic execution while its first child is running"
     }});
 });
 
-it.each([false, true])("keeps an interleaved failed script flat and independently inspectable (Show: %s)", async showCodeSections => {
+it.each([false, true])("keeps an interleaved failed script flat with optional details (Show: %s)", async showCodeSections => {
   const {host} = await runNestedActivity(true, "flat", {showCodeSections});
   const folded = host.lines();
-  const failure = /Script failed.*exec/;
+  const failure = /Script failed.*exec \(call 2\)$/;
   expect(folded.join("\n")).toContain("Read 5 files");
-  expect(folded.filter(line => failure.test(line))).toHaveLength(1);
-  expect(folded.join("\n")).not.toMatch(/FILE [a-e]|Ran code|INNER FAILURE/);
+  expect(folded.join("\n")).not.toMatch(/FILE [a-e]|Ran code|Script failed|INNER FAILURE/);
 
-  expect(click(host, folded, failure)?.handled).toBe(true);
-  expect(host.render()).toContain("INNER FAILURE");
-  expect(host.render()).not.toMatch(/FILE [a-e]|OUTER PRINT ONLY/);
+  expect(click(host, folded, /Read 5 files/)?.handled).toBe(true);
+  const grouped = host.lines();
+  if (showCodeSections) {
+    expect(click(host, grouped, failure)?.handled).toBe(true);
+    expect(host.render()).toContain("INNER FAILURE");
+    expect(host.render()).not.toMatch(/FILE [a-e]|OUTER PRINT ONLY/);
+  } else {
+    expect(grouped.join("\n")).not.toMatch(/Script (?:failed|details)|INNER FAILURE/);
+  }
   host.mode.setToolsExpanded(true);
   const expanded = host.lines();
   expect(expanded.flatMap(line => /^\s*FILE ([a-e])\s*$/.exec(line)?.[1] ?? [])).toEqual(["a", "b", "c", "d", "e"]);
@@ -274,34 +291,48 @@ it.each([false, true])("keeps an interleaved failed script flat and independentl
   expect(expanded.join("\n").includes("OUTER PRINT ONLY")).toBe(showCodeSections);
 });
 
-it("keeps both exec failures inspectable when the outer receipt retains the inner result", async () => {
-  const {host} = await runNestedActivity(true, "flat", {outerExec: true, outerFailed: true, showCodeSections: false});
+it.each([false, true])("distinguishes nested exec results before and after replay (grouping disabled: %s)", async noGrouping => {
+  const {host} = await runNestedActivity(!noGrouping, "flat",
+    {outerExec: true, outerFailed: true, grandchildFailure: true, noGrouping, showCodeSections: true});
+  const group = /Read (?:5 files|\(5 calls)/;
+  const deepest = /Script failed.*exec \(call 2\.1\)$/;
+  const middle = /Script (?:failed|details).*exec \(call 2\)$/;
+  const outer = /Script failed$/;
   for (const replay of [false, true]) {
     if (replay) host.draw();
-    const folded = host.lines();
-    expect(folded.join("\n")).toMatch(/Read (?:5 files|\(5 calls)/);
-    expect(folded.filter(line => /Script failed/.test(line))).toHaveLength(2);
+    if (!noGrouping) {
+      const folded = host.lines();
+      expect(folded.join("\n")).not.toContain("Script failed");
+      expect(click(host, folded, group)?.handled).toBe(true);
+    }
+    const rows = host.lines();
+    expect(rows.filter(line => /Script failed/.test(line))).toHaveLength(noGrouping ? 2 : 3);
+    expect(rows.find(line => middle.test(line))).toContain(noGrouping ? "Script details" : "Script failed");
+    expect(host.mode.chatContainer.render(40).every(line => visibleWidth(line) <= 40)).toBe(true);
 
-    expect(click(host, folded, /Script failed.*exec/)?.handled).toBe(true);
-    expect(host.render()).toContain("INNER FAILURE");
-    expect(click(host, host.lines(), /Script failed\s*$/)?.handled).toBe(true);
-    expect(host.render()).toContain("OUTER FAILURE");
-    expect(host.render()).not.toMatch(/OUTER PRINT ONLY|Show source|FILE [a-e]/);
+    for (const [label, result] of [[deepest, "DEEPEST FAILURE"], [middle, noGrouping ? "INNER OUTPUT ONLY" : "INNER FAILURE"],
+      [outer, "OUTER FAILURE"]] as const) {
+      expect(click(host, host.lines(), label)?.handled).toBe(true);
+      const expanded = host.render();
+      expect(expanded.match(/DEEPEST FAILURE|INNER FAILURE|INNER OUTPUT ONLY|OUTER FAILURE/g)).toEqual([result]);
+      expect(expanded).not.toMatch(/FILE [a-e]/);
+      expect(click(host, host.lines(), label)?.handled).toBe(true);
+    }
   }
 });
 
 it("retains a witnessed scope failure when the delivered preview omits its failure facts", async () => {
-  const {host} = await runNestedActivity(true, "flat", {outerExec: true, redactFailure: true, showCodeSections: false});
+  const {host} = await runNestedActivity(true, "flat", {outerExec: true, redactFailure: true, showCodeSections: true});
   const folded = host.lines();
-  expect(folded.join("\n")).toMatch(/Read (?:5 files|\(5 calls)/);
-  expect(click(host, folded, /Script failed.*exec/)?.handled).toBe(true);
-  expect(host.render()).toContain("Script failure details unavailable");
-  expect(host.render()).not.toMatch(/INNER FAILURE|SAVED OUTPUT ONLY/);
+  expect(click(host, folded, /Read (?:5 files|\(5 calls)/)?.handled).toBe(true);
+  expect(click(host, host.lines(), /Script failed.*exec \(call 2\)$/)?.handled).toBe(true);
+  expect(host.render()).toContain("SAVED OUTPUT ONLY");
+  expect(host.render()).not.toContain("INNER FAILURE");
 });
 
 it("keeps a failed scope visible when its own output exceeded the live retention budget", async () => {
-  const {host} = await runNestedActivity(true, "flat", {oversized: true, showCodeSections: false});
-  expect(host.render()).toMatch(/Read (?:5 files|\(5 calls)/);
+  const {host} = await runNestedActivity(true, "flat", {oversized: true, showCodeSections: true});
+  expect(click(host, host.lines(), /Read (?:5 files|\(5 calls)/)?.handled).toBe(true);
   expect(click(host, host.lines(), /Script failed.*exec/)?.handled).toBe(true);
   expect(host.render()).toContain("Script failure details unavailable");
   expect(host.render()).not.toContain("INNER FAILURE");
@@ -366,8 +397,8 @@ it.each([{outerExec: true, redact: true}, {oversized: true}])("groups witnessed 
   }
 });
 
-it("uses one group starting at a promoted row for keyboard and pointer, then withdraws it before paint", async () => {
-  const {host, result} = await runNestedActivity(false, "flat", {omitFirst: true, showCodeSections: true});
+it("keeps the same flat rows visible to keyboard and pointer, then withdraws them before paint", async () => {
+  const {host, result} = await runNestedActivity(true, "flat", {omitFirst: true, showCodeSections: true});
   const runner = host.owner.session.extensionRunner;
   const opened = runner.getCommand("transcript-ui")!.handler("tools", runner.createCommandContext());
   const navigator = await vi.waitFor(() => {
@@ -383,6 +414,7 @@ it("uses one group starting at a promoted row for keyboard and pointer, then wit
     expect(expanded).toContain("1/7");
     expect(expanded.match(/Read 4 files/g)).toHaveLength(1);
     expect(expanded.indexOf("c.txt")).toBeLessThan(expanded.indexOf("d.txt"));
+    expect(expanded).toContain("Script failed — exec (call 2)");
 
     expect(click(host, host.lines(), /Read.*d\.txt/)?.handled).toBe(true);
     const oldFrame = host.lines();
@@ -393,9 +425,9 @@ it("uses one group starting at a promoted row for keyboard and pointer, then wit
     const entry = host.manager.getBranch().find(candidate => candidate.type === "message" && candidate.message === result)!;
     host.manager.branch(entry.parentId!);
     await runner.emit({type: "session_tree", oldLeafId, newLeafId: entry.parentId!});
-    expect(navigation()).not.toMatch(/Read 4 files|d\.txt|Script details/);
-    expect(click(host, oldFrame, /Script details — exec/)?.handled).toBe(true);
-    expect(host.render()).not.toMatch(/FILE d|Read 4 files|INNER OUTPUT ONLY/);
+    expect(navigation()).not.toMatch(/Read 4 files|d\.txt|Script failed|Script details/);
+    expect(click(host, oldFrame, /Script failed — exec/)?.handled).toBe(true);
+    expect(host.render()).not.toMatch(/FILE d|Read 4 files|INNER FAILURE/);
   } finally {
     navigator.handleInput!("\x1b");
     await opened;
