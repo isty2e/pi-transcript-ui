@@ -1,7 +1,7 @@
 import { Box, Container, MouseRegion, TruncatedText, stripTerminalSequences, visibleWidth,
   type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { BlockBoundary, isNativeBlockSpacer, type BlockSpacing } from "../block-boundary.js";
-import { paintCaption } from "../caption-text.js";
+import { captionText, paintCaption } from "../caption-text.js";
 import { isRecord } from "../intent.js";
 import type { NoticeHeading } from "./source.js";
 import { fitNoticeTitle, type PaintNoticeTitle } from "./title.js";
@@ -94,6 +94,7 @@ export class OrdinaryNoticeView extends Container {
   private nativeOnly = false;
   private foldedText: string | undefined;
   private caption: RendererCaption | undefined;
+  private closeHeading: NoticeHeading | undefined;
   private showHeader = false;
   private readonly header: MouseRegion;
   private readonly boundary: BlockBoundary;
@@ -118,7 +119,7 @@ export class OrdinaryNoticeView extends Container {
   }
 
   private renderHeader(width: number): readonly string[] {
-    const { heading, caption } = this;
+    const caption = this.caption, heading = this.heading ?? this.closeHeading;
     if (heading) return paintCaption(width, this.host.outputPad(),
       columns => [titleLine(heading, !caption && this.native._expanded, columns, this.host.paintTitle)]);
     return caption && width > 0 ? paintCaption(width, caption.paddingX, columns => caption.line.render(columns)) : [];
@@ -135,6 +136,9 @@ export class OrdinaryNoticeView extends Container {
       }
     }
     if (event.type !== "click" || event.button !== "left") return undefined;
+    if (!this.native._expanded) {
+      this.closeHeading = this.heading ?? (caption && {title: captionText(caption.text.split("\n", 1)[0]!).trim()});
+    }
     this.setExpanded(caption ? true : !this.native._expanded);
     this.host.requestRender();
     return { handled: true };
@@ -177,14 +181,17 @@ export class OrdinaryNoticeView extends Container {
 
   private rebuild(body = separateNoticeBody(this.native), foldedByHost = false): void {
     const card = outputCard(body);
-    if (!card) this.nativeOnly = true;
+    const openedHere = body !== undefined && this.closeHeading !== undefined && this.native._expanded;
+    // A body opened by this header does not need the folded card's shape.
+    if (!card && !openedHere) this.nativeOnly = true;
     const supplied = this.nativeOnly ? undefined : card?.caption;
     if (supplied && (foldedByHost || (this.foldedText === undefined && !this.native._expanded)))
       this.foldedText = supplied.text;
     // A renderer can open a different one-line body or fold itself while Pi still requests expansion.
     this.caption = supplied?.text === this.foldedText ? supplied : undefined;
+    if (!openedHere || this.nativeOnly || this.caption) this.closeHeading = undefined;
     const sourceHeader = !this.nativeOnly && !supplied && this.foldedText === undefined && this.heading !== undefined;
-    this.showHeader = this.caption !== undefined || sourceHeader;
+    this.showHeader = this.caption !== undefined || sourceHeader || this.closeHeading !== undefined;
 
     const rows: Component[] = this.showHeader ? [this.header] : [];
     if (!this.caption && (!sourceHeader || this.native._expanded)) rows.push(body ?? this.native);

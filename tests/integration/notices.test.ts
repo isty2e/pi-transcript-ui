@@ -462,11 +462,38 @@ it("follows renderer-local folding after bulk expansion of a notice with source 
   expect(f.render()).not.toContain("Producer folded line");
   expect(clickLine(chat, f.lines(), "▸ VM bindings unavailable")?.handled).toBe(true);
   expect(f.render()).toContain(body);
+  expect(f.render()).not.toContain("VM bindings unavailable");
   f.mode.setToolsExpanded(false);
   expect(f.lines().slice(0, 2)).toEqual(["", "▸ VM bindings unavailable"]);
 });
 
-it("keeps the producer card when an unmatched custom message declines to expand", async () => {
+it.each([
+  {label: "with an enriched renderer caption", type: bindingType, title: bindingStatus.title, boxedBody: true, FoldedLine: TruncatedText},
+  {label: "without a reusable renderer caption", type: bindingType, title: bindingStatus.title, boxedBody: false, FoldedLine: Text},
+  {label: "without source enrichment", type: "external-passive-notice", title: "Producer folded line", boxedBody: false, FoldedLine: TruncatedText},
+])("can close a notice opened through Pi $label", async ({type, title, boxedBody, FoldedLine}) => {
+  const body = "PASSIVE INVENTORY";
+  const f = await compactionFixture({ beforeProduct: [api => {
+    api.registerEntryRenderer(type, (_entry, { expanded }) => {
+      if (expanded && !boxedBody) return new Text(body, 0, 0);
+      const box = new Box(1, 1);
+      box.addChild(expanded ? new Text(body, 0, 0) : new FoldedLine("Producer folded line", 0, 0));
+      return new MouseRegion(box, () => undefined);
+    });
+  }] });
+  f.manager.appendCustomEntry(type, bindingStatus);
+  f.draw();
+
+  const folded = f.lines();
+  const chat = f.mode.chatContainer;
+  expect(folded.map(line => line.trim())).toEqual(["", type === bindingType ? "▸ " + title : title]);
+  expect(clickLine(chat, folded, title)?.handled).toBe(true);
+  expect(f.render()).toContain(body);
+  expect(clickLine(chat, f.lines(), "▾ " + title)?.handled).toBe(true);
+  expect(f.lines()).toEqual(folded);
+});
+
+it.each(["click", "bulk"] as const)("keeps the producer card when an unmatched message declines %s expansion", async action => {
   const type = "external-message", title = "A folded card without an open body";
   const f = await compactionFixture({ beforeProduct: [api => {
     api.registerMessageRenderer(type, (_message, { expanded }) => {
@@ -480,7 +507,8 @@ it("keeps the producer card when an unmatched custom message declines to expand"
   f.draw();
   expect(f.lines().map(line => line.trim())).toEqual(["", title]);
 
-  f.mode.setToolsExpanded(true);
+  if (action === "click") expect(clickLine(f.mode.chatContainer, f.lines(), title)?.handled).toBe(true);
+  else f.mode.setToolsExpanded(true);
   expect(f.lines().slice(0, 4).map(line => line.trim())).toEqual(["", "", title, ""]);
   expect(f.render()).not.toContain("STORED MESSAGE CONTENT");
 });

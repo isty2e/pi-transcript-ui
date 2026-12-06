@@ -253,6 +253,12 @@ Opening a compact ordinary notice SHALL show the body Pi's selected renderer pro
 - **WHEN** the reader activates the folded line
 - **THEN** the Pi-rendered expanded body is available without opening a second collapsed card
 
+#### Scenario: Pi opens a notice whose folded renderer leaves the click unhandled
+
+- **WHEN** the compact line opens a supported notice through Pi's expansion control instead of a renderer action
+- **THEN** the expanded body keeps its native controls and the line offers a matching collapse action
+- **AND** collapsing returns to the same compact presentation in that position
+
 #### Scenario: The renderer provides no expanded content
 
 - **WHEN** an individual or bulk expansion requests the body of a mounted notice with a native folded card, and the renderer provides no expanded content
