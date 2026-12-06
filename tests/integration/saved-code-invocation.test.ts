@@ -509,7 +509,7 @@ async function patchFixture(beforeProduct: ExtensionFactory[], afterProduct: Ext
   return h;
 }
 
-it.each(["exact", "redacted", "oversized-sibling"] as const)("only mounts an exec child whose real result was delivered (%s)", async encoding => {
+it.each(["exact", "redacted", "oversized-sibling"] as const)("keeps verified results separate from recorded request rendering (%s)", async encoding => {
   const offer = vi.fn();
   const tracker: ExtensionFactory = pi => pi.registerToolRenderer((name, next) => { offer(name); return next(); });
   const h = await patchFixture([patchCall(encoding), tracker], [], false, encoding === "oversized-sibling" ? ["fixture_large"] : []);
@@ -522,13 +522,15 @@ it.each(["exact", "redacted", "oversized-sibling"] as const)("only mounts an exe
     expect(h.render()).toContain("NATIVE PATCH RESULT: PRODUCER RESULT DETAIL");
     expect(h.render()).not.toContain("Requested patch");
   } else {
-    expect(h.render()).toContain("Requested patch");
+    expect(h.render()).toContain("NATIVE PATCH REQUEST");
+    expect(h.render()).toContain("Saved preview");
     expect(h.render()).toContain("PATCH RECEIPT");
     expect(h.render()).not.toMatch(/PRODUCER RESULT DETAIL|NATIVE PATCH RESULT/);
   }
   h.draw();
   openItems(h, "▸ Ran code", "▸ Patch");
-  expect(h.render()).toContain("Requested patch");
+  expect(h.render()).toContain("NATIVE PATCH REQUEST");
+  expect(h.render()).toContain("PATCH RECEIPT");
   expect(h.render()).not.toContain("PRODUCER RESULT DETAIL");
 });
 
@@ -543,17 +545,58 @@ it("keeps a linked saved preview when native and generic displays of the verifie
     await runCode(h, declaration("call"), true);
     openItems(h, "▸ Ran code", "▸ Patch", "▸ Script output");
     const visible = h.render();
+    expect(visible).toContain("Requested patch");
     expect(visible).toContain("Saved preview");
     expect(visible).toContain("PATCH RECEIPT");
     expect(visible).toContain("INDEPENDENT SCRIPT OUTPUT");
     expect(visible).not.toMatch(/PRODUCER RESULT DETAIL|MIXED EXEC BODY/);
-    expect(attempts).toHaveBeenCalledTimes(2);
+    const failedPaints = attempts.mock.calls.length;
+    expect(failedPaints).toBeGreaterThan(0);
+    expect(h.render()).toContain("PATCH RECEIPT");
+    expect(attempts).toHaveBeenCalledTimes(failedPaints);
   } finally {
     spy.mockRestore();
   }
 });
 
 const toolViews = process.env["PI_TOOL_VIEWS_SOURCE"];
+it.skipIf(!toolViews).each([
+  ["items", true], ["flat", true], ["items", false], ["flat", false],
+] as const)("renders a saved patch request with Tool Views in %s (saved result: %s)", async (codeLayout, recordedResult) => {
+  const {default: install} = await import(pathToFileURL(join(toolViews!, "src/index.ts")).href) as {default: ExtensionFactory};
+  const execute = vi.fn(() => { throw new Error("Reopening must not execute the patch"); });
+  const renderResult = vi.fn(() => new Text("ORIGINAL RESULT RENDERER", 0, 0));
+  const parameters = {type: "object" as const, properties: {input: {type: "string" as const, description: "Codex-style apply_patch text"}}, required: ["input"]};
+  const nativePatch: ExtensionFactory = pi => { pi.registerTool({
+    name: "apply_patch", label: "Patch", description: "Patch files", parameters, execute, renderResult,
+  }); };
+  const h = await savedCodeFixture({codeLayout, extraTools: ["exec", "apply_patch"], beforeProduct: [fixtureTool(), nativePatch, install]});
+  await writeFile(join(h.directory, "example.txt"), "UNRELATED CURRENT FILE\n");
+  h.manager.appendMessage({role: "system", content: "", timestamp: 0,
+    toolsAdded: [{name: "apply_patch", description: "Patch files", parameters}]});
+  h.manager.appendMessage(declaration("call"));
+  const saved = receipt();
+  h.manager.appendMessage({...saved,
+    details: {...saved.details, traces: [
+      {id: "patch", name: "apply_patch", status: "done", nativeCallIds: ["call/1"],
+        ...(recordedResult ? {result: {content: [text("PATCH RECEIPT")]}} : {})},
+    ]},
+    nestedCalls: {complete: true, calls: [{id: "call/1", name: "apply_patch", status: "ok", arguments: {input: patchInput}}]},
+  });
+  await h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: null, newLeafId: h.manager.getLeafId()});
+  h.draw(); h.mode.setToolsExpanded(true);
+  if (codeLayout === "items") openItems(h, "▸ Patch");
+  const rendered = h.render();
+  expect(rendered).toContain("Requested changes");
+  expect(rendered).toMatch(/-\s+old value/);
+  expect(rendered).toMatch(/\+\s+new value/);
+  expect(rendered.includes("PATCH RECEIPT")).toBe(recordedResult);
+  expect(rendered.includes("Saved preview")).toBe(recordedResult);
+  expect(rendered).not.toMatch(/Requested patch\n|UNRELATED CURRENT FILE|ORIGINAL RESULT RENDERER/);
+  expect(renderResult).not.toHaveBeenCalled();
+  expect(execute).not.toHaveBeenCalled();
+});
+
 it.skipIf(!toolViews).each([
   ["exec", true], ["exec", false], ["codemode", true], ["codemode", false],
 ] as const)("draws the selected Tool Views patch body after folded %s (Tool Views first: %s)", async (name, first) => {

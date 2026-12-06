@@ -178,7 +178,7 @@ Activity SHALL follow recorded order. Counts SHALL reflect current observations 
 
 ### Requirement: Retain verified child renderers
 
-A child with usable start and final evidence from the current UI session SHALL use Pi's selected renderer when the parent binding, tool name and call ID match and its body is usable. Exec's delivered trace SHALL also confirm the result. Missing, trimmed, redirected, redacted or mismatched results SHALL NOT be manufactured for a renderer. Expanded children SHALL keep the renderer's call and result bodies in their native positions, with its own controls and input handling.
+Children SHALL retain Pi's selected call and result bodies in place with their controls when usable start and final evidence matches the current parent, tool name and call ID. An exec trace SHALL confirm the result; missing or altered results SHALL NOT be reconstructed. Pi's selected call renderer SHALL be usable for a linked retained exec request even without the original result. The saved reply remains a preview.
 
 #### Scenario: Open nested apply_patch with Tool Views installed
 
@@ -193,7 +193,13 @@ A child with usable start and final evidence from the current UI session SHALL u
 #### Scenario: Saved output is not equivalent to the observed child result
 
 - **WHEN** the saved exec delivery redacts a result or shifts a child's image to Script output
-- **THEN** the child does not display the wider same-session result through a tool renderer; it uses the supplied preview or status
+- **THEN** the child uses only the retained request, saved preview or status; it does not reuse the wider same-session result
+
+#### Scenario: Reopen a saved patch without the original renderer result
+
+- **WHEN** a saved child links a complete patch request and a usable call renderer is available
+- **THEN** its expansion can display the request diff and any saved reply independently
+- **AND** missing result data does not prevent request rendering or become evidence of an applied diff
 
 #### Scenario: Native codemode replaces the recorded result
 
@@ -224,7 +230,7 @@ Without a verified body, the row SHALL use recorded status, retained previews or
 #### Scenario: A saved exec child has a linked preview only
 
 - **WHEN** delivery links retained content to a recorded child without a verified renderer body
-- **THEN** it can open as Saved preview, not a renderer result; an image already shown in Script output is referenced instead of duplicated
+- **THEN** it can open as Saved preview independently of any retained request display; an image already shown in Script output is referenced instead of duplicated
 
 ### Requirement: Preserve final Script output independently of tool bodies
 

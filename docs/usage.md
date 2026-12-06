@@ -185,7 +185,7 @@ Pi's native `codemode` and compatible JavaScript `exec` calls show verified tool
 
 Open **Call** to see the renderer's complete call component, which can include source controls and result content. Open an activity to inspect its tool result. Verified child calls use the renderer Pi selects, including both parts of the child card. If that renderer fails, the row can show Pi's generic display of the same request and result, or the available preview or status. Other activities and **Script output** stay in place.
 
-A **Saved preview** shows retained content rather than the original renderer result. A **requested** diff shows what a patch asked to change, and `completion unknown` means the record does not confirm how the call ended.
+When you reopen a session, Pi's selected call renderer can still show a recorded exec child's request. For example, Tool Views can draw the **requested** diff even when no reply was saved. If a reply was retained, it appears separately as a **Saved preview**.
 
 **Script output** shows what the invocation supplied, separately from its child renderers. Native Codemode can show verified output items, sections from complete printed numbering, or combined output. Only the recognized native header at the start of the result can be omitted as framing. Compatible saved `exec` calls display their delivered text and images together, including status and informational blocks. To inspect output that Pi spilled to a file, use the path in its notice.
 
