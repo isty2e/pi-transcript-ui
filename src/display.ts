@@ -14,14 +14,16 @@ import { summarizePatchRequest, type PatchRequest, type RequestedPatchSummary } 
 import type { CodemodeSummary } from "./codemode/summary.js";
 import type { ShellSessionSummary } from "./shell-session-summary.js";
 import type { ToolPhase } from "./tool-phase.js";
-import type { ToolRowAppearance } from "./transcript-appearance.js";
+import { failureHighlightParts, type ToolRowAppearance } from "./transcript-appearance.js";
 import { activityBreakdown, quantity } from "./activity-counts.js";
+
+const editVerbs = { pending: "Edit", running: "Editing", settled: "Edited" } as const;
 
 const actionForms = {
   Read: { pending: "Read", running: "Reading", settled: "Read" },
   Write: { pending: "Write", running: "Writing", settled: "Wrote" },
-  Edit: { pending: "Edit", running: "Editing", settled: "Edited" },
-  Patch: { pending: "Patch", running: "Patching", settled: "Patched" },
+  Edit: editVerbs,
+  Patch: editVerbs,
   Run: { pending: "Run", running: "Running", settled: "Ran" },
   Search: { pending: "Search", running: "Searching", settled: "Searched" },
   Find: { pending: "Find", running: "Searching files", settled: "Searched files" },
@@ -29,19 +31,13 @@ const actionForms = {
   "Check output": { pending: "Check output", running: "Checking output", settled: "Checked output" },
   "Send input": { pending: "Send input", running: "Sending input", settled: "Sent input" },
   "Use shell session": { pending: "Use shell session", running: "Using shell session", settled: "Used shell session" },
-  Code: { pending: "Code", running: "Running code", settled: "Ran code" },
+  Code: { pending: "Run code", running: "Running code", settled: "Ran code" },
 } as const;
 
-const recordedActions: ReadonlyMap<string, keyof typeof actionForms> = new Map([
-  ["read", "Read"], ["grep", "Search"], ["find", "Find"], ["ls", "List"],
-  ["edit", "Edit"], ["write", "Write"], ["apply_patch", "Patch"],
-  ["bash", "Run"], ["powershell", "Run"], ["exec_command", "Run"],
-  ["write_stdin", "Use shell session"], ["codemode", "Code"],
-]);
-
-const claudeCallLabels: ReadonlyMap<string, string> = new Map([
+const callLabels: ReadonlyMap<string, string> = new Map([
   ["bash", "Bash"], ["powershell", "PowerShell"], ["read", "Read"], ["grep", "Grep"],
   ["find", "Find"], ["ls", "List"], ["edit", "Edit"], ["write", "Write"],
+  ["exec", "Exec"], ["codemode", "Code"],
 ]);
 
 export interface CommandSpan {
@@ -83,6 +79,10 @@ export type DisplayTarget =
 export interface ToolDisplay {
   readonly action: keyof typeof actionForms;
   readonly target: DisplayTarget;
+}
+
+export function activityVerb(action: ToolDisplay["action"], phase: ToolPhase, neutral = false): string {
+  return actionForms[action][neutral ? "pending" : phase === "settled" ? "settled" : "running"];
 }
 
 function compactHome(p: string): string {
@@ -231,12 +231,12 @@ export function pluralLines(count: number): string {
 const PREFERRED_TARGET_COLUMNS = 24;
 
 interface SummaryPartsOptions {
-  readonly failure?: "label" | "legacy-silent" | undefined;
-  readonly status?: string | undefined;
+  readonly failure?: boolean | undefined;
+  readonly neutral?: boolean | undefined;
   readonly childStatuses?: readonly string[];
   readonly preview?: string | undefined;
   readonly action?: string | undefined;
-  readonly verbOnly?: boolean | undefined;
+  readonly marker?: string | undefined;
   readonly delta?: EditDelta;
 }
 
@@ -246,41 +246,36 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
   const width = captionWidth(layout.width, limits.rowMaxWidth);
   const toolRow = layout.toolRow;
   const claude = toolRow?.style === "claude";
-  const marker = claude ? "⏺" : toolRow?.style === "codex" ? "•" : toolRow?.expanded ? "▾" : "▸";
-  const running = phase !== "settled";
-  const emphasis = options.failure && toolRow?.failureEmphasis;
-  const custom = typeof emphasis === "object" ? emphasis : undefined;
-  const highlightFailure = custom !== undefined || emphasis === "marker-and-text";
-  const showError = options.failure === "label" || highlightFailure;
-  const primaryStatus = showError ? "error" : options.status;
+  const marker = options.marker ?? (claude ? "⏺" : toolRow?.style === "codex" ? "•" : toolRow?.expanded ? "▾" : "▸");
+  const running = !options.neutral && phase !== "settled";
+  const emphasis = options.failure ? toolRow?.failureEmphasis ?? "whole-summary" : undefined;
+  const custom = emphasis && emphasis !== "whole-summary" ? failureHighlightParts(emphasis) : undefined;
   const childStatuses = options.childStatuses ?? [];
-  const firstStatus = primaryStatus ?? childStatuses[0];
+  const firstStatus = childStatuses[0];
 
   const available = captionRoom(width, marker + " ");
   const required = firstStatus ? visibleWidth(" — " + firstStatus) : 0;
-  const pending = phase === "pending" && claude ? " — pending…" : "";
-  const ending = running ? pending && available > required + visibleWidth(pending) ? pending : "…" : "";
+  const ending = running ? "…" : "";
   const actionBudget = available - required - visibleWidth(ending);
   if (actionBudget < 1) {
-    const phaseStatus = phase === "pending" ? "pending" : "running";
-    const status = firstStatus ?? (running ? phaseStatus : undefined);
-    const short = showError || firstStatus?.endsWith(" failed") ? "!" : running ? "…" : marker;
-    return { marker: status ? compactCaption(width, marker, status, short) : clip(marker, width), action: "", rest: "",
-      ...(options.failure && (!custom || custom.includes("error-text")) ? {accent: {kind: "failure-indicator"}} : {}) };
+    const failed = options.failure || firstStatus?.endsWith(" failed");
+    const short = failed ? "!" : running ? "…" : marker;
+    return { marker: firstStatus ? compactCaption(width, marker, firstStatus, short) : clip(short, width), action: "", rest: "",
+      ...(options.failure && (!custom || custom.length) ? {accent: {kind: "failure-indicator"}} : {}) };
   }
 
-  const originalAction = captionText(options.action ?? (display ? actionForms[display.action][phase] : toolName)).trim() || "Tool";
+  const format = toolRow?.captionFormat ?? "activity";
+  const verb = display ? activityVerb(display.action, phase, options.neutral) : toolName;
+  const callName = display?.action === "Patch" ? editVerbs.pending : display ? callLabels.get(toolName) ?? toolName : toolName;
+  const action = clip(captionText(format === "call" ? callName : options.action ?? verb).trim() || "Tool", actionBudget);
   const target = display?.target.kind !== "none" ? display?.target : undefined;
-  const callName = claude && !options.verbOnly && target ? claudeCallLabels.get(toolName) ?? captionText(toolName).trim() : "";
-  const asCall = !!callName && visibleWidth(callName + "(…)") <= actionBudget;
-  const action = asCall ? callName : clip(originalAction, actionBudget);
-  const primary = primaryStatus ? " — " + primaryStatus : "";
-  const afterAction = captionRoom(available, action + primary + ending);
+  const asCall = format === "call" && target !== undefined;
+  const afterAction = captionRoom(available, action + ending);
   const childStatus = fitCaptionStatus(childStatuses, afterAction);
   const detailBudget = captionRoom(afterAction, childStatus);
   const proposedDetail = typeof detailValue === "function" ? detailValue(detailBudget) : detailValue;
   const detail = visibleWidth(proposedDetail) <= detailBudget ? proposedDetail : "";
-  const outcome = primary + detail + childStatus;
+  const outcome = detail + childStatus;
 
   const beforeTarget = asCall ? "(" : " ", afterTarget = asCall ? ")" : "";
   const optionalRoom = captionRoom(detailBudget, detail);
@@ -307,7 +302,6 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
   const shownTarget = paintBudget === initialBudget ? initialTarget : fitTarget(paintBudget);
   const head = shownTarget ? beforeTarget + shownTarget + afterTarget : "";
 
-  const label = {offset: head.length + 1, length: primary.length - 1};
   const accent: LineParts["accent"] = custom ? {
     kind: "custom-failure",
     icon: custom.includes("icon"),
@@ -315,16 +309,14 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
     ...(head && custom.includes("arguments") ? {
       arguments: {offset: asCall ? 0 : 1, length: head.length - (asCall ? 0 : 1)},
     } : {}),
-    ...(showError && custom.includes("error-text") ? {label} : {}),
-  } : highlightFailure ? {kind: "failure-indicator", label}
-    : options.failure ? {kind: "failed-summary"} : undefined;
+  } : options.failure ? {kind: "failed-summary"} : options.neutral ? {kind: "muted-marker"} : undefined;
   return { marker, action, rest: head + outcome + timing + tail + ending,
     ...(accent ? {accent} : {}),
     ...(shownTarget && !options.preview && target?.kind === "command" && target.shell === undefined && limits.commandPreview === "compact"
       ? { command: { source: target.command, width: Math.min(paintBudget, limits.commandMaxWidth),
         offset: beforeTarget.length, length: shownTarget.length } } : {}),
     ...(tail ? { intent: { offset: head.length + outcome.length + timing.length, length: tail.length } } : {}),
-    ...(detail && options.delta ? { change: { ...options.delta, offset: head.length + primary.length } } : {}) };
+    ...(detail && options.delta ? { changes: [{ ...options.delta, offset: head.length + 2 }] } : {}) };
 }
 
 export function runningLine(
@@ -336,17 +328,28 @@ export function runningLine(
   isError = false,
 ): LineParts {
   const outcome = display?.target.kind === "patch-request" ? ` ${requestedPatchText(display.target.request.delta)}` : "";
-  return summaryParts(toolName, display, outcome, phase, { intent, layout }, {failure: isError ? "legacy-silent" : undefined});
+  return summaryParts(toolName, display, outcome, phase, { intent, layout }, {failure: isError});
 }
 
-function nonFailureStatus(status: string): string | undefined {
-  return status === "cancelled" ? "cancelled" : status === "unknown" ? "completion unknown" : undefined;
+type CaptionStatus = "running" | "ok" | "error" | "cancelled" | "unknown";
+
+function neutralCaption(status: CaptionStatus): boolean {
+  return status === "cancelled" || status === "unknown";
+}
+
+/** A folded preview shares the member's caption grammar, without optional measurements. */
+export function foldedMemberLine(toolName: string, display: ToolDisplay | null, phase: ToolPhase, status: CaptionStatus,
+    layout: RowLayout, marker: string, continuing?: boolean): LineParts {
+  return summaryParts(toolName, display, "", phase, {layout}, {
+    marker, neutral: neutralCaption(status), failure: status === "error",
+    action: continuing && phase === "settled" && status === "ok" ? "Started" : undefined,
+  });
 }
 
 export function requestOnlyLine({toolName, display, status, phase, requestedExtent, requestedLines, exitCode, continuing, ...context}: {
   readonly toolName: string;
   readonly display: ToolDisplay | null;
-  readonly status: "running" | "ok" | "error" | "cancelled" | "unknown";
+  readonly status: CaptionStatus;
   readonly phase: ToolPhase;
   readonly requestedExtent?: string | undefined;
   readonly requestedLines?: number | undefined;
@@ -357,22 +360,19 @@ export function requestOnlyLine({toolName, display, status, phase, requestedExte
     : requestedExtent ? `(${requestedExtent})` : requestedLines !== undefined ? `(requested ${pluralLines(requestedLines)})` : undefined;
   const detail = `${annotation ? ` ${annotation}` : ""}${exitCode === undefined ? "" : ` (exit ${exitCode})`}`;
   const started = continuing === true && phase === "settled" && status === "ok";
-  const action = started ? "Started" : status === "unknown" ? toolName
-    : phase === "settled" && display && ["Write", "Edit", "Patch"].includes(display.action) ? display.action : undefined;
   return summaryParts(toolName, display, detail, phase, context, {
-    action, verbOnly: started, status: nonFailureStatus(status), failure: status === "error" ? "label" : undefined,
+    action: started ? "Started" : undefined, neutral: neutralCaption(status), failure: status === "error",
   });
 }
 
 /** An opaque producer preview is not a tool request or an output count. */
-export function recordedActivityLine(name: string, preview: string | undefined, status: "running" | "ok" | "error" | "cancelled" | "unknown",
+export function recordedActivityLine(name: string, preview: string | undefined, status: CaptionStatus,
   layout: RowLayout, durationMs?: number, declaredAction?: ToolDisplay["action"]): LineParts {
-  const action = declaredAction ?? recordedActions.get(name);
+  const action = declaredAction;
   const display: ToolDisplay | null = action ? { action, target: { kind: "none" } } : null;
   return summaryParts(name, display, "", status === "running" ? "running" : "settled",
     { layout, durationMs }, {
-      preview, action: status === "unknown" ? name : undefined,
-      status: nonFailureStatus(status), failure: status === "error" ? "label" : undefined,
+      preview, neutral: neutralCaption(status), failure: status === "error",
     });
 }
 
@@ -401,8 +401,10 @@ function toolDurationText(ms: number): string {
   return minutes < 60 ? `${minutes}m ${remainder}s` : `${Math.floor(minutes / 60)}h ${minutes % 60}m ${remainder}s`;
 }
 
-export function codemodeLine({ summary, isError, ...context }: {
+export function codemodeLine({ toolName = "codemode", summary, status, isError, ...context }: {
+  readonly toolName?: string;
   readonly summary: CodemodeSummary;
+  readonly status?: CaptionStatus;
   readonly isError: boolean;
 } & ToolSummaryContext): LineParts {
   const {calls, incomplete, phase, cell} = summary;
@@ -412,18 +414,13 @@ export function codemodeLine({ summary, isError, ...context }: {
   const breakdown = !calls || incomplete || !calls.total ? fallback
     : activityBreakdown(calls, "recorded call") + (ongoing ? " so far" : "");
   const brief = !incomplete && calls?.total ? quantity(calls.total, "call") + (ongoing ? " so far" : "") : fallback;
-  const childStatuses = [
-    calls?.errors ? `${quantity(calls.errors, "child", "children")} failed` : "",
-    calls?.cancelled ? `${calls.cancelled} cancelled` : "",
-    calls?.completionUnknown ? `${calls.completionUnknown} completion unknown` : "",
-    cell === "continuing" ? "cell yielded" : cell === "terminated" ? "cell terminated" : "",
-    incomplete ? "record incomplete" : "",
-    calls?.running ? `${calls.running} running` : "",
-  ].filter(Boolean);
+  const childStatuses = calls?.errors ? [`${quantity(calls.errors, "child", "children")} failed`] : [];
   const outcome = (columns: number): string =>
     [breakdown, fallback, brief].map(label => label ? " · " + label : "").find(text => visibleWidth(text) <= columns) ?? "";
-  return summaryParts("codemode", { action: "Code", target: { kind: "none" } },
-    outcome, summary.phase, context, {childStatuses, failure: isError ? "label" : undefined});
+  return summaryParts(toolName, { action: "Code", target: { kind: "none" } }, outcome, summary.phase, context, {
+    childStatuses, failure: isError, neutral: cell === "terminated" || status !== undefined && neutralCaption(status),
+    action: cell === "continuing" ? "Yielded" : undefined,
+  });
 }
 
 export interface SettledLineInput extends ToolSummaryContext {
@@ -438,7 +435,7 @@ export interface SettledLineInput extends ToolSummaryContext {
 export function settledLine({
   toolName, display, outputLines: lines, isError, image, metrics, ...context
 }: SettledLineInput): LineParts {
-  const options: SummaryPartsOptions = {failure: isError ? "label" : undefined};
+  const options: SummaryPartsOptions = {failure: isError};
   if (display?.target.kind === "patch-request") {
     return summaryParts(toolName, display, ` ${requestedPatchText(display.target.request.delta)}`, "settled", context, options);
   }
@@ -485,8 +482,9 @@ export function changeText(change: CountedChange, format: (kind: "toolDiffAdded"
 type TextSpan = Readonly<{ offset: number; length: number }>;
 type StatusAccent =
   | Readonly<{ kind: "success-marker" }>
-  | Readonly<{ kind: "failure-indicator"; label?: TextSpan }>
-  | Readonly<{ kind: "custom-failure"; icon: boolean; name: boolean; arguments?: TextSpan; label?: TextSpan }>
+  | Readonly<{ kind: "muted-marker" }>
+  | Readonly<{ kind: "failure-indicator" }>
+  | Readonly<{ kind: "custom-failure"; icon: boolean; name: boolean; arguments?: TextSpan }>
   | Readonly<{ kind: "failed-summary" }>;
 
 /** Action and derived outcome offsets stay addressable for styling without searching text. */
@@ -498,7 +496,8 @@ export interface LineParts {
   readonly accent?: StatusAccent;
   readonly command?: CommandSpan;
   readonly intent?: TextSpan;
-  readonly change?: CountedChange & { offset: number };
+  /** Offsets address the contents of each applied-change measurement in rest. */
+  readonly changes?: readonly (CountedChange & { offset: number })[];
   readonly failure?: Readonly<{ count: number; offset: number }>;
 }
 

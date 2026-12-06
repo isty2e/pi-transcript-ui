@@ -162,7 +162,9 @@ it("summarizes actual host execution, progress and persisted results without rep
         expect(targets.slice(1).map(target => target.expanded)).toEqual(flags);
       } else expect(itemsDetach!.targets()).toHaveLength(1);
       expect(label).not.toContain("lines)");
-      expect(label.includes("— error")).toBe(scenario.isError);
+      expect(label).not.toContain("— error");
+      const raw = itemsChat.render(120).find(line => stripTerminalSequences(line).includes("Ran code"));
+      expect(raw?.includes(theme.getFgAnsi("error"))).toBe(scenario.isError);
       if (scenario.statuses) {
         expect(label).toContain("2 recorded calls");
         expect(label.includes("1 child failed")).toBe(scenario.statuses.includes("error"));

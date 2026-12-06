@@ -54,15 +54,11 @@ describe("displayFor", () => {
 describe("row lines", () => {
   const content = [{ type: "text", text: "a\nb\nc" }];
 
-  it.each([
-    ["exec_command", "Running", "Ran"], ["apply_patch", "Patching", "Patched"],
-    ["codemode", "Running code", "Ran code"], ["write_stdin", "Using shell session", "Used shell session"],
-  ])("uses canonical recorded-call verbs for %s without interpreting its argument preview", (name, running, settled) => {
+  it.each(["exec_command", "apply_patch", "codemode", "write_stdin"])("keeps %s without operation evidence", name => {
     const preview = '{"cmd":"opaque incomplete';
-    expect(recordedActivityLine(name!, preview, "running", {}).action).toBe(running);
-    for (const status of ["ok", "error", "cancelled"] as const) {
-      const line = recordedActivityLine(name!, preview, status, {});
-      expect(line.action).toBe(settled);
+    for (const status of ["running", "ok", "error", "cancelled", "unknown"] as const) {
+      const line = recordedActivityLine(name, preview, status, {});
+      expect(line.action).toBe(name);
       expect(line.rest).toContain(preview);
     }
   });
@@ -77,7 +73,7 @@ describe("row lines", () => {
     const display = displayFor("read", { path: "f.txt" })!;
     expect(joinLine(runningLine("read", display))).toBe("▸ Reading f.txt…");
     expect(joinLine(settledLine({ toolName: "read", display, outputLines: 3, isError: false, metrics: NO_SUMMARY_METRICS }))).toBe("▸ Read f.txt (3 lines)");
-    expect(joinLine(settledLine({ toolName: "read", display, outputLines: 3, isError: true, metrics: NO_SUMMARY_METRICS }))).toBe("▸ Read f.txt — error (3 lines)");
+    expect(joinLine(settledLine({ toolName: "read", display, outputLines: 3, isError: true, metrics: NO_SUMMARY_METRICS }))).toBe("▸ Read f.txt (3 lines)");
     expect(joinLine(settledLine({ toolName: "grep", display: displayFor("grep", { pattern: "p" }), outputLines: 3, isError: false, metrics: NO_SUMMARY_METRICS }))).toBe(
       '▸ Searched "p"',
     );
@@ -103,10 +99,10 @@ describe("row lines", () => {
     const summary = (style: "pi" | "codex" | "claude", expanded = false) =>
       joinLine(settledLine({...input, layout: {toolRow: {...resolveAppearance({toolRowStyle: style}).toolRows, expanded}}}));
 
-    expect(summary("pi")).toBe("▸ Ran git status --short — error (1.2s) — Check for local changes");
-    expect(summary("codex")).toBe("• Ran git status --short — error (1.2s) — Check for local changes");
+    expect(summary("pi")).toBe("▸ Ran git status --short (1.2s) — Check for local changes");
+    expect(summary("codex")).toBe("• Ran git status --short (1.2s) — Check for local changes");
     expect(summary("codex", true)).toBe(summary("codex"));
-    expect(summary("claude")).toBe("⏺ Bash(git status --short) — error (1.2s) — Check for local changes");
+    expect(summary("claude")).toBe("⏺ Bash(git status --short) (1.2s) — Check for local changes");
   });
 
   it("keeps the narrow Claude-like command instead of reserving space for duration and purpose", () => {
@@ -129,11 +125,11 @@ describe("row lines", () => {
   it("distinguishes pending, running and unknown calls without interpreting opaque previews", () => {
     const layout = {toolRow: claudeRow};
     const display = displayFor("read", {path: "f.txt"});
-    expect(joinLine(runningLine("read", display, undefined, layout, "pending"))).toBe("⏺ Read(f.txt) — pending…");
+    expect(joinLine(runningLine("read", display, undefined, layout, "pending"))).toBe("⏺ Read(f.txt)…");
     expect(joinLine(runningLine("read", display, undefined, layout))).toBe("⏺ Read(f.txt)…");
     expect(joinLine(requestOnlyLine({toolName: "read", display, status: "unknown", phase: "settled", layout})))
-      .toBe("⏺ Read(f.txt) — completion unknown");
-    expect(joinLine(recordedActivityLine("exec_command", undefined, "ok", layout))).toBe("⏺ Ran");
+      .toBe("⏺ Read(f.txt)");
+    expect(joinLine(recordedActivityLine("exec_command", undefined, "ok", layout))).toBe("⏺ exec_command");
   });
 
   it("keeps renderer control sequences and line breaks out of Claude-like call captions", () => {
@@ -154,7 +150,7 @@ describe("row lines", () => {
     expect(visibleWidth(row)).toBeLessThanOrEqual(layout.width);
     expect(row).toBe(render(target.replace(/[\v\f]/g, " ")));
     expect(row.startsWith(`⏺ ${label}(`)).toBe(true);
-    expect(row.endsWith(toolName === "grep" ? ") — error" : ") — error (2 lines)")).toBe(true);
+    expect(row.endsWith(toolName === "grep" ? ")" : ") (2 lines)")).toBe(true);
   });
 
   it("keeps Claude-like command previews within their own width before adding call chrome", () => {
@@ -167,17 +163,17 @@ describe("row lines", () => {
     expect(visibleWidth(preview!)).toBeLessThanOrEqual(layout.limits.commandMaxWidth);
   });
 
-  it("reserves a textual failure indication even with a long recorded name and opaque preview", () => {
-    const read = (width: number, name: string) => joinLine(recordedActivityLine(
+  it("reserves the failure highlight for an opaque preview and uses a marker if there is no room for a caption", () => {
+    const read = (width: number, name: string) => recordedActivityLine(
       name, "unclassified-preview".repeat(20), "error", {width, toolRow: claudeRow},
-    ));
+    );
     for (const name of ["ext", "long-custom-tool-name-".repeat(6)]) {
-      const row = read(24, name);
+      const parts = read(24, name), row = joinLine(parts);
       expect(visibleWidth(row)).toBeLessThanOrEqual(24);
-      expect(row).toMatch(/ — error$/);
+      expect(parts.accent).toMatchObject({kind: "custom-failure", icon: true, name: true});
+      expect(row).not.toContain("— error");
     }
-    expect(read(5, "ext")).toBe("error");
-    expect(read(1, "ext")).toBe("!");
+    expect(joinLine(read(1, "ext"))).toBe("!");
   });
 
   it("joins text blocks like the reference core", () => {

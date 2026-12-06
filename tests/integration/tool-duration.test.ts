@@ -80,14 +80,14 @@ it("rereads current final duration after progress, errors, replacement and reatt
     tool.updateResult({ content: [], durationMs: 1234, isError: false }, true);
     expect(row()).not.toContain("(1.2s)");
     tool.updateResult({ content: [], durationMs: 1234, isError: true });
-    expect(row()).toContain("— error");
+    expect(tool.render(120).join("\n")).toContain(theme.getFgAnsi("error"));
     expect(row()).toContain("(1.2s)");
 
     const saved = { content: [], durationMs: 60000, isError: false };
     const replay: typeof saved = JSON.parse(JSON.stringify(saved));
     tool.updateResult(replay);
     expect(row()).toContain("(1m 0s)");
-    expect(row()).not.toContain("— error");
+    expect(tool.render(120).join("\n")).not.toContain(theme.getFgAnsi("error"));
     dispose();
     dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
     expect(row()).toContain("(1m 0s)");

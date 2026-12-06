@@ -7,7 +7,8 @@ import { createWriteToolDefinition, createBashToolDefinition, createPowerShellTo
   defineTool, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { relatedGroupingPolicy } from "../../src/grouping-policy.js";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
-const theme = { bold: (s: string) => s, fg: (_kind: string, s: string) => s };
+const errorColor = "\x1b[31m";
+const theme = { bold: (s: string) => s, fg: (kind: string, s: string) => kind === "error" ? errorColor + s + "\x1b[39m" : s };
 
 it("uses real Write contents, keeps native bodies, and handles partial/error/recovery and changed args", async () => {
   initTheme();
@@ -31,7 +32,8 @@ it("uses real Write contents, keeps native bodies, and handles partial/error/rec
       expect(tool.render(width).slice(0, 2).every(s => visibleWidth(s) <= width)).toBe(true);
     }
     tool.updateResult({ ...output, isError: true });
-    expect(summary()).toContain('— error'); expect(summary()).not.toContain('3 lines');
+    expect(tool.render(120).join("\n")).toContain(errorColor);
+    expect(summary()).not.toContain('3 lines');
     tool.updateResult({ ...output, isError: false }, true);
     expect(summary()).not.toContain('3 lines');
     args.content = '';
@@ -57,7 +59,7 @@ it("does not sum Write receipts when writers are explicitly grouped as explorati
   }
   const detach = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: relatedGroupingPolicy({ writer: 'explore' }) });
   try {
-    expect(stripTerminalSequences(chat.render(120).join('\n'))).toBe('\n▸ 2 writes');
+    expect(stripTerminalSequences(chat.render(120).join('\n'))).toBe('\n▸ Wrote (2 calls)');
     detach.targets()[0]!.setExpanded(true);
     expect(stripTerminalSequences(chat.render(120).join('\n'))).toContain('Wrote one (2 lines)');
   } finally { detach(); }
@@ -82,7 +84,8 @@ it.each([
       expect(summary).not.toMatch(/\(\d+ lines?\)/);
     }
     const screen = stripTerminalSequences(chat.render(120).join('\n'));
-    expect(screen).toContain(grouped ? '2 commands — 1 failed' : 'Ran echo example — error');
+    expect(screen).toContain(grouped ? 'Ran 2 commands — 1 failed' : 'Ran echo example');
+    expect(chat.render(120).join("\n")).toContain(errorColor);
     expect(screen).not.toMatch(/\(\d+ lines?\)/);
   } finally { detach(); }
 });
@@ -112,8 +115,8 @@ it("distinguishes empty, missing, and image output in individual rows without su
 
     const image = {type: "image" as const, data: "payload", mimeType: "image/png"};
     b.updateResult({content: [text("caption\nsecond caption line"), image], isError: true});
-    expect(group.label).toBe("▾ 2 tool calls — 1 failed");
-    expect(screen()).toContain("query — error (image)");
+    expect(stripTerminalSequences(group.label)).toBe("▾ 2 tool calls — 1 failed");
+    expect(screen()).toContain("query (image)");
     b.setExpanded(true);
     expect(screen()).toContain("ORIGINAL OUTPUT");
     expect(screen()).not.toContain("2 tool calls — 1 failed (");
@@ -137,8 +140,8 @@ it("keeps the real operation under a grouping override and never adds PowerShell
     shell.updateResult({content: [{type: "text", text: "NATIVE-PS\nsecond line"}], isError: true, durationMs: 1200});
     chat.addChild(shell);
     shell.setExpanded(true);
-    expect(group.label).toBe("▾ 2 reads, 1 command — 1 failed");
-    expect(stripTerminalSequences(shell.render(120).join("\n"))).toContain("Ran Get-ChildItem — error (1.2s)");
+    expect(stripTerminalSequences(group.label)).toBe("▾ Read 2 files (2 lines) · Ran Get-ChildItem — 1 failed");
+    expect(stripTerminalSequences(shell.render(120).join("\n"))).toContain("Ran Get-ChildItem (1.2s)");
     expect(stripTerminalSequences(shell.render(120).join("\n"))).toContain("NATIVE-PS");
   } finally { detach(); }
 });

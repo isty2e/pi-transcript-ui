@@ -185,6 +185,14 @@ it("keeps explicit empty highlight separate from inheritance even in a single pr
   expect(JSON.parse((await file.load()).original!).version).toBe(1);
 });
 
+it("loads a legacy error-text selection as action highlighting", () => {
+  const document = singleProfileSettings(), profile = document.profiles[0]!;
+  const decoded = parseSettingsDocument({version: 2, ...document, profiles: [{
+    ...profile, settings: {...profile.settings, display: {...profile.settings.display, toolFailureEmphasis: ["error-text"]}},
+  }]});
+  expect(selectedProfile(decoded).settings.display.toolFailureEmphasis).toEqual(["name"]);
+});
+
 it.each(["marker-and-text", "whole-summary"] as const)("keeps the v1 %s override when checks are restored across editor visits", async legacy => {
   const file = await store(), settings = defaultSettings();
   settings.display.toolFailureEmphasis = legacy;
@@ -207,7 +215,23 @@ it("does not resurrect a legacy override after resetting to the style default", 
     "Error highlight: Style default", "Custom", "Icon: On", "Off", "Icon: Off", "On", "Back", "Save"]);
   const edit = await editSettings(ui, document, selectedProfile(document));
 
-  expect(selectedProfile(edit!.document).settings.display.toolFailureEmphasis).toEqual(["icon", "name", "arguments", "error-text"]);
+  expect(selectedProfile(edit!.document).settings.display.toolFailureEmphasis).toEqual(["icon", "name", "arguments"]);
+});
+
+it.each([1, 2])("keeps an independently chosen caption format in settings v%s", async version => {
+  const file = await store();
+  const document = version === 1 ? singleProfileSettings() : twoProfiles();
+  const current = selectedProfile(document);
+  const ui = dialog(["Appearance", "Tool caption format: Follow style (Activity)", "Activity",
+    "Tool row style: Preset (Classic)", "Claude-like", "Back", "Save"]);
+  const edit = await editSettings(ui, document, current);
+  await file.save(edit!.document, undefined);
+  const loaded = await file.load();
+  expect(JSON.parse(loaded.original!).version).toBe(version);
+  expect(selectedProfile(loaded.document).settings.display).toMatchObject({
+    toolCaptionFormat: "activity", toolRowStyle: "claude",
+  });
+  expect(loaded.document.profiles.slice(1)).toEqual(document.profiles.slice(1));
 });
 
 it("rejects invalid inactive profiles, missing selection and duplicate names or IDs", () => {

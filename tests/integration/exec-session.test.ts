@@ -59,7 +59,7 @@ it.each(["exec_command", "write_stdin"] as const)("keeps a spaced purpose summar
       expect(stripTerminalSequences(lines[0]!).trimEnd()).toBe("Previous message");
       expect(lines[1]).toBe("");
       expect(stripTerminalSequences(lines[2]!)).toContain(name === "exec_command"
-        ? `▾ ${phase === "done" ? "Ran" : "Run"} npm test` : `▾ ${phase === "done" ? "Checked output" : "Check output"}`);
+        ? `▾ ${phase === "done" ? "Ran" : "Running"} npm test` : `▾ ${phase === "done" ? "Checked output" : "Checking output"}`);
       expect(stripTerminalSequences(lines[2]!)).toContain("Run the test suite");
       expect(lines[3]).toBe("");
       expect(lines.slice(3)).toEqual(native);
@@ -119,8 +119,9 @@ it.each(["dark", "light"])("keeps the summary, complete Native body and folding 
       const { root, chat } = nativeTranscript(); chat.addChild(tool);
       const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(),
         ...(phase === "intent" ? { resolveIntent: () => "Checking tests" } : {}) });
-      const label = name === "exec_command" ? `${phase === "pending" ? "Run" : phase === "partial" ? "Running" : "Ran"} npm test`
-        : phase === "pending" ? "Send input" : phase === "partial" ? "Sending input" : "Sent input";
+      const active = phase === "pending" || phase === "partial";
+      const label = name === "exec_command" ? `${active ? "Running" : "Ran"} npm test`
+        : active ? "Sending input" : "Sent input";
       try {
         for (const width of widths) {
           const rows = tool.render(width);
@@ -243,7 +244,7 @@ it.each(["bash", "zsh"])("rechecks explicit %s preview evidence and Raw selectio
     const failed = { ...result, isError: true, details: { ...result.details, exit_code: 7 } };
     tool.updateArgs(args); tool.updateResult(failed);
     expect(header()).toMatch(/&&.*\|\|.*\|/);
-    expect(header()).toContain("— error (exit 7)");
+    expect(header()).toContain("(exit 7)");
     expect(tool.result).toBe(failed);
     expect(def.execute).not.toHaveBeenCalled();
   } finally { dispose(); }
@@ -288,13 +289,13 @@ it("reevaluates streaming/mutable arguments and refuses unsupported binary input
   const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
   try {
     const text = () => stripTerminalSequences(chat.render(120).join("\n"));
-    expect(text()).not.toContain("Check output");
+    expect(text()).not.toContain("Checking output");
     args.chars_b64 = ""; tool.updateArgs(args);
-    expect(text()).toContain("Check output");
+    expect(text()).toContain("Checking output");
     args.chars = "\u0003"; tool.updateArgs(args);
-    expect(text()).toContain("Send input");
+    expect(text()).toContain("Sending input");
     args.chars_b64 = "bHMK"; tool.updateArgs(args);
-    expect(text()).not.toContain("Send input");
+    expect(text()).not.toContain("Sending input");
     expect(args.chars).toBe("\u0003");
   } finally { dispose(); }
 });
@@ -310,7 +311,7 @@ it("counts native calls, not protocol lines, under explicit shell grouping", () 
   const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(),
     grouping: relatedGroupingPolicy({ exec_command: "explore", write_stdin: "explore" }) });
   try {
-    expect(stripTerminalSequences(chat.render(120).join("\n"))).toContain("1 command, 1 output check");
+    expect(stripTerminalSequences(chat.render(120).join("\n"))).toContain("Ran x && y · Checked output (1 call)");
     expect(stripTerminalSequences(chat.render(120).join("\n"))).not.toContain("lines");
     expect(dispose.targets()).toHaveLength(1);
     dispose.targets()[0]!.setExpanded(true);

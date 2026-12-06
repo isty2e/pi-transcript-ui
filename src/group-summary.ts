@@ -1,11 +1,11 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { activityBreakdown, countActivities, quantity } from "./activity-counts.js";
+import { activityBreakdown, captionActivity, countActivities, quantity, type CaptionActivity } from "./activity-counts.js";
 import { captionRoom, captionText, captionWidth, compactCaption, fitCaptionStatus, truncateCaption } from "./caption-text.js";
-import { changeText, failureText, joinLine, pluralLines, requestedPatchText, targetText,
-  type CountedChange, type DisplayLimits, type LineParts } from "./display.js";
+import { activityVerb, changeText, failureText, foldedMemberLine, joinLine, pluralLines, requestedPatchText, targetText,
+  type CountedChange, type DisplayLimits, type DisplayTarget, type LineParts } from "./display.js";
 import type { ToolSummary } from "./tool-summary.js";
 import type { RuleHeading } from "./grouping-policy.js";
-import type { AppearancePreset } from "./transcript-appearance.js";
+import { resolveAppearance, type AppearancePreset, type ToolCaptionFormat, type ToolRowAppearance } from "./transcript-appearance.js";
 
 export type GroupMemberSummary = Pick<ToolSummary, "toolName" | "display" | "activity" | "phase" | "status" |
   "reportedSuccess" | "filePath" | "metrics" | "requestedPatch" | "shell">;
@@ -18,8 +18,8 @@ interface GroupSummaryInput {
   readonly limits?: Readonly<Partial<DisplayLimits>> | undefined;
 }
 
-function comparableFiles(members: readonly GroupMemberSummary[]): number | undefined {
-  if (!members.every(member => member.reportedSuccess && member.filePath !== undefined)) return undefined;
+function comparableFiles(members: readonly GroupMemberSummary[], requireSuccess = true): number | undefined {
+  if (!members.every(member => member.filePath !== undefined && (!requireSuccess || member.reportedSuccess))) return undefined;
   return new Set(members.map(member => member.filePath)).size;
 }
 
@@ -44,7 +44,7 @@ function appliedChanges(members: readonly GroupMemberSummary[]): CountedChange |
   return counted ? {added, removed, counted, total: members.length} : undefined;
 }
 
-function patchMetric(members: readonly GroupMemberSummary[]): string {
+function patchMetric(members: readonly GroupMemberSummary[], omitRepeatedCount = false): string {
   let targets = 0, added = 0, removed = 0, complete = true;
   for (const {requestedPatch} of members) {
     if (!requestedPatch) return "";
@@ -54,7 +54,9 @@ function patchMetric(members: readonly GroupMemberSummary[]): string {
       removed += requestedPatch.delta.removed;
     } else complete = false;
   }
-  return requestedPatchText(complete ? {added, removed} : undefined, targets);
+  const delta = complete ? {added, removed} : undefined;
+  if (omitRepeatedCount && targets === members.length) return delta ? requestedPatchText(delta) : "";
+  return requestedPatchText(delta, targets);
 }
 
 function groupStatus(members: readonly GroupMemberSummary[]) {
@@ -66,85 +68,205 @@ function groupStatus(members: readonly GroupMemberSummary[]) {
     else if (status === "cancelled") cancelled++;
     else if (status === "unknown") unknown++;
   }
-  const labels = [
-    failed ? failureText(failed) : "",
-    cancelled ? `${cancelled} cancelled` : "",
-    unknown ? `${unknown} completion unknown` : "",
-    running ? `${running} running` : "",
-    pending ? `${pending} pending` : "",
-  ].filter(Boolean);
-  return {labels, failed, running, completed: !pending && !running && !cancelled && !unknown};
+  return {failed, running, active: pending > 0 || running > 0, completed: !pending && !running && !cancelled && !unknown};
 }
 
-/** Count activities first, then choose whole label and metric phrases that fit. */
+type ActivityKey = CaptionActivity | "Started";
+interface ActivityPhrase {
+  readonly verb: string;
+  readonly subject?: DisplayTarget | string | undefined;
+  readonly calls?: string | undefined;
+  readonly measure?: {readonly text: string; readonly change?: CountedChange | undefined} | undefined;
+}
+
+function commonNonFileTarget(members: readonly GroupMemberSummary[]): DisplayTarget | undefined {
+  const target = members[0]?.display?.target;
+  if (!target) return undefined;
+
+  return members.every(({display}) => {
+    const other = display?.target;
+    switch (target.kind) {
+      case "path": return other?.kind === "path" && target.path === other.path;
+      case "query": return other?.kind === "query" && target.query === other.query;
+      case "command": return other?.kind === "command" && target.command === other.command && target.shell === other.shell;
+      case "opaque-command": return other?.kind === "opaque-command" && target.command === other.command;
+      default: return false;
+    }
+  }) ? target : undefined;
+}
+
+function activityPhrases(members: readonly GroupMemberSummary[]): ActivityPhrase[] {
+  const byAction = new Map<ActivityKey, GroupMemberSummary[]>();
+  let unknown = 0;
+  for (const member of members) {
+    if (member.activity === undefined) { unknown++; continue; }
+    const continuing = member.activity === "Run" && member.phase === "settled" && member.status === "ok" &&
+      member.shell?.action === "Run" && member.shell.continuing;
+    const key = continuing ? "Started" : captionActivity(member.activity);
+    const group = byAction.get(key);
+    if (group) group.push(member);
+    else byAction.set(key, [member]);
+  }
+
+  const phrases: ActivityPhrase[] = [];
+  for (const [action, group] of byAction) {
+    const {active, completed} = groupStatus(group);
+    const verb = action === "Started" ? "Started"
+      : activityVerb(action === "Code" ? "Run" : action, active ? "running" : "settled", !active && !completed);
+    const calls = quantity(group.length, "call");
+    if (action === "Code") {
+      phrases.push({verb, subject: quantity(group.length, "script")});
+      continue;
+    }
+    if (action === "Run" || action === "Started") {
+      const target = group.length === 1 ? commonNonFileTarget(group) : undefined;
+      phrases.push({verb, subject: target ?? quantity(group.length, "command")});
+      continue;
+    }
+    if (action !== "Read" && action !== "Edit" && action !== "Write") {
+      phrases.push({verb, subject: commonNonFileTarget(group), calls});
+      continue;
+    }
+
+    const first = group[0]!;
+    const files = comparableFiles(group, completed);
+    const requestTarget = first.display?.target;
+    const target = requestTarget?.kind === "path" && (files === 1 || group.length === 1 && (!completed || first.reportedSuccess))
+      ? requestTarget
+      : requestTarget?.kind === "patch-request" && requestTarget.request.single && group.length === 1 && !completed
+        ? requestTarget : undefined;
+    const unit = files !== undefined && files > 1 ? quantity(files, "file") : undefined;
+    const change = (action === "Edit" || action === "Write") && group.every(member => member.activity === action)
+      ? appliedChanges(group) : undefined;
+    const request = action === "Edit" && group.every(member => member.activity === "Patch") ? patchMetric(group, true) : "";
+    const detail = action === "Read" ? readMetric(group) : change ? changeText(change).slice(1, -1) : request.slice(1, -1);
+    phrases.push({verb, subject: target ?? unit, calls, measure: detail ? {text: detail, change} : undefined});
+  }
+  if (unknown) phrases.push({verb: quantity(unknown, phrases.length ? "other tool call" : "tool call")});
+  return phrases;
+}
+
+const PHRASE_SEPARATOR = " · ";
+
+function activityHeading(phrases: readonly ActivityPhrase[], marker: string, bodyWidth: number,
+  override: string, failure: string, failed: number, limits: GroupSummaryInput["limits"]): LineParts {
+  const after = failure ? " — " + failure : "";
+  const room = captionRoom(bodyWidth, after);
+  const bare = phrases.map(({verb}) => verb).join(PHRASE_SEPARATOR);
+  if (visibleWidth(bare) > room) {
+    const leading: string[] = [];
+    for (const {verb} of phrases) {
+      if (visibleWidth([...leading, verb, "…"].join(PHRASE_SEPARATOR)) > room) break;
+      leading.push(verb);
+    }
+    const action = leading.length ? [...leading, "…"].join(PHRASE_SEPARATOR) : truncateCaption(bare, room);
+    return {marker, action, rest: action ? after : failure,
+      ...(failure ? {failure: {count: failed, offset: action ? 3 : 0}} : {})};
+  }
+
+  let remaining = captionRoom(room, bare);
+  const subjects = phrases.map(({subject: available, calls}) => {
+    const fitted = typeof available === "string" ? available
+      : available && remaining > 1 ? targetText(available, limits, remaining - 1) : "";
+    const subject = fitted && fitted !== "…" ? fitted : undefined;
+    const text = subject ? " " + subject : calls ? ` (${calls})` : "";
+    const size = visibleWidth(text);
+    if (size > remaining) return {text: "", callCount: false};
+    remaining -= size;
+    return {text, callCount: !!text && !subject};
+  });
+
+  const headingRoom = captionRoom(remaining, PHRASE_SEPARATOR);
+  const prefix = override && headingRoom > 0 ? truncateCaption(override, headingRoom) : "";
+  const label = prefix && prefix !== "…" ? prefix + PHRASE_SEPARATOR : "";
+  const action = label + phrases[0]!.verb;
+  remaining = captionRoom(remaining, label);
+
+  let rest = "";
+  const changes: NonNullable<LineParts["changes"]>[number][] = [];
+  for (const [index, {verb, measure}] of phrases.entries()) {
+    const {text, callCount} = subjects[index]!;
+    if (index) rest += PHRASE_SEPARATOR + verb;
+    rest += text;
+    if (!measure || !text) continue;
+
+    const detail = (callCount ? "; " : " (") + measure.text + ")";
+    const extra = visibleWidth(detail) - Number(callCount);
+    if (extra > remaining) continue;
+    remaining -= extra;
+    if (callCount) rest = rest.slice(0, -1);
+    if (measure.change) changes.push({...measure.change, offset: rest.length + 2});
+    rest += detail;
+  }
+  return {marker, action, rest: rest + after,
+    ...(changes.length ? {changes} : {}),
+    ...(failure ? {failure: {count: failed, offset: rest.length + 3}} : {})};
+}
+
+/** Project the same members through the selected caption format. */
 export function groupSummary({members, expanded, heading, width: available, limits}: GroupSummaryInput,
-    appearance: AppearancePreset = "pi"): LineParts {
+    appearance: AppearancePreset = "pi",
+    format: ToolCaptionFormat = resolveAppearance({messageAppearance: appearance}).toolRows.captionFormat): LineParts {
   const width = captionWidth(available, limits?.rowMaxWidth);
+  if (!width) return {marker: "", action: "", rest: ""};
+
   const counts = countActivities(members.map(member => member.activity));
   const breakdown = activityBreakdown(counts), generic = quantity(counts.total, "tool call"), brief = quantity(counts.total, "call");
   const kind = counts.kinds.size === 1 ? members[0]?.activity : undefined;
   const status = groupStatus(members);
   const marker = appearance === "claude" ? " " : appearance === "codex" ? "•" : expanded ? "▾" : "▸";
   const bodyWidth = captionRoom(width, marker + " ");
-  const labels = fitCaptionStatus(status.labels, captionRoom(bodyWidth, brief + " — "), "")
-    || fitCaptionStatus(status.labels, bodyWidth, "");
-  const firstStatus = status.labels[0];
+  const firstStatus = status.failed ? failureText(status.failed) : "";
+  const labels = firstStatus && (fitCaptionStatus([firstStatus], captionRoom(bodyWidth, brief + " — "), "")
+    || fitCaptionStatus([firstStatus], bodyWidth, ""));
   if (firstStatus && !labels) {
     return { marker: compactCaption(width, marker, firstStatus, status.failed ? "!" : marker), action: "", rest: "",
       ...(status.failed ? {accent: {kind: "failure-indicator"}} : {}) };
   }
 
-  let verb = "", subject = breakdown, repeat = "", detail = "", fileDetail: string | undefined;
+  const override = captionText((status.running ? heading?.inProgress : status.completed ? heading?.completed : undefined) ?? "");
+  if (format === "activity" && counts.total && (counts.kinds.size !== 1 || kind !== undefined)) {
+    return activityHeading(activityPhrases(members), marker, bodyWidth, override, labels, status.failed, limits);
+  }
+
+  let subject = breakdown, detail = "", fileDetail: string | undefined;
   let change: CountedChange | undefined;
   if (kind === "Read") {
     const files = comparableFiles(members);
-    if (files !== undefined) {
-      verb = "Read";
-      subject = quantity(files, "file");
-      if (files < counts.total) repeat = breakdown;
-    }
     const measurement = readMetric(members);
     if (measurement) detail = `(${measurement})`;
-    if (repeat) fileDetail = `(${[repeat, measurement].filter(Boolean).join(", ")})`;
+    if (files !== undefined) fileDetail = `(${[quantity(files, "file"), measurement].filter(Boolean).join(", ")})`;
   } else if (kind === "Edit" || kind === "Write") {
     change = appliedChanges(members);
     if (kind === "Edit" && change?.counted === counts.total && comparableFiles(members) === 1) {
       const first = members[0]?.display?.target;
       const target = first?.kind === "path" ? targetText(first, limits, width) : "";
-      if (target) {
-        verb = "Edited";
-        subject = `${target} · ${breakdown}`;
-      }
+      if (target) subject = `${breakdown} · ${target}`;
     }
     if (change) detail = changeText(change);
   } else if (kind === "Patch") {
     detail = patchMetric(members);
-  } else if (kind === "Run" && status.completed && !status.failed) {
-    const started = members.filter(({shell}) => shell?.action === "Run" && shell.continuing).length;
-    verb = started === counts.total ? "Started" : started === 0 ? "Ran" : "";
   }
 
-  const override = captionText((status.running ? heading?.inProgress : status.completed ? heading?.completed : undefined) ?? "");
-  const label = (word: string, text: string) => word ? `${word} ${text}` : text;
-  const named = (text: string, word = "") => override ? `${override} · ${text}` : label(word, text);
+  const named = (text: string) => override ? `${override} · ${text}` : text;
   const row = (action: string, metric = "", delta?: CountedChange): LineParts => {
     const prefix = labels ? (action ? " — " : "") + labels : "";
     return {
       marker, action, rest: prefix + (metric ? ` ${metric}` : ""),
       ...(status.failed && labels ? {failure: {count: status.failed, offset: action ? 3 : 0}} : {}),
-      ...(metric && delta ? {change: {...delta, offset: prefix.length}} : {}),
+      ...(metric && delta ? {changes: [{...delta, offset: prefix.length + 2}]} : {}),
     };
   };
   const fits = (parts: LineParts) => visibleWidth(joinLine(parts)) <= width;
 
-  const full = row(named(subject, verb), fileDetail ?? detail, change);
+  const full = row(named(subject), fileDetail ?? detail, change);
   if (fits(full)) return full;
-  if (detail && subject !== breakdown) {
+  if (detail && (subject !== breakdown || fileDetail !== undefined)) {
     const measured = row(named(breakdown), detail, change);
     if (fits(measured)) return measured;
   }
 
-  const noMetric = row(named(subject, verb), repeat ? `(${repeat})` : "");
+  const noMetric = row(named(subject));
   if (fits(noMetric)) return noMetric;
   for (const text of new Set([breakdown, generic, brief])) {
     const plain = row(named(text));
@@ -167,27 +289,29 @@ export function groupSummary({members, expanded, heading, width: available, limi
 
 const PREVIEW_MEMBER_LIMIT = 3;
 
-/** The extra lines describe requests, not additional disclosure targets or rendered tool bodies. */
-export function groupView(input: GroupSummaryInput & { readonly appearance: AppearancePreset }):
-    { readonly title: LineParts; readonly preview: readonly string[] } {
-  const title = groupSummary(input, input.appearance);
+/** Folded member captions are not additional disclosure targets. */
+export function groupView(input: GroupSummaryInput & {
+  readonly appearance: AppearancePreset;
+  readonly toolRows?: ToolRowAppearance | undefined;
+}): { readonly title: LineParts; readonly preview: readonly LineParts[] } {
   const {appearance, expanded, members, limits} = input;
+  const rows = input.toolRows ?? resolveAppearance({messageAppearance: appearance}).toolRows;
+  const title = groupSummary(input, appearance, rows.captionFormat);
   const width = captionWidth(input.width, limits?.rowMaxWidth);
-  const preview: string[] = [];
+  const preview: LineParts[] = [];
   if (appearance !== "codex" || expanded || !title.action || width <= 4) return { title, preview };
 
+  const toolRow = {...rows, expanded: false};
   for (const member of members.slice(0, PREVIEW_MEMBER_LIMIT)) {
-    const prefix = preview.length ? "    " : "  └ ";
-    const action = member.display?.action ?? (captionText(member.toolName).trim() || "Tool");
-    const remaining = captionRoom(width, prefix + action + " ");
-    const target = member.display && remaining > 0 ? targetText(member.display.target, limits, remaining).trim() : "";
-    preview.push(truncateCaption(prefix + action + (target ? " " + target : ""), width));
+    const marker = preview.length ? "   " : "  └";
+    preview.push(foldedMemberLine(member.toolName, member.display, member.phase, member.status, {width, toolRow,
+      ...(limits ? {limits} : {})}, marker, member.shell?.action === "Run" && member.shell.continuing));
   }
 
   const omitted = members.length - preview.length;
   if (omitted > 0) {
     const caption = `    … ${omitted} more`;
-    if (visibleWidth(caption) <= width) preview.push(caption);
+    if (visibleWidth(caption) <= width) preview.push({marker: caption, action: "", rest: ""});
   }
   return { title, preview };
 }

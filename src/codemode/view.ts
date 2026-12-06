@@ -430,7 +430,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
       appearance = `${value.showImages}:${value.imageWidthCells}:${value.outputPad}`;
     } catch { /* A missing host resolves to original rendering. */ }
     const { preset, toolRows, layout } = this.toolkit.appearance;
-    const style = `${preset}:${toolRows.style}:${failureEmphasisKey(toolRows.failureEmphasis)}:${layout.blockSpacing}:${layout.toolOutputSpacing}`;
+    const style = `${preset}:${toolRows.style}:${toolRows.captionFormat}:${failureEmphasisKey(toolRows.failureEmphasis)}:${layout.blockSpacing}:${layout.toolOutputSpacing}`;
     if (this.activitySource) return `activity:${appearance}:${style}:${
       this.promoted.map(row => row.group ? `${row.group.revision}:${row.group.expanded}` : "-").join(",")}`;
     return `${this.binding.runtime.requested()}:${this.headingIndent}:${this.parentVisible()}:${this.parentTarget.expanded}:${this.sourceRow?.expanded}:${this.outputSection?.expanded}:${appearance}:${style}:${[...this.groups.values()].map(group => group.expanded).join(",")}`;

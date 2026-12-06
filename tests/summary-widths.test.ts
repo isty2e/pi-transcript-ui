@@ -14,11 +14,13 @@ it("gives the command space before intent in running, completed and error rows",
   for (const width of [40, 64, 100, 180]) {
     const layout = { width, limits: { rowMaxWidth: 120, commandMaxWidth: 120, intentMaxWidth: 24 } };
     for (const error of [false, true]) {
-      const line = joinLine(settledLine({ toolName: "bash", display, outputLines: 3, isError: error, intent: "Purpose ".repeat(20), layout, metrics: NO_SUMMARY_METRICS }));
+      const row = settledLine({ toolName: "bash", display, outputLines: 3, isError: error,
+        intent: "Purpose ".repeat(20), layout, metrics: NO_SUMMARY_METRICS });
+      const line = joinLine(row);
       expect(visibleWidth(line)).toBeLessThanOrEqual(width);
       expect(line).toContain("npm run");
       expect(line).not.toContain("(3 lines)");
-      if (error) expect(line).toContain("error");
+      expect(row.accent?.kind === "failed-summary").toBe(error);
       expect(visibleWidth(line)).toBeLessThanOrEqual(120);
     }
     const running = joinLine(runningLine("bash", display, "Purpose ".repeat(20), layout));

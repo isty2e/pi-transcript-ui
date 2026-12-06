@@ -60,7 +60,7 @@ it.each([true, false])("uses one duration policy across row families when toolDu
     expect(row.rest.slice(row.intent!.offset, row.intent!.offset + row.intent!.length)).toBe(" — Verify output");
   }
   expect(joinLine(parts[6]!)).toContain("(exit 0)");
-  expect(joinLine(parts[7]!)).toContain("— error");
+  expect(parts[7]!.accent).toEqual({kind: "failed-summary"});
   expect(joinLine(parts[9]!)).toContain("1 recorded call");
 });
 
@@ -79,7 +79,7 @@ it("keeps mutation, purpose and error styling aligned after the common time metr
     const styled = styleLine({ bold: text => text, fg: (_kind, text) => `\u001b[31m${text}\u001b[0m` }, parts);
     expect(stripTerminalSequences(styled)).toBe(joinLine(parts));
     expect(joinLine(parts)).toContain("(1.2s) — Inspect changes");
-    expect(joinLine(parts).includes("— error")).toBe(isError);
+    expect(parts.accent?.kind === "failed-summary").toBe(isError);
     if (!isError) expect(joinLine(parts)).toContain("(+3 -1)");
   }
 });

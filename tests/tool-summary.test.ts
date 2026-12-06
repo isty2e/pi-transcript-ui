@@ -32,14 +32,14 @@ it("marks reported individual success, not an unfinished or aggregate Code outco
   for (const status of ["running", "cancelled"] as const) {
     const row = styled(summarize("read", path, {lifecycle: {kind: "activity", status, parentFinal: true}}));
     expect(row).not.toContain("<success>");
-    expect(row).toContain(status === "cancelled" ? "— cancelled" : "— completion unknown");
+    expect(row).toBe("<thinkingText>⏺</thinkingText> Read(src/main.ts)");
   }
 
   const code = summarize("read", {}, {
     toolName: "codemode", result: {isError: false}, lifecycle: {kind: "native", phase: "settled"},
     code: {activity: {phase: "settled", calls: undefined, incomplete: true}, outcome: {isError: false, durationMs: undefined}},
   });
-  expect(styled(code)).toBe("⏺ Ran code — record incomplete");
+  expect(styled(code)).toBe("⏺ Code");
 });
 
 it.each([
@@ -57,7 +57,9 @@ it.each([
   expect(render(7)).toBe(`${marker} ${action} (exit 7)`);
   expect(render(undefined)).toBe(`${marker} ${action}`);
   expect(render(0, false)).not.toMatch(/<success>|<error>/);
-  expect(render(0, true, true)).toBe(`<error>${marker}</error> ${action} <error>— error</error> (exit 0)`);
+  const failure = render(0, true, true);
+  expect(failure).toContain(`<error>${marker}</error>`);
+  expect(failure.replace(/<\/?error>/g, "")).toBe(`${marker} ${action} (exit 0)`);
 });
 
 it("keeps a known Code duration, otherwise uses only a final observation of the same call", () => {
@@ -87,8 +89,9 @@ it("does not turn an absent read result into zero or replace a supplied unknown/
   const zero = summarize("read", args, {result: {content: [{type: "text", text: ""}], isError: false}});
   expect(zero.metrics.read.kind).toBe("known"); expect(line(zero)).toContain("(0 lines)");
   expect(line(summarize("read", args, {result: {content: [{type: "image", data: "image", mimeType: "image/png"}], isError: false}}))).toContain("(image)");
-  const error = line(summarize("read", args, {result: {content: [{type: "text", text: "failure"}], isError: true}}));
-  expect(error).toContain("— error"); expect(error).not.toContain("requested");
+  const error = summarize("read", args, {result: {content: [{type: "text", text: "failure"}], isError: true}});
+  expect(line(error)).toBe("▸ Read /tmp/a.ts");
+  expect(styled(error)).toContain("<error>⏺</error>");
 });
 
 it("retains a target despite unusable extent fields, and applies defaults only to complete requests", () => {
@@ -105,18 +108,20 @@ it("retains a target despite unusable extent fields, and applies defaults only t
 
 it("labels supplied write size as requested, not measured output or a patch, and keeps incomplete edit targets", () => {
   const write = summarize("write", {path: "/tmp/a.ts", content: "a\nb\n"});
-  expect(line(write)).toContain("Write /tmp/a.ts (requested 2 lines)");
+  expect(line(write)).toContain("Wrote /tmp/a.ts (requested 2 lines)");
   expect(write.metrics.written.kind).toBe("unavailable"); expect(write.metrics.patch.kind).not.toBe("known");
   expect(line(summarize("write", {path: "/tmp/a.ts", content: ""}))).toContain("requested 0 lines");
-  expect(line(summarize("edit", {path: "/tmp/a.ts"}))).toBe("▸ Edit /tmp/a.ts");
+  expect(line(summarize("edit", {path: "/tmp/a.ts"}))).toBe("▸ Edited /tmp/a.ts");
   expect(line(summarize("write", {}, {request: argumentPreview('{"path":"/tmp/a.ts","content":"unfinished...')})))
-    .toBe("▸ Write /tmp/a.ts");
+    .toBe("▸ Wrote /tmp/a.ts");
 });
 
 it("settles stale running activity as completion unknown without claiming success or losing cancellation", () => {
   const unknown = summarize("read", {path: "/tmp/a.ts"}, {lifecycle: {kind: "activity", status: "running", parentFinal: true}});
   expect(unknown.phase).toBe("settled"); expect(unknown.status).toBe("unknown");
-  expect(line(unknown)).toBe("▸ read /tmp/a.ts — completion unknown");
-  expect(line(summarize("read", {path: "/tmp/a.ts"}, {lifecycle: {kind: "activity", status: "cancelled", parentFinal: true}}))).toContain("— cancelled");
+  expect(line(unknown)).toBe("▸ Read /tmp/a.ts");
+  const cancelled = summarize("read", {path: "/tmp/a.ts"}, {lifecycle: {kind: "activity", status: "cancelled", parentFinal: true}});
+  expect(cancelled.status).toBe("cancelled");
+  expect(line(cancelled)).toBe("▸ Read /tmp/a.ts");
   expect(summarize("read", {path: "/tmp/a.ts"}, {lifecycle: {kind: "activity", status: "running", parentFinal: false}}).phase).toBe("running");
 });

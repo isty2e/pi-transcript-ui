@@ -31,7 +31,7 @@ const cases = [
   { name: "edit", args: { path: "a.txt", oldText: "one", newText: "two" }, fields: { path: string, oldText: string, newText: string }, required: ["path", "oldText", "newText"],
     pending: "Edit", running: "Editing", settled: "Edited" },
   { name: "apply_patch", args: { input: patch }, fields: { input: string }, required: ["input"],
-    pending: "Patch", running: "Patching", settled: "Patched" },
+    pending: "Edit", running: "Editing", settled: "Edited" },
   ...["bash", "powershell"].map(name => ({ name, args: { command: "echo ready" }, fields: { command: string }, required: ["command"],
     pending: "Run", running: "Running", settled: "Ran" })),
   { name: "exec_command", args: { cmd: "echo ready" }, fields: { cmd: string }, required: ["cmd"],
@@ -46,6 +46,8 @@ const cases = [
     pending: "Find", running: "Searching files", settled: "Searched files" },
   { name: "ls", args: { path: "." }, fields: { path: string }, required: [],
     pending: "List", running: "Listing", settled: "Listed" },
+  { name: "exec", args: { code: "return 1" }, fields: { code: string }, required: ["code"],
+    pending: "Running code", running: "Running code", settled: "Ran code" },
   { name: "codemode", args: { code: "return 1" }, fields: { code: string }, required: ["code"],
     pending: "Code", running: "Running code", settled: "Ran code" },
 ].filter(scenario => scenario.name !== "codemode" || piCapabilities(VERSION).codemode);
@@ -61,9 +63,9 @@ it.each(cases)("uses native lifecycle facts for $name / $settled without changin
   const dispose = attachTranscriptPresentation(root, { getTheme: () => rowTheme, requestRender: vi.fn() });
   const header = () => stripTerminalSequences(component.render(120)[1]!);
   try {
-    expect(header()).toMatch(new RegExp(`^▸ ${scenario.pending}(?: |…)`));
+    expect(header()).toMatch(new RegExp(`^▸ ${scenario.running}(?: |…)`));
     component.setArgsComplete();
-    expect(header()).toMatch(new RegExp(`^▸ ${scenario.pending}(?: |…)`));
+    expect(header()).toMatch(new RegExp(`^▸ ${scenario.running}(?: |…)`));
     component.markExecutionStarted();
     expect(header()).toMatch(new RegExp(`^▸ ${scenario.running}(?: |…)`));
     component.updateResult(receipt(), true);
@@ -76,9 +78,9 @@ it.each(cases)("uses native lifecycle facts for $name / $settled without changin
     const error = receipt(true);
     component.updateResult(error);
     fg.mockClear();
-    expect(header()).toMatch(new RegExp(`^▸ ${scenario.settled} `));
-    expect(header()).toContain("— error");
-    expect(fg.mock.calls.some(([kind, text]) => kind === "error" && stripTerminalSequences(text).startsWith(`▸ ${scenario.settled} `))).toBe(true);
+    expect(header()).toMatch(new RegExp(`^▸ ${scenario.settled}(?: |$)`));
+    expect(header()).not.toContain("— error");
+    expect(fg.mock.calls.some(([kind, text]) => kind === "error" && stripTerminalSequences(text).startsWith(`▸ ${scenario.settled}`))).toBe(true);
     for (const width of [1, 8, 24, 80, 120]) {
       expect(component.render(width).every(row => visibleWidth(row) <= width)).toBe(true);
     }
@@ -96,7 +98,7 @@ it.each(cases)("uses native lifecycle facts for $name / $settled without changin
     chat.clear(); chat.addChild(history);
     const release = attachTranscriptPresentation(root, { getTheme: () => rowTheme, requestRender: vi.fn() });
     try {
-      expect(stripTerminalSequences(history.render(120)[1]!)).toMatch(new RegExp(`^▸ ${scenario.settled} `));
+      expect(stripTerminalSequences(history.render(120)[1]!)).toMatch(new RegExp(`^▸ ${scenario.settled}(?: |$)`));
     } finally { release(); }
   } finally { dispose(); }
 });
@@ -110,12 +112,30 @@ it("uses partial and final evidence when a host has no start flag, including par
   const release = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
   const header = () => stripTerminalSequences(component.render(120)[1]!);
   try {
-    expect(header()).toBe("▸ Patch a.txt (requested +1 -0)…");
+    expect(header()).toBe("▸ Editing a.txt (requested +1 -0)…");
     component.updateResult(receipt(), true);
-    expect(header()).toBe("▸ Patching a.txt (requested +1 -0)…");
+    expect(header()).toBe("▸ Editing a.txt (requested +1 -0)…");
     component.updateResult({ ...receipt(true), details: { status: "partial_failure" } });
-    expect(header()).toBe("▸ Patched a.txt — error (requested +1 -0)");
+    expect(header()).toBe("▸ Edited a.txt (requested +1 -0)");
   } finally { release(); }
+});
+
+it.each([true, false])("labels only a compatible exec before streamed arguments and execution (%s)", compatible => {
+  initTheme();
+  const field = compatible ? "code" : "command";
+  const def = definition("exec", {[field]: string}, [field]);
+  const component = nativeTool({name: "exec", id: "unstarted", args: {}, definition: def});
+  const {root, chat} = nativeTranscript();
+  chat.addChild(component);
+  const dispose = attachTranscriptPresentation(root, {getTheme: () => theme, requestRender: vi.fn()});
+  try {
+    const row = () => stripTerminalSequences(component.render(100)[1]!);
+    expect(row()).toBe(compatible ? "▸ Running code…" : "▸ exec…");
+    component.updateArgs({[field]: "return 1"});
+    expect(row()).toBe(compatible ? "▸ Running code…" : "▸ exec…");
+    expect(dispose.targets()).toHaveLength(1);
+    expect(def.execute).not.toHaveBeenCalled();
+  } finally { dispose(); }
 });
 
 it.each(["Run", "Read", "Write", "Edit", "Patch", "Code"])("does not conjugate the arbitrary tool name %s", name => {
@@ -128,7 +148,7 @@ it.each(["Run", "Read", "Write", "Edit", "Patch", "Code"])("does not conjugate t
     component.markExecutionStarted();
     expect(stripTerminalSequences(component.render(120)[1]!)).toBe(`▸ ${name}…`);
     component.updateResult(receipt(true));
-    expect(stripTerminalSequences(component.render(120)[1]!)).toBe(`▸ ${name} — error (1 line)`);
+    expect(stripTerminalSequences(component.render(120)[1]!)).toBe(`▸ ${name} (1 line)`);
   } finally { release(); }
 });
 
@@ -143,22 +163,22 @@ it("keeps group phase separate from mixed/all failures and recomputes it after m
   const release = attachTranscriptPresentation(root, { getTheme: () => ({ bold: text => theme.bold(text), fg }), requestRender: vi.fn() });
   const header = () => stripTerminalSequences(chat.render(120)[1]!);
   try {
-    expect(header()).toBe("▸ 1 read, 1 search — 2 pending");
+    expect(header()).toBe('▸ Reading a.txt · Searching "value"');
     a.markExecutionStarted();
-    expect(header()).toBe("▸ 1 read, 1 search — 1 running, 1 pending");
+    expect(header()).toBe('▸ Reading a.txt · Searching "value"');
     a.updateResult(receipt(true)); b.markExecutionStarted();
-    expect(header()).toBe("▸ 1 read, 1 search — 1 failed, 1 running");
+    expect(header()).toBe('▸ Read (1 call) · Searching "value" — 1 failed');
     b.updateResult(receipt(true));
     fg.mockClear();
-    expect(header()).toBe("▸ 1 read, 1 search — 2 failed");
+    expect(header()).toBe('▸ Read (1 call) · Searched "value" — 2 failed');
     expect(fg.mock.calls).toContainEqual(["error", "2 failed"]);
 
     const c = nativeTool({ name: grep.name, id: "c", args: { pattern: "other" }, definition: grep });
     chat.addChild(c);
-    expect(header()).toBe("▸ 1 read, 2 searches — 2 failed, 1 pending");
+    expect(header()).toBe("▸ Read (1 call) · Searching (2 calls) — 2 failed");
     c.markExecutionStarted();
-    expect(header()).toBe("▸ 1 read, 2 searches — 2 failed, 1 running");
+    expect(header()).toBe("▸ Read (1 call) · Searching (2 calls) — 2 failed");
     chat.removeChild(c);
-    expect(header()).toBe("▸ 1 read, 1 search — 2 failed");
+    expect(header()).toBe('▸ Read (1 call) · Searched "value" — 2 failed');
   } finally { release(); }
 });

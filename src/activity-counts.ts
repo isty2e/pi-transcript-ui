@@ -1,6 +1,7 @@
 import type { ToolDisplay } from "./display.js";
 
 export type ToolActivity = Exclude<ToolDisplay["action"], "Use shell session">;
+export type CaptionActivity = Exclude<ToolActivity, "Patch">;
 export interface ActivityCounts {
   readonly total: number;
   readonly kinds: ReadonlyMap<ToolActivity | undefined, number>;
@@ -12,13 +13,16 @@ const units = {
   Find: ["file search", "file searches"],
   List: ["listing", "listings"],
   Write: ["write", "writes"],
-  Edit: ["edit", "edits"],
-  Patch: ["patch", "patches"],
+  Edit: ["edit call", "edit calls"],
   Run: ["command", "commands"],
   "Check output": ["output check", "output checks"],
   "Send input": ["input submission", "input submissions"],
   Code: ["script", "scripts"],
-} satisfies Record<ToolActivity, readonly [string, string]>;
+} satisfies Record<CaptionActivity, readonly [string, string]>;
+
+export function captionActivity(activity: ToolActivity): CaptionActivity {
+  return activity === "Patch" ? "Edit" : activity;
+}
 
 export function quantity(count: number, singular: string, plural = singular + "s"): string {
   return `${count} ${count === 1 ? singular : plural}`;
@@ -35,8 +39,15 @@ export function countActivities(activities: Iterable<ToolActivity | undefined>):
 }
 
 export function activityBreakdown({total, kinds}: ActivityCounts, fallback = "tool call"): string {
+  const displayed = new Map<CaptionActivity, number>();
+  for (const [kind, count] of kinds) {
+    if (kind === undefined) continue;
+    const label = captionActivity(kind);
+    displayed.set(label, (displayed.get(label) ?? 0) + count);
+  }
+
   const labels: string[] = [];
-  for (const [kind, count] of kinds) if (kind !== undefined) labels.push(quantity(count, ...units[kind]));
+  for (const [kind, count] of displayed) labels.push(quantity(count, ...units[kind]));
 
   const unknown = kinds.get(undefined);
   if (!labels.length) return quantity(total, fallback);

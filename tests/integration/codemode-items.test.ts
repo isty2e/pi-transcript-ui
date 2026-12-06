@@ -236,19 +236,20 @@ it.each(["items", "native", "no Call", "no render hook", "protected delivery"] a
   h.chat.addChild(diagnostic);
 
   const group = h.targets().find(target => target.kind === "group")!;
-  expect(group.label).toContain("2 tool calls");
-  expect(h.render()).not.toContain("Ran code");
+  expect(group.label).toContain("Ran 1 script · 1 other tool call");
+  expect(h.render()).toContain("Ran code");
+  expect(h.render()).not.toContain("Ran code ·");
   history.appendMessage(saved);
   h.emit("turn_end", {});
 
   const settled = h.render();
   if (variant === "protected delivery") {
-    expect(group.label).toBe("▾ 2 tool calls");
-    expect(settled).not.toContain("Ran code");
+    expect(group.label).toBe("▾ Ran 1 script · 1 other tool call");
+    expect(settled).not.toContain("Ran code ·");
     expect(settled).toContain("ORIGINAL-AGGREGATE");
     return;
   }
-  expect(group.label).toBe("▾ 1 script, 1 other tool call");
+  expect(group.label).toBe("▾ Ran 1 script · 1 other tool call");
   expect(settled).toContain("Ran code · 1 read (1.4s)");
   expect(settled).not.toContain("(original)");
   if (variant === "items") {
@@ -262,8 +263,8 @@ it.each(["items", "native", "no Call", "no render hook", "protected delivery"] a
   history.branch(beforeResult);
   h.emit("session_tree", {});
   const withdrawn = h.render();
-  expect(group.label).toBe("▾ 2 tool calls");
-  expect(withdrawn).not.toContain("Ran code");
+  expect(group.label).toBe("▾ Ran 1 script · 1 other tool call");
+  expect(withdrawn).not.toContain("Ran code ·");
   expect(withdrawn).not.toContain("Script output");
   expect(withdrawn).toContain("ORIGINAL-AGGREGATE");
 });
@@ -302,8 +303,8 @@ it("counts the same live Write previews in the Code heading and the expanded gro
   h.parent.updateResult(result(writes), true);
 
   const rendered = h.render();
-  expect(rendered).toContain("2 writes — 2 running");
-  expect(rendered).toContain("Running code · 2 writes so far — 2 running");
+  expect(rendered).toContain("Writing");
+  expect(rendered).toContain("Running code · 2 writes so far");
   expect(rendered).toContain("Detailed result unavailable");
 });
 
@@ -328,16 +329,16 @@ it("refreshes the live Original summary when a child ends before the next parent
   diagnostic.updateResult({content: [{type: "text", text: "one\ntwo"}], isError: false});
   h.chat.addChild(diagnostic);
   h.parent.updateResult(result([call("p/1", "read", "running")]), true);
-  expect(h.render()).toContain("Running code · 1 read so far — 1 running");
+  expect(h.render()).toContain("Running code · 1 read so far");
   h.layout("native");
   const group = h.targets().find(target => target.kind === "group")!;
-  expect(h.render()).toContain("Running code · 1 read so far — 1 running");
-  expect(group.label).toBe("▾ 1 script, 1 other tool call — 1 running");
+  expect(h.render()).toContain("Running code · 1 read so far");
+  expect(group.label).toBe("▾ Running 1 script · 1 other tool call");
 
   h.emit("tool_execution_end", {toolCallId: "p/1", parentToolCallId: "p", toolName: "read", isError: true,
     result: {content: [{type: "text", text: "child failed"}]}});
   expect(h.render()).toContain("Running code · 1 read so far — 1 child failed");
-  expect(group.label).toBe("▾ 1 script, 1 other tool call — 1 running");
+  expect(group.label).toBe("▾ Running 1 script · 1 other tool call");
 });
 
 it.each(["items", "flat"] as const)("resizes a failed Code child without clipping its state or replacing its renderer (%s)", layout => {
@@ -356,9 +357,10 @@ it.each(["items", "flat"] as const)("resizes a failed Code child without clippin
   const indent = withoutPadding.length - withoutPadding.trimStart().length;
   h.padding(1);
   for (const width of [60, 200, 40, 24, 60]) {
-    const lines = h.chat.render(width).map(stripTerminalSequences);
+    const painted = h.chat.render(width);
+    const lines = painted.map(stripTerminalSequences);
     const child = lines.find(line => line.trimStart().startsWith("▸ Read"))!;
-    expect(child).toContain(" — error");
+    expect(child).not.toContain(" — error");
     expect(child.length - child.trimStart().length).toBe(indent + 1);
     expect(visibleWidth(child)).toBeLessThanOrEqual(width - 1);
     if (width === 200) expect(visibleWidth(child)).toBeGreaterThan(120);
@@ -372,7 +374,7 @@ it.each(["items", "flat"] as const)("resizes a failed Code child without clippin
   expect(h.chat.handleMouse({type: "click", button: "left", x, y, width, height: folded.length,
     screenX: x, screenY: y, shift: false, alt: false, ctrl: false})?.handled).toBe(true);
   const expanded = h.chat.render(60).map(stripTerminalSequences).map(line => line.trimEnd());
-  expect(expanded.some(line => line.trimStart().startsWith("▾ Read") && line.includes(" — error"))).toBe(true);
+  expect(expanded.some(line => line.trimStart().startsWith("▾ Read"))).toBe(true);
   expect(expanded).toContain("NATIVE CHILD BODY");
 });
 
@@ -520,7 +522,7 @@ describe("current Codemode parent revisions", () => {
     const group = h.targets().find(target => target.kind === "group")!;
     const members = () => h.targets().filter(target => target.parent === group);
     expect(group.expanded).toBe(false);
-    expect(group.label.trimStart()).toMatch(/^▸ 2 reads — 1 running/);
+    expect(group.label.trimStart()).toBe("▸ Reading (2 calls; 1 line from 1 read)");
     expect(members()).toEqual([]);
 
     group.setExpanded(true); h.render();
@@ -535,7 +537,7 @@ describe("current Codemode parent revisions", () => {
     h.nestedEnd(second.id, "read", "SECOND-CODE-READ-DETAIL");
     h.parent.updateResult(result([first, {...second, status: "ok"}]), false);
     expect(h.render()).toContain(detail);
-    expect(group.label.trimStart()).toMatch(/^▾ Read /);
+    expect(group.label.trimStart()).toMatch(/^▾ Read (?:2 files|\(2 calls)/);
     expect(group.expanded).toBe(true);
     expect(members()).toContain(member);
   });
@@ -591,7 +593,9 @@ describe("current Codemode parent revisions", () => {
     h.start();
     for (const id of ["p/1", "p/2"]) { h.nestedStart(id); h.nestedEnd(id); }
     h.parent.updateResult(result([call("p/1"), call("p/2")]), false); h.render();
-    const targets = h.targets().filter(target => target.label.includes("Read /tmp/file.ts"));
+    const readTargets = () => h.targets().filter(target => target.kind === "item" && target.label.includes("Read /tmp/file.ts"));
+    const targets = readTargets();
+    expect(targets).toHaveLength(2);
     const counts = [callRenderer.mock.calls.length, resultRenderer.mock.calls.length];
     const states = new Map(callRenderer.mock.calls.map(([, , ctx]) => [ctx.toolCallId, ctx.state]));
     h.parent.updateResult(result([call("p/2"), call("p/1")]), false);
@@ -600,7 +604,7 @@ describe("current Codemode parent revisions", () => {
     expect(callRenderer.mock.calls.length).toBeGreaterThan(counts[0]!);
     expect(resultRenderer.mock.calls.length).toBeGreaterThan(counts[1]!);
     for (const [, , ctx] of callRenderer.mock.calls) expect(ctx.state).toBe(states.get(ctx.toolCallId));
-    expect(h.targets().filter(target => target.label.includes("Read /tmp/file.ts"))).toEqual([...targets].reverse());
+    expect(readTargets().map(target => targets.indexOf(target))).toEqual([1, 0]);
   });
 
   it("releases old output rows across multi, single, absent and shorter multi output", () => {
@@ -723,8 +727,8 @@ describe("retained Codemode request summaries", () => {
     });
     h.parent.updateResult(result(records), false);
     const labels = h.render();
-    expect(labels).toContain("1 write, 1 patch");
-    expect(labels).toContain("Checked · 2 commands");
+    expect(labels).toContain("Wrote a.txt · Edited (1 call; requested +1 -0)");
+    expect(labels).toContain("Checked · Ran 2 commands");
     expect(h.targets().filter(target => target.kind === "group")).toHaveLength(2);
   });
 
@@ -744,7 +748,7 @@ describe("retained Codemode request summaries", () => {
     h.parent.updateResult(saved, false);
     const screen = h.render();
     expect(screen).toContain("▸ 2 tool calls");
-    expect(screen).not.toContain("2 writes");
+    expect(screen).not.toContain("Wrote ");
     expect(h.targets().filter(target => target.kind === "group")).toHaveLength(1);
   });
 
@@ -758,11 +762,11 @@ describe("retained Codemode request summaries", () => {
     h.parent.updateResult(result([read, call("p/2", "bash", "error")]), false);
 
     const render = (width: number) => h.chat.render(width).map(stripTerminalSequences)
-      .find(line => /^ +[▸▾] 결과 확인/.test(line))!;
+      .find(line => /^ +[▸▾] 결과/.test(line))!;
     const narrow = render(60);
-    expect(narrow).toMatch(/… · 1 read, 1 other tool call — 1 failed$/);
+    expect(narrow).toMatch(/… · Read fixture\.txt · 1 other tool call — 1 failed$/);
     expect(visibleWidth(narrow)).toBeLessThanOrEqual(60);
-    expect(render(120)).toContain(`${completed} · 1 read, 1 other tool call — 1 failed`);
+    expect(render(120)).toContain(`${completed} · Read fixture.txt · 1 other tool call — 1 failed`);
   });
 
   it("revises Read rows and their group when a measured call gives way to a retained request", () => {
@@ -774,7 +778,7 @@ describe("retained Codemode request summaries", () => {
     const measured = {...call("p/1"), args: '{"path":"same"}'};
     const other = {...call("p/2"), args: '{"path":"/tmp/executed/same"}'};
     h.parent.updateResult(result([measured, other]), false);
-    expect(h.render()).toContain("Read 1 file (2 reads, 0 lines from 1 read)");
+    expect(h.render()).toContain("Read same (0 lines from 1 read)");
     expect(h.render()).toContain("Read same (0 lines");
     expect(h.render()).toContain("SELECTED READ BODY");
 
@@ -783,7 +787,7 @@ describe("retained Codemode request summaries", () => {
       complete: true, calls: [{id: "p/3", name: "read", arguments: {path: "same", limit: 2}, status: "ok"}],
     }), false);
     const revised = h.render();
-    expect(revised).toContain("2 reads");
+    expect(revised).toContain("Read (2 calls)");
     expect(revised).toContain("Read same (requested lines 1–2)");
     expect(revised).not.toContain("0 lines");
     expect(revised).not.toContain("SELECTED READ BODY");
@@ -862,12 +866,12 @@ describe("retained Codemode request summaries", () => {
     expect(h.render()).not.toContain("requested");
 
     h.parent.updateResult(delivery(full), false);
-    expect(h.render()).toContain("2 patches (2 requested targets: +2 -0)");
+    expect(h.render()).toContain("Edited (2 calls; requested +2 -0)");
     const group = h.targets().find(target => target.kind === "group")!;
     group.setExpanded(true);
     const screen = h.render();
-    expect(screen).toContain("Patch new.txt (requested +1 -0)");
-    expect(screen).not.toContain("2 patches (+2");
+    expect(screen).toContain("Edited new.txt (requested +1 -0)");
+    expect(screen).not.toContain("Edited (2 calls; +2");
   });
 
   it("keeps native activity cancellation and final unknown completion independent of retained status vocabulary", () => {
@@ -878,14 +882,15 @@ describe("retained Codemode request summaries", () => {
         {id: "p/2", name: "read", arguments: {path: "/same.ts"}, status: "unfinished"},
       ],
     }), false); h.render();
-    const labels = h.targets().map(target => target.label);
-    expect(labels.some(label => label.includes("read /same.ts — completion unknown"))).toBe(true);
-    expect(labels.some(label => label.includes("Read /same.ts — cancelled"))).toBe(true);
     const group = h.targets().find(target => target.kind === "group")!;
-    expect(group.label).toContain("2 reads"); expect(group.label).toContain("1 completion unknown");
-    expect(group.label).toContain("1 cancelled");
+    const members = h.targets().filter(target => target.parent === group);
+    expect(members.map(target => target.label)).toEqual(Array(2).fill(expect.stringContaining("Read /same.ts")));
+    expect(group.label).toMatch(/Read \/same\.ts$/);
+    for (const target of members) target.setExpanded(true);
+    expect(h.render()).toContain("Completion: unknown");
+    expect(h.render()).toContain("Status: cancelled");
     group.setExpanded(false); h.render(); expect(group.expanded).toBe(false);
-    expect(labels.some(label => label.includes("1 running"))).toBe(false);
+    expect(h.render()).not.toContain("1 running");
   });
 
   it.each(["declaration update", "duplicate declaration", "duplicate result"])("does not borrow an ambiguous declaration: %s", variant => {
@@ -946,7 +951,7 @@ describe("retained Codemode request summaries", () => {
     }, "q");
     history.appendMessage(second);
     const next = h.tool("codemode", "q", {code: "return 1"}); next.setExpanded(true); h.chat.addChild(next); next.updateResult(second, false); h.render();
-    expect(h.targets().some(target => target.label.includes("Write /second.ts (requested 1 line)"))).toBe(true);
+    expect(h.targets().some(target => target.label.includes("Wrote /second.ts (requested 1 line)"))).toBe(true);
     expect(h.targets().some(target => target.label.includes("Read /first.ts"))).toBe(true);
 
     const scans = vi.spyOn(history, "getBranch");
@@ -955,7 +960,7 @@ describe("retained Codemode request summaries", () => {
     expect(h.render()).toContain("Ran code · 1 read");
     expect(h.render()).toContain("Ran code · 1 write");
     const clone = {...second}; next.updateResult(clone, false); h.render();
-    expect(h.targets().some(target => target.label.includes("Write /second.ts"))).toBe(false);
+    expect(h.targets().some(target => target.label.includes("Wrote /second.ts"))).toBe(false);
   });
 });
 
@@ -975,18 +980,18 @@ describe("independent native codemode items", () => {
     member.setExpanded(true);
     const heading = () => h.chat.render(100).find(line => stripTerminalSequences(line).includes("Read(/failed.ts)"))!;
     expect(heading()).toContain(theme.fg("error", "⏺"));
-    expect(heading()).toContain(theme.fg("error", "— error"));
+    expect(heading()).toContain(theme.fg("error", theme.bold("Read")));
 
     h.appearance({toolRowStyle: "claude", toolFailureEmphasis: "whole-summary"});
     expect(heading().trimStart().startsWith(
-      theme.getFgAnsi("error") + `⏺ ${theme.bold("Read")}(/failed.ts) — error`,
+      theme.getFgAnsi("error") + `⏺ ${theme.bold("Read")}(/failed.ts)`,
     )).toBe(true);
 
     h.appearance({toolRowStyle: "claude", toolFailureEmphasis: ["name", "arguments"]});
     expect(heading()).toContain(theme.fg("error", theme.bold("Read")) + theme.fg("error", "(/failed.ts)"));
     expect(heading()).not.toContain(theme.fg("error", "⏺"));
     expect(heading()).not.toContain(theme.fg("error", "— error"));
-    expect(stripTerminalSequences(heading())).toContain("⏺ Read(/failed.ts) — error");
+    expect(stripTerminalSequences(heading())).toContain("⏺ Read(/failed.ts)");
     expect(h.targets()).toContain(member);
     expect(member.expanded).toBe(true);
     expect(h.render()).toContain("NATIVE CHILD FAILURE");
@@ -1033,7 +1038,7 @@ describe("independent native codemode items", () => {
     h.appearance({messageAppearance: "codex", toolRowStyle: "claude"});
     const overridden = draw();
     expect(overridden.map(line => line.trim()).some(line => line.startsWith("⏺ Read(/one.ts)"))).toBe(true);
-    expect(overridden.map(line => line.trim()).some(line => line.startsWith("• Read 2 "))).toBe(true);
+    expect(overridden.map(line => line.trim()).some(line => line.startsWith("• 2 reads"))).toBe(true);
     click(overridden, line => /^\s*▾ Script output/.test(line));
     expect(output.expanded).toBe(false);
 
@@ -1045,7 +1050,7 @@ describe("independent native codemode items", () => {
     expect(group.expanded).toBe(true);
     expect(output.expanded).toBe(false);
 
-    const title = opened.find(line => /^ +Read 2 /.test(line));
+    const title = opened.find(line => /^ +2 reads /.test(line));
     const isTitle = (line: string) => line === title;
     click(opened, isTitle);
     expect(group.expanded).toBe(false);
@@ -1546,7 +1551,7 @@ describe("independent native codemode items", () => {
     expect(prune.mock.calls.length).toBe(0);
 
     tool.updateResult({ content: [{ type: "text", text: "failure" }], isError: true });
-    expect(h.render()).toContain("— error"); expect(prune.mock.calls.length).toBe(0);
+    expect(h.render()).toContain("Ran printf ordinary"); expect(prune.mock.calls.length).toBe(0);
   });
 
   it("admits new item data without a structural sweep and acknowledges its own physical slot change", () => {
@@ -1641,13 +1646,13 @@ describe("independent native codemode items", () => {
     h.parent.updateResult(result([call("p/1"), call("p/2")]), false);
     h.render(); const targets = h.targets();
     const group = targets.find(target => target.kind === "group")!;
-    expect(group.label).toContain("2 reads"); expect(group.expanded).toBe(false);
+    expect(group.label).toContain("Read (2 calls)"); expect(group.expanded).toBe(false);
     expect(group.label).not.toContain("0 lines");
     group.setExpanded(true); h.render(); expect(h.targets()).toHaveLength(5);
     group.setExpanded(false); h.render(); expect(h.targets()).toHaveLength(3);
   });
 
-  it("uses canonical actions for recorded native tools and declared read/patch aliases without manufacturing live bodies", () => {
+  it("uses declared actions and keeps opaque tool names without manufacturing live bodies", () => {
     const history = SessionManager.inMemory("/tmp");
     history.appendMessage({role: "system", content: "", timestamp: 0, toolsAdded: [
       {name: "view_file", description: "", parameters: createReadTool("/tmp").parameters},
@@ -1665,10 +1670,9 @@ describe("independent native codemode items", () => {
     h.parent.updateResult(saved, false);
     h.render();
     const labels = h.targets().filter(target => target.label.includes("OPAQUE PREVIEW")).map(target => target.label);
-    for (const action of ["Ran", "Patched", "Ran code", "Used shell session", "Read"]) {
+    for (const action of ["exec_command", "apply_patch", "codemode", "write_stdin", "Read", "Edited"]) {
       expect(labels.some(label => label.trimStart().startsWith(`▾ ${action} `))).toBe(true);
     }
-    expect(labels.filter(label => label.includes("Patched"))).toHaveLength(2);
     expect(h.render()).toContain("Detailed result unavailable");
     expect(h.genericResult).not.toHaveBeenCalled();
   });

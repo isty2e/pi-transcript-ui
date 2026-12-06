@@ -528,7 +528,7 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     return summarize({toolName, request: {args: tool.args, complete: true, source: executionObserved ? "live" : "recorded"},
       result: tool.result, lifecycle: {kind: "native", phase}, parameters, capabilities, code,
       // Pi's restored and pending cards also carry the viewing directory.
-      pathBase: executionObserved && (capabilities.read || capabilities.mutation?.action === "Edit" || toolName === "read")
+      pathBase: executionObserved && (capabilities.read || capabilities.mutation || toolName === "read")
         ? livePathBase(tool.cwd) : undefined});
   };
   let summaryRevision = 0;
@@ -550,7 +550,7 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     const contentWidth = width - indent.length;
     const limits = options.displayLimits ?? DEFAULT_DISPLAY_LIMITS;
     const toolRow = { ...appearance().toolRows, expanded: tool.expanded };
-    const limitsKey = `${limits.rowMaxWidth}:${limits.commandMaxWidth}:${limits.intentMaxWidth}:${limits.commandPreview}:${limits.toolDuration}:${toolRow.style}:${failureEmphasisKey(toolRow.failureEmphasis)}:${toolRow.expanded}`;
+    const limitsKey = `${limits.rowMaxWidth}:${limits.commandMaxWidth}:${limits.intentMaxWidth}:${limits.commandPreview}:${limits.toolDuration}:${toolRow.style}:${toolRow.captionFormat}:${failureEmphasisKey(toolRow.failureEmphasis)}:${toolRow.expanded}`;
     const home = process.env["HOME"];
     const intent = options.resolveIntent?.(tool.toolCallId);
     const nativePhase = phaseFor(tool);
@@ -779,7 +779,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const renderGroup = (key: GroupingKey, members: readonly GroupMemberSummary[], expanded: boolean, width: number, indent = 0) => {
     const columns = captionIndent(width, indent);
     const lines = styleGroup(options.getTheme(), { members, expanded, heading: headings?.get(key),
-      width: width - columns, appearance: appearance.preset, limits: options.displayLimits });
+      width: width - columns, appearance: appearance.preset, toolRows: appearance.toolRows, limits: options.displayLimits });
     const padding = " ".repeat(columns);
     return columns ? lines.map(line => padding + line) : lines;
   };
@@ -838,7 +838,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
         phase: record.status === "running" && !parentFinal && !result ? "running" : "settled"}) : undefined;
       const summary = interpretToolSummary({toolName: record.name, request, result, parameters: schema, capabilities: caps,
         code: activity?.code ?? (nativeCode ? {activity: nativeCode, outcome: undefined} : undefined), recordedDurationMs: record.durationMs,
-        pathBase: input && (read || mutation?.action === "Edit" || record.name === "read") ? livePathBase(input.cwd) : undefined,
+        pathBase: input && (read || mutation || record.name === "read") ? livePathBase(input.cwd) : undefined,
         lifecycle: {kind: "activity", status: record.status, parentFinal}, preview: record.preview,
         declaredAction: mutation?.action ?? (read ? "Read" : patchParser ? "Patch" : undefined)});
       const groupingRole = selectGroup(record.name, activity?.code?.identified === false ? undefined : summary.knownOperation);
@@ -1372,6 +1372,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       const messagesChanged = next.preset !== appearance.preset || before.userMessageBackground !== after.userMessageBackground ||
         before.userMessagePadding !== after.userMessagePadding || before.blockSpacing !== after.blockSpacing;
       if (!active || !messagesChanged && before.toolOutputSpacing === after.toolOutputSpacing && next.toolRows.style === appearance.toolRows.style &&
+        next.toolRows.captionFormat === appearance.toolRows.captionFormat &&
         failureEmphasisKey(next.toolRows.failureEmphasis) === failureEmphasisKey(appearance.toolRows.failureEmphasis)) return;
       appearance = next;
       if (messagesChanged) {

@@ -87,7 +87,9 @@ If the tool view cannot attach, compatible calls can still supply and save purpo
 
 Counts depend on the tool and available result. There are no separate metric on/off settings.
 
-Individual summaries describe the request and its phase, for example `Run` before execution starts, `Running` during execution and `Ran` once the call ends. Groups count work by kind: `2 reads, 1 search`, `2 file searches` or `2 listings`. An unrecognized operation still counts as a tool call. Search and list summaries show the query or path without treating output lines as matches or directory entries.
+In Activity format, a queued or running edit reads `Editing`, and a finished edit reads `Edited`. A cancelled call or one with no confirmed ending uses the neutral form, `Edit`. The same wording applies when reopening a session, even if its result body is unavailable. Call format keeps the tool name fixed, as in `Edit(notes.txt)`. Choose the format under [Appearance](settings.md#transcript-appearance).
+
+In Activity, each kind of work in a group has its own verb: `Read 2 files · Searching "TODO"`. A kind stays in progress while any of its calls is queued or running. Call format shows the count instead: `2 reads, 1 search`. Unrecognized operations count as tool calls in either format. Search and list summaries do not treat output lines as matches or directory entries.
 
 Completed tense records that a call ended, not that it succeeded. Failed calls keep the same completed verb with the existing error color and marker; group failures retain their separate failed count. Requested changes remain requests, and finishing an exec or input call does not establish process exit or application acknowledgement. Unrecognized tool names and titles inside original expanded output are unchanged.
 
@@ -97,11 +99,11 @@ Read counts describe returned text, not the full size of a file or the requested
 
 ```text
 Read 3 files (420 lines)
-Read 1 file (3 reads, 420 lines)
-3 reads — 1 failed (420 lines from 2 reads)
+Read src/config.ts (420 lines)
+Read (3 calls; 420 lines from 2 reads) — 1 failed
 ```
 
-- A group reports distinct requested files when every read succeeded and all paths can be compared. This does not resolve filesystem aliases. If a call failed or a relative path has no known working directory, the heading gives the number of reads instead.
+- Activity can name a file read more than once or count different paths when the reads succeeded and their paths can be compared. If a read failed or there is no known base for a relative path, the heading falls back to the call count.
 - Line totals include only measurable text bodies. Repeated or overlapping reads count returned lines again. `420 lines from 2 reads` identifies the subset that contributed.
 - Images, errors, unfinished calls and ambiguous output are not counted as zero. Without a usable count, the line total is omitted.
 
@@ -120,31 +122,30 @@ Failed or unfinished writes do not show this count. Custom writers that cannot b
 
 ```text
 Edited src/config.ts (+2 -1)
-2 edits (+3 -2)
-Edited src/config.ts · 2 edits (+3 -2)
-1 write, 1 patch
+Edited 2 files (+3 -2)
+Edited src/config.ts (partial 1/2: +2 -1)
+Wrote notes.md · Edited (1 call)
 ```
 
 `+2 -1` means two added and one removed line in an available, complete single-file patch. When no reliable patch is available, the change count is omitted.
 
-An all-Edit or all-Write group can sum result patches. This measures changes per call, not the net change to the filesystem. A partial total such as `(partial 1/2: +2 -1)` identifies how many calls contributed a usable result patch. If every edit has a usable patch and the edits share a comparable target, the group can name the file. Mixed groups show each kind of work without combining measurements.
+An edit or write clause can sum result patches for its own calls. The sum measures changes per call, not the net filesystem diff. A partial total such as `(partial 1/2: +2 -1)` shows how many calls contributed a usable result patch. Activity can still name a file when some or all deltas are unavailable.
 
 ### Patch requests
 
-Compatible patch inputs are recognized by their declared fields and content, without a provider registry. One native call still owns its original result and expanded output.
+Compatible patch requests are recognized by their declared fields and input content. Their rows use edit wording without changing the expanded output.
 
 ```text
-Patched src/config.ts (requested +2 -1)
-Patched old.ts → new.ts (requested +0 -0)
-Patched 2 targets (requested +3 -1)
-Patched old.ts (requested)
-2 patches (3 requested targets: +3 -1)
-Patched src/config.ts — error (requested +2 -1)
+Edited src/config.ts (requested +2 -1)
+Edited old.ts → new.ts (requested +0 -0)
+Edited 2 targets (requested +3 -1)
+Edited old.ts (requested)
+Edited (2 calls; 3 requested targets: +3 -1)
 ```
 
 **`requested` describes input, not confirmed filesystem changes.** Counts remain requests while running, after success or after failure; the native result determines the call's error marker. Context lines do not count as additions or removals. Deletions do not include the old contents, so a request containing a deletion omits the entire `+/-` total rather than reporting zero removed lines.
 
-A target is one requested file-operation entry. Repeated entries for the same path count separately; a move is one entry retaining both paths. A patch-only group counts patch calls and can show a separate total of their requested targets and changes. Expand mixed groups to see each request.
+A target is one requested file-operation entry. Repeated entries for the same path count separately; a move is one entry retaining both paths. A patch-only clause can count calls and summarize requested changes. It does not report distinct edited files from those requests. If native edits and patch requests share a clause, open the members to see their separate applied and requested counts.
 
 Transcript UI currently recognizes two request formats:
 
@@ -173,12 +174,12 @@ Recognized exit receipts supply `output` / `wall_time_seconds` / `exit_code`, `c
 
 ### Codemode
 
-Pi's native `codemode` and compatible JavaScript `exec` calls show verified tool calls in the transcript by default. With **Separate (nested)** and **Call & script output: Show**, a Code card opens like this:
+Pi's native `codemode` and compatible JavaScript `exec` calls show verified tool calls in the transcript by default. Activity captions say `Running code` before results arrive; child counts appear only when available. With **Separate (nested)** and **Call & script output: Show**, a Code card opens like this:
 
 ```text
 ▾ Ran code · 2 reads, 1 command (1.2s)
   ▸ Call
-  ▸ 2 reads
+  ▸ Read 2 files
   ▸ Ran npm test (0.4s)
   ▸ Script output
 ```
@@ -197,9 +198,9 @@ Complete JSON objects and arrays in Script output can be formatted with two-spac
 
 Choose **Tools & groups → Tool calls in Codemode → Original** to open the whole selected renderer. If **Call & script output** is set to **Hide** and there are no identifiable child calls, the Code row also opens the selected renderer, so print-only output stays available. A yielded row describes how that invocation returned. `wait` and unsupported compound calls keep their ordinary display.
 
-With **Related activities**, adjacent Bash or PowerShell launches, compatible shell-session launches, and single-row Code calls can form a group such as **2 commands, 1 script**. Each member opens independently. Checking output or sending input to a shell session is not a launch.
+With **Related activities**, adjacent Bash or PowerShell launches, compatible shell-session launches, and single-row Code calls can form a group such as **Ran 2 commands · Ran 1 script**. Each member opens independently. Checking output or sending input to a shell session is not a launch.
 
-A retained Code card names the child activities it can identify. It uses `recorded calls` when their kinds are unknown and marks incomplete records separately. `No tool calls` means the record is empty; a missing count means it is unavailable. A child failure is shown separately from a failure of the Code invocation itself.
+A retained Code card names the child activities it can identify. It uses `recorded calls` when their kinds are unknown or the record is incomplete. `No tool calls` means the record is empty; a missing count means it is unavailable. Child failures are tallied separately from a failure of the Code invocation itself.
 
 #### Flat layout
 
@@ -213,11 +214,11 @@ See the [Codemode setting](settings.md#codemode) and the [code invocation specif
 
 ### Failures and unavailable counts
 
-`— error` marks an individual failure; `— N failed` marks failures in a group. Failure status and partial measurement are separate: a successful call may still have no usable count.
+Individual failures use the theme's error color; groups keep a separate failure count. A successful call may still have no usable measurement.
 
-A measured zero can display as `0 lines`. An image can display as `(image)`, even with a text caption. Mixed and unrecognized groups count activities without combining line or change totals. Individual unrecognized calls can still show a text-output line count.
+A measured zero can display as `0 lines`. An image can display as `(image)`, even with a text caption. A group keeps measurements with the work that produced them. Individual unrecognized calls can still show a text-output line count.
 
-Group headings show pending, running, failed, cancelled or unconfirmed work when applicable. On narrow screens, the heading can show `2 edits (+4 -2)` without the file name, or `2 reads (24 lines)` without the distinct file count. If space is tighter, optional measurements and detailed breakdowns give way to the count and status. Expand a row to inspect its original result.
+On narrow screens, Activity drops measurements first: `Edited config.ts (+4 -2)` can become `Edited config.ts` or just `Edited`. Expand a group to see the individual calls and their available results.
 
 ## Tool duration
 

@@ -119,19 +119,20 @@ Recognized Read, Write and Edit operations SHALL use applicable tool definitions
 
 ### Requirement: Summarize actual members of configured groups
 
-Group headings SHALL count evidenced activities, independent of grouping rules and appearance. Use plain tool-call counts when the kind is unknown or a breakdown will not fit. A heading SHALL distinguish counts of tool activity from counts of targets or measured results and shall not imply that pending, running, failed, cancelled or unconfirmed activity succeeded.
+Call headings SHALL count activities by kind. Activity SHALL join clauses by first occurrence and prefer known targets to call counts. Each clause SHALL be progressive for any queued or running call, past if all have confirmed non-cancelled endings, and neutral otherwise. Both formats SHALL count unclassified calls last and retain a failure tally when it fits. Edit and Patch SHALL share wording without mixing requested and applied measurements.
 
 #### Scenario: Group different file tools and shell calls
 
 - **WHEN** a Write and a Patch form one group and two shell commands form another
-- **THEN** the captions can read "1 write, 1 patch" and "Ran 2 commands"
+- **THEN** Call can show "1 write, 1 edit call" and "2 commands"; Activity can show "Wrote notes.md · Edited (1 call)" and "Ran 2 commands" for completed calls with the applicable target evidence
 - **AND** this does not claim the file operations touched two different files or that the shell processes exited successfully
+- **AND** Activity uses Started for confirmed continuing shell launches
 
 #### Scenario: A rule groups different known operations
 
-- **WHEN** a displayed group contains two reads and a search
-- **THEN** it shows "2 reads, 1 search" when that breakdown fits
-- **AND** it does not attach an unscoped measurement to mixed activities
+- **WHEN** reads of two different files have finished and a search for TODO is running
+- **THEN** Activity can show `Read 2 files · Searching "TODO"` and may include a measurement belonging only to the reads
+- **AND** Call can show "2 reads, 1 search" without attaching an unscoped measurement to the group
 
 #### Scenario: Names do not establish a common operation
 
@@ -141,27 +142,34 @@ Group headings SHALL count evidenced activities, independent of grouping rules a
 #### Scenario: A configured group contains cancelled activity
 
 - **WHEN** members are pending, running, failed, cancelled or unconfirmed
-- **THEN** the caption identifies those states without reporting them as successful
-- **AND** the display drops optional measurements and then the detailed breakdown before dropping the count or exceptional status that can still fit
+- **THEN** the caption does not treat pending, cancelled or unconfirmed work as success
+- **AND** Activity keeps a clause neutral when it has a cancelled or unconfirmed call but no active call
+- **AND** neither format adds a pending, cancelled or unknown status phrase
 
 #### Scenario: File wording leaves too little room for a measurement
 
 - **WHEN** a group can fit its measured line or change count with the activity count but not with the optional file wording
-- **THEN** it shows the activity count and keeps the measurement
+- **THEN** Activity keeps the target wording before the measurement, and Call may show the count with the measurement alone
+
+#### Scenario: Activity wording reaches the row limit
+
+- **WHEN** an Activity group has too little space for all its targets and measurements
+- **THEN** it leaves out measurements before shortening or omitting targets and preserves as much of the action wording as fits
+- **AND** if it cannot show all action clauses, it marks the omission when space permits
 
 ### Requirement: Apply user wording independently of grouping
 
-An explicit rule's heading SHALL prefix the group's quantities in place of the automatic action wording. inProgress applies while a member is running; completed applies after all calls settle with known, non-cancelled outcomes. Other phases retain automatic wording. Overrides SHALL NOT affect membership, counts, status, metrics, or disclosure.
+An explicit rule's heading SHALL prefix the automatic group summary. inProgress applies while a member is running; completed applies after all calls settle with known, non-cancelled outcomes. Other phases retain automatic wording. Overrides SHALL NOT affect membership, counts, status, metrics, or disclosure.
 
 #### Scenario: A custom heading still shows a failure
 
 - **WHEN** a group with completed set to Checked finishes with a failed member
-- **THEN** its header uses Checked before the count and retains the failure status
+- **THEN** its header uses Checked before the automatic summary and retains the failure status
 
 #### Scenario: A long custom heading reaches the row limit
 
 - **WHEN** a custom heading would push the group count or status past the available columns
-- **THEN** the display shortens the heading to keep the count and status visible when they fit, without changing the saved wording
+- **THEN** the display shortens or omits the heading to retain the automatic summary and status, without changing the saved wording
 
 #### Scenario: Completion is cancelled or unknown
 
@@ -341,7 +349,7 @@ Across transcript appearances, a visible thinking block following prose within o
 
 ### Requirement: Apply transcript appearances to tool groups
 
-Classic SHALL keep its disclosure markers. Alternate appearances SHALL style existing groups in the transcript and among Code siblings without changing group membership, renderer-owned bodies, or disclosure targets. All appearances SHALL use the same evidenced counts, metrics, user headings and status, subject to available width.
+Classic SHALL keep its disclosure markers. Alternate appearances SHALL style existing groups in the transcript and among Code siblings without changing group membership, renderer-owned bodies, or disclosure targets. All appearances SHALL use the same evidenced counts, metrics, user headings and status with the same resolved caption format and available width.
 
 #### Scenario: View or open a Codex-like group
 
@@ -358,12 +366,13 @@ Classic SHALL keep its disclosure markers. Alternate appearances SHALL style exi
 
 #### Scenario: View an exploration group in Claude-like appearance
 
-- **WHEN** a completed exploration group contains a search and two reads
-- **THEN** its heading shows "1 search, 2 reads" when it fits, as in the other appearances
+- **WHEN** a completed exploration group contains a search and two reads and the caption format follows the Claude-like row style
+- **THEN** its heading shows "1 search, 2 reads" when it fits
+- **AND** explicitly choosing Activity changes its wording without changing its marker or disclosure
 
 ### Requirement: Style existing individual tool call summaries
 
-The effective Tool row style SHALL apply to the transcript summaries of existing tool calls, including Code activities, without changing tool arguments, grouping, disclosure, or renderer-owned bodies. Style SHALL preserve the source of operation, phase, status, intent and measurements. Classic SHALL retain its existing presentation when no independent emphasis overrides it.
+Tool row style SHALL apply to existing tool calls, including Code activities, without changing arguments, grouping, disclosure or renderer-owned bodies. A profile's caption format SHALL determine Activity or Call wording independently of visual styling and available width. Folded member previews SHALL use the same format as the individual calls.
 
 #### Scenario: Expand a Codex-like tool summary
 
@@ -373,32 +382,32 @@ The effective Tool row style SHALL apply to the transcript summaries of existing
 #### Scenario: Style a settled shell call
 
 - **WHEN** a shell call has an admitted command target
-- **THEN** Codex-like can show a bullet with its existing action summary and Claude-like can show the tool name with its target in parentheses, subject to the available width
+- **THEN** Activity uses an action and Call uses a fixed name with its target in parentheses when the target fits
 - **AND** changing the style does not rerun the call or replace its expanded body
 
 ### Requirement: Limit status color to the selected part of a tool summary
 
-Failed tool captions SHALL use the Pi theme's error color on the selected icon, name or action, argument caption and error text. Purpose, group headings, auxiliary Code output and native bodies SHALL retain their normal styling. A custom caption SHALL retain its textual failure indication ahead of optional details when it fits.
+Failed tool captions SHALL use the theme's error color on the selected marker, name or action, and arguments. Purpose, auxiliary Code output and native bodies SHALL retain their styling. A compact row SHALL NOT append an individual error status phrase; a narrow row MAY use a short failure indicator.
 
 #### Scenario: Use the row style's default
 
 - **WHEN** the user leaves Error highlight on Style default
 - **THEN** Classic keeps its full-caption failure color and subdued purpose
-- **AND** Codex-like and Claude-like color the marker and failure label only
+- **AND** Codex-like and Claude-like color the marker and the action or call name only
 
 #### Scenario: Load an existing explicit highlight
 
 - **WHEN** a saved setting uses `marker-and-text` or `whole-summary`
-- **THEN** it retains its existing behavior, coloring only the marker and failure label or coloring the full caption with a subdued purpose, respectively
+- **THEN** it colors the marker and action or the full caption with subdued purpose, respectively
 
 #### Scenario: Change emphasis without changing the call's shape
 
 - **WHEN** the user selects only icon and tool name for a Claude-like failed call
-- **THEN** its marker and name use the theme's error color, arguments and error text keep their usual color, and its call shape is retained
+- **THEN** its marker and name use the theme's error color, arguments keep their usual color, and its call shape is retained
 
 #### Scenario: Keep a narrow failure visible without using color
 
-- **WHEN** the selected highlight contains no parts and the caption is too narrow for the complete failure label and call
+- **WHEN** the selected highlight contains no parts and the caption is too narrow for the tool name
 - **THEN** the summary uses a shorter failure indication without requiring a selected color
 
 #### Scenario: Distinguish confirmed success from an unfinished shell session

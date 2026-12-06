@@ -30,7 +30,8 @@ it("applies the same saved appearance to messages and groups without refolding o
   vi.spyOn(ctx.ui, "custom").mockResolvedValue(undefined);
   const file = join(f.directory, "transcript-settings.json");
 
-  const edit = async (setting: "Transcript appearance" | "Tool row style", before: string, after: string, action: "Save" | "Cancel") => {
+  const edit = async (setting: "Transcript appearance" | "Tool row style" | "Tool caption format",
+    before: string, after: string, action: "Save" | "Cancel") => {
     for (const choice of ["Appearance", `${setting}: ${before}`, after, "Back", action]) select.mockResolvedValueOnce(choice);
     await command.handler("settings", ctx);
   };
@@ -44,7 +45,8 @@ it("applies the same saved appearance to messages and groups without refolding o
     expect(f.mode.chatContainer.handleMouse({ type: "click", button: "left", x: 0, y, width: 100, height: rows.length,
       screenX: 0, screenY: y, shift: false, alt: false, ctrl: false })?.handled).toBe(true);
   };
-  click(lines, line => /^▸ 1 search, 2 reads/.test(line));
+  const exploration = 'Searched "TODO" · Read 2 files (2 lines)';
+  click(lines, line => line === "▸ " + exploration);
   const members = () => f.lines().filter(line => /first\.txt|second\.txt/.test(line));
   const openMembers = members();
   expect(openMembers).toHaveLength(2);
@@ -53,10 +55,15 @@ it("applies the same saved appearance to messages and groups without refolding o
   expect(f.lines()).toContain("› Compare the saved files");
   const codexMembers = openMembers.map(line => line.replace("▸ ", "• "));
   expect(members()).toEqual(codexMembers);
-  click(f.lines(), line => /^• 1 search, 2 reads/.test(line));
+  await edit("Tool caption format", "Follow style (Activity)", "Call", "Save");
+  expect(f.lines()).toContain("• 1 search, 2 reads");
+  expect(members().filter(line => /Read\(/.test(line))).toHaveLength(2);
+  await edit("Tool caption format", "Call", "Follow style (Activity)", "Save");
+  expect(members()).toEqual(codexMembers);
+  click(f.lines(), line => line === "• " + exploration);
   const folded = f.lines();
-  expect(folded.some(line => /^• 1 search, 2 reads/.test(line))).toBe(true);
-  expect(folded).toContain('  └ Search "TODO"');
+  expect(folded).toContain("• " + exploration);
+  expect(folded).toContain('  └ Searched "TODO"');
   expect(folded).toContain("    Read /fixture/first.txt");
   expect(folded).toContain("    Read /fixture/second.txt");
   expect(folded).not.toContain("FOLLOWING TOOL BODY");
@@ -82,7 +89,7 @@ it("applies the same saved appearance to messages and groups without refolding o
 
   await change("Codex-like", "Claude-like");
   expect(f.lines()).toContain("❯ Compare the saved files");
-  const claudeHeading = (line: string) => line === "  1 search, 2 reads";
+  const claudeHeading = (line: string) => line === "  " + exploration;
   expect(members()).toEqual([]);
   click(f.lines(), claudeHeading);
   expect(members()).toEqual(codexMembers);
@@ -138,7 +145,7 @@ it("saves independent failure emphasis on open tools and keeps explicit defaults
   const expanded = tool.render(100);
   expect(expanded.map(stripTerminalSequences).join("\n")).toContain("NATIVE ERROR BODY");
   const original = heading();
-  expect(original).toContain(error(`▾ ${ctx.ui.theme.bold("Ran")} ${command} — error`));
+  expect(original).toContain(error(`▾ ${ctx.ui.theme.bold("Ran")} ${command}`));
 
   await save("Error highlight: Style default", "Custom");
   await save("Tool row style: Preset (Classic)", "Claude-like");
@@ -149,21 +156,27 @@ it("saves independent failure emphasis on open tools and keeps explicit defaults
 
   await save("Error highlight: Custom", "Style default");
   expect(heading()).toContain(error("⏺"));
-  expect(heading()).toContain(error("— error"));
+  expect(heading()).toContain(error(ctx.ui.theme.bold("Bash")));
   expect((await settings()).toolFailureEmphasis).toBeUndefined();
+
+  await save("Tool caption format: Follow style (Call)", "Activity");
+  expect(stripTerminalSequences(heading())).toBe(`⏺ Ran ${command}`);
+  expect(await settings()).toMatchObject({toolCaptionFormat: "activity", toolRowStyle: "claude"});
+  await save("Tool caption format: Activity", "Follow style (Call)");
+  expect(stripTerminalSequences(heading())).toBe(`⏺ Bash(${command})`);
 
   await save("Tool row style: Claude-like", "Codex-like");
   expect(heading()).toContain(error("•"));
-  expect(heading()).toContain(error("— error"));
+  expect(heading()).toContain(error(ctx.ui.theme.bold("Ran")));
   expect(heading()).not.toBe(original);
   await save("Tool row style: Codex-like", "Preset (Classic)");
   expect(heading()).toBe(original);
 
   await save("Error highlight: Style default", "Custom", "Tool name: On", "Off", "Arguments: On", "Off");
   expect(heading()).toContain(error("▾"));
-  expect(heading()).toContain(error("— error"));
+  expect(heading()).not.toContain(error(ctx.ui.theme.bold("Ran")));
   expect(heading()).not.toEqual(original);
-  expect(stripTerminalSequences(heading())).toBe(`▾ Ran ${command} — error`);
+  expect(stripTerminalSequences(heading())).toBe(`▾ Ran ${command}`);
   expect(tool.render(100).slice(2)).toEqual(expanded.slice(2));
   expect(f.mode.chatContainer.children).toContain(tool);
 });

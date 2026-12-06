@@ -218,7 +218,7 @@ describe.each(["data", "accessor"] as const)("%s children: actual transcript att
   it("tracks partial results without summing unclassified output", () => {
     const h = grouped();
     h.b.updateResult(output, true);
-    expect(h.chat.render(100)).toEqual(["", "▸ 2 tool calls — 1 running"]);
+    expect(h.chat.render(100)).toEqual(["", "▸ 2 tool calls"]);
     h.b.updateResult({ ...output, content: [{ type: "text", text: "1\n2\n3" }] });
     expect(h.chat.render(100)).toEqual(["", "▸ 2 tool calls"]);
     h.dispose();

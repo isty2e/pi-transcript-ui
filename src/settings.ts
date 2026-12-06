@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { INTENT_MAX_LENGTH, clampIntentLength, isRecord, type IntentPolicy } from "./intent.js";
 import { isOperationSelector, type GroupingRule, type GroupingSettings, type RuleHeading } from "./grouping-policy.js";
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits } from "./display.js";
-import { APPEARANCE_LAYOUT_CHOICES, APPEARANCE_PRESETS, FAILURE_HIGHLIGHT_PARTS, NOTICE_TITLE_COLORS, TOOL_FAILURE_EMPHASES, WORKING_INDICATOR_OVERRIDES,
+import { APPEARANCE_LAYOUT_CHOICES, APPEARANCE_PRESETS, FAILURE_HIGHLIGHT_PARTS, NOTICE_TITLE_COLORS,
+  TOOL_CAPTION_FORMATS, TOOL_FAILURE_EMPHASES, WORKING_INDICATOR_OVERRIDES,
   type AppearancePreset, type AppearanceSettings } from "./transcript-appearance.js";
 
 export type CodeLayout = "items" | "flat" | "native";
@@ -124,7 +125,7 @@ export function parseSettings(value: unknown): Settings {
   const display = defaultDisplaySettings();
   if (Object.hasOwn(value, "display")) {
     const displayKeys = ["rowMaxWidth", "commandMaxWidth", "intentMaxWidth", "commandPreview", "toolDuration", "codemode",
-      "showCodeSections", "messageAppearance", "toolRowStyle", "toolFailureEmphasis", "workingIndicator",
+      "showCodeSections", "messageAppearance", "toolRowStyle", "toolCaptionFormat", "toolFailureEmphasis", "workingIndicator",
       "noticeTitleColor", "compactionTitleColor", ...Object.keys(APPEARANCE_LAYOUT_CHOICES)];
     if (!isRecord(value.display) || Object.keys(value.display).some(key => !displayKeys.includes(key)))
       throw new Error("Invalid display settings or unknown display key");
@@ -140,6 +141,12 @@ export function parseSettings(value: unknown): Settings {
       const style = APPEARANCE_PRESETS.find(option => option === toolRowStyle);
       if (!style) throw new Error("Tool row style must be pi, codex or claude");
       display.toolRowStyle = style;
+    }
+    if (Object.hasOwn(value.display, "toolCaptionFormat")) {
+      const choice = value.display.toolCaptionFormat;
+      const format = TOOL_CAPTION_FORMATS.find(option => option === choice);
+      if (format === undefined) throw new Error("Tool caption format must be activity or call");
+      display.toolCaptionFormat = format;
     }
     if (Object.hasOwn(value.display, "workingIndicator")) {
       const workingIndicator = value.display.workingIndicator;
@@ -165,9 +172,10 @@ export function parseSettings(value: unknown): Settings {
       const emphasis = value.display.toolFailureEmphasis;
       const choice = TOOL_FAILURE_EMPHASES.find(option => option === emphasis);
       if (choice) display.toolFailureEmphasis = choice;
-      else if (Array.isArray(emphasis) && emphasis.length <= FAILURE_HIGHLIGHT_PARTS.length &&
-        [...emphasis].every(part => FAILURE_HIGHLIGHT_PARTS.some(option => part === option))) {
-        display.toolFailureEmphasis = FAILURE_HIGHLIGHT_PARTS.filter(part => emphasis.includes(part));
+      else if (Array.isArray(emphasis) && emphasis.length <= FAILURE_HIGHLIGHT_PARTS.length + 1 &&
+        [...emphasis].every(part => part === "error-text" || FAILURE_HIGHLIGHT_PARTS.some(option => part === option))) {
+        display.toolFailureEmphasis = FAILURE_HIGHLIGHT_PARTS.filter(part =>
+          emphasis.includes(part) || part === "name" && emphasis.includes("error-text"));
       } else throw new Error("Tool failure emphasis must be marker-and-text, whole-summary or an array of highlight parts");
     }
     if (Object.hasOwn(value.display, "codemode")) {

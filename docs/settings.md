@@ -45,7 +45,7 @@ Compatible custom file-writing and editing tools can group automatically, even i
 
 Removing a built-in tool from its default list excludes it from automatic grouping. An explicit rule can still group it. The Standalone list excludes a tool from both rules and automatic grouping.
 
-The lists decide which calls can group together, not how their work is labeled. Two file reads in the Mutation list still show a Read summary. A mixed group counts each recognized kind, for example `2 reads, 1 search`.
+The lists decide which calls can group together. Two file reads in the Mutation list still show a Read summary. In a mixed group, Activity describes each kind of work and Call counts it.
 
 ### Grouping styles and rules in the settings file
 
@@ -76,7 +76,7 @@ A rule accepts exact tool names (`tools`), recognized operations (`operations`),
 
 Operation selectors are `read`, `search`, `list`, `file-change`, `write`, `edit`, and `patch`. `file-change` covers recognized Write, Edit and Patch calls. `search` covers both content and path searches. A name-only match does not establish a file operation, and the contents of shell commands are not examined to classify file changes.
 
-To add a heading to a rule's counts, add `"heading": { "inProgress": "Checking", "completed": "Checked" }` next to its `matchAny`. A finished group could show `Checked · 2 reads, 1 command`. Omit either field to use the automatic wording for that phase. Use one line of up to 48 characters per override. The heading does not change membership, counts or status. It can shorten to fit the screen without changing the saved text. Cancelled groups and groups with unknown completion use the automatic wording.
+To prefix a group's summary, add `"heading": { "inProgress": "Checking", "completed": "Checked" }` next to the rule's `matchAny`. A finished Activity group could show `Checked · Read 2 files`. Omit either field to use the automatic wording for that phase. Each heading is one line of up to 48 characters and can shorten to fit. Cancelled groups and groups with unknown completion use the automatic wording.
 
 Do not add `style` or `rules` for the default behavior. Older releases reject fields they do not support. To revert to a version without rule headings, remove each rule's `heading`. For a version without styles and rules, remove `style` and `rules`.
 
@@ -142,7 +142,8 @@ In the terminal, **Appearance** shows a **Preview** below the settings. Use the 
 | --- | --- | --- | --- |
 | Transcript appearance | `display.messageAppearance` | Classic (key omitted) | Classic (`"pi"`), Codex-like (`"codex"`), Claude-like (`"claude"`) |
 | Tool row style | `display.toolRowStyle` | Preset (key omitted) | Preset, or any of the three styles above |
-| Error highlight | `display.toolFailureEmphasis` | Style default (key omitted) | Custom parts: `"icon"`, `"name"`, `"arguments"`, `"error-text"` |
+| Tool caption format | `display.toolCaptionFormat` | Follow style (key omitted) | Activity (`"activity"`), Call (`"call"`) |
+| Error highlight | `display.toolFailureEmphasis` | Style default (key omitted) | Custom parts: `"icon"`, `"name"`, `"arguments"` |
 | User message background | `display.userMessageBackground` | Preset (key omitted) | Theme color (`"theme"`), Subtle (`"subtle"`), None (`"none"`) |
 | User message padding | `display.userMessagePadding` | Preset (key omitted) | Padded (`"padded"`), None (`"flush"`) |
 | Block spacing | `display.blockSpacing` | Preset (key omitted) | Normal (`"normal"`), Compact (`"compact"`) |
@@ -157,9 +158,11 @@ In the terminal, **Appearance** shows a **Preview** below the settings. Use the 
 
 **Tool row style** overrides only the summaries of individual calls, including calls inside Code. An explicit choice stays in effect after a preset change; choose **Preset** to use its default again. Switching styles leaves grouping rules, open groups, and expanded tool bodies unchanged.
 
-**Error highlight** controls which parts of a failed tool caption use the Pi theme's error color. Classic defaults to coloring the full caption; Codex-like and Claude-like color the icon and error label. Choose **Custom** to adjust the parts independently. Unchecking **Error text** keeps the error label in its normal color. Custom choices stay set when you change styles.
+**Tool caption format** changes wording without changing the markers or colors. **Activity** uses verbs such as `Editing notes.txt` and `Edited 4 files`. **Call** uses a fixed name for one call, such as `Edit(notes.txt)`, and counts groups, such as `4 edit calls`. **Follow style** uses Activity for Classic and Codex-like and Call for Claude-like. An explicit choice stays selected across appearance changes.
 
-Version 2 stores the parts as an array, such as `["icon", "name"]` or `[]` for no error color. If you have an older `"marker-and-text"` or `"whole-summary"` setting, returning the checkboxes to their original state keeps it. Choose **Style default** to clear that override.
+**Error highlight** controls which parts of a failed caption use the Pi theme's error color. Classic defaults to coloring the full caption except the purpose; Codex-like and Claude-like color the icon and action or name. Custom choices stay set when you switch styles.
+
+Version 2 stores the parts as an array, such as `["icon", "name"]` or `[]` for no error color. An older `"error-text"` selection now colors the name, and `"marker-and-text"` colors the icon and name. Before downgrading to a release without Tool caption format, remove `display.toolCaptionFormat`.
 
 Codex-like and Claude-like use the theme's success color on the marker when a tool reports successful completion. For `exec_command` and `write_stdin`, they also need a confirmed zero exit; a nonzero exit alone is not a tool failure. Code's aggregate header stays neutral unless the invocation itself fails.
 

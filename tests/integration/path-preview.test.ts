@@ -46,7 +46,7 @@ it.each(definitions.flatMap(definition => [false, true].map(grouped => ({ defini
           const summaries = rows.slice(0, prefixCount);
           expect(summaries.every(row => visibleWidth(row) <= width)).toBe(true);
           if (width >= 80) {
-            const summary = summaries.map(stripTerminalSequences).find(row => row.includes("index.ts"));
+            const summary = stripTerminalSequences(summaries.at(-1)!);
             expect(summary).toContain("packages/…/");
             expect(summary).toContain(" — Inspect file");
             expect(summary!.indexOf("index.ts")).toBeLessThan(summary!.indexOf(" — Inspect file"));
@@ -77,7 +77,7 @@ it("keeps original Read path identity when distinct paths have identical abbrevi
   const detach = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
   try {
     const group = detach.targets().find(target => target.kind === "group")!;
-    expect(group.label).toContain("Read 2 files (3 reads, 6 lines)");
+    expect(group.label).toContain("Read 2 files (6 lines)");
     group.setExpanded(true);
     const labels = detach.targets().filter(target => target.kind !== "group").map(target => target.label);
     expect(labels).toHaveLength(3);

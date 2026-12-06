@@ -92,7 +92,7 @@ Separate (nested) and retained flat scopes SHALL keep identified calls inside th
 
 ### Requirement: Admit only supported invocations
 
-Independent items SHALL require a supported invocation, unambiguous activity linkage and a usable separate Call renderer. Code summaries for exec SHALL require a uniquely matched saved delivery and supported receipt structure, independent of wording. Original SHALL keep the whole selected renderer without output formatting. Opaque, protected, pending and ambiguously linked deliveries SHALL retain original presentation. Wait SHALL stay separate.
+Independent items SHALL require a supported invocation, unambiguous activity linkage and a usable separate Call renderer. A compatible exec declaration MAY identify the action before a result. Child counts, sections and script-specific outcomes SHALL still require admitted execution evidence. Opaque, protected, pending and ambiguously linked deliveries SHALL retain their original expanded bodies. Original SHALL keep the whole selected renderer without output formatting. Wait SHALL stay separate.
 
 #### Scenario: A recognized invocation cannot be projected
 

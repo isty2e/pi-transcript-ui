@@ -33,8 +33,7 @@ it("previews an unsaved profile in Pi's Appearance component, applies it, and re
     expect(focused?.render(100).map(stripTerminalSequences)).toContain("Preview");
     return focused!;
   });
-  const keys = ["\x1b[D", "\x1b[B", "\x1b[B", "\x1b[C", "\x1b[B", "\x1b[B", "\x1b[C",
-    "\x1b[B", "\x1b[B", "\x1b[C"];
+  const keys = ["\x1b[D", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[C", "\x1b[B", "\x1b[B"];
   const failedRow = (width: number) => component.render(width).find(line => stripTerminalSequences(line).startsWith("⏺ Bash(npm test)"))!;
   try {
     for (const key of keys) component.handleInput?.(key);
@@ -43,14 +42,14 @@ it("previews an unsaved profile in Pi's Appearance component, applies it, and re
     expect(sample).toContain(red("⏺"));
     expect(sample).toContain(red(ctx.ui.theme.bold("Bash")));
     expect(sample).not.toContain(red("— error"));
-    expect(stripTerminalSequences(sample)).toBe("⏺ Bash(npm test) — error");
+    expect(stripTerminalSequences(sample)).toBe("⏺ Bash(npm test)");
     const height = f.terminal.rows;
     f.terminal.rows = 12;
     const compact = component.render(38);
     f.terminal.rows = height;
     expect(compact.every(line => visibleWidth(line) <= 38)).toBe(true);
     expect(compact.map(stripTerminalSequences)).toEqual(expect.arrayContaining([
-      expect.stringMatching(/^→\s+Error text\s+\[ \]$/), "Preview", "⏺ Bash(npm test) — error",
+      expect.stringMatching(/^→\s+Tool name\s+\[x\]$/), "Preview", "⏺ Bash(npm test)",
     ]));
     expect(f.lines()).toEqual(original);
     await expect(readFile(file.path)).rejects.toMatchObject({code: "ENOENT"});
@@ -59,7 +58,7 @@ it("previews an unsaved profile in Pi's Appearance component, applies it, and re
     await editing;
   }
 
-  expect(f.lines()).toContain("⏺ Bash(npm test) — error");
+  expect(f.lines()).toContain("⏺ Bash(npm test)");
   const saved = await file.load();
   expect(selectedProfile(saved.document)).toMatchObject({name: "Claude Trial",
     settings: {display: {toolFailureEmphasis: ["icon", "name"]}}});
@@ -96,12 +95,13 @@ it.each(["claude", "codex"] as const)("renders the %s group preview like the liv
   const runner = f.owner.session.extensionRunner, ctx = runner.createCommandContext();
   const theme = ctx.ui.theme;
   const live = f.mode.chatContainer.render(100);
-  const start = live.findIndex(line => /1 search, 2 reads/.test(stripTerminalSequences(line)));
+  const caption = appearance === "claude" ? "1 search, 2 reads" : 'Searched "test" · Read';
+  const start = live.findIndex(line => stripTerminalSequences(line).includes(caption));
   expect(start).toBeGreaterThanOrEqual(0);
   const group = live.slice(start, start + (appearance === "codex" ? 4 : 1));
   if (appearance === "claude") expect(group[0]).toContain(theme.getFgAnsi("thinkingText"));
   else expect(group.map(stripTerminalSequences).slice(1)).toEqual([
-    expect.stringMatching(/^  └ Search .*test/), "    Read /src/tools.ts", expect.stringMatching(/^    Read .*tools\.test\.ts/),
+    expect.stringMatching(/^  └ Searched .*test/), "    Read /src/tools.ts", expect.stringMatching(/^    Read .*tools\.test\.ts/),
   ]);
 
   vi.spyOn(ctx.ui, "select").mockResolvedValueOnce("Appearance").mockResolvedValueOnce("Cancel");
@@ -113,7 +113,7 @@ it.each(["claude", "codex"] as const)("renders the %s group preview like the liv
   });
   try {
     const preview = component.render(100);
-    const index = preview.findIndex(line => /1 search, 2 reads/.test(stripTerminalSequences(line)));
+    const index = preview.findIndex(line => stripTerminalSequences(line).includes(caption));
     expect(index).toBeGreaterThanOrEqual(0);
     expect(preview.slice(index, index + group.length)).toEqual(group);
   } finally {

@@ -1,5 +1,6 @@
 import { isAbsolute, normalize, resolve } from "node:path";
-import { isRecord } from "./intent.js";
+import { INTENT_FIELD, isRecord } from "./intent.js";
+import { supportedDirectSchema } from "./schema-capability.js";
 import { builtInToolOperation, operationKind, recognizedToolOperation,
   type FileCapabilities, type KnownToolOperation, type OperationKind } from "./classify.js";
 import { codemodeLine, displayFor, recordedActivityLine, requestOnlyLine, runningLine, settledLine, shellSessionDisplay,
@@ -92,6 +93,14 @@ function presentRequest({toolName, request, parameters, capabilities, result}: P
   if (!display && request && isRecord(args) && (mutation || read)) {
     display = {action: mutation?.action ?? "Read", target: {kind: "none"}};
   }
+  if (!display && !mutation && !read && !patch && toolName === "exec" && isRecord(parameters) &&
+      parameters.type === "object" && isRecord(parameters.properties) && isRecord(parameters.properties.code) &&
+      parameters.properties.code.type === "string" && Array.isArray(parameters.required) &&
+      parameters.required.length === 1 && parameters.required[0] === "code" && supportedDirectSchema(parameters) &&
+      Object.keys(parameters.properties).every(key => key === "code" || key === INTENT_FIELD) &&
+      (args === undefined || isRecord(args) && (!Object.hasOwn(args, "code") || typeof args.code === "string"))) {
+    display = {action: "Code", target: {kind: "none"}};
+  }
   if (toolName === "ls" && display?.action === "List" && request?.complete === false &&
       isRecord(args) && !Object.hasOwn(args, "path")) {
     display = {action: "List", target: {kind: "none"}};
@@ -144,7 +153,8 @@ export function interpretToolSummary(input: SummaryInput, observedRead?: ReadObs
 
   const args = request?.args;
   const {display, shell, activity} = code
-    ? {display: null, shell: undefined, activity: code.identified === false ? undefined : "Code" as const}
+    ? {display: {action: "Code", target: {kind: "none"}} as const,
+      shell: undefined, activity: code.identified === false ? undefined : "Code" as const}
     : presentRequest({toolName, request, result, parameters, capabilities}, phase);
 
   const knownOperation = code ? "script" : shell ? shell.action === "Run" ? "run" : undefined
@@ -152,12 +162,13 @@ export function interpretToolSummary(input: SummaryInput, observedRead?: ReadObs
   const operation = code ? "code" : shell ? "execute"
     : knownOperation === undefined ? builtInToolOperation(toolName) : operationKind(knownOperation);
   const metrics = summaryMetrics({operation, args, result, isPartial: phase !== "settled", capabilities}, observedRead);
-  const output = phase !== "settled" || operation === "execute" || operation === "code" || operation === "mutate" ? UNAVAILABLE_OUTPUT
+  const output = phase !== "settled" || display?.action === "Code" || operation === "execute" ||
+      operation === "code" || operation === "mutate" ? UNAVAILABLE_OUTPUT
     : observedRead?.output ?? returnedOutput(result?.content,
       operation === "read" || operation === "search" || operation === "list" ? undefined : countText);
   const filePath = display?.target.kind === "path" && isRecord(args) && activity === "Read"
     ? comparableFilePath(args.path, input.pathBase, true)
-    : activity === "Edit" && capabilities.mutation
+    : capabilities.mutation
       ? comparableFilePath(fileMutationPath(capabilities.mutation, args), input.pathBase, false) : undefined;
   const observedDuration = toolDurationMs(result, lifecycle.kind === "native" && lifecycle.phase !== "settled");
   const durationMs = phase === "settled" && status !== "unknown"
@@ -226,7 +237,7 @@ export function toolSummaryLine(summary: ToolSummary, layoutContext: SummaryLayo
   const parts = projectToolSummary(summary, layoutContext);
   const style = layoutContext.layout?.toolRow?.style;
   const success = style !== undefined && usesSuccessMarker(style) && summary.reportedSuccess &&
-    !summary.code && summary.toolName !== "codemode" &&
+    !summary.code && summary.display?.action !== "Code" && summary.toolName !== "codemode" &&
     (!isShellSessionTool(summary.toolName) || summary.shell?.exitCode === 0);
   return success ? {...parts, accent: {kind: "success-marker"}} : parts;
 }
@@ -235,7 +246,7 @@ function projectToolSummary(summary: ToolSummary, layoutContext: SummaryLayout):
   const {toolName, display, shell, phase, status, resultReceived, output, metrics} = summary;
   const isError = status === "error";
   const context = { ...layoutContext, durationMs: summary.durationMs };
-  if (summary.code) return codemodeLine({ summary: summary.code, isError, ...context });
+  if (summary.code) return codemodeLine({ toolName, summary: summary.code, status, isError, ...context });
   if (phase !== "settled") return shell ? requestOnlyLine({toolName, display, status, phase, ...context})
     : runningLine(toolName, display, context.intent, context.layout, phase, isError);
 
