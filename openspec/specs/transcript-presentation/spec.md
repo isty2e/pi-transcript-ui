@@ -227,16 +227,21 @@ Regular Pi SHALL support keyboard disclosure. Pi's native fullscreen SHALL suppo
 
 ### Requirement: Compact supported ordinary transcript notices in place
 
-Pi Transcript UI SHALL fold a supported, visibly mounted ordinary notice to an unboxed line in its original position. The line SHALL retain its source-derived heading and material state. Unknown, ambiguous, already compact, and unsupported notices SHALL stay native. This presentation SHALL NOT expose hidden records or change session data.
+Pi Transcript UI SHALL fold a supported, visibly mounted ordinary notice to an unboxed line in its original position. It SHALL use the notice's own folded line or a source-derived heading that preserves relevant state. A missing type-specific summary SHALL NOT prevent use of the rendered notice's own folded line. Already compact or unsupported presentations SHALL stay native. Hidden records and session data SHALL remain unchanged.
 
 #### Scenario: A supported notice is delivered or replayed
 
 - **WHEN** Pi displays a supported notice from a live event or from history
-- **THEN** the folded summary stays where Pi placed the notice and reflects the source heading and relevant state
+- **THEN** the folded summary stays where Pi placed the notice and reflects its original heading and relevant state
+
+#### Scenario: A notice has no source-specific summary
+
+- **WHEN** a mounted notice provides a usable folded line but has no matching source-specific summary
+- **THEN** that line supplies the compact presentation, including information and hints supplied by the renderer
 
 #### Scenario: Pi cannot supply a supported notice presentation
 
-- **WHEN** the source, summary, or native body cannot be established, or Pi does not mount any row
+- **WHEN** the source binding, folded line or native body cannot be established, or Pi does not mount any row
 - **THEN** the extension does not add a folded replacement
 
 ### Requirement: Open an ordinary notice to its native body
@@ -252,6 +257,11 @@ Opening a compact ordinary notice SHALL show the body Pi's selected renderer pro
 
 - **WHEN** an individual or bulk expansion requests the body of a mounted notice with a native folded card, and the renderer provides no expanded content
 - **THEN** the notice keeps its native folded card in the same position
+
+#### Scenario: The renderer folds its own body
+
+- **WHEN** the renderer handles a body interaction that restores its folded line
+- **THEN** the transcript returns to a single folded line without an open header over a second folded card
 
 ### Requirement: Keep unsupported surfaces native
 

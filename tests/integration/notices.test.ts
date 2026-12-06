@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { AssistantMessageComponent, CustomMessageComponent, SettingsSelectorComponent, VERSION,
   type ExtensionAPI, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { Box, MouseRegion, Text, stripTerminalSequences, visibleWidth, type Container } from "@earendil-works/pi-tui";
+import { Box, MouseRegion, Text, TruncatedText, stripTerminalSequences, visibleWidth, type Container } from "@earendil-works/pi-tui";
 import { SettingsFile, selectedProfile } from "../../src/settings.js";
 import { compactionFixture, usage } from "./fixtures/compaction.js";
 
@@ -390,6 +390,99 @@ it("leaves opaque, already compact, and unmounted entries to Pi", async () => {
   await f.owner.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
   f.draw();
   expect(f.lines()).toEqual(withProduct);
+});
+
+function clickableNotice(title: string, body: string, open: boolean) {
+  const box = new Box(1, 1, line => "\x1b[45m" + line + "\x1b[49m");
+  const update = () => {
+    box.clear();
+    box.addChild(new TruncatedText(open ? body : title));
+  };
+  update();
+  return new MouseRegion(box, event => {
+    if (event.type !== "click" || event.button !== "left") return undefined;
+    open = !open;
+    update();
+    return { handled: true };
+  });
+}
+
+it("uses the renderer's folded line independently of the source type across live delivery and replay", async () => {
+  const type = "external-state-change";
+  const title = "Tools updated · 19 (built-in output shortcut)";
+  const body = "TOOLS AND CONTRACTS";
+  const f = await compactionFixture({ beforeProduct: [api => {
+    api.registerEntryRenderer(type, (_entry, { expanded }) => clickableNotice(title, body, expanded));
+  }] });
+  const chat = f.mode.chatContainer, stream = new Text("ONGOING REPLY", 0, 0);
+  const raw = () => chat.render(100).join("\n");
+  f.draw();
+  chat.addChild(stream);
+  f.mode.streamingComponent = stream;
+  try {
+    const id = f.manager.appendCustomEntry(type, { opaque: true });
+    const entry = f.manager.getEntry(id);
+    if (!entry) throw new Error("Missing fixture entry");
+    await f.mode.handleEvent({ type: "entry_appended", entry });
+    expect(f.lines().map(line => line.trim())).toEqual(["", title, "ONGOING REPLY"]);
+  } finally {
+    f.mode.streamingComponent = undefined;
+  }
+
+  f.mode.setToolsExpanded(true);
+  f.draw();
+  expect(f.render()).toContain(body);
+  expect(f.render()).not.toContain(title);
+  f.mode.setToolsExpanded(false);
+  expect(f.lines().slice(0, 2).map(line => line.trim())).toEqual(["", title]);
+  expect(raw()).not.toContain("\x1b[45m");
+  expect(visibleWidth(f.lines(12)[1]!)).toBeLessThanOrEqual(12);
+
+  expect(clickLine(chat, f.lines(), title)?.handled).toBe(true);
+  expect(f.render()).toContain(body);
+  expect(raw()).toContain("\x1b[45m");
+  expect(clickLine(chat, f.lines(), body)?.handled).toBe(true);
+  expect(f.lines().slice(0, 2).map(line => line.trim())).toEqual(["", title]);
+  expect(f.render()).not.toContain(body);
+});
+
+it("follows renderer-local folding after bulk expansion of a notice with source enrichment", async () => {
+  const body = "BINDING INVENTORY";
+  const f = await compactionFixture({ beforeProduct: [api => {
+    api.registerEntryRenderer(bindingType, (_entry, { expanded }) => clickableNotice("Producer folded line", body, expanded));
+  }] });
+  f.manager.appendCustomEntry(bindingType, bindingStatus);
+  f.draw();
+  expect(f.lines()).toEqual(["", "▸ VM bindings unavailable"]);
+
+  const chat = f.mode.chatContainer;
+  f.mode.setToolsExpanded(true);
+  expect(clickLine(chat, f.lines(), body)?.handled).toBe(true);
+  expect(f.lines().slice(0, 2)).toEqual(["", "▸ VM bindings unavailable"]);
+  expect(f.render()).not.toContain("Producer folded line");
+  expect(clickLine(chat, f.lines(), "▸ VM bindings unavailable")?.handled).toBe(true);
+  expect(f.render()).toContain(body);
+  f.mode.setToolsExpanded(false);
+  expect(f.lines().slice(0, 2)).toEqual(["", "▸ VM bindings unavailable"]);
+});
+
+it("keeps the producer card when an unmatched custom message declines to expand", async () => {
+  const type = "external-message", title = "A folded card without an open body";
+  const f = await compactionFixture({ beforeProduct: [api => {
+    api.registerMessageRenderer(type, (_message, { expanded }) => {
+      if (expanded) return undefined;
+      const box = new Box(1, 1);
+      box.addChild(new TruncatedText(title));
+      return new MouseRegion(box, () => undefined);
+    });
+  }] });
+  f.manager.appendCustomMessageEntry(type, "STORED MESSAGE CONTENT", true);
+  f.draw();
+  expect(f.lines().map(line => line.trim())).toEqual(["", title]);
+
+  f.mode.setToolsExpanded(true);
+  expect(f.lines().slice(0, 4).map(line => line.trim())).toEqual(["", "", title, ""]);
+  expect(f.render()).not.toContain("STORED MESSAGE CONTENT");
 });
 
 it.each(["click", "bulk"] as const)("keeps the original folded card when %s expansion is declined", async action => {

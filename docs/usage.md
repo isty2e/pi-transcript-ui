@@ -34,9 +34,9 @@ Pi's **Ctrl+O** remains its native bulk tool-output toggle. Bulk expand can open
 
 ## Transcript notices
 
-Supported background shell completions and binding reports fold to one line where Pi displayed them. Shell completions show the number of sessions and call out failures and unknown exit statuses.
+When a supported notice has a folded line, Transcript UI can show it without the surrounding box. This includes tool-list updates, binding reports and background shell completions. Shell completions can also show session counts, failures and unknown exit statuses.
 
-Click the line in Pi native fullscreen to open the original card and use its controls. **Ctrl+O** also opens or closes these notices with the other output. Notices do not appear in the tool navigator. Pi's original display stays in place if the extension cannot identify the notice or use its renderer.
+Click the line in Pi native fullscreen to open the original card and use its controls. **Ctrl+O** also opens or closes notices with the other output. Notices do not appear in the tool navigator. If the renderer does not provide a usable compact presentation, Pi keeps the original card.
 
 ## Compaction
 

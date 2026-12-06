@@ -3,7 +3,7 @@ import { UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, type Component, type MarkdownTheme } from "@earendil-works/pi-tui";
 import { hasBlockGap, isNativeBlockSpacer, type BlockSpacing } from "../block-boundary.js";
 import { isRecord } from "../intent.js";
-import { entryNotice, messageNotice, ordinaryNoticeHeading, type Notice } from "../notices/source.js";
+import { entryNotice, messageNotice, noticeEnrichment, type Notice } from "../notices/source.js";
 import { OrdinaryNoticeView } from "../notices/pi.js";
 import { currentCheckpointReader, type CheckpointSource } from "./source.js";
 import { checkpointRouteMismatch, COMPACTION_DISPLAY_TYPE, readCheckpointNotice, type CheckpointNotice } from "./producer.js";
@@ -16,7 +16,13 @@ type PaintEntryTitle = (kind: "notice" | "compaction", title: string) => string;
 interface Mode {
   readonly chatContainer: { children: Component[] };
   readonly sessionManager: CheckpointSource;
-  readonly session?: { readonly model?: unknown; readonly extensionRunner?: { getUIContext(): { readonly theme: unknown } } };
+  readonly session?: {
+    readonly model?: unknown;
+    readonly extensionRunner?: {
+      getUIContext(): { readonly theme: unknown };
+      getEntryRenderer?(type: string): unknown;
+    };
+  };
   readonly ui: { requestRender(): void };
   readonly toolOutputExpanded?: boolean;
   readonly outputPad?: number;
@@ -145,12 +151,18 @@ export class CompactionAttachment {
   }
 
   private addOrdinaryNotice(original: NativeMethod, args: unknown[], notice: Notice): unknown {
-    let heading;
-    try { heading = ordinaryNoticeHeading(notice); } catch { /* Pi owns the original input. */ }
-    if (!heading) return Reflect.apply(original, this.mode, args);
+    // Many custom records have no renderer. Avoid scanning the chat for them.
+    let hidden = false;
+    try {
+      const runner = this.mode.session?.extensionRunner;
+      hidden = notice.kind === "entry" && !!runner?.getEntryRenderer && !runner.getEntryRenderer(notice.customType);
+    } catch { /* Continue through the actual mount path. */ }
+    if (hidden) return Reflect.apply(original, this.mode, args);
 
     const { result, native } = this.captureNotice(original, args, notice);
     if (!native) return result;
+    let heading;
+    try { heading = noticeEnrichment(notice); } catch { /* The mounted card can supply its own caption. */ }
     try {
       const view = OrdinaryNoticeView.forNative(native, heading, {
         isMounted: row => this.active && this.mode.sessionManager.getSessionId() === notice.sessionId && this.chat().includes(row),

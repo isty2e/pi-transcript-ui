@@ -74,7 +74,7 @@ function shellHeading({ content, details }: MessageNotice["source"]): NoticeHead
   return status ? { title, status } : { title };
 }
 
-export function ordinaryNoticeHeading(notice: Notice): NoticeHeading | undefined {
+export function noticeEnrichment(notice: Notice): NoticeHeading | undefined {
   if (notice.kind === "message")
     return notice.customType === "codex-shell-completion" ? shellHeading(notice.source) : undefined;
   switch (notice.customType) {
