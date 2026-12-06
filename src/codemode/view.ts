@@ -1,7 +1,7 @@
 import { Container, Text, stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { adjacentRuns, GROUP_BARRIER } from "../adjacent-runs.js";
 import { BlockBoundary } from "../block-boundary.js";
-import { captionIndent } from "../caption-text.js";
+import { captionIndent, captionText } from "../caption-text.js";
 import type { DisclosureTarget } from "../navigation.js";
 import type { GroupingKey, ToolGroupingRole } from "../grouping-policy.js";
 import type { GroupMemberSummary } from "../group-summary.js";
@@ -90,6 +90,10 @@ class SectionRow implements Component, DisclosureTarget {
     this.headerValue = this.makeHeader();
   }
   private get flat(): ScriptSection | undefined { return typeof this.role === "object" ? this.role : undefined; }
+  get failedScript(): boolean {
+    const flat = this.flat;
+    return flat !== undefined && (flat.script ? flat.script.failure !== undefined : flat.publication.outcome.isError);
+  }
   get scriptId(): string { return this.flat?.script?.id ?? this.scope.original.toolCallId; }
   rebindScript(section: ScriptSection): void {
     this.role = section;
@@ -99,10 +103,13 @@ class SectionRow implements Component, DisclosureTarget {
   private makeHeader() {
     return this.scope.toolkit.row((width, format) => {
       const flat = this.flat, indent = captionIndent(width, flat ? flat.anchor.group ? 2 : 0 : this.scope.headingIndent);
-      const action = flat ? "Script details" : this.role === "source" ? "Call" : "Script output";
+      const failed = this.failedScript;
+      const action = failed ? "Script failed" : flat ? "Script details" : this.role === "source" ? "Call" : "Script output";
+      const scriptName = captionText((failed ? flat?.script?.name : flat?.script?.input?.name) ?? "").trim();
       const rest = this.role === "output" ? ` (${this.scope.outputCount} ${this.scope.formattedOutput ? "sections" : "items"})`
-        : flat?.script?.input ? ` — ${flat.script.input.name}` : "";
-      return " ".repeat(indent) + format({ marker: this.expanded ? "▾" : "▸", action, rest });
+        : scriptName ? ` — ${scriptName}` : "";
+      return " ".repeat(indent) + format({ marker: this.expanded ? "▾" : "▸", action, rest,
+        ...(failed ? {accent: {kind: "failed-summary"}} : {}) });
     });
   }
   reconfigure(): void { this.headerValue.dispose(); this.headerValue = this.makeHeader(); this.body?.suspend(false); }
@@ -118,13 +125,17 @@ class SectionRow implements Component, DisclosureTarget {
     const {binding} = this.scope;
     if (!binding.ownsPublication(flat.publication)) return [];
     const controls = {setExpanded: (expanded: boolean) => this.setExpanded(expanded), invalidate: () => this.scope.changed()};
-    const unavailable = () => new Text("Script details unavailable", 0, 0);
-    this.body ??= flat.script
-      ? binding.createActivityBody(flat.script, true, {...controls, inlineOutput: this.scope.inlineToolOutput, status: unavailable})
-      : binding.createActivityOutput(flat.publication, true, controls);
+    const show = this.scope.toolkit.showScriptSections;
+    const script = flat.script;
+    this.body ??= show && script && (script.input || script.preview?.content.length)
+      ? binding.createActivityBody(script, true, {...controls, inlineOutput: this.scope.inlineToolOutput, status: () => this.unavailable()})
+      : binding.createActivityOutput(flat.publication, controls, script, show);
     this.body?.appearance(binding.runtime.appearance());
-    if (flat.script) return this.body ? [this.body] : [unavailable()];
+    if (script || !show) return [this.body ?? this.unavailable()];
     return this.body ? [this.scope.sourceBody, this.body] : [this.scope.sourceBody];
+  }
+  private unavailable(): Text {
+    return new Text(this.failedScript ? "Script failure details unavailable" : "Script details unavailable", 0, 0);
   }
   prepare(width: number): string[] {
     const flat = this.flat;
@@ -140,7 +151,7 @@ class SectionRow implements Component, DisclosureTarget {
       if (!flat) throw error;
       this.body?.dispose();
       this.body = undefined;
-      children.splice(1, children.length - 1, new Text("Script details unavailable", 0, 0));
+      children.splice(1, children.length - 1, this.unavailable());
       rendered = children.map(child => child.render(width));
     }
     this.published = { width, children, heights: rendered.map(lines => lines.length), lines: rendered.flat() };
@@ -453,12 +464,12 @@ export class CodemodeScope implements Component, CodemodeProjection {
     return available && (this.toolkit.showScriptSections || this.binding.facts.hasChildToolActivity);
   }
   reattach(target: DisclosureTarget, toolkit: ItemToolkit, visible: () => boolean): void {
+    const sectionVisibilityChanged = this.toolkit.showScriptSections !== toolkit.showScriptSections;
     this.parentTarget = target; this.toolkit = toolkit; this.parentVisible = visible; this.attached = true;
     if (this.binding.runtime.requested() === "native") this.wasNative = true;
     for (const row of this.rows.values()) { row.suspend(false); row.reconfigure(); }
     for (const row of this.promoted) { row.suspend(false); row.reconfigure(); }
-    if (this.toolkit.showScriptSections && !this.scriptSections.size && this.activitySource) this.addScriptSections(this.activitySource);
-    if (!this.toolkit.showScriptSections) this.releaseScriptSections();
+    if (this.activitySource && sectionVisibilityChanged) this.addScriptSections(this.activitySource, true);
     for (const sections of this.scriptSections.values()) for (const section of sections) section.reconfigure();
     this.outputRow?.suspend(false); this.outputRow?.reconfigure();
     for (const row of this.outputRows) { row.suspend(false); row.reconfigure(); }
@@ -519,7 +530,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
       } catch { this.releasePromoted(); }
       const survivors = new Set(this.promoted);
       for (const row of prior) if (!survivors.has(row)) row.dispose();
-      if (this.activitySource && this.toolkit.showScriptSections) this.addScriptSections(this.activitySource, sameEntry);
+      if (this.activitySource) this.addScriptSections(this.activitySource, sameEntry);
       else this.releaseScriptSections();
       this.unpaint();
     }
@@ -557,10 +568,10 @@ export class CodemodeScope implements Component, CodemodeProjection {
     };
     for (const script of publication.scripts) {
       const anchor = anchors.get(script.after);
-      if (anchor) append(anchor, script);
+      if (anchor && (script.failure || this.toolkit.showScriptSections)) append(anchor, script);
     }
     const last = this.promoted.at(-1);
-    if (last) append(last);
+    if (last && (publication.outcome.isError || this.toolkit.showScriptSections)) append(last);
     for (const section of reusable.values()) section.dispose();
   }
 
@@ -571,11 +582,12 @@ export class CodemodeScope implements Component, CodemodeProjection {
 
   private promotedChildren(): Component[] {
     return this.promoted.flatMap<Component>(row => {
-      const content = [row, ...(this.scriptSections.get(row) ?? [])];
+      const scripts = this.scriptSections.get(row) ?? [];
+      const content = [row, ...scripts];
       if (!row.group) return this.activityBoundary.before("start", content);
       const heading: Component[] = row.firstInGroup ? [row.group] : [];
       return this.activityBoundary.before(row.firstInGroup ? "start" : "continuation",
-        row.group.expanded ? [...heading, ...content] : heading);
+        [...heading, ...(row.group.expanded ? content : scripts.filter(section => section.failedScript))]);
     });
   }
 

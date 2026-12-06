@@ -20,10 +20,10 @@ function click(host: TestHost, rows: readonly string[], pattern: RegExp) {
 }
 
 async function runNestedActivity(failed: boolean, codeLayout?: CodeLayout,
-  {outerExec = false, oversized = false, redact = false, yielded = false, omitFirst = false, onlyRead = false, noGrouping = false,
-    showCodeSections, commandsAround = false, printOnly = false, inspectWhileReading}:
-  {outerExec?: boolean; oversized?: boolean; redact?: boolean; yielded?: boolean; omitFirst?: boolean; onlyRead?: boolean;
-    noGrouping?: boolean; showCodeSections?: boolean; commandsAround?: boolean; printOnly?: boolean;
+  {outerExec = false, outerFailed = false, oversized = false, redact = false, yielded = false, omitFirst = false, onlyRead = false, noGrouping = false,
+    showCodeSections, commandsAround = false, printOnly = false, redactFailure = false, inspectWhileReading}:
+  {outerExec?: boolean; outerFailed?: boolean; oversized?: boolean; redact?: boolean; yielded?: boolean; omitFirst?: boolean; onlyRead?: boolean;
+    noGrouping?: boolean; showCodeSections?: boolean; commandsAround?: boolean; printOnly?: boolean; redactFailure?: boolean;
     inspectWhileReading?(host: TestHost): void} = {}) {
   const starts: {id: string; parent: string | undefined; name: string}[] = [];
   const ends: {id: string; parent: string | undefined; error: boolean; result: unknown}[] = [];
@@ -65,10 +65,15 @@ async function runNestedActivity(failed: boolean, codeLayout?: CodeLayout,
           const b = await ctx.executeTool("read", {path: "b.txt"});
           const nested = await ctx.executeTool("exec", {code: "fixture"});
           const c = await ctx.executeTool("read", {path: "c.txt"});
-          return {content: [text("OUTER PRINT ONLY")], details: {codeMode: true, status: "result", statusPrefix: false, cellId: "outer",
+          const nestedResult = {content: nested.result.content, details: nested.result.details};
+          const retained = redact ? {content: [text("REDACTED CHILD")]} : redactFailure
+            ? {content: [text("SAVED OUTPUT ONLY")], details: {...nestedResult.details, statusPrefix: false, scriptError: undefined}}
+            : nestedResult;
+          return {content: [...(outerFailed ? [text("Script error: OUTER FAILURE")] : []), text("OUTER PRINT ONLY")],
+            details: {codeMode: true, status: "result", statusPrefix: outerFailed, cellId: "outer",
+              ...(outerFailed ? {scriptError: "OUTER FAILURE"} : {}),
             traces: [trace(b.toolCall.id, "read", {content: b.result.content}),
-              trace(nested.toolCall.id, "exec", redact ? {content: [text("REDACTED CHILD")]} :
-                {content: nested.result.content, details: nested.result.details}),
+              trace(nested.toolCall.id, "exec", retained),
               trace(c.toolCall.id, "read", {content: c.result.content})]}};
         }
         if (!outerExec) await sibling;
@@ -249,13 +254,57 @@ it("does not group Code as an atomic execution while its first child is running"
     }});
 });
 
-it("retains the enclosing card when a failed inner script and its sibling overlap", async () => {
-  const {host} = await runNestedActivity(true, "flat", {showCodeSections: true});
-  expect(host.render()).not.toContain("Read 5 files");
-  host.mode.setToolsExpanded(true);
-  expect(host.render()).toContain("OUTER PRINT ONLY");
+it.each([false, true])("keeps an interleaved failed script flat and independently inspectable (Show: %s)", async showCodeSections => {
+  const {host} = await runNestedActivity(true, "flat", {showCodeSections});
+  const folded = host.lines();
+  const failure = /Script failed.*exec/;
+  expect(folded.join("\n")).toContain("Read 5 files");
+  expect(folded.filter(line => failure.test(line))).toHaveLength(1);
+  expect(folded.join("\n")).not.toMatch(/FILE [a-e]|Ran code|INNER FAILURE/);
+
+  expect(click(host, folded, failure)?.handled).toBe(true);
   expect(host.render()).toContain("INNER FAILURE");
-  expect(host.render()).not.toContain("FILE d");
+  expect(host.render()).not.toMatch(/FILE [a-e]|OUTER PRINT ONLY/);
+  host.mode.setToolsExpanded(true);
+  const expanded = host.lines();
+  expect(expanded.flatMap(line => /^\s*FILE ([a-e])\s*$/.exec(line)?.[1] ?? [])).toEqual(["a", "b", "c", "d", "e"]);
+  const calls = expanded.filter(line => /Read .*?[a-e]\.txt/.test(line));
+  expect(calls).toHaveLength(5);
+  expect(new Set(calls.map(line => /^ */.exec(line)?.[0].length)).size).toBe(1);
+  expect(expanded.join("\n").includes("OUTER PRINT ONLY")).toBe(showCodeSections);
+});
+
+it("keeps both exec failures inspectable when the outer receipt retains the inner result", async () => {
+  const {host} = await runNestedActivity(true, "flat", {outerExec: true, outerFailed: true, showCodeSections: false});
+  for (const replay of [false, true]) {
+    if (replay) host.draw();
+    const folded = host.lines();
+    expect(folded.join("\n")).toMatch(/Read (?:5 files|\(5 calls)/);
+    expect(folded.filter(line => /Script failed/.test(line))).toHaveLength(2);
+
+    expect(click(host, folded, /Script failed.*exec/)?.handled).toBe(true);
+    expect(host.render()).toContain("INNER FAILURE");
+    expect(click(host, host.lines(), /Script failed\s*$/)?.handled).toBe(true);
+    expect(host.render()).toContain("OUTER FAILURE");
+    expect(host.render()).not.toMatch(/OUTER PRINT ONLY|Show source|FILE [a-e]/);
+  }
+});
+
+it("retains a witnessed scope failure when the delivered preview omits its failure facts", async () => {
+  const {host} = await runNestedActivity(true, "flat", {outerExec: true, redactFailure: true, showCodeSections: false});
+  const folded = host.lines();
+  expect(folded.join("\n")).toMatch(/Read (?:5 files|\(5 calls)/);
+  expect(click(host, folded, /Script failed.*exec/)?.handled).toBe(true);
+  expect(host.render()).toContain("Script failure details unavailable");
+  expect(host.render()).not.toMatch(/INNER FAILURE|SAVED OUTPUT ONLY/);
+});
+
+it("keeps a failed scope visible when its own output exceeded the live retention budget", async () => {
+  const {host} = await runNestedActivity(true, "flat", {oversized: true, showCodeSections: false});
+  expect(host.render()).toMatch(/Read (?:5 files|\(5 calls)/);
+  expect(click(host, host.lines(), /Script failed.*exec/)?.handled).toBe(true);
+  expect(host.render()).toContain("Script failure details unavailable");
+  expect(host.render()).not.toContain("INNER FAILURE");
 });
 
 it("keeps a yielded inner cell as a boundary even though its recorded child succeeded", async () => {

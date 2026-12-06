@@ -8,7 +8,7 @@ Present activity and output from supported code invocations consistently while p
 
 ### Requirement: Project verified Code scopes as tool activity
 
-In Separate (flat), a supported Code scope SHALL contribute its actual tool activity in place of its card when it has a confirmed successful end and a nonempty, verifiably ordered activity sequence. A Code scope that cannot be replaced SHALL remain inspectable. The placement choice SHALL NOT determine whether separate script details are offered.
+In Separate (flat), a supported Code scope with a confirmed completed script result and nonempty, verifiably ordered activity SHALL publish its verified calls regardless of success. A projected failure SHALL stay inspectable without adding a tool call or changing call order, grouping or nesting. A scope that cannot be replaced SHALL stay inspectable. Placement SHALL NOT decide whether optional script details are offered.
 
 #### Scenario: Show known nested activity
 
@@ -18,9 +18,15 @@ In Separate (flat), a supported Code scope SHALL contribute its actual tool acti
 
 #### Scenario: Keep an unresolved scope visible
 
-- **WHEN** a scope is pending, yielded, terminated, failed, empty, opaque, protected, or its sequence or own outcome cannot be established
+- **WHEN** a scope is pending, yielded, terminated, empty, opaque, protected, or its sequence or own outcome cannot be established
 - **THEN** it remains a separate row with the available outcome and inspection; its unpromoted descendants do not also appear as peer rows
-- **AND** a failed script remains visible even when its tools succeeded
+
+#### Scenario: Keep a confirmed failure visible beside verified activity
+
+- **WHEN** a root or nested script with verified activity fails, including after successful child calls
+- **THEN** its verified calls keep their flat order, depth and grouping, with a separate failure line after the scope's last published member
+- **AND** the failure line stays visible with Call & script output set to Hide or its anchor's tool group folded
+- **AND** opening it shows available delivered failure details without changing child disclosure or claiming an unavailable reason
 
 #### Scenario: A retained scope cannot be placed without losing order
 
@@ -59,6 +65,18 @@ Separate (flat) SHALL use only the current, linked evidence for each scope. When
 - **WHEN** a rebuilt invocation has a nested exec record but does not establish the exec cell's own outcome
 - **THEN** that scope is retained and the adjacent group does not cross it
 - **AND** its recorded descendants are not promoted a second time
+
+#### Scenario: A saved nested scope retains its own script result
+
+- **WHEN** the saved outer delivery links an inner script's own final result and its direct calls match the recorded sequence
+- **THEN** the inner scope can contribute those calls and its confirmed outcome without a live observation
+- **AND** only retained content or separately verified renderer evidence is used for its details
+
+#### Scenario: An enclosing delivery omits a nested script’s result
+
+- **WHEN** live evidence confirms the inner script and its calls but an enclosing result omits its output
+- **THEN** the verified calls and script failure can stay visible
+- **AND** opening that failure does not recover content omitted by the enclosing delivery
 
 #### Scenario: A saved tool call lacks a renderer result
 
