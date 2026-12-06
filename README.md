@@ -45,8 +45,9 @@ For a local checkout, run `pi install` with the checkout's absolute path. Pi kee
 
 ## Appearance
 
-All six screenshots show the same example transcript in Pi's light and dark themes. The read group is folded; the edit group and test output are open. Click an image to see it at full size.
-The gallery shows the current repository version. If your installed release predates these presets, use the local checkout option above to try them.
+The gallery shows the same transcript in Pi's light and dark themes, with the edit group and test output open. Classic and Codex-like use Activity captions (such as `Edited 2 files`); Claude-like uses Call captions (such as `2 edit calls`). Click an image to see it at full size.
+
+The screenshots show the current repository version. To try changes not yet in a release, install a local checkout as described above.
 
 | Appearance | Light | Dark |
 | --- | --- | --- |
@@ -54,7 +55,7 @@ The gallery shows the current repository version. If your installed release pred
 | Codex-like | [![Codex-like transcript in the light theme](docs/images/codex-like-light.png)](docs/images/codex-like-light.png) | [![Codex-like transcript in the dark theme](docs/images/codex-like-dark.png)](docs/images/codex-like-dark.png) |
 | Claude-like | [![Claude-like transcript in the light theme](docs/images/claude-like-light.png)](docs/images/claude-like-light.png) | [![Claude-like transcript in the dark theme](docs/images/claude-like-dark.png)](docs/images/claude-like-dark.png) |
 
-To see a mixed setup, open `/transcript-ui settings` → **Appearance**. Set **Transcript appearance** to **Codex-like** and **Tool row style** to **Claude-like**. The preview shows Codex-like messages and group headings with Claude-like tool summaries before you save. See [appearance settings](docs/settings.md#transcript-appearance).
+To mix styles, open `/transcript-ui settings` → **Appearance**. For example, set **Transcript appearance** to **Codex-like** for its messages and group markers, and **Tool row style** to **Claude-like** for its tool rows. Use **Tool caption format** to choose the wording separately. See [appearance settings](docs/settings.md#transcript-appearance).
 
 ## Use
 
