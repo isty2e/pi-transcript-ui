@@ -41,7 +41,7 @@ model {
       }
     }
     compaction = component 'Native entry presentation' {
-      description 'Owns the instance source-render hooks and exact slot binding for checkpoints, ordinary notices and the native separator emitted with a user message. Checkpoints resolve explicit links and route diagnostics. Ordinary notices derive a heading from the source and keep the selected native component for disclosure. Source: src/compaction/ and src/notices/.'
+      description 'Owns the instance source-render hooks and exact slot binding for checkpoints, ordinary notices and the native separator emitted with a user message. Checkpoints resolve explicit links and route diagnostics. Notice presentation comes from the mounted card; source data can enrich its caption without controlling admission. The selected renderer keeps its body and controls; the adapter keeps a paired close when its compact line opens the notice through Pi. Source: src/compaction/ and src/notices/.'
     }
     intent = component 'Intent transport' {
       description 'Separates optional model-supplied purpose from tool arguments and restores branch-local display metadata. Integration captures the purpose policy for prompt composition and provider requests of a run. Source: src/intent-transport.ts and src/intent.ts, with hooks in src/index.ts.'
@@ -87,7 +87,7 @@ model {
     code.bodies -[hostSeam]-> pi.registry 'Asks the interactive host for the selected definition of a verified child'
     code.bodies -[hostSeam]-> pi.tui 'Reuses the parent component class; display-only output uses a local definition'
 
-    compaction -[format]-> pi.session 'Reads checkpoints and recognized notice sources'
+    compaction -[format]-> pi.session 'Reads checkpoints and optional notice caption facts'
     compaction -[hostSeam]-> pi.tui 'Binds native entries and their witnessed separators; uses native output padding for generated titles'
     compaction -> blockBoundaries 'Uses the same outer gap for supported checkpoints, notices and user message separators'
     intent -[publicApi]-> pi.agent 'Adapts supported provider requests and extracts extension-owned purpose'
