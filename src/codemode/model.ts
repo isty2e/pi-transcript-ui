@@ -41,11 +41,20 @@ export interface ParentOutcome {
   readonly cell?: "continuing" | "terminated";
 }
 
-/** Display-only content. This is not a result that Pi's tool renderers can consume. */
+export interface RetainedChildRequest {
+  readonly id: string;
+  readonly name: string;
+  readonly args: Record<string, unknown>;
+  readonly isError: boolean;
+  readonly durationMs: number | undefined;
+}
+
+/** Preview content is not the tool's renderer result. The request is admitted separately. */
 export interface SavedActivityPreview {
   readonly kind: "saved-preview";
   readonly ordinal: number;
   readonly content: readonly OutputBlock[];
+  readonly retainedRequest?: RetainedChildRequest;
 }
 
 export interface SavedCodeInvocation {

@@ -22,7 +22,7 @@ it("reports unconfirmed final activity as unknown, unless a matched terminal rec
   const records = activityRecords([{id: "p/1", name: "read", status: "running"}, {id: "p/2", name: "read", status: "running"}])!;
   const final = summarizeActivity(records, "settled");
   expect(final.calls).toMatchObject({running: 0, completionUnknown: 2, errors: 0});
-  expect(joinLine(codemodeLine({summary: final, isError: false}))).toContain("2 completion unknown");
+  expect(joinLine(codemodeLine({summary: final, isError: false}))).toBe("▸ Ran code · 2 recorded calls");
   expect(summarizeActivity(records, "settled", new Map([[0, false], [1, true]])).calls)
     .toMatchObject({running: 0, errors: 1});
   expect(records.map(record => record.status)).toEqual(["running", "running"]);
@@ -45,7 +45,7 @@ it("does not recognize another tool from a code field or matching result text", 
   const summary = codemodeSummary({ toolName: "codemode", args: { code: "return tools.never_called({});" },
     result: { content: [{ type: "text", text: "Script completed\nNo tool calls were made." }] }, phase: "settled" })!;
   expect(summary.calls).toBeUndefined();
-  expect(joinLine(codemodeLine({ summary, isError: true }))).toBe("▸ Ran code — error");
+  expect(joinLine(codemodeLine({ summary, isError: true }))).toBe("▸ Ran code");
 });
 
 it("retains child failure and purpose without echoing unclassified raw tool names", () => {
@@ -71,8 +71,9 @@ it("keeps typed activities, incomplete evidence, and parent failure separate und
     joinLine(codemodeLine({summary: {...summary, incomplete}, isError, layout: {width}}));
 
   expect(render(120)).toBe("▸ Ran code · 2 reads, 1 command — 1 child failed");
-  expect(render(120, true)).toBe("▸ Ran code — error · 2 reads, 1 command — 1 child failed");
-  expect(render(120, false, true)).toBe("▸ Ran code · 3 recorded calls — 1 child failed, record incomplete");
+  expect(codemodeLine({summary, isError: true}).accent).toEqual({kind: "failed-summary"});
+  expect(codemodeLine({summary, isError: false}).accent).toBeUndefined();
+  expect(render(120, false, true)).toBe("▸ Ran code · 3 recorded calls — 1 child failed");
   const brief = "▸ Ran code · 3 calls — 1 child failed";
   expect(render(visibleWidth(brief))).toBe(brief);
   expect(render(30)).toBe("▸ Ran code — 1 child failed");

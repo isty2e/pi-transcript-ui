@@ -33,7 +33,7 @@ it.each(["dark", "light"])("uses actual edit results and %s theme without changi
     tool.updateResult({ content: result.content, isError: false });
     expect(stripTerminalSequences(tool.render(100)[1]!)).not.toContain("(1 line)");
     tool.updateResult({ ...result, isError: true });
-    expect(stripTerminalSequences(tool.render(100)[1]!)).toContain("error");
+    expect(tool.render(100)[1]).toContain(theme.getFgAnsi("error"));
     expect(stripTerminalSequences(tool.render(100)[1]!)).not.toContain("(+3 -2)");
     tool.updateResult({ ...result, isError: false });
     const second = new ToolExecutionComponent("edit", "unsupported-fixture", args, {}, definition, { requestRender: vi.fn() } as never, dir);

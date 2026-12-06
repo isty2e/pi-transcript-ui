@@ -22,7 +22,8 @@ it.each([
   const widths = [60, 40, 31, 12, 4, 1, 240, 40, 60];
   const originals = tools.map((tool) => new Map(widths.map((width) => [width, tool.render(width)])));
   let outputPad = 1;
-  const dispose = attachTranscriptPresentation(root, { getTheme: () => ({ bold: (s) => `\x1b[1m${s}\x1b[22m`, fg: (_k, s) => s }),
+  const dispose = attachTranscriptPresentation(root, { getTheme: () => ({ bold: (s) => `\x1b[1m${s}\x1b[22m`,
+    fg: (kind, s) => kind === "error" ? `\x1b[31m${s}\x1b[39m` : s }),
     requestRender: vi.fn(), outputPad: () => outputPad, ...(grouped ? { grouping: relatedGroupingPolicy({ bash: "explore" }) } : {}),
     displayLimits: { rowMaxWidth, commandMaxWidth: 240, intentMaxWidth: 20 }, resolveIntent: () => "테스트 환경과 실행 결과 확인" });
   try {
@@ -37,7 +38,7 @@ it.each([
       if (width >= 40) {
         expect(heading.length - heading.trimStart().length).toBe(inset + (grouped ? 2 : 0));
         expect(heading).toContain("npm test");
-        if (index === 0) expect(heading).toContain(" — error");
+        expect(lines[prefix - 1]!.includes("\x1b[31m")).toBe(index === 0);
       }
       if (width === 240 && rowMaxWidth === "auto") expect(visibleWidth(heading)).toBeGreaterThan(120);
       if (width === 1 && index === 0) expect(heading).toBe("!");
@@ -67,9 +68,9 @@ it("fits a custom group heading before the call count and failure status", () =>
   const render = (width: number) => chat.render(width).map(stripTerminalSequences);
   try {
     const folded = render(60).find(line => line.includes("2 commands"))!;
-    expect(folded).toMatch(/^ ▸ Inspecting recorded.*… · 2 commands — 1 failed$/);
+    expect(folded).toMatch(/^ ▸ Inspecting recorded.*… · Ran 2 commands — 1 failed$/);
     expect(visibleWidth(folded)).toBe(59);
-    expect(render(180)).toContain(` ▸ ${completed} · 2 commands — 1 failed`);
+    expect(render(180)).toContain(` ▸ ${completed} · Ran 2 commands — 1 failed`);
 
     detach.targets().find(target => target.kind === "group")!.setExpanded(true);
     const lines = render(60);

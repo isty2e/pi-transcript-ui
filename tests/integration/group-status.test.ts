@@ -20,20 +20,20 @@ function fixture(kind: "read" | "write" | "edit", paths: string[]) {
   return { chat, tools, fg, attach, header: (width = 120) => stripTerminalSequences(chat.render(width)[1]!) };
 }
 
-it("shows final failures before partial Read totals, and updates on recovery, pending results, removal and reattach", () => {
+it("keeps partial Read totals separate from failures through recovery, removal and reattach", () => {
   const f = fixture("read", ["a", "b", "c"]);
   const failure = result("failed", true); f.tools[2]!.updateResult(failure);
   let detach = f.attach();
-  expect(f.header()).toBe("▸ 3 reads — 1 failed (4 lines from 2 reads)");
+  expect(f.header()).toBe("▸ Read (3 calls; 4 lines from 2 reads) — 1 failed");
   expect(f.fg).toHaveBeenCalledWith("error", "1 failed");
   f.tools[2]!.updateResult(failure, true);
-  expect(f.header()).toBe("▸ 3 reads — 1 running (4 lines from 2 reads)");
+  expect(f.header()).toBe("▸ Reading 3 files (4 lines from 2 reads)");
   f.tools[2]!.updateResult(failure, false);
   failure.isError = false; failure.content[0]!.text = "c\nd";
-  expect(f.header()).toContain("Read 3 files (6 lines)");
+  expect(f.header()).toBe("▸ Read 3 files (6 lines)");
   failure.isError = true;
   detach(); detach = f.attach();
-  expect(f.header()).toContain("— 1 failed (4 lines from 2 reads)");
+  expect(f.header()).toBe("▸ Read (3 calls; 4 lines from 2 reads) — 1 failed");
   f.chat.removeChild(f.tools[2]!);
   expect(f.header()).toBe("▸ Read 2 files (4 lines)");
   detach();
@@ -43,27 +43,27 @@ it("omits unavailable Read totals but retains read multiplicity, failures and ge
   const f = fixture("read", ["same", "same"]);
   f.tools.forEach(tool => tool.updateResult(result("Read image file [image/png]")));
   const detach = f.attach();
-  expect(f.header()).toBe("▸ Read 1 file (2 reads)");
+  expect(f.header()).toBe("▸ Read same");
   f.tools[1]!.updateArgs({ path: "other" });
   expect(f.header()).toBe("▸ Read 2 files");
   f.tools[1]!.updateArgs({ path: "same" });
   f.tools.forEach(tool => tool.updateResult(result("failed", true)));
-  expect(f.header()).toBe("▸ 2 reads — 2 failed");
+  expect(f.header()).toBe("▸ Read (2 calls) — 2 failed");
   f.tools[0]!.updateResult(result(""));
-  expect(f.header()).toBe("▸ 2 reads — 1 failed (0 lines from 1 read)");
+  expect(f.header()).toBe("▸ Read (2 calls; 0 lines from 1 read) — 1 failed");
   f.tools[1]!.updateResult(result(""));
-  expect(f.header()).toBe("▸ Read 1 file (2 reads, 0 lines)");
+  expect(f.header()).toBe("▸ Read same (0 lines)");
   detach();
 });
 
 it("does not replace unavailable Write counts with zero coverage or completion-message line counts", () => {
   const f = fixture("write", ["a", "b"]);
   const detach = f.attach();
-  expect(f.header()).toBe("▸ 2 writes");
+  expect(f.header()).toBe("▸ Wrote 2 files");
   f.tools[1]!.updateResult(result("failure", true));
-  expect(f.header()).toBe("▸ 2 writes — 1 failed");
+  expect(f.header()).toBe("▸ Wrote (2 calls) — 1 failed");
   f.tools[1]!.updateResult(result("working"), true);
-  expect(f.header()).toBe("▸ 2 writes — 1 running");
+  expect(f.header()).toBe("▸ Writing 2 files");
   detach();
 });
 
@@ -79,7 +79,7 @@ it("lets the user fold an active transcript group without losing a member's body
     const [group] = detach.targets();
     expect(group?.kind).toBe("group");
     expect(group!.expanded).toBe(false);
-    expect(f.header()).toMatch(/^▸ 2 reads — 1 running\b/);
+    expect(f.header()).toMatch(/^▸ Reading 2 files\b/);
     expect(detach.targets()).toEqual([group]);
 
     group!.setExpanded(true);
@@ -91,7 +91,7 @@ it("lets the user fold an active transcript group without losing a member's body
     expect(detach.targets()).toEqual([group]);
 
     second!.updateResult(result("failed", true));
-    expect(f.header()).toMatch(/^▸ 2 reads — 1 failed/);
+    expect(f.header()).toMatch(/^▸ Read \(2 calls.* — 1 failed$/);
     expect(detach.targets()).toEqual([group]);
     group!.setExpanded(true);
     expect(text()).toContain(detail);
@@ -130,7 +130,7 @@ it("keeps failure and coverage ahead of every visible patch sum and styles both 
   f.tools[0]!.updateResult({ ...result(), details: { patch } });
   f.tools[1]!.updateResult(result("failed", true));
   const detach = f.attach();
-  expect(f.header()).toBe("▸ 2 edits — 1 failed (partial 1/2: +1 -1)");
+  expect(f.header()).toBe("▸ Edited (2 calls; partial 1/2: +1 -1) — 1 failed");
   expect(f.fg).toHaveBeenCalledWith("error", "1 failed");
   expect(f.fg).toHaveBeenCalledWith("toolDiffAdded", "+1");
   expect(f.fg).toHaveBeenCalledWith("toolDiffRemoved", "-1");
@@ -147,7 +147,7 @@ it("colors only the positional failure span, not matching text in the target or 
   const actual = styleLine({ bold: s => s, fg: (kind, s) => `<${kind}>${s}</${kind}>` }, {
     marker: "▸", action: "Edited", rest,
     failure: { count: 1, offset: rest.indexOf("— ") + 2 },
-    change: { added: 1, removed: 1, counted: 1, total: 2, offset: rest.indexOf(" (partial") },
+    changes: [{ added: 1, removed: 1, counted: 1, total: 2, offset: rest.indexOf("partial") }],
   });
   expect(actual).toBe("▸ Edited target-1 failed — <error>1 failed</error> (partial 1/2: <toolDiffAdded>+1</toolDiffAdded> <toolDiffRemoved>-1</toolDiffRemoved>) — purpose-1 failed");
 });

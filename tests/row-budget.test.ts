@@ -19,11 +19,12 @@ it("lets shorter and absent intent lend their unused columns to the description"
 it("bounds the whole line, not just the command, across outcomes and custom caps", () => {
   for (const rowMaxWidth of [60, 120, 180]) for (const width of [40, 80, 240]) {
     const layout = { width, limits: { rowMaxWidth, commandMaxWidth: 400, intentMaxWidth: 48 } };
-    const lines = [joinLine(runningLine("bash", display, "최종 검사와 출력 확인", layout)),
-      ...[true, false].map((error) => joinLine(settledLine({ toolName: "bash", display, outputLines: 34, isError: error, intent: "최종 검사와 출력 확인", layout, metrics: NO_SUMMARY_METRICS })))];
-    for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(Math.min(rowMaxWidth, width));
-    expect(lines[1]).toContain("error");
-    expect(lines[1]).not.toContain("34 lines");
+    const rows = [runningLine("bash", display, "최종 검사와 출력 확인", layout),
+      ...[true, false].map((error) => settledLine({ toolName: "bash", display, outputLines: 34, isError: error,
+        intent: "최종 검사와 출력 확인", layout, metrics: NO_SUMMARY_METRICS }))];
+    for (const row of rows) expect(visibleWidth(joinLine(row))).toBeLessThanOrEqual(Math.min(rowMaxWidth, width));
+    expect(rows[1]!.accent).toEqual({kind: "failed-summary"});
+    expect(joinLine(rows[1]!)).not.toContain("34 lines");
   }
 });
 

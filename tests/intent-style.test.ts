@@ -20,10 +20,10 @@ it.each(["running", "success", "error"] as const)("colors only the intent and it
   expect(shown).toContain(`echo '${purpose}'`);
   expect(stripTerminalSequences(shown)).toBe(joinLine(parts));
   if (state === "running") expect(shown).toMatch(/\x1b\[39m…$/);
-  if (state === "error") expect(shown).toContain(theme.fg("error", `▸ Ran echo '${purpose}' — error`));
+  if (state === "error") expect(shown).toContain(theme.fg("error", `▸ Ran echo '${purpose}'`));
 });
 
-it("colors only the real failure label and marker without overriding the command or purpose", () => {
+it("colors only the action and marker without overriding the command or purpose", () => {
   const command = "echo '— error'";
   const parts = settledLine({toolName: "bash", display: displayFor("bash", {command}),
     outputLines: undefined, isError: true, intent: purpose, metrics: NO_SUMMARY_METRICS,
@@ -32,17 +32,16 @@ it("colors only the real failure label and marker without overriding the command
   const fg = vi.fn(theme.fg);
   const shown = styleLine({...theme, fg}, parts, formatCommand);
 
-  expect(fg.mock.calls.filter(([kind]) => kind === "error").map(([, text]) => text).sort()).toEqual(["— error", "⏺"]);
+  expect(fg.mock.calls.filter(([kind]) => kind === "error").map(([, text]) => text).sort()).toEqual(["Bash", "⏺"]);
   expect(formatCommand).toHaveBeenCalledWith(parts.command, command, expect.anything());
   expect(shown).toContain(theme.fg("thinkingText", ` — ${purpose}`));
-  expect(stripTerminalSequences(shown)).toBe(`⏺ Bash(${command}) — error — ${purpose}`);
+  expect(stripTerminalSequences(shown)).toBe(`⏺ Bash(${command}) — ${purpose}`);
 });
 
 it.each([
   {selection: ["icon"], painted: ["⏺"]},
   {selection: ["icon", "name"], painted: ["⏺", "Bash"]},
   {selection: ["icon", "name", "arguments"], painted: ["⏺", "Bash", "(npm test)"]},
-  {selection: ["error-text"], painted: ["— error"]},
   {selection: [], painted: []},
 ] satisfies {selection: FailureHighlightPart[]; painted: string[]}[])("paints just $selection without changing the caption", ({selection, painted}) => {
   const parts = settledLine({toolName: "bash", display: displayFor("bash", {command: "npm test"}),
@@ -52,18 +51,18 @@ it.each([
   const fg = vi.fn(theme.fg);
   const shown = styleLine({...theme, fg}, parts, formatCommand);
 
-  expect(stripTerminalSequences(shown)).toBe(`⏺ Bash(npm test) — error (1.2s) — ${purpose}`);
+  expect(stripTerminalSequences(shown)).toBe(`⏺ Bash(npm test) (1.2s) — ${purpose}`);
   expect(fg.mock.calls.filter(([kind]) => kind === "error").map(([, text]) => text).sort()).toEqual([...painted].sort());
   expect(formatCommand).toHaveBeenCalledTimes(selection.some(part => part === "arguments") ? 0 : 1);
 });
 
 it("keeps a failure visible even when there is no room for the tool name and no highlight is selected", () => {
   const parts = settledLine({toolName: "bash", display, outputLines: undefined, isError: true,
-    metrics: NO_SUMMARY_METRICS, layout: {width: 5,
+    metrics: NO_SUMMARY_METRICS, layout: {width: 1,
       toolRow: {...resolveAppearance({toolRowStyle: "claude", toolFailureEmphasis: []}).toolRows, expanded: false}}});
   const fg = vi.fn(theme.fg);
 
-  expect(styleLine({...theme, fg}, parts)).toBe("error");
+  expect(styleLine({...theme, fg}, parts)).toBe("!");
   expect(fg).not.toHaveBeenCalled();
 });
 

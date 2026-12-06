@@ -111,7 +111,9 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
       await save("Summary details", "Command display width: " + from);
       assert.ok(edited, "The settings command did not edit the width");
     };
-    const groupHeading = (line: string) => /^(?:[▸▾•] | {2})3 reads/.test(line);
+    const activityGroup = /Read (?:3 files|\(3 calls)/;
+    const groupHeading = (line: string) => /^(?:[▸▾•] | {2})/.test(line) &&
+      (activityGroup.test(line) || /^ {2}3 reads/.test(line));
     const memberRows = (rows: readonly string[]) => rows.filter(row => /(?:one|two|three)\.txt/.test(row));
     const openGroup = (rows: readonly string[]) => {
       const y = rows.findIndex(groupHeading);
@@ -141,10 +143,10 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
 
     const expandedPi = draw();
     click(expandedPi, expandedPi.findIndex(groupHeading), 0);
-    assert.ok(draw().some(line => line.startsWith("▸ 3 reads")));
+    assert.ok(draw().some(line => line.startsWith("▸ Read ") && groupHeading(line)));
     await select("Classic", "Codex-like");
     const folded = draw();
-    assert.ok(folded.some(line => line.startsWith("• 3 reads")), "A warm group did not adopt the Codex-like appearance");
+    assert.ok(folded.some(line => line.startsWith("• Read ") && groupHeading(line)), "A warm group did not adopt the Codex-like appearance");
     assert.ok(folded.includes("    Read three.txt"));
     click(folded, folded.indexOf("    Read three.txt"), 0);
     const codex = draw();
@@ -248,7 +250,9 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
       mode.showSettingsSelector();
       for (const columns of [40, 60, 24, 220, 40]) {
         const row = failedRead(columns);
-        assert.ok(row && row.startsWith(" ▸ Read ") && row.endsWith(" — error"), `Pi-Bolt lost the heading inset or state at ${columns} columns: ${row}`);
+        assert.ok(row && row.startsWith(" ▸ Read "), `Pi-Bolt lost the heading inset at ${columns} columns: ${row}`);
+        const raw = chat.render(columns).findLast(line => stripTerminalSequences(line).startsWith(" ▸ Read "));
+        assert.ok(raw?.includes(ctx.ui.theme.getFgAnsi("error")));
         assert.ok(visibleWidth(row) <= columns - 1);
         if (columns === 220) assert.ok(visibleWidth(row) > 120, "The default still capped the summary at 120");
       }

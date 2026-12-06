@@ -3,6 +3,8 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import { joinLine } from "../src/display.js";
 import { groupSummary, groupView, type GroupMemberSummary } from "../src/group-summary.js";
 import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
+import { resolveAppearance } from "../src/transcript-appearance.js";
+import { styleLine } from "../src/summary-style.js";
 
 function member(fields: Partial<GroupMemberSummary> = {}): GroupMemberSummary {
   return {toolName: "fixture", display: null, activity: undefined, phase: "settled", status: "ok",
@@ -18,7 +20,9 @@ function readMember(path: string, lines?: number): GroupMemberSummary {
 
 type GroupOptions = Omit<Parameters<typeof groupSummary>[0], "members" | "expanded">;
 const summary = (members: readonly GroupMemberSummary[], options: GroupOptions = {}) =>
-  joinLine(groupSummary({members, expanded: false, ...options}));
+  joinLine(groupSummary({members, expanded: false, ...options}, "pi", "call"));
+const activity = (members: readonly GroupMemberSummary[], options: GroupOptions = {}) =>
+  joinLine(groupSummary({members, expanded: false, ...options}, "pi", "activity"));
 
 it("projects bounded request captions only for folded Codex-like groups", () => {
   const read = readMember("/src/한글.ts", 4);
@@ -27,8 +31,9 @@ it("projects bounded request captions only for folded Codex-like groups", () => 
   const input = {members: [search, read, member({toolName: "custom"}), read, read], expanded: false};
 
   const codex = groupView({...input, appearance: "codex", width: 34});
-  expect(codex.preview).toEqual(['  └ Search "to do red"', "    Read /src/한글.ts", "    custom", "    … 2 more"]);
-  expect(codex.preview.every(line => visibleWidth(line) <= 34)).toBe(true);
+  const preview = codex.preview.map(joinLine);
+  expect(preview).toEqual(['  └ Searched "to do red"', "    Read /src/한글.ts", "    custom", "    … 2 more"]);
+  expect(preview.every(line => visibleWidth(line) <= 34)).toBe(true);
   expect(groupView({...input, appearance: "codex", width: 4}).preview).toEqual([]);
   expect(groupView({...input, appearance: "codex", expanded: true}).preview).toEqual([]);
   expect(groupView({...input, appearance: "pi"}).preview).toEqual([]);
@@ -39,20 +44,31 @@ it("uses the same mixed activity facts and no unscoped measurements in every app
     member({toolName: "read", status: "error", reportedSuccess: false})];
   for (const appearance of ["pi", "codex", "claude"] as const) {
     for (const expanded of [false, true]) {
-      const parts = groupSummary({members, expanded}, appearance);
+      const parts = groupSummary({members, expanded}, appearance, "call");
       expect(joinLine(parts).slice(2)).toBe("1 search, 2 reads, 1 other tool call — 1 failed");
       expect(parts.rest.slice(parts.failure?.offset)).toBe("1 failed");
     }
   }
 });
 
+it("shares an explicit Call format across group members without changing the group count", () => {
+  const members = [readMember("queued.ts"), readMember("done.ts")];
+  members[0] = {...members[0]!, phase: "pending", reportedSuccess: false};
+  const layout = {members, expanded: false, appearance: "codex" as const};
+  expect(groupView(layout).preview.map(joinLine)).toEqual(["  └ Reading queued.ts…", "    Read done.ts"]);
+  const {toolRows} = resolveAppearance({messageAppearance: "codex", toolCaptionFormat: "call"});
+  const group = groupView({...layout, toolRows});
+  expect(joinLine(group.title)).toBe("• 2 reads");
+  expect(group.preview.map(joinLine)).toEqual(["  └ Read(queued.ts)…", "    Read(done.ts)"]);
+});
+
 it("counts comparable successful file targets separately from read occurrences and text", () => {
   const first = readMember("a", 0), other = readMember("b", 12);
-  expect(summary([first, other])).toBe("▸ Read 2 files (12 lines)");
-  expect(summary([other, other])).toBe("▸ Read 1 file (2 reads, 24 lines)");
+  expect(summary([first, other])).toBe("▸ 2 reads (2 files, 12 lines)");
+  expect(summary([other, other])).toBe("▸ 2 reads (1 file, 24 lines)");
   expect(summary([first, {...other, filePath: undefined}])).toBe("▸ 2 reads (12 lines)");
-  expect(summary([readMember("a"), readMember("b")])).toBe("▸ Read 2 files");
-  expect(summary([first, readMember("b")])).toBe("▸ Read 2 files (0 lines from 1 read)");
+  expect(summary([readMember("a"), readMember("b")])).toBe("▸ 2 reads (2 files)");
+  expect(summary([first, readMember("b")])).toBe("▸ 2 reads (2 files, 0 lines from 1 read)");
 
   const failed = {...readMember("b"), status: "error", reportedSuccess: false} as const;
   expect(summary([first, failed])).toBe("▸ 2 reads — 1 failed (0 lines from 1 read)");
@@ -65,20 +81,20 @@ it("keeps pending, running and exceptional status separate, including custom pha
   const failed = {...pending, phase: "settled", status: "error"} as const;
   const cancelled = {...failed, status: "cancelled"} as const;
   const unknown = {...failed, status: "unknown"} as const;
-  expect(summary([pending, pending], {heading})).toBe("▸ 2 reads — 2 pending");
-  expect(summary([read, pending, running], {heading})).toBe("▸ Inspecting · 3 reads — 1 running, 1 pending (4 lines from 1 read)");
+  expect(summary([pending, pending], {heading})).toBe("▸ 2 reads");
+  expect(summary([read, pending, running], {heading})).toBe("▸ Inspecting · 3 reads (4 lines from 1 read)");
   expect(summary([read, failed], {heading})).toBe("▸ Checked · 2 reads — 1 failed (4 lines from 1 read)");
   expect(summary([read, failed, cancelled, unknown], {heading}))
-    .toBe("▸ 4 reads — 1 failed, 1 cancelled, 1 completion unknown (4 lines from 1 read)");
+    .toBe("▸ 4 reads — 1 failed (4 lines from 1 read)");
 });
 
 it("names an edited file only when the requests compare and the reported changes were applied", () => {
   const edit = member({activity: "Edit", filePath: "/a/config.ts", display: {action: "Edit", target: {kind: "path", path: "config.ts"}},
     metrics: {...NO_SUMMARY_METRICS, patch: {kind: "known", value: {added: 2, removed: 1}}}});
-  expect(summary([edit, edit])).toBe("▸ Edited config.ts · 2 edits (+4 -2)");
-  expect(summary([edit, {...edit, filePath: undefined}])).toBe("▸ 2 edits (+4 -2)");
-  expect(summary([edit, {...edit, filePath: "/b/config.ts"}])).toBe("▸ 2 edits (+4 -2)");
-  expect(summary([edit, {...edit, metrics: NO_SUMMARY_METRICS}])).toBe("▸ 2 edits (partial 1/2: +2 -1)");
+  expect(summary([edit, edit])).toBe("▸ 2 edit calls · config.ts (+4 -2)");
+  expect(summary([edit, {...edit, filePath: undefined}])).toBe("▸ 2 edit calls (+4 -2)");
+  expect(summary([edit, {...edit, filePath: "/b/config.ts"}])).toBe("▸ 2 edit calls (+4 -2)");
+  expect(summary([edit, {...edit, metrics: NO_SUMMARY_METRICS}])).toBe("▸ 2 edit calls (partial 1/2: +2 -1)");
 });
 
 it("does not merge submitted write sizes, requested patch changes and applied changes", () => {
@@ -88,9 +104,9 @@ it("does not merge submitted write sizes, requested patch changes and applied ch
   const edit = member({activity: "Edit", metrics: {...NO_SUMMARY_METRICS, patch: {kind: "known", value: {added: 2, removed: 1}}}});
 
   expect(summary([write, write])).toBe("▸ 2 writes");
-  expect(summary([write, patch, edit])).toBe("▸ 1 write, 1 patch, 1 edit");
-  expect(summary([patch, patch])).toBe("▸ 2 patches (4 requested targets: +8 -2)");
-  expect(summary([patch, unknownDelta])).toBe("▸ 2 patches (3 requested targets)");
+  expect(summary([write, patch, edit])).toBe("▸ 1 write, 2 edit calls");
+  expect(summary([patch, patch])).toBe("▸ 2 edit calls (4 requested targets: +8 -2)");
+  expect(summary([patch, unknownDelta])).toBe("▸ 2 edit calls (3 requested targets)");
 });
 
 it("keeps a measurement when the same-file wording does not fit", () => {
@@ -99,9 +115,9 @@ it("keeps a measurement when the same-file wording does not fit", () => {
     metrics: {...NO_SUMMARY_METRICS, patch: {kind: "known", value: {added: 2, removed: 1}}}});
   const reads = [readMember(path, 12), readMember(path, 12)];
   const edits = [edit, edit];
-  const editCaption = "▸ 2 edits (+4 -2)", readCaption = "▸ 2 reads (24 lines)";
+  const editCaption = "▸ 2 edit calls (+4 -2)", readCaption = "▸ 2 reads (24 lines)";
 
-  expect(summary(edits, {width: visibleWidth(`▸ Edited ${path} · 2 edits`)})).toBe(editCaption);
+  expect(summary(edits, {width: visibleWidth(`▸ 2 edit calls · ${path}`)})).toBe(editCaption);
   expect(summary(edits, {width: visibleWidth(editCaption)})).toBe(editCaption);
   expect(summary(reads, {width: visibleWidth(readCaption)})).toBe(readCaption);
   expect(summary(reads, {width: visibleWidth("▸ 2 reads")})).toBe("▸ 2 reads");
@@ -110,8 +126,8 @@ it("keeps a measurement when the same-file wording does not fit", () => {
 it("counts shell invocations, scripts, searches and session interactions by their own units", () => {
   const command = member({activity: "Run"});
   const started = {...command, shell: {action: "Run", command: "npm test", continuing: true}} as const;
-  expect(summary([command, command])).toBe("▸ Ran 2 commands");
-  expect(summary([started, started])).toBe("▸ Started 2 commands");
+  expect(summary([command, command])).toBe("▸ 2 commands");
+  expect(summary([started, started])).toBe("▸ 2 commands");
   expect(summary([command, started])).toBe("▸ 2 commands");
   expect(summary([command, command, member({activity: "Code"})])).toBe("▸ 2 commands, 1 script");
   expect(summary([member({activity: "Check output"}), member({activity: "Send input"})])).toBe("▸ 1 output check, 1 input submission");
@@ -131,12 +147,94 @@ it("drops measurements and long breakdowns before failure or count under width p
   expect(summary(mixed, {width: visibleWidth(fallback)})).toBe(fallback);
   expect(summary(mixed, {width: 10})).toBe("▸ 1 failed");
   expect(summary(mixed, {width: 1})).toBe("!");
-  const statusOnly = groupView({members: mixed, expanded: false, width: 10, appearance: "codex"});
+  const {toolRows} = resolveAppearance({toolCaptionFormat: "call"});
+  const statusOnly = groupView({members: mixed, expanded: false, width: 10, appearance: "codex", toolRows});
   expect(joinLine(statusOnly.title)).toBe("• 1 failed");
   expect(statusOnly.preview).toEqual([]);
   for (let width = 0; width < 50; width++) {
     const row = summary(mixed, {heading, width});
     expect(visibleWidth(row)).toBeLessThanOrEqual(width);
     if (width >= visibleWidth("1 failed")) expect(row).toContain("1 failed");
+  }
+});
+
+const delta = (added: number, removed: number) => ({...NO_SUMMARY_METRICS,
+  patch: {kind: "known", value: {added, removed}}} as const);
+
+function fileMutation(action: "Edit" | "Write", path: string, metrics = NO_SUMMARY_METRICS) {
+  return member({activity: action, filePath: path, display: {action, target: {kind: "path", path}}, metrics});
+}
+
+it("uses file evidence independently of a measured delta and falls back to calls for uncomparable paths", () => {
+  const a = fileMutation("Edit", "config.ts", delta(2, 1));
+  const b = fileMutation("Edit", "other.ts", delta(2, 1));
+  expect(activity([a, a])).toBe("▸ Edited config.ts (+4 -2)");
+  expect(activity([a, b])).toBe("▸ Edited 2 files (+4 -2)");
+  expect(activity([a, {...a, metrics: NO_SUMMARY_METRICS}])).toBe("▸ Edited config.ts (partial 1/2: +2 -1)");
+  expect(activity([a, {...a, filePath: undefined}])).toBe("▸ Edited (2 calls; +4 -2)");
+
+  const read = readMember("config.ts", 12);
+  expect(activity([read, read])).toBe("▸ Read config.ts (24 lines)");
+  expect(activity([read, {...read, filePath: "other.ts"}])).toBe("▸ Read 2 files (24 lines)");
+  expect(activity([read, {...read, filePath: undefined}])).toBe("▸ Read (2 calls; 24 lines)");
+});
+
+it("combines edit wording but never combines requested and applied changes", () => {
+  const patch = member({activity: "Patch", requestedPatch: {targetCount: 1, single: undefined, delta: {added: 3, removed: 3}}});
+  const edit = fileMutation("Edit", "config.ts", delta(2, 1));
+  const write = fileMutation("Write", "notes.md");
+  expect(activity([patch, patch])).toBe("▸ Edited (2 calls; requested +6 -6)");
+  expect(activity([patch, {...patch, requestedPatch: {targetCount: 2, single: undefined, delta: undefined}}]))
+    .toBe("▸ Edited (2 calls; 3 requested targets)");
+  expect(activity([write, patch, edit])).toBe("▸ Wrote notes.md · Edited (2 calls)");
+  expect(activity([patch, member({activity: "Patch"})])).toBe("▸ Edited (2 calls)");
+});
+
+it("uses each action's phase, keeping cancellation and unknown completion quiet", () => {
+  const read = readMember("a", 10), other = readMember("b", 12);
+  const search = member({activity: "Search", phase: "pending", status: "running", reportedSuccess: false,
+    display: {action: "Search", target: {kind: "query", query: "TODO"}}});
+  const edit = fileMutation("Edit", "config.ts");
+  const pending = member({activity: "Edit", phase: "pending", status: "running", reportedSuccess: false});
+  expect(activity([read, other, search, member()])).toBe('▸ Read 2 files (22 lines) · Searching "TODO" · 1 other tool call');
+  expect(activity([edit, pending])).toBe("▸ Editing (2 calls)");
+  expect(activity([edit, {...pending, phase: "settled", status: "error"}])).toBe("▸ Edited (2 calls) — 1 failed");
+  for (const status of ["cancelled", "unknown"] as const) {
+    expect(activity([edit, {...pending, phase: "settled", status}])).toBe("▸ Edit (2 calls)");
+  }
+
+  const heading = {inProgress: "Inspecting", completed: "Checked"};
+  expect(activity([search, search], {heading})).not.toContain("Inspecting");
+  expect(activity([read, {...search, phase: "running"}], {heading})).toMatch(/^▸ Inspecting · Read/);
+  expect(activity([edit, edit], {heading})).toBe("▸ Checked · Edited config.ts");
+});
+
+it("distinguishes a confirmed continuing launch and describes code requests before results", () => {
+  const run = (command: string) => member({activity: "Run", display: {action: "Run", target: {kind: "command", command}}});
+  const started = {...run("npm run dev"), shell: {action: "Run", command: "npm run dev", continuing: true}} as const;
+  expect(activity([run("npm test"), started])).toBe("▸ Ran npm test · Started npm run dev");
+  expect(activity([started, {...started, status: "error", reportedSuccess: false}]))
+    .toBe("▸ Started npm run dev · Ran npm run dev — 1 failed");
+  const code = member({activity: "Code", phase: "pending", status: "running", reportedSuccess: false});
+  expect(activity([code, code])).toBe("▸ Running 2 scripts");
+});
+
+it("fits activity before measurements and keeps each measure and the failure colored in place", () => {
+  const path = "설정🧪.ts";
+  const edit = fileMutation("Edit", path, delta(2, 1));
+  const write = fileMutation("Write", "notes.md", delta(1, 0));
+  const other = member({status: "error", reportedSuccess: false});
+  const pathOnly = `▸ Edited ${path}`;
+  expect(activity([edit, edit], {width: visibleWidth(pathOnly)})).toBe(pathOnly);
+  expect(activity([edit, edit], {width: visibleWidth("▸ Edited")})).toBe("▸ Edited");
+  expect(activity([edit, edit], {width: 0})).toBe("");
+  const members = [edit, edit, write, other];
+  const parts = groupSummary({members, expanded: false});
+  const painted = styleLine({bold: text => text, fg: (kind, text) => `<${kind}>${text}</${kind}>`}, parts);
+  expect(painted).toBe(`▸ Edited ${path} (<toolDiffAdded>+4</toolDiffAdded> <toolDiffRemoved>-2</toolDiffRemoved>) · Wrote notes.md (<toolDiffAdded>+1</toolDiffAdded> <toolDiffRemoved>-0</toolDiffRemoved>) · 1 other tool call — <error>1 failed</error>`);
+  for (let width = 0; width < 100; width++) {
+    const caption = activity(members, {width});
+    expect(visibleWidth(caption)).toBeLessThanOrEqual(width);
+    if (width >= visibleWidth("1 failed")) expect(caption).toContain("1 failed");
   }
 });

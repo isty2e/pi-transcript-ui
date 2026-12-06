@@ -45,10 +45,10 @@ it("styles restored messages without changing individual tool rows or disclosure
   try {
     const group = appearance.targets()[0]!;
     expect(group.kind).toBe("group");
-    const isGroupHeading = (line: string) => /^(?:[•▸▾] | {2})2 reads/.test(line);
+    const isGroupHeading = (line: string) => /^(?:[•▸▾] | {2})Read \(2 calls/.test(line);
     const groupHeading = () => visible(chat.render(width)).find(isGroupHeading);
     const foldedHeading = groupHeading();
-    expect(foldedHeading).toMatch(/^• 2 reads/);
+    expect(foldedHeading).toMatch(/^• Read \(2 calls/);
     group.setExpanded(true);
     expect(groupHeading()).toBe(foldedHeading);
     const toolRows = () => chat.children.filter(child => !(child instanceof UserMessageComponent) &&
@@ -80,7 +80,7 @@ it("styles restored messages without changing individual tool rows or disclosure
     expect(visible(user.render(width))[0]).toMatch(/^❯ A wide prompt/);
     expect(visible(chat.render(width))).toContain("⏺ The first response.");
     const claude = toolRows();
-    expect(visible(claude)).toEqual(visible(before).map(line => line.replace(/^• (?=2 reads)/, "  ")));
+    expect(visible(claude)).toEqual(visible(before).map(line => isGroupHeading(line) ? line.replace(/^• /, "  ") : line));
     expect(individualRows(claude)).toEqual(individualRows(before));
     expect(appearance.targets()[0]).toBe(group);
     expect(group.expanded).toBe(true);

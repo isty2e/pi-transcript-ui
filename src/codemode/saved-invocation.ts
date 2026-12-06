@@ -147,7 +147,7 @@ export function readExecDelivery(source: Record<string, unknown>, direct: readon
         (trace.result === undefined && trace.emittedImages !== undefined)) return undefined;
     const referenceCount = imageReferences(trace.emittedImages, delivered.length, outputImageCount, claimedImages);
     if (referenceCount === undefined) return undefined;
-    const preview: OutputBlock[] = [{type: "text", text: "Saved preview"}];
+    const preview: OutputBlock[] = [];
     if (trace.name !== record.name) preview.push({type: "text", text: "Reported as: " + trace.name});
     if (args === undefined && trace.input !== undefined) {
       const serialized = JSON.stringify(trace.input);
@@ -159,8 +159,11 @@ export function readExecDelivery(source: Record<string, unknown>, direct: readon
     preview.push(...delivered);
     if (referenceCount > 0) preview.push({type: "text", text: referenceCount === 1
       ? "Image shown in Script output." : referenceCount + " images shown in Script output."});
+    if (preview.length) preview.unshift({type: "text", text: "Saved preview"});
+    const retainedRequest = args && Object.freeze({id: record.id, name: record.name, args,
+      isError: record.status === "error", durationMs: record.durationMs});
     previews.set(record, Object.freeze({kind: "saved-preview", ordinal: record.ordinal,
-      content: Object.freeze(preview.map(block => Object.freeze(block)))}));
+      content: Object.freeze(preview.map(block => Object.freeze(block))), ...(retainedRequest ? {retainedRequest} : {})}));
     // The renderer must not widen delivery or replace text that exists only in the saved preview.
     if (trace.result !== undefined && referenceCount === 0 &&
         (error === undefined || delivered.some(block => block.type === "text" && block.text === error))) {

@@ -37,21 +37,21 @@ it.each(["pi", "codex"] as const)("%s appearance merges only after streaming com
   const bridge = new AssistantMessageComponent(); chat.addChild(bridge);
   bridge.updateContent(message(), true); chat.addChild(b);
   const targets = detach.targets().filter(t => t.kind !== "group");
-  expect(render(chat)).not.toContain("2 reads");
+  expect(detach.targets().some(t => t.kind === "group")).toBe(false);
   bridge.updateContent(message(), false);
-  expect(render(chat)).toContain("Read 1 file (2 reads, 2 lines)");
+  expect(render(chat)).toContain("Read same (2 lines)");
   expect(bridge.render(120)).toEqual([]);
   detach.targets()[0]!.setExpanded(true);
   expect(detach.targets().filter(t => t.kind !== "group")).toEqual(targets);
   b.setExpanded(true); expect(b.render(120).slice(1)).toEqual(projectedBody);
   bridge.updateContent(message([call, { type: "text", text: "Actual explanation" }]), false);
-  expect(render(chat)).not.toContain("2 reads");
+  expect(detach.targets().some(t => t.kind === "group")).toBe(false);
   expect(render(chat)).toContain("Actual explanation");
   if (messageAppearance === "codex") expect(render(chat)).toContain("•  Actual explanation");
   expect(detach.targets().filter(t => t.kind !== "group")).toEqual(targets);
   expect(b.render(120).slice(2)).toEqual(projectedBody);
   chat.removeChild(bridge);
-  expect(render(chat)).toContain("Read 1 file (2 reads, 2 lines)");
+  expect(render(chat)).toContain("Read same (2 lines)");
   detach();
   expect(b.render(120)).toEqual(body);
 });
@@ -62,7 +62,7 @@ it.each(["read", "write", "edit"])("groups restored %s calls across separate emp
   const original = second.updateContent;
   chat.addChild(first); chat.addChild(tool("a", name, "/tmp", false)); chat.addChild(second); chat.addChild(tool("b", name, "/tmp", false));
   let detach = attach();
-  const expected = name === "read" ? "2 reads (2 lines)" : name === "write" ? "2 writes" : "2 edits";
+  const expected = name === "read" ? "Read (2 calls; 2 lines)" : name === "write" ? "Wrote (2 calls)" : "Edited (2 calls)";
   expect(render(chat)).toContain(expected);
   detach.targets()[0]!.setExpanded(true);
   if (name !== "read") {
@@ -73,7 +73,7 @@ it.each(["read", "write", "edit"])("groups restored %s calls across separate emp
   detach = attach(); expect(render(chat)).toContain(expected);
   chat.clear(); expect(second.updateContent).toBe(original);
   chat.addChild(tool("c", name)); chat.addChild(assistant()); chat.addChild(tool("d", name));
-  expect(render(chat)).toContain(name === "read" ? "Read 2 files (2 lines)" : expected);
+  expect(render(chat)).toContain(name === "read" ? "Read 2 files (2 lines)" : name === "write" ? "Wrote 2 files" : "Edited 2 files");
   detach();
 });
 
@@ -141,16 +141,16 @@ it("counts lexical requested files, preserves call-based partial provenance and 
   c.updateResult({ content: [{ type: "text", text: "failure" }], isError: true });
   chat.addChild(a); chat.addChild(assistant()); chat.addChild(b); chat.addChild(assistant()); chat.addChild(c);
   const detach = attach();
-  expect(render(chat)).toContain("3 reads — 1 failed (2 lines from 2 reads)");
+  expect(render(chat)).toContain("Read (3 calls; 2 lines from 2 reads) — 1 failed");
   for (let width = 1; width <= 120; width++) {
     const row = chat.render(width)[1]!;
     expect(visibleWidth(row)).toBeLessThanOrEqual(width);
     if (row.includes("2 lines")) expect(row).toContain("from 2 reads");
   }
   b.updateArgs({ path: "/tmp/third" });
-  expect(render(chat)).toContain("3 reads — 1 failed (2 lines from 2 reads)");
+  expect(render(chat)).toContain("Read (3 calls; 2 lines from 2 reads) — 1 failed");
   b.updateArgs({});
-  expect(render(chat)).toContain("3 reads — 1 failed (1 line from 1 read)");
+  expect(render(chat)).toContain("Read (3 calls; 1 line from 1 read) — 1 failed");
   detach();
 });
 
@@ -171,7 +171,7 @@ it("retains a later foreign assistant wrapper after detach and refuses an unpatc
   const onUnsupported = vi.fn();
   const release = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), onUnsupported });
   expect(onUnsupported).toHaveBeenCalledOnce();
-  expect(render(chat)).not.toContain("Read 2 files");
+  expect(release.targets().some(target => target.kind === "group")).toBe(false);
   release();
 });
 
@@ -196,9 +196,9 @@ it("keeps different working directories distinct and does not claim file identit
   const detach = attach();
   expect(render(chat)).toContain("Read 2 files (2 lines)");
   b.updateArgs({ path: "/tmp/a/same" });
-  expect(render(chat)).toContain("Read 1 file (2 reads, 2 lines)");
+  expect(render(chat)).toContain("Read same (2 lines)");
   b.updateArgs({ path: "file:///tmp/a/same" });
-  expect(render(chat)).toContain("2 reads (2 lines)");
+  expect(render(chat)).toContain("Read (2 calls; 2 lines)");
   detach();
 });
 
@@ -212,15 +212,15 @@ it("counts observed text but not a restored relative path against the viewer's d
   const detach = attach();
   try {
     detach.targets()[0]!.setExpanded(true);
-    expect(render(chat)).toContain("2 reads (1 line)");
+    expect(render(chat)).toContain("Read (2 calls; 1 line)");
     expect(render(chat)).toContain("Read same (0 lines)");
 
     recorded.content[0]!.text = "first\nsecond";
-    expect(render(chat, 100)).toContain("2 reads (3 lines)");
+    expect(render(chat, 100)).toContain("Read (2 calls; 3 lines)");
     expect(render(chat, 100)).toContain("Read same (2 lines)");
 
     a.updateArgs({ path: "/tmp/viewer/same" });
-    expect(render(chat)).toContain("Read 1 file (2 reads, 3 lines)");
+    expect(render(chat)).toContain("Read /tmp/viewer/same (3 lines)");
   } finally { detach(); }
 });
 
@@ -235,7 +235,7 @@ it.each(["aborted", "unfinished"])("does not assume the viewer's directory for %
   const detach = attach();
   try {
     const rendered = render(chat);
-    expect(rendered).toContain("2 reads");
+    expect(rendered).toMatch(/Read(?:ing)? \(2 calls;/);
     expect(rendered).toContain("1 line from 1 read");
   } finally { detach(); }
 });

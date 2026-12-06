@@ -58,7 +58,7 @@ describe("revision-driven summary work", () => {
     h.results[0]!.content[0]!.text = "failed output"; h.results[0]!.isError = true;
     h.tools[0]!.updateResult(h.results[0]!);
     const failed = h.render();
-    expect(failed.map(stripTerminalSequences).join("\n")).toContain("— error");
+    expect(failed.join("\n")).toContain("\x1b[31m");
     expect(failed).not.toEqual(initial);
 
     h.setPurpose("Check current output");
@@ -85,9 +85,10 @@ describe("revision-driven summary work", () => {
     h.render();
     h.args[0]!.command = "printf unannounced";
     h.results[0]!.isError = true; h.results[0]!.durationMs = 2500;
-    const next = h.render().map(stripTerminalSequences).join("\n");
+    const rendered = h.render().join("\n");
+    const next = stripTerminalSequences(rendered);
     expect(next).toContain("printf unannounced");
-    expect(next).toContain("— error");
+    expect(rendered).toContain("\x1b[31m");
     expect(next).toContain("(2.5s)");
   });
 
@@ -100,7 +101,7 @@ describe("revision-driven summary work", () => {
     expect(phases.mock.calls.length).toBeLessThanOrEqual(600);
 
     h.tools[30]!.updateResult(h.results[30]!, true);
-    expect(h.render().map(stripTerminalSequences).join("\n")).toContain("200 reads — 1 running");
+    expect(h.render().map(stripTerminalSequences).join("\n")).toContain("Reading 200 files");
     h.tools[30]!.updateResult(h.results[30]!);
     expect(h.render()).toEqual(initial);
     h.chat.removeChild(h.tools[0]!);

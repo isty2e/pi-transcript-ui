@@ -7,6 +7,7 @@ import { defaultSettings } from "../../src/settings.js";
 import { attachTranscriptPresentation, type NativeToolComponent } from "../../src/wiring.js";
 import type { ToolGroupingRules } from "../../src/classify.js";
 import { ToolNavigation } from "../../src/navigation.js";
+import { resolveAppearance } from "../../src/transcript-appearance.js";
 import { nativeTool, nativeTranscript } from "./fixtures/native-components.js";
 
 const patch = (...lines: string[]) => ["*** Begin Patch", ...lines, "*** End Patch"].join("\n");
@@ -43,7 +44,7 @@ it.each(["dark", "light"])("preserves native bodies, status and object identitie
     chat.addChild(component);
     const dispose = attach(root);
     try {
-      expect(text(chat)).toContain("Patched src/a.ts (requested +1 -1)");
+      expect(text(chat)).toContain("Edited src/a.ts (requested +1 -1)");
       expect(text(chat)).not.toContain("— Adjust configuration");
       for (const width of widths) {
         const rows = component.render(width);
@@ -67,16 +68,16 @@ it("keeps requested deltas distinct from arbitrary receipt fields and call-level
   chat.addChild(component);
   const dispose = attach(root);
   try {
-    expect(text(chat)).toContain("Patch src/a.ts (requested +1 -1)…");
+    expect(text(chat)).toContain("Editing src/a.ts (requested +1 -1)…");
     const result = { ...receipt(), details: { patch: generateUnifiedPatch("a", "old\n", "one\ntwo\nthree\n"), status: "partial_failure" } };
     component.updateResult(result, true);
     expect(text(chat)).toContain("(requested +1 -1)…");
     component.updateResult(result);
-    expect(text(chat)).toContain("Patched src/a.ts (requested +1 -1)");
+    expect(text(chat)).toContain("Edited src/a.ts (requested +1 -1)");
     expect(text(chat)).not.toContain("+3");
     expect(text(chat)).not.toContain("— error");
     component.updateResult({ ...result, isError: true });
-    expect(text(chat)).toContain("Patched src/a.ts — error (requested +1 -1)");
+    expect(text(chat)).toContain("Edited src/a.ts (requested +1 -1)");
     expect(text(chat)).not.toContain("(3 lines)");
   } finally { dispose(); }
 });
@@ -89,16 +90,16 @@ it("groups native calls rather than targets, with request-only aggregates and un
   chat.addChild(a); chat.addChild(b);
   const dispose = attach(root);
   try {
-    expect(text(chat)).toBe("\n▸ 2 patches — 2 pending (3 requested targets: +3 -1)");
+    expect(text(chat)).toBe("\n▸ Editing (2 calls; 3 requested targets: +3 -1)");
     a.updateResult(receipt()); b.updateResult(receipt());
-    expect(text(chat)).toBe("\n▸ 2 patches (3 requested targets: +3 -1)");
+    expect(text(chat)).toBe("\n▸ Edited (2 calls; 3 requested targets: +3 -1)");
     b.updateResult(receipt(true));
-    expect(text(chat)).toBe("\n▸ 2 patches — 1 failed (3 requested targets: +3 -1)");
+    expect(text(chat)).toBe("\n▸ Edited (2 calls; 3 requested targets: +3 -1) — 1 failed");
     b.updateArgs({ input: patch("*** Delete File: old") });
-    expect(text(chat)).toBe("\n▸ 2 patches — 1 failed (3 requested targets)");
+    expect(text(chat)).toBe("\n▸ Edited (2 calls; 3 requested targets) — 1 failed");
     dispose.targets()[0]!.setExpanded(true);
     expect(dispose.targets()).toHaveLength(3);
-    expect(text(chat)).toContain("Patched old — error (requested)");
+    expect(text(chat)).toContain("Edited old (requested)");
   } finally { dispose(); }
 });
 
@@ -112,9 +113,41 @@ it("never adds request counts to applied edit totals in mixed mutation groups", 
   chat.addChild(edit); chat.addChild(request);
   const dispose = attach(root);
   try {
-    expect(text(chat)).toBe("\n▸ 1 edit, 1 patch");
+    expect(text(chat)).toBe("\n▸ Edited (2 calls)");
     dispose.targets()[0]!.setExpanded(true);
-    expect(text(chat)).toContain("Patched b (requested +2 -0)");
+    expect(text(chat)).toContain("Edited a (+1 -1)");
+    expect(text(chat)).toContain("Edited b (requested +2 -0)");
+  } finally { dispose(); }
+});
+
+it("uses the normalized edit label with Claude-like call syntax even for a differently named patch tool", () => {
+  initTheme();
+  const {root, chat} = nativeTranscript();
+  const component = tool("a", {input}, definition("input", "external_patch"));
+  component.updateResult(receipt());
+  chat.addChild(component);
+  const dispose = attachTranscriptPresentation(root, {getTheme: () => theme, requestRender: vi.fn(),
+    appearance: resolveAppearance({toolRowStyle: "claude"})});
+  try {
+    expect(text(chat)).toContain("⏺ Edit(src/a.ts) (requested +1 -1)");
+  } finally { dispose(); }
+});
+
+it("uses the edit verb in Codex-like folded previews and keeps the patch count", () => {
+  initTheme();
+  const {root, chat} = nativeTranscript();
+  const a = tool("a"), b = tool("b", {input: patch("*** Add File: src/b.ts", "+new")});
+  for (const member of [a, b]) {
+    member.updateResult(receipt());
+    chat.addChild(member);
+  }
+  const dispose = attachTranscriptPresentation(root, {getTheme: () => theme, requestRender: vi.fn(),
+    appearance: resolveAppearance({messageAppearance: "codex"})});
+  try {
+    const folded = text(chat);
+    expect(folded).toContain("• Edited (2 calls; requested");
+    expect(folded).toContain("└ Edited src/a.ts");
+    expect(folded).toContain("Edited src/b.ts");
   } finally { dispose(); }
 });
 
@@ -130,19 +163,19 @@ it("regroups on streamed argument completion, revocation and same-object updates
     expect(dispose.targets().filter(target => target.kind === "group")).toHaveLength(0);
     const args = { input };
     b.updateArgs(args);
-    expect(text(chat)).toBe("\n▸ 3 patches (3 requested targets: +3 -3)");
+    expect(text(chat)).toBe("\n▸ Edited (3 calls; requested +3 -3)");
     args.input = "invalid";
     b.updateArgs(args);
     expect(dispose.targets().filter(target => target.kind === "group")).toHaveLength(0);
     args.input = input;
     b.updateArgs(args);
-    expect(text(chat)).toContain("3 patches");
+    expect(text(chat)).toContain("Edited (3 calls;");
     chat.removeChild(b);
-    expect(text(chat)).toBe("\n▸ 2 patches (2 requested targets: +2 -2)");
+    expect(text(chat)).toBe("\n▸ Edited (2 calls; requested +2 -2)");
     chat.clear();
     expect(dispose.targets()).toHaveLength(0);
     chat.addChild(b);
-    expect(text(chat)).toBe("\n▸ Patched src/a.ts (requested +1 -1)");
+    expect(text(chat)).toBe("\n▸ Edited src/a.ts (requested +1 -1)");
   } finally { dispose(); }
 });
 
@@ -155,9 +188,9 @@ it.each(["standalone", "mutation", "read"] as const)("preserves explicit %s grou
   try {
     if (rule === "standalone") {
       expect(dispose.targets()).toHaveLength(2);
-      expect(text(chat).match(/Patched src\/a.ts/g)).toHaveLength(2);
+      expect(text(chat).match(/Edited src\/a.ts/g)).toHaveLength(2);
     } else {
-      expect(text(chat)).toContain("2 patches (2 requested targets: +2 -2)");
+      expect(text(chat)).toContain("Edited (2 calls; requested +2 -2)");
     }
     expect(text(chat)).not.toContain("2 files");
     expect(text(chat)).not.toContain("(6 lines)");
@@ -173,11 +206,11 @@ it("renders structured single-file requests without confusing them with native e
   component.updateResult(receipt()); chat.addChild(component);
   const dispose = attach(root);
   try {
-    expect(text(chat)).toContain("Patched a.txt (requested +2 -0)");
+    expect(text(chat)).toContain("Edited a.txt (requested +2 -0)");
     component.updateArgs({ type: "delete_file", path: "a.txt" });
-    expect(text(chat)).toContain("Patched a.txt (requested)");
+    expect(text(chat)).toContain("Edited a.txt (requested)");
     component.updateArgs({ type: "update_file", path: "a.txt", diff: "@@\n-old\n+new" });
-    expect(text(chat)).toContain("Patched a.txt (requested +1 -1)");
+    expect(text(chat)).toContain("Edited a.txt (requested +1 -1)");
   } finally { dispose(); }
 });
 
@@ -200,11 +233,13 @@ it("applies file and Bash rules to ordinary cards without guessing from shell co
   let dispose = attachWithSettings();
   try {
     const labels = () => dispose.targets().map(target => stripTerminalSequences(target.label));
-    expect(labels()).toEqual([expect.stringContaining("1 write, 1 patch"), expect.stringContaining("Ran 2 commands")]);
+    const mutationHeading = "Wrote a.ts · Edited (1 call; requested +1 -1)";
+    const groups = [expect.stringContaining(mutationHeading), expect.stringContaining("Ran 2 commands")];
+    expect(labels()).toEqual(groups);
     patchTool.updateArgs({input: "not a patch"});
-    expect(labels().some(label => label.includes("1 write, 1 patch"))).toBe(false);
+    expect(labels().some(label => label.includes(mutationHeading))).toBe(false);
     patchTool.updateArgs({input});
-    expect(labels()).toEqual([expect.stringContaining("1 write, 1 patch"), expect.stringContaining("Ran 2 commands")]);
+    expect(labels()).toEqual(groups);
 
     dispose();
     settings.style = "none";

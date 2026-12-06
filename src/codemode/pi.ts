@@ -5,7 +5,8 @@ import { isDeepStrictEqual } from "node:util";
 import { isRecord } from "../intent.js";
 import type { CodeLayout } from "../settings.js";
 import type { NativeToolComponent } from "../wiring.js";
-import { CodemodeFacts, evidenceHandle, type ActivityRecord, type EvidenceHandle, type MatchedTerminal, type SavedActivityPreview, type ScriptOutput } from "./model.js";
+import { CodemodeFacts, evidenceHandle, type ActivityRecord, type EvidenceHandle, type MatchedTerminal,
+  type RetainedChildRequest, type SavedActivityPreview, type ScriptOutput } from "./model.js";
 import { argumentPreview } from "./argument-preview.js";
 import { recordedToolActivity, type SummaryRequest } from "../tool-summary.js";
 import type { ToolActivity } from "../activity-counts.js";
@@ -62,7 +63,9 @@ export interface CodeActivityPublication extends CodeActivity {
 type TextBodyEvidence = ScriptOutput | OutputPart | SavedActivityPreview;
 type NativeBodySource =
   | { readonly kind: "tool"; readonly input: CompletedInput; readonly definition: ToolRenderers | undefined; inlineOutput(): boolean }
-  | { readonly kind: "text"; readonly result: CardResult };
+  | { readonly kind: "retained-request"; readonly request: RetainedChildRequest; readonly definition: ToolRenderers;
+      readonly result: CardResult; inlineOutput(): boolean }
+  | { readonly kind: "text"; readonly result: CardResult; renderRequest?(): Component | undefined };
 interface BodyControls {
   setExpanded(value: boolean): void;
   invalidate(): void;
@@ -70,6 +73,7 @@ interface BodyControls {
 interface ToolBodyControls extends BodyControls {
   inlineOutput(): boolean;
   status(): Component | undefined;
+  savedRequestFallback?(): Component | undefined;
 }
 interface BodyMountOptions extends BodyControls {
   readonly expanded: boolean;
@@ -1046,8 +1050,16 @@ export class CodemodeParent {
   private recoverBody(mode: Mode, input: () => CompletedInput | undefined, preview: () => SavedActivityPreview | undefined,
     owned: () => boolean, expanded: boolean, controls: ToolBodyControls): CompletedBody {
     const mounts: ActivityBodyMount[] = [];
-    let selectionFailed = false;
     const tool = input();
+    const saved = preview();
+    const request = controls.savedRequestFallback ? saved?.retainedRequest : undefined;
+    const name = tool?.name ?? request?.name;
+    let selected: ToolRenderers | undefined, selectionFailed = false;
+    if (name) {
+      try { selected = mode.getRegisteredToolDefinition(name); }
+      catch { selectionFailed = true; }
+    }
+
     if (tool) {
       const mountTool = (attempt: BodyAttempt, definition: ToolRenderers | undefined) => {
         const current = input();
@@ -1055,27 +1067,47 @@ export class CodemodeParent {
           {...attempt, setExpanded: controls.setExpanded});
         return undefined;
       };
-      let selected: ToolRenderers | undefined;
-      try { selected = mode.getRegisteredToolDefinition(tool.name); }
-      catch { selectionFailed = true; }
       if (selected) {
         const definition = selected;
         mounts.push(attempt => mountTool(attempt, observedRenderers(definition, attempt)));
       }
       mounts.push(attempt => mountTool(attempt, undefined));
     }
-    const saved = preview();
-    if (saved) mounts.push(attempt => preview() === saved ? this.mountBody({kind: "text", result: this.textBodyResult(saved)},
-      {...attempt, active: () => attempt.active() && preview() === saved, setExpanded: controls.setExpanded}) : undefined);
+
+    if (saved) {
+      const mountSaved = (attempt: BodyAttempt, source: NativeBodySource) => preview() === saved
+        ? this.mountBody(source, {...attempt, active: () => attempt.active() && preview() === saved,
+          setExpanded: controls.setExpanded})
+        : undefined;
+      const renderCall = selected?.renderCall, renderShell = selected?.renderShell;
+      if (request && renderCall) mounts.push(attempt => {
+        const args = retainJson(request.args, {bytes: RETAINED_CHILD_BYTES});
+        if (!isRecord(args)) return undefined;
+
+        // The call renderer gets the recorded arguments. Pi displays the saved reply
+        // as text/media; it is not passed to the tool's result renderer.
+        const result = {...this.textBodyResult(saved), isError: request.isError, durationMs: request.durationMs};
+        return mountSaved(attempt, {kind: "retained-request", request: {...request, args}, result,
+          definition: {renderCall: watchRenderer(renderCall, attempt), ...(renderShell === undefined ? {} : {renderShell})},
+          inlineOutput: controls.inlineOutput});
+      });
+      mounts.push(attempt => {
+        const fallback = controls.savedRequestFallback?.();
+        if (!saved.content.length && !fallback) return undefined;
+        return mountSaved(attempt, {kind: "text", result: this.textBodyResult(saved),
+          ...(fallback ? {renderRequest: () => fallback} : {})});
+      });
+    }
 
     return recoverActivityBody({mounts, owned, expanded, appearance: this.runtime.appearance(), selectionFailed,
       status: controls.status, invalidate: controls.invalidate});
   }
 
   private mountBody(source: NativeBodySource, options: BodyMountOptions): MountedBody {
-    const tool = source.kind === "tool" ? source.input : undefined;
+    const tool = source.kind === "tool" ? source.input : source.kind === "retained-request" ? source.request : undefined;
     const outputName = "pi-transcript-ui:codemode-output";
-    const definition = source.kind === "tool" ? source.definition : { renderCall: () => new Text("", 0, 0) };
+    const definition = source.kind === "text" ? { renderCall: () => source.renderRequest?.() ?? new Text("", 0, 0) }
+      : source.definition;
     const Constructor = this.parent.constructor as unknown as BodyConstructor;
     const notify = () => { if (options.active()) options.invalidate(); };
     const host = new Constructor(tool?.name ?? outputName, tool?.id ?? this.parent.toolCallId, tool ? tool.args : {},
@@ -1113,7 +1145,7 @@ export class CodemodeParent {
     const body = inlineNativeToolBody(host, {
       get children() { return host.children; }, render: width => host.render(width),
       handleMouse: event => host.handleMouse?.(event), invalidate: () => host.invalidate(),
-    }, source.kind === "tool" ? source.inlineOutput : undefined);
+    }, source.kind === "text" ? undefined : source.inlineOutput);
     return {
       get children() { return options.active() ? body.children : []; }, render: width => options.active() ? body.render(width) : [],
       handleMouse: event => options.active() ? body.handleMouse?.(event) : { handled: true },

@@ -189,11 +189,11 @@ Appearance SHALL offer separate choices for user message background, user messag
 
 ### Requirement: Choose failure emphasis independently of the tool row style
 
-Error highlight SHALL offer Style default or Custom selection of the icon, tool name, arguments and error text. Custom SHALL start with the currently effective selection. Explicit choices SHALL survive changes of preset or row style. Existing version-1 choices SHALL remain accepted. Saving only appearance SHALL apply in place without resetting disclosure.
+Error highlight SHALL offer Style default or Custom selection of the icon, tool name or action, and arguments. Custom SHALL start with the currently effective selection. Explicit choices SHALL survive changes of preset or row style. Existing version-1 choices SHALL remain accepted. Saving only appearance SHALL apply in place without resetting disclosure.
 
 #### Scenario: Combine Classic rows and failure indicators
 
-- **WHEN** the effective Tool row style is Classic and the user chooses only the icon and error text
+- **WHEN** the effective Tool row style is Classic and the user chooses only the icon
 - **THEN** failed calls retain their Classic shape, while their names and arguments are not covered by the failure color
 
 #### Scenario: Keep an explicit selection across appearance changes
@@ -206,6 +206,15 @@ Error highlight SHALL offer Style default or Custom selection of the icon, tool 
 
 - **WHEN** the user changes the checked parts of a legacy highlight and restores the same set before saving, without resetting to Style default
 - **THEN** the original highlight and its file-format compatibility are preserved, even after leaving and reopening Appearance
+
+### Requirement: Choose tool caption format
+
+Appearance SHALL offer Activity and Call for individual and group tool captions. An omitted format SHALL follow Tool row style, using Activity for Classic and Codex-like and Call for Claude-like. A saved format SHALL stay selected when either appearance or row style changes.
+
+#### Scenario: Use activity captions with Claude-like appearance
+
+- **WHEN** the user selects Activity and saves a Claude-like profile
+- **THEN** individual and group captions use phase verbs without changing the row markers, grouping or disclosure
 
 ### Requirement: Apply changes only on successful Save
 

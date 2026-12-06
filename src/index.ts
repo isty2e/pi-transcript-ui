@@ -281,7 +281,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
           const profile = committed.profiles.find(profile => profile.id === change.applyProfileId)!;
           const previous = runningProfile.settings;
           const updated = profile.settings;
-          const withoutAppearance = ({display: {messageAppearance, toolRowStyle, toolFailureEmphasis, workingIndicator,
+          const withoutAppearance = ({display: {messageAppearance, toolRowStyle, toolCaptionFormat, toolFailureEmphasis, workingIndicator,
             noticeTitleColor, compactionTitleColor, userMessageBackground, userMessagePadding, blockSpacing,
             toolOutputSpacing, ...display}, ...other}: Settings) =>
             ({...other, display});

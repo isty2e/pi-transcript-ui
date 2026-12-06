@@ -235,6 +235,8 @@ it("keeps opaque commands raw, uncolored, bounded and independent from exit/erro
   expect(joinLine(parts)).toContain("(exit 7)");
   expect(parts.command).toBeUndefined();
   expect(joinLine(parts)).not.toContain("— error");
-  expect(joinLine(shellSessionLine(summary, true, "settled"))).toContain("— error");
+  const failed = shellSessionLine(summary, true, "settled");
+  expect(failed.accent).toEqual({kind: "failed-summary"});
+  expect(joinLine(failed)).not.toContain("— error");
   for (const width of [0, 1, 5, 24]) expect(visibleWidth(targetText({ kind: "opaque-command", command }, {}, width))).toBeLessThanOrEqual(width);
 });

@@ -34,7 +34,7 @@ model {
         description 'Composes Call, activity and Script output rows and owns their disclosure, including groups of siblings inside this invocation. Reuses the existing parent renderer for Call or Original. On a settled notification, prepares matched child renderers even when rows are still folded; other admitted bodies can be lazy. Source: view.ts.'
       }
       bodies = component 'Child and output body adapter' {
-        description 'For a verified child, builds a display component from the real arguments and result using the renderer Pi selects. Script output and saved previews use a local native text/media surface without a registry lookup. Source: CodemodeParent in pi.ts and native-body.ts.'
+        description 'Uses Pi\'s selected renderer for a verified child or for the request of a recorded exec child. Saved replies and Script output remain native text and media. Source: CodemodeParent in pi.ts and native-body.ts.'
       }
     }
     compaction = component 'Native entry presentation' {

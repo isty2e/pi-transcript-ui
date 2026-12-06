@@ -10,7 +10,7 @@ import { interpretToolSummary, toolSummaryLine } from "./tool-summary.js";
 import {
   APPEARANCE_LAYOUT_CHOICES, APPEARANCE_PRESETS, DEFAULT_NOTICE_TITLE_COLOR, FAILURE_HIGHLIGHT_PARTS, NOTICE_TITLE_COLORS,
   failureHighlightParts, resolveAppearance, resolveNoticeTitleColors,
-  resolveWorkingIndicator, WORKING_INDICATOR_OVERRIDES, WORKING_INDICATORS,
+  resolveWorkingIndicator, TOOL_CAPTION_FORMATS, WORKING_INDICATOR_OVERRIDES, WORKING_INDICATORS,
   type AppearanceLayout, type AppearancePreset, type FailureHighlightPart, type LegacyFailureEmphasis, type NoticeTitleColor,
 } from "./transcript-appearance.js";
 
@@ -24,8 +24,9 @@ const PART_LABELS = {
   icon: "Icon",
   name: "Tool name",
   arguments: "Arguments",
-  "error-text": "Error text",
 } satisfies Record<FailureHighlightPart, string>;
+
+const CAPTION_FORMAT_LABELS = {activity: "Activity", call: "Call"} as const;
 
 const NOTICE_TITLE_LABELS = {
   terminal: "Terminal default",
@@ -91,6 +92,7 @@ function fields(draft: AppearanceDraft): FieldChoice[] {
   const noticeDefault = NOTICE_TITLE_LABELS[DEFAULT_NOTICE_TITLE_COLOR];
   const inheritedCheckpointColor = NOTICE_TITLE_LABELS[resolveNoticeTitleColors(display).notice];
   const defaults = resolveAppearance({messageAppearance: look}).layout;
+  const defaultFormat = resolveAppearance({toolRowStyle: display.toolRowStyle ?? look}).toolRows.captionFormat;
   return [
     {label: "Transcript appearance", values: styles,
       selected: APPEARANCE_PRESETS.indexOf(look),
@@ -105,6 +107,15 @@ function fields(draft: AppearanceDraft): FieldChoice[] {
         const style = APPEARANCE_PRESETS[i - 1];
         if (style) display.toolRowStyle = style;
         else delete display.toolRowStyle;
+      }},
+    {label: "Tool caption format",
+      values: [`Follow style (${CAPTION_FORMAT_LABELS[defaultFormat]})`,
+        ...TOOL_CAPTION_FORMATS.map(choice => CAPTION_FORMAT_LABELS[choice])],
+      selected: TOOL_CAPTION_FORMATS.findIndex(choice => choice === display.toolCaptionFormat) + 1,
+      set(i) {
+        const format = TOOL_CAPTION_FORMATS[i - 1];
+        if (format === undefined) delete display.toolCaptionFormat;
+        else display.toolCaptionFormat = format;
       }},
     {label: "Error highlight", values: ["Style default", "Custom"],
       selected: highlight === undefined ? 0 : 1,
@@ -196,7 +207,7 @@ function appearanceSample(draft: TranscriptDisplaySettings, width: number, theme
   const assistantGutter = messageGutter(preset, "assistant", width, 0);
   const groupWidth = captionWidth(width, draft.rowMaxWidth);
   const group = styleGroup(theme, {members: sampleGroup, expanded: false,
-    width: groupWidth, appearance: preset, limits: draft}).map(line => truncateToWidth(line, groupWidth));
+    width: groupWidth, appearance: preset, toolRows, limits: draft}).map(line => truncateToWidth(line, groupWidth));
   const userRows = appearanceLayout.userMessagePadding === "padded" ? ["", user, ""] : [user];
   const separation = appearanceLayout.blockSpacing === "normal" ? [""] : [];
   const toolRowsSample = sampleCalls.map((call, index) => {

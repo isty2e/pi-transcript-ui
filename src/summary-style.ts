@@ -13,7 +13,7 @@ export interface RowTheme {
 export function styleGroup(theme: RowTheme, input: Parameters<typeof groupView>[0]): string[] {
   const {title, preview} = groupView(input);
   const heading = styleLine(theme, title);
-  if (input.appearance !== "claude") return [heading, ...preview];
+  if (input.appearance !== "claude") return [heading, ...preview.map(parts => styleLine(theme, parts))];
 
   const foreground = theme.getFgAnsi?.("thinkingText") ?? "";
   // Resume the subdued foreground after a highlighted failure or change count.
@@ -25,25 +25,23 @@ export function styleLine(theme: RowTheme, parts: LineParts,
   const accent = parts.accent;
   const fullError = accent?.kind === "failed-summary";
   const custom = accent?.kind === "custom-failure" ? accent : undefined;
-  const label = accent?.kind === "failure-indicator" ? accent.label : custom?.label;
   let rest = parts.intent ? parts.rest.slice(0, parts.intent.offset) : parts.rest;
 
-  if (parts.change && !fullError) {
-    const {offset} = parts.change;
-    const original = ` ${changeText(parts.change)}`;
-    rest = rest.slice(0, offset) + ` ${changeText(parts.change, (kind, text) => theme.fg(kind, text))}` + rest.slice(offset + original.length);
-  }
-  if (parts.failure && !fullError) {
-    const {count, offset} = parts.failure;
-    const text = failureText(count);
-    rest = rest.slice(0, offset) + theme.fg("error", text) + rest.slice(offset + text.length);
+  if (!fullError && (parts.changes || parts.failure)) {
+    const spans = parts.changes?.map(change => ({
+      offset: change.offset,
+      length: changeText(change).length - 2,
+      painted: changeText(change, (kind, text) => theme.fg(kind, text)).slice(1, -1),
+    })) ?? [];
+    if (parts.failure) {
+      const text = failureText(parts.failure.count);
+      spans.push({offset: parts.failure.offset, length: text.length, painted: theme.fg("error", text)});
+    }
+    for (const {offset, length, painted} of spans.sort((left, right) => right.offset - left.offset)) {
+      rest = rest.slice(0, offset) + painted + rest.slice(offset + length);
+    }
   }
 
-  // Paint right to left while offsets still refer to the unstyled caption.
-  if (label) {
-    const {offset, length} = label;
-    rest = rest.slice(0, offset) + theme.fg("error", rest.slice(offset, offset + length)) + rest.slice(offset + length);
-  }
   if (custom?.arguments) {
     const {offset, length} = custom.arguments;
     rest = rest.slice(0, offset) + theme.fg("error", rest.slice(offset, offset + length)) + rest.slice(offset + length);
@@ -53,6 +51,7 @@ export function styleLine(theme: RowTheme, parts: LineParts,
   }
 
   const markerColor = accent?.kind === "success-marker" ? "success"
+    : accent?.kind === "muted-marker" ? "thinkingText"
     : accent?.kind === "failure-indicator" || custom?.icon ? "error" : undefined;
   const marker = markerColor && parts.marker ? theme.fg(markerColor, parts.marker) : parts.marker;
   const name = parts.action && (custom?.name ? theme.fg("error", theme.bold(parts.action)) : theme.bold(parts.action));

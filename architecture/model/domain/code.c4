@@ -80,8 +80,8 @@ model {
     }
     bodyAdapter = projection 'Pi body adapter' {
       description '''
-        CodemodeParent.createBody constructs bodies under the current binding. CodemodeScope chooses when to prepare them. A verified child keeps the call and result bodies Pi selects; saved preview and Script output use native text and media without a tool-specific renderer.
-        A child body failure revokes only that body. The adapter tries Pi\'s generic display with the current matched input, then a linked preview or status. A retired body cannot update the row.
+        CodemodeParent creates bodies under the current binding. A verified child keeps the call and result bodies Pi selects. In a saved exec child, the call renderer can use the retained request; the preview and Script output remain native text and media.
+        A child body failure revokes only that body. The adapter tries Pi\'s generic display of the matched input when available, then the recorded request, preview or status. A retired body cannot update the row.
         For inline child layout, the adapter reads the public renderShell option through Pi\'s private toolDefinition and checks private selfRenderHeight after rendering. Those checks distinguish Pi\'s leading separator from renderer and image spacing and align the exposed children and pointer coordinates.
         Recheck rendered lines and pointer ranges, including image-only bodies, when a supported host changes this seam.
       '''
@@ -116,7 +116,7 @@ model {
     request -> items 'Supplies requested summary facts without attesting a result'
     request -> requestedPatch 'Supplies complete validated patch input'
     requestedPatch -> items 'Can be placed before retained display content'
-    savedPreview -> bodyAdapter 'Supplies the delivered preview without a tool renderer'
+    savedPreview -> bodyAdapter 'Supplies the retained request independently of the saved reply'
     output -> bodyAdapter 'Supplies separate text and media'
     bodyAdapter -> items 'Realizes bodies during scope preparation'
     activitySlots = projection 'Flattened Code slot contribution' {

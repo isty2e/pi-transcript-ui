@@ -74,7 +74,8 @@ function click(component: Component, label: string, width = 100) {
 function openItems(h: Awaited<ReturnType<typeof compactionFixture>>, ...labels: string[]) {
   for (const label of labels) {
     h.render();
-    const scope = h.mode.chatContainer.children.find(child => child.render(100).some(line => stripTerminalSequences(line).includes("Ran code")))!;
+    const scope = h.mode.chatContainer.children.find(child => child.render(100).some(line =>
+      /[▸▾] (?:Ran code|Run code|Yielded)/.test(stripTerminalSequences(line))))!;
     click(scope, label);
   }
 }
@@ -124,7 +125,7 @@ it("promotes a mounted settled result into the same independent sections as nati
   () => ({contextEntries: [], contextMessages: [], llmMessages: [], pendingMessages: [], canContinue: true}));
 
   let now = h.render();
-  expect(now).toMatch(/Ran code.*2 recorded calls — 1 child failed, record incomplete/);
+  expect(now).toMatch(/Ran code.*2 recorded calls — 1 child failed/);
   expect(now).not.toMatch(/PROVIDER AGGREGATE RESULT|Show recorded calls|SAVED CHILD ONLY|INDEPENDENT SCRIPT PRINT/);
   expect(h.lines().filter(line => line.trim().startsWith("▸")).map(line => line.trim().slice(2))).toEqual([
     "Call", expect.stringContaining("fixture_read"), expect.stringContaining("fixture_fail"), "Script output",
@@ -198,7 +199,7 @@ it.each(["retained request", "unknown schema", "omitted arguments"] as const)("r
   });
   h.draw(); h.mode.setToolsExpanded(true);
   expect(h.render()).not.toContain("-old line");
-  openItems(h, source === "retained request" ? "▸ Patch example.txt" : "▸ Patched");
+  openItems(h, source === "retained request" ? "▸ Edited example.txt" : source === "unknown schema" ? "▸ apply_patch" : "▸ Edited");
   if (source === "retained request") {
     expect(h.lines()).toEqual(expect.arrayContaining(["Requested patch", "Update example.txt", "@@", "-old line", "+new line", "OK"]));
     expect(h.render().indexOf("-old line")).toBeLessThan(h.render().indexOf("Saved preview"));
@@ -261,13 +262,13 @@ it("keeps missing, empty and incomplete activity distinct, including after a lat
     content: [text("The cell yielded before completion.")],
     details: {codeMode: true, cellId: "cell", status: "yielded", statusPrefix: true}});
   h.draw(); h.mode.setToolsExpanded(true);
-  const codeSummaries = () => h.lines().filter(line => line.includes("Ran code")).map(line => line.trimStart());
+  const codeSummaries = () => h.lines().filter(line => /▾ (?:Ran code|Yielded)/.test(line)).map(line => line.trimStart());
   const before = codeSummaries();
   expect(before).toEqual([
     "▾ Ran code",
     "▾ Ran code · no tool calls",
-    "▾ Ran code — error · 2 recorded calls — 1 child failed, record incomplete",
-    "▾ Ran code — cell yielded",
+    "▾ Ran code · 2 recorded calls — 1 child failed",
+    "▾ Yielded",
   ]);
 
   h.manager.appendMessage(declaration("continued", "wait", {cell_id: "cell"}));
@@ -286,7 +287,7 @@ it("displays leading information unchanged while formatting eligible saved Scrip
   h.manager.appendMessage(declaration("call"));
   const id = h.manager.appendMessage(saved);
   h.draw(); h.mode.setToolsExpanded(true);
-  expect(h.lines().find(line => line.includes("Ran code"))).toContain("cell terminated");
+  expect(h.lines()).toContain("▾ Run code · 2 recorded calls — 1 child failed");
 
   openItems(h, "▸ Script output");
   expect(h.lines()).toEqual(expect.arrayContaining([status, information, '  "payload": [1, 2]', "  payload indent"]));
@@ -324,7 +325,7 @@ it.each([false, true])("uses real recorded IDs and refuses undeclared descendant
   expect(saved[0]?.nestedCalls?.calls).toHaveLength(delegates ? 3 : 2);
   if (delegates) {
     expect(h.render()).toContain("ORIGINAL AGGREGATE");
-    expect(h.render()).not.toMatch(/Ran code|Saved preview|Script output/);
+    expect(h.render()).not.toMatch(/Ran code ·|Saved preview|Script output/);
     return;
   }
   expect(h.render()).toMatch(/Ran code.*2 recorded calls/);
@@ -393,7 +394,7 @@ it.each(["items", "Original", "changed invocation ID"] as const)("reconciles Pi'
     expect(live).toContain("ORIGINAL EXEC RESULT");
     expect(live).toContain("LIVE SCRIPT OUTPUT");
     expect(live).not.toMatch(/SAVED SCRIPT OUTPUT|SELECTED RESULT|Script output/);
-    expect(live.includes("Ran code")).toBe(mode === "Original");
+    expect(live).toContain("Ran code");
     return;
   }
   expect(live).toContain("SAVED SCRIPT OUTPUT");
@@ -410,7 +411,7 @@ it.each(["items", "Original", "changed invocation ID"] as const)("reconciles Pi'
   };
   await branch(entry.parentId);
   expect(h.render()).toContain("LIVE SCRIPT OUTPUT");
-  expect(h.render()).not.toMatch(/Ran code|SAVED SCRIPT OUTPUT|SELECTED RESULT/);
+  expect(h.render()).not.toMatch(/Ran code ·|SAVED SCRIPT OUTPUT|SELECTED RESULT/);
 
   await branch(leaf);
   expect(h.render()).not.toContain("SELECTED RESULT");
@@ -509,7 +510,7 @@ async function patchFixture(beforeProduct: ExtensionFactory[], afterProduct: Ext
   return h;
 }
 
-it.each(["exact", "redacted", "oversized-sibling"] as const)("only mounts an exec child whose real result was delivered (%s)", async encoding => {
+it.each(["exact", "redacted", "oversized-sibling"] as const)("keeps verified results separate from recorded request rendering (%s)", async encoding => {
   const offer = vi.fn();
   const tracker: ExtensionFactory = pi => pi.registerToolRenderer((name, next) => { offer(name); return next(); });
   const h = await patchFixture([patchCall(encoding), tracker], [], false, encoding === "oversized-sibling" ? ["fixture_large"] : []);
@@ -517,18 +518,20 @@ it.each(["exact", "redacted", "oversized-sibling"] as const)("only mounts an exe
   expect(h.render()).not.toMatch(/NATIVE PATCH RESULT|Saved preview|PRODUCER RESULT DETAIL/);
   expect(offer.mock.calls.some(([name]) => name === "apply_patch")).toBe(encoding !== "redacted");
   expect(offer.mock.calls.some(([name]) => name === "fixture_large")).toBe(false);
-  openItems(h, "▸ Ran code", "▸ Patch");
+  openItems(h, "▸ Ran code", "▸ Edit");
   if (encoding !== "redacted") {
     expect(h.render()).toContain("NATIVE PATCH RESULT: PRODUCER RESULT DETAIL");
     expect(h.render()).not.toContain("Requested patch");
   } else {
-    expect(h.render()).toContain("Requested patch");
+    expect(h.render()).toContain("NATIVE PATCH REQUEST");
+    expect(h.render()).toContain("Saved preview");
     expect(h.render()).toContain("PATCH RECEIPT");
     expect(h.render()).not.toMatch(/PRODUCER RESULT DETAIL|NATIVE PATCH RESULT/);
   }
   h.draw();
-  openItems(h, "▸ Ran code", "▸ Patch");
-  expect(h.render()).toContain("Requested patch");
+  openItems(h, "▸ Ran code", "▸ Edit");
+  expect(h.render()).toContain("NATIVE PATCH REQUEST");
+  expect(h.render()).toContain("PATCH RECEIPT");
   expect(h.render()).not.toContain("PRODUCER RESULT DETAIL");
 });
 
@@ -541,19 +544,60 @@ it("keeps a linked saved preview when native and generic displays of the verifie
   try {
     const h = await patchFixture([patchCall("exact")], []);
     await runCode(h, declaration("call"), true);
-    openItems(h, "▸ Ran code", "▸ Patch", "▸ Script output");
+    openItems(h, "▸ Ran code", "▸ Edit", "▸ Script output");
     const visible = h.render();
+    expect(visible).toContain("Requested patch");
     expect(visible).toContain("Saved preview");
     expect(visible).toContain("PATCH RECEIPT");
     expect(visible).toContain("INDEPENDENT SCRIPT OUTPUT");
     expect(visible).not.toMatch(/PRODUCER RESULT DETAIL|MIXED EXEC BODY/);
-    expect(attempts).toHaveBeenCalledTimes(2);
+    const failedPaints = attempts.mock.calls.length;
+    expect(failedPaints).toBeGreaterThan(0);
+    expect(h.render()).toContain("PATCH RECEIPT");
+    expect(attempts).toHaveBeenCalledTimes(failedPaints);
   } finally {
     spy.mockRestore();
   }
 });
 
 const toolViews = process.env["PI_TOOL_VIEWS_SOURCE"];
+it.skipIf(!toolViews).each([
+  ["items", true], ["flat", true], ["items", false], ["flat", false],
+] as const)("renders a saved patch request with Tool Views in %s (saved result: %s)", async (codeLayout, recordedResult) => {
+  const {default: install} = await import(pathToFileURL(join(toolViews!, "src/index.ts")).href) as {default: ExtensionFactory};
+  const execute = vi.fn(() => { throw new Error("Reopening must not execute the patch"); });
+  const renderResult = vi.fn(() => new Text("ORIGINAL RESULT RENDERER", 0, 0));
+  const parameters = {type: "object" as const, properties: {input: {type: "string" as const, description: "Codex-style apply_patch text"}}, required: ["input"]};
+  const nativePatch: ExtensionFactory = pi => { pi.registerTool({
+    name: "apply_patch", label: "Patch", description: "Patch files", parameters, execute, renderResult,
+  }); };
+  const h = await savedCodeFixture({codeLayout, extraTools: ["exec", "apply_patch"], beforeProduct: [fixtureTool(), nativePatch, install]});
+  await writeFile(join(h.directory, "example.txt"), "UNRELATED CURRENT FILE\n");
+  h.manager.appendMessage({role: "system", content: "", timestamp: 0,
+    toolsAdded: [{name: "apply_patch", description: "Patch files", parameters}]});
+  h.manager.appendMessage(declaration("call"));
+  const saved = receipt();
+  h.manager.appendMessage({...saved,
+    details: {...saved.details, traces: [
+      {id: "patch", name: "apply_patch", status: "done", nativeCallIds: ["call/1"],
+        ...(recordedResult ? {result: {content: [text("PATCH RECEIPT")]}} : {})},
+    ]},
+    nestedCalls: {complete: true, calls: [{id: "call/1", name: "apply_patch", status: "ok", arguments: {input: patchInput}}]},
+  });
+  await h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: null, newLeafId: h.manager.getLeafId()});
+  h.draw(); h.mode.setToolsExpanded(true);
+  if (codeLayout === "items") openItems(h, "▸ Edit");
+  const rendered = h.render();
+  expect(rendered).toContain("Requested changes");
+  expect(rendered).toMatch(/-\s+old value/);
+  expect(rendered).toMatch(/\+\s+new value/);
+  expect(rendered.includes("PATCH RECEIPT")).toBe(recordedResult);
+  expect(rendered.includes("Saved preview")).toBe(recordedResult);
+  expect(rendered).not.toMatch(/Requested patch\n|UNRELATED CURRENT FILE|ORIGINAL RESULT RENDERER/);
+  expect(renderResult).not.toHaveBeenCalled();
+  expect(execute).not.toHaveBeenCalled();
+});
+
 it.skipIf(!toolViews).each([
   ["exec", true], ["exec", false], ["codemode", true], ["codemode", false],
 ] as const)("draws the selected Tool Views patch body after folded %s (Tool Views first: %s)", async (name, first) => {
@@ -562,7 +606,7 @@ it.skipIf(!toolViews).each([
   const source = 'await tools.apply_patch({input: ' + JSON.stringify(patchInput) + '}); text("INDEPENDENT SCRIPT OUTPUT");';
   await runCode(h, declaration("call", name, {code: source}), true);
   expect(h.render()).not.toMatch(/Requested changes|NATIVE PATCH REQUEST|INDEPENDENT SCRIPT OUTPUT/);
-  openItems(h, "▸ Ran code", "▸ Patch");
+  openItems(h, "▸ Ran code", "▸ Edit");
   await vi.waitFor(() => {
     const rendered = h.render();
     expect(rendered).toMatch(/Requested changes|Reported changes/);
@@ -671,6 +715,6 @@ it.each<CodeMountCase>(["unique", "duplicate at message_start", "different card 
   } else {
     expect(duringSettlement, "must not offer retained child renderers when the original parent is unproved").toEqual([]);
     const frame = h.render();
-    expect(frame).not.toMatch(/Ran code|Script output|CHANGED BEFORE SAVE/);
+    expect(frame).not.toMatch(/Ran code ·|Script output|CHANGED BEFORE SAVE/);
   }
 });

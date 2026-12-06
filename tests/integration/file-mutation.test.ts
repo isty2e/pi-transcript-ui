@@ -33,9 +33,10 @@ it.each(["dark", "light"])("labels mixed renamed native edit/write operations, p
   const widths = [1, 4, 12, 35, 80, 120, 240];
   const bodies = [edit, write].map((tool) => new Map(widths.map((width) => [width, tool.render(width)])));
   const originalDefinition = (edit as any).toolDefinition;
+  const heading = "Edited same.txt (+1 -1) · Wrote same.txt (+1 -0)";
   let dispose = attach(root);
   try {
-    expect(text(chat)).toContain("1 edit, 1 write");
+    expect(text(chat)).toContain(heading);
     expect(text(chat)).toContain("Edited same.txt (+1 -1)");
     expect(text(chat)).toContain("Wrote same.txt (2 lines)");
     expect(edit.render(120)[2]).toContain(theme.fg("toolDiffAdded", "+1"));
@@ -50,10 +51,10 @@ it.each(["dark", "light"])("labels mixed renamed native edit/write operations, p
     expect(edit.render(120)).toEqual(bodies[0]!.get(120));
     // Restored/history instances use the same original definition on reattachment.
     dispose = attach(root);
-    expect(text(chat)).toContain("1 edit, 1 write");
+    expect(text(chat)).toContain(heading);
     edit.setExpanded(false); write.setExpanded(false);
     dispose.targets()[0]!.setExpanded(false);
-    expect(text(chat)).toBe("\n▸ 1 edit, 1 write");
+    expect(text(chat)).toBe("\n▸ " + heading);
   } finally { dispose(); }
 });
 
@@ -79,9 +80,9 @@ it("counts native written content, while repeated native edits sum deltas rather
       const output = await editDef.execute(id!, args, undefined, undefined, {} as never);
       const edit = component(editDef, id!, args); edit.updateResult({ ...output, isError: false }); chat.addChild(edit);
     }
-    expect(text(chat)).toContain("1 write, 2 edits");
+    expect(text(chat, 240)).toContain(`Wrote ${path} · Edited ${path} (+2 -2)`);
     chat.removeChild(write);
-    expect(text(chat)).toContain("2 edits (+2 -2)");
+    expect(text(chat)).toContain(`Edited ${path} (+2 -2)`);
   } finally { dispose(); await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -93,28 +94,28 @@ it("recomputes partial coverage for running/errors/missing patches, in-place upd
   a.updateResult(result()); chat.addChild(a); chat.addChild(b); chat.addChild(c);
   const dispose = attach(root);
   try {
-    expect(text(chat)).toContain("3 edits — 2 pending (partial 1/3: +1 -1)");
+    expect(text(chat)).toContain("Editing (3 calls; partial 1/3: +1 -1)");
     b.updateResult(result(), true);
     c.updateResult({ ...result(), isError: true });
     expect(text(chat)).toContain("partial 1/3");
     b.updateResult(result());
-    expect(text(chat)).toContain("3 edits — 1 failed (partial 2/3: +2 -2)");
+    expect(text(chat)).toContain("Edited (3 calls; partial 2/3: +2 -2) — 1 failed");
     c.updateResult({ content: [{ type: "text", text: "no metadata" }], isError: false });
     expect(text(chat)).toContain("partial 2/3");
     c.updateResult(result());
-    expect(text(chat)).toContain("3 edits (+3 -3)");
+    expect(text(chat)).toContain("Edited (3 calls; +3 -3)");
     (c as any).result.details.patch = generateUnifiedPatch("same.txt", "old\n", "new\nextra\n");
-    expect(text(chat)).toContain("(+4 -3)");
+    expect(text(chat)).toContain("; +4 -3)");
     (c as any).result.details.patch = "malformed";
-    expect(text(chat)).toContain("(partial 2/3: +2 -2)");
+    expect(text(chat)).toContain("; partial 2/3: +2 -2)");
     chat.removeChild(a);
-    expect(text(chat)).toContain("2 edits (partial 1/2: +1 -1)");
+    expect(text(chat)).toContain("Edited (2 calls; partial 1/2: +1 -1)");
     b.updateResult({ content: [], isError: false });
-    expect(text(chat)).not.toContain("(+");
+    expect(text(chat)).not.toMatch(/\+\d+ -\d+/);
     chat.clear();
     chat.addChild(b); chat.addChild(c);
     b.updateResult(result("same\n", "same\n")); c.updateResult(result("same\n", "same\n"));
-    expect(text(chat)).toContain("2 edits (+0 -0)");
+    expect(text(chat)).toContain("Edited (2 calls; +0 -0)");
   } finally { dispose(); }
 });
 
@@ -132,7 +133,7 @@ it("keeps partial provenance before every visible group delta under legal narrow
         const row = stripTerminalSequences(chat.render(viewport)[1]!);
         expect(visibleWidth(row)).toBeLessThanOrEqual(Math.min(viewport, cap));
         if (/[+-]\d/.test(row)) expect(row.indexOf("partial 1/2:")).toBeGreaterThanOrEqual(0);
-        if (viewport >= 80 && cap >= 80) expect(row).toContain("2 edits (partial 1/2: +1 -1)");
+        if (viewport >= 80 && cap >= 80) expect(row).toContain("Edited (2 calls; partial 1/2: +1 -1)");
       }
     } finally { dispose(); }
   }
@@ -170,7 +171,7 @@ it("labels read-shaped and definitionless tools from their evidence under explic
     expect(dispose.targets().filter((t) => t.kind === "group")).toHaveLength(0);
     dispose();
     dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: relatedGroupingPolicy({ edit: "mutation" }) });
-    expect(text(chat)).toContain(definition ? "2 reads (2 lines)" : "2 tool calls");
+    expect(text(chat)).toContain(definition ? "Read (2 calls; 2 lines)" : "2 tool calls");
     expect(text(chat)).not.toContain("files");
     expect(text(chat)).not.toContain("(+");
     dispose.targets()[0]!.setExpanded(true);
@@ -189,13 +190,13 @@ it.each(["read", "grep"])("does not mislabel file-changing schemas under saved %
   chat.addChild(write); chat.addChild(other);
   let dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: groupingPolicy(defaultSettings().grouping) });
   try {
-    expect(text(chat)).toContain("1 write, 1 read");
+    expect(text(chat)).toContain("Wrote same.txt (+1 -1) · Read same.txt");
     chat.removeChild(other);
     const second = component(definition, "second", { path: "same.txt", content: "next\n" });
     second.updateResult(result()); chat.addChild(second);
     dispose();
     dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: groupingPolicy(defaultSettings().grouping) });
-    expect(text(chat)).toContain("2 writes (+2 -2)");
+    expect(text(chat)).toContain("Wrote (2 calls; +2 -2)");
   } finally { dispose(); }
 });
 
@@ -208,7 +209,7 @@ it("honors saved custom family and exclusion choices across detach/reload with h
   file.updateResult(result()); other.updateResult(result()); chat.addChild(file); chat.addChild(other);
   const settings = defaultSettings(); settings.grouping.mutation.push("external", "nonfile");
   let dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: groupingPolicy(settings.grouping) });
-  expect(text(chat)).toContain("1 write, 1 read");
+  expect(text(chat)).toContain("Wrote same.txt (+1 -1) · Read same.txt");
   chat.removeChild(other);
   const second = component({ ...createEditToolDefinition("/tmp"), name: "external" }, "c"); second.updateResult(result()); chat.addChild(second);
   dispose();
@@ -220,6 +221,6 @@ it("honors saved custom family and exclusion choices across detach/reload with h
   dispose();
   settings.grouping.standalone = []; settings.grouping.exploration.push("external");
   dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: groupingPolicy(settings.grouping) });
-  expect(text(chat)).toBe("\n▸ 1 write, 1 edit");
+  expect(text(chat)).toBe("\n▸ Wrote same.txt (+1 -1) · Edited same.txt (+1 -1)");
   dispose();
 });

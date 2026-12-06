@@ -1,9 +1,12 @@
 export const APPEARANCE_PRESETS = ["pi", "codex", "claude"] as const;
 export type AppearancePreset = typeof APPEARANCE_PRESETS[number];
 
+export const TOOL_CAPTION_FORMATS = ["activity", "call"] as const;
+export type ToolCaptionFormat = typeof TOOL_CAPTION_FORMATS[number];
+
 export const TOOL_FAILURE_EMPHASES = ["marker-and-text", "whole-summary"] as const;
 export type LegacyFailureEmphasis = typeof TOOL_FAILURE_EMPHASES[number];
-export const FAILURE_HIGHLIGHT_PARTS = ["icon", "name", "arguments", "error-text"] as const;
+export const FAILURE_HIGHLIGHT_PARTS = ["icon", "name", "arguments"] as const;
 export type FailureHighlightPart = typeof FAILURE_HIGHLIGHT_PARTS[number];
 export type ToolFailureEmphasis = LegacyFailureEmphasis | readonly FailureHighlightPart[];
 
@@ -43,7 +46,7 @@ const APPEARANCE_LAYOUT_DEFAULTS: Record<AppearancePreset, AppearanceLayout> = {
 
 export function failureHighlightParts(value: ToolFailureEmphasis): readonly FailureHighlightPart[] {
   if (value === "whole-summary") return FAILURE_HIGHLIGHT_PARTS;
-  if (value === "marker-and-text") return ["icon", "error-text"];
+  if (value === "marker-and-text") return ["icon", "name"];
   return value;
 }
 
@@ -54,6 +57,7 @@ export function failureEmphasisKey(value: ToolFailureEmphasis): string {
 export interface AppearanceSettings extends Partial<{ -readonly [Key in keyof AppearanceLayout]: AppearanceLayout[Key] }> {
   messageAppearance?: AppearancePreset;
   toolRowStyle?: AppearancePreset;
+  toolCaptionFormat?: ToolCaptionFormat;
   toolFailureEmphasis?: ToolFailureEmphasis;
   workingIndicator?: typeof WORKING_INDICATOR_OVERRIDES[number];
   noticeTitleColor?: NoticeTitleColor;
@@ -62,6 +66,7 @@ export interface AppearanceSettings extends Partial<{ -readonly [Key in keyof Ap
 
 export interface ToolRowAppearance {
   readonly style: AppearancePreset;
+  readonly captionFormat: ToolCaptionFormat;
   readonly failureEmphasis: ToolFailureEmphasis;
 }
 
@@ -96,10 +101,11 @@ export function resolveNoticeTitleColors(settings: AppearanceSettings): {
 export function resolveAppearance({
   messageAppearance: preset = "pi", toolRowStyle: style = preset,
   toolFailureEmphasis: failureEmphasis = TOOL_ROW_DEFAULTS[style].failureEmphasis,
+  toolCaptionFormat: captionFormat = style === "claude" ? "call" : "activity",
   userMessageBackground, userMessagePadding, blockSpacing, toolOutputSpacing,
 }: AppearanceSettings = {}): TranscriptAppearance {
   const defaults = APPEARANCE_LAYOUT_DEFAULTS[preset];
-  return { preset, toolRows: { style, failureEmphasis }, layout: {
+  return { preset, toolRows: { style, captionFormat, failureEmphasis }, layout: {
     userMessageBackground: userMessageBackground ?? defaults.userMessageBackground,
     userMessagePadding: userMessagePadding ?? defaults.userMessagePadding,
     blockSpacing: blockSpacing ?? defaults.blockSpacing,

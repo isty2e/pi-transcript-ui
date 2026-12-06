@@ -53,5 +53,7 @@ it("styles only the derived outcome, not identical text in arguments or intent",
   expect(shown).toContain("keep (+2 -1)");
   expect(theme.fg.mock.calls).toEqual([["toolDiffAdded", "+2"], ["toolDiffRemoved", "-1"], ["thinkingText", " — keep (+2 -1)"]]);
   const error = settledLine({ toolName: "edit", display, outputLines: 0, isError: true, intent: undefined, layout: {}, metrics: { ...NO_SUMMARY_METRICS, patch: { kind: "known", value: { added: 2, removed: 1 } } } });
-  expect(error.change).toBeUndefined();
+  theme.fg.mockClear();
+  styleLine(theme, error);
+  expect(theme.fg).not.toHaveBeenCalledWith("toolDiffAdded", "+2");
 });

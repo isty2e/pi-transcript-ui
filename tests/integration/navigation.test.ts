@@ -88,7 +88,7 @@ it("restores one blank above the compact block while keeping native assistant sp
     const before = assistant("BEFORE"), after = assistant("AFTER");
     h.chat.children.unshift(before); h.chat.addChild(after);
     const lines = h.chat.render(100).map((line) => stripTerminalSequences(line).trim());
-    const header = lines.findIndex((line) => line.startsWith("▸ Read"));
+    const header = lines.indexOf("▸ Read 3 files");
     expect(lines.slice(header - 2, header + 3)).toEqual(["BEFORE", "", "▸ Read 3 files", "", "AFTER"]);
     h.attachment.targets()[0]!.setExpanded(true);
     const open = h.chat.render(100).map((line) => stripTerminalSequences(line).trim());
@@ -141,7 +141,7 @@ it("routes native fullscreen clicks to patch bodies after late arguments regroup
   try {
     expect(dispose.targets().some(target => target.kind === "group")).toBe(false);
     members[1]!.updateArgs(args("b"));
-    click("▸ 3 patches");
+    click("▸ Edited (3 calls;");
     for (const id of ids) {
       click(`${id}.txt`);
       expect(lines().filter(line => line.startsWith("NATIVE-PATCH-"))).toEqual([`NATIVE-PATCH-${id}`]);
@@ -151,8 +151,8 @@ it("routes native fullscreen clicks to patch bodies after late arguments regroup
 
     chat.removeChild(members[1]!);
     expect(lines().some(line => line.includes("b.txt"))).toBe(false);
-    click("▾ 2 patches");
-    expect(lines().filter(Boolean)).toEqual([expect.stringMatching(/^▸ 2 patches/)]);
+    click("▾ Edited (2 calls;");
+    expect(lines().filter(Boolean)).toEqual([expect.stringMatching(/^▸ Edited \(2 calls;/)]);
     expect(definition.execute).not.toHaveBeenCalled();
   } finally { screen.stop(); dispose(); }
 });

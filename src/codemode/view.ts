@@ -267,19 +267,24 @@ class ItemRow implements PromotedToolRow {
     const evidence = this.matched ?? this.saved ?? this.output;
     const detail = this.activity ? this.ensureActivityBody() ?? this.metadata : evidence ? this.ensureBody(evidence) : this.metadata;
     this.body?.appearance(this.scope.binding.runtime.appearance());
-    const requestedPatch = !this.matched && !this.activity?.input && this.description?.patchRequest;
-    if (!requestedPatch) return detail;
+    if (this.matched || this.saved || this.activity?.input || this.activity?.preview || !this.description?.patchRequest) return detail;
     if (!this.recordedPatchBody) {
       this.recordedPatchBody = new Container();
-      this.recordedPatchBody.addChild(requestedPatchBody(requestedPatch, this.scope.toolkit.getTheme()));
+      const request = this.savedRequestFallback();
+      if (request) this.recordedPatchBody.addChild(request);
       if (detail) this.recordedPatchBody.addChild(detail);
     }
     return this.recordedPatchBody;
   }
+  private readonly savedRequestFallback = () => {
+    const patch = this.description?.patchRequest;
+    return patch && requestedPatchBody(patch, this.scope.toolkit.getTheme());
+  };
   private ensureBody(evidence: MatchedTerminal | SavedActivityPreview | ScriptOutput | OutputPart): CompletedBody {
     return this.body ??= this.scope.binding.createBody(evidence, this.expanded, {
       setExpanded: value => this.setExpanded(value), invalidate: () => this.scope.changed(),
       inlineOutput: this.scope.inlineToolOutput, preview: this.saved, status: () => this.metadata,
+      savedRequestFallback: this.savedRequestFallback,
     });
   }
   prepareCompleted(): void {
@@ -292,6 +297,7 @@ class ItemRow implements PromotedToolRow {
     return this.body ??= this.scope.binding.createActivityBody(activity, this.expanded, {
       setExpanded: value => this.setExpanded(value), invalidate: () => this.scope.changed(),
       inlineOutput: this.scope.inlineToolOutput, status: () => this.metadata,
+      savedRequestFallback: this.savedRequestFallback,
     });
   }
   retryFailedBody(): void {
@@ -424,7 +430,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
       appearance = `${value.showImages}:${value.imageWidthCells}:${value.outputPad}`;
     } catch { /* A missing host resolves to original rendering. */ }
     const { preset, toolRows, layout } = this.toolkit.appearance;
-    const style = `${preset}:${toolRows.style}:${failureEmphasisKey(toolRows.failureEmphasis)}:${layout.blockSpacing}:${layout.toolOutputSpacing}`;
+    const style = `${preset}:${toolRows.style}:${toolRows.captionFormat}:${failureEmphasisKey(toolRows.failureEmphasis)}:${layout.blockSpacing}:${layout.toolOutputSpacing}`;
     if (this.activitySource) return `activity:${appearance}:${style}:${
       this.promoted.map(row => row.group ? `${row.group.revision}:${row.group.expanded}` : "-").join(",")}`;
     return `${this.binding.runtime.requested()}:${this.headingIndent}:${this.parentVisible()}:${this.parentTarget.expanded}:${this.sourceRow?.expanded}:${this.outputSection?.expanded}:${appearance}:${style}:${[...this.groups.values()].map(group => group.expanded).join(",")}`;

@@ -8,7 +8,7 @@ Show useful tool facts at a glance without claiming more than the request and re
 
 ### Requirement: Distinguish phase from success
 
-Recognized summaries SHALL distinguish pending, running and completed calls. Completed tense SHALL mean completion, not success. Failed individual calls SHALL show an error indication and groups SHALL report failed calls separately. Missing measurements SHALL NOT be presented as zero. Unknown tools SHALL retain generic presentation unless evidence supports a specialized summary.
+Activity captions SHALL use in-progress wording while queued or running, completed tense on known termination, and neutral wording for cancellation or unknown completion. The same rule SHALL apply to direct and retained calls without requiring a result body. Failure SHALL use the configured theme emphasis rather than a status suffix. Unknown activities SHALL keep their tool label.
 
 #### Scenario: A failed call has completed
 
@@ -71,8 +71,9 @@ Reads SHALL count measurable returned text, not limits or file size. A recognize
 
 #### Scenario: Successful edits have the same comparable target
 
-- **WHEN** repeated edits have one comparable target and evidenced applied changes
-- **THEN** the caption can name the edited file and show how many edits were made
+- **WHEN** repeated successful edits share a comparable target
+- **THEN** Activity can name the edited file even if some or all result deltas are unavailable
+- **AND** Call can name the file when the applied changes are known and retain the number of edit calls
 
 #### Scenario: A Read returns empty text
 
@@ -91,7 +92,7 @@ Reads SHALL count measurable returned text, not limits or file size. A recognize
 
 ### Requirement: Recognize bounded patch requests without inferring application
 
-Patch summaries SHALL require a compatible bounded declaration and a complete valid request. Unsupported formats SHALL stay generic/native. Additions and removals SHALL stay labeled as requested. Recognition SHALL NOT read files or infer application. Exact-name preferences govern grouping, not patch recognition.
+Patch summaries SHALL require a compatible bounded declaration and a complete valid request. Unsupported formats SHALL stay generic/native. Additions and removals SHALL stay labeled as requested. Recognition SHALL NOT read files or infer application. Exact-name preferences govern grouping, not patch recognition. Patch captions and counts SHALL use edit wording. Grouping and requested-change metrics SHALL retain the patch kind.
 
 #### Scenario: A complete patch envelope is submitted
 
@@ -145,7 +146,7 @@ Specialized summaries SHALL require exact names, compatible bounded declarations
 
 ### Requirement: Keep operation evidence independent of grouping
 
-Operation labels and metric eligibility SHALL follow the evidenced operation, not the configured group. Mixed groups SHALL count recognized activities by kind, with a generic count for unclassified members, and SHALL NOT apply one kind's measurements to the group as a whole.
+Operation labels and metric eligibility SHALL follow the evidenced operation, not the configured group. Mixed groups SHALL describe recognized activities separately, count unclassified members, and SHALL NOT apply one kind's measurements to the group as a whole. Activity MAY show a measurement within its own clause. An edit clause SHALL NOT combine requested and applied measurements.
 
 #### Scenario: A Read is assigned to a mutation group
 

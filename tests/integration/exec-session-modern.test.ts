@@ -64,7 +64,7 @@ it("groups supported shell launches but stops at a shell-session output check", 
   try {
     const targets = detach.targets();
     expect(targets.map(target => stripTerminalSequences(target.label))).toEqual([
-      expect.stringContaining("Ran 2 commands"), expect.stringContaining("Checked output"), expect.stringContaining("Ran printf third"),
+      expect.stringContaining("2 commands"), expect.stringContaining("Checked output"), expect.stringContaining("Ran printf third"),
     ]);
     targets[0]!.setExpanded(true);
     expect(detach.targets().filter(target => target.parent === targets[0]).map(target => stripTerminalSequences(target.label))).toEqual([
