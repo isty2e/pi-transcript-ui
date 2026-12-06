@@ -1,5 +1,6 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { hasBlockGap } from "./block-boundary.js";
 import { captionWidth } from "./caption-text.js";
 import { addMessageGutter, messageGutter, userMessageBackground } from "./message-appearance.js";
 import { fitNoticeTitle, paintNoticeTitle } from "./notices/title.js";
@@ -209,7 +210,7 @@ function appearanceSample(draft: TranscriptDisplaySettings, width: number, theme
   const group = styleGroup(theme, {members: sampleGroup, expanded: false,
     width: groupWidth, appearance: preset, toolRows, limits: draft}).map(line => truncateToWidth(line, groupWidth));
   const userRows = appearanceLayout.userMessagePadding === "padded" ? ["", user, ""] : [user];
-  const separation = appearanceLayout.blockSpacing === "normal" ? [""] : [];
+  const separation = hasBlockGap(appearanceLayout.blockSpacing) ? [""] : [];
   const toolRowsSample = sampleCalls.map((call, index) => {
     const expanded = expandedSample && index === sampleCalls.length - 1;
     const layout = {width, limits: draft, toolRow: {...toolRows, expanded}};

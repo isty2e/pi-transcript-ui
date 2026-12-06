@@ -76,7 +76,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   let nativeContext: ExtensionContext | undefined;
   const compaction = new CompactionRuntime((kind, title) =>
     paintNoticeTitle(nativeContext?.ui.theme, resolveNoticeTitleColors(runningProfile.settings.display)[kind], title),
-    () => resolveAppearance(runningProfile.settings.display).layout.blockSpacing === "compact");
+    () => resolveAppearance(runningProfile.settings.display).layout.blockSpacing);
   let detach: PresentationAttachment | undefined;
   let closeNavigator: (() => void) | undefined;
   let reconfigure: (() => void) | undefined;
@@ -286,11 +286,14 @@ export default function transcriptUi(pi: ExtensionAPI): void {
             toolOutputSpacing, ...display}, ...other}: Settings) =>
             ({...other, display});
           runningProfile = profile;
+          const appearance = resolveAppearance(updated.display);
           applyWorkingIndicator(ctx, resolveWorkingIndicator(updated.display), resolveWorkingIndicator(previous.display));
           if (detach && isDeepStrictEqual(withoutAppearance(previous), withoutAppearance(updated))) {
-            detach.setAppearance(resolveAppearance(updated.display));
+            detach.setAppearance(appearance);
           } else reconfigure?.();
-          if (!isDeepStrictEqual(resolveNoticeTitleColors(previous.display), resolveNoticeTitleColors(updated.display)))
+
+          const nativeSpacingChanged = !detach && resolveAppearance(previous.display).layout.blockSpacing !== appearance.layout.blockSpacing;
+          if (nativeSpacingChanged || !isDeepStrictEqual(resolveNoticeTitleColors(previous.display), resolveNoticeTitleColors(updated.display)))
             settingsWindow?.requestRender();
         } else {
           const saved = committed.profiles.find(profile => profile.id === runningProfile.id);

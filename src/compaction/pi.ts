@@ -1,6 +1,7 @@
 import type { CompactionEntry } from "@earendil-works/pi-coding-agent";
 import { UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, type Component, type MarkdownTheme } from "@earendil-works/pi-tui";
+import { hasBlockGap, isNativeBlockSpacer, type BlockSpacing } from "../block-boundary.js";
 import { isRecord } from "../intent.js";
 import { entryNotice, messageNotice, ordinaryNoticeHeading, type Notice } from "../notices/source.js";
 import { OrdinaryNoticeView } from "../notices/pi.js";
@@ -10,7 +11,6 @@ import { CompactionView } from "./view.js";
 
 const OWNER = Symbol.for("pi-transcript-ui.compaction-presentation.v1");
 const METHODS = ["renderSessionEntries", "addMessageToChat", "addCompactionCostNotice", "addCustomEntryToChat"] as const;
-const nativeSpacerRender = Spacer.prototype.render;
 type NativeMethod = (this: unknown, ...args: unknown[]) => unknown;
 type PaintEntryTitle = (kind: "notice" | "compaction", title: string) => string;
 interface Mode {
@@ -90,7 +90,7 @@ export class CompactionAttachment {
   private readonly patches: Patch[] = [];
   private current: () => CompactionEntry | undefined;
 
-  constructor(private readonly mode: Mode, private readonly paintTitle: PaintEntryTitle, private readonly compactSpacing: () => boolean) {
+  constructor(private readonly mode: Mode, private readonly paintTitle: PaintEntryTitle, private readonly blockSpacing: () => BlockSpacing) {
     this.current = currentCheckpointReader(() => mode.sessionManager);
   }
 
@@ -119,13 +119,13 @@ export class CompactionAttachment {
       if (this.chat() !== children || children.length !== start + 2 || children[start - 1] !== previous) return result;
 
       const [spacer, message] = children.slice(start);
-      if (!spacer || Reflect.getPrototypeOf(spacer) !== Spacer.prototype || spacer.render !== nativeSpacerRender ||
-          Reflect.get(spacer, "lines") !== 1 || !message ||
-          Reflect.getPrototypeOf(message) !== UserMessageComponent.prototype) return result;
+      if (!isNativeBlockSpacer(spacer) || !message || Reflect.getPrototypeOf(message) !== UserMessageComponent.prototype) return result;
 
       // Match the spacer emitted with the user message, not a blank-looking row next to it.
-      this.replace([spacer], {render: width => this.compactSpacing() && spacer.render === nativeSpacerRender &&
-        Reflect.get(spacer, "lines") === 1 ? [] : spacer.render(width), invalidate: () => spacer.invalidate()}, undefined, start);
+      this.replace([spacer], {
+        render: width => this.active && !hasBlockGap(this.blockSpacing()) && isNativeBlockSpacer(spacer) ? [] : spacer.render(width),
+        invalidate: () => spacer.invalidate(),
+      }, undefined, start);
     } catch { /* The message was already added; keep its native separator. */ }
     return result;
   }
@@ -154,6 +154,7 @@ export class CompactionAttachment {
     try {
       const view = OrdinaryNoticeView.forNative(native, heading, {
         isMounted: row => this.active && this.mode.sessionManager.getSessionId() === notice.sessionId && this.chat().includes(row),
+        blockSpacing: this.blockSpacing,
         outputPad: () => this.mode.outputPad,
         requestRender: () => this.mode.ui.requestRender(),
         paintTitle: title => this.paintTitle("notice", title),
@@ -235,7 +236,7 @@ export class CompactionAttachment {
       body: row.body,
       billing: row.billing, details,
       initialExpanded: this.folds.get(row.key) ?? Boolean(this.mode.toolOutputExpanded),
-      compactSpacing: this.compactSpacing,
+      blockSpacing: this.blockSpacing,
       outputPad: () => this.mode.outputPad,
       paintTitle: title => this.paintTitle("compaction", title),
       hasRouteMismatch: () => {
@@ -381,7 +382,7 @@ export class CompactionAttachment {
 export class CompactionRuntime {
   private readonly owned = new Set<CompactionAttachment>();
 
-  constructor(private readonly paintTitle: PaintEntryTitle, private readonly compactSpacing: () => boolean = () => false) {}
+  constructor(private readonly paintTitle: PaintEntryTitle, private readonly blockSpacing: () => BlockSpacing) {}
 
   attach(value: unknown): CompactionAttachment | undefined {
     if (isRecord(value)) {
@@ -390,7 +391,7 @@ export class CompactionRuntime {
         Reflect.apply(previous.dispose, previous, []);
     }
     if (isRecord(value) && Object.hasOwn(value, "renderSessionEntries")) return undefined;
-    const attachment = new CompactionAttachment(nativeMode(value), this.paintTitle, this.compactSpacing);
+    const attachment = new CompactionAttachment(nativeMode(value), this.paintTitle, this.blockSpacing);
     this.owned.add(attachment);
     try { attachment.install(); return attachment; }
     catch (error) {

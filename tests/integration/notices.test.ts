@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { join } from "node:path";
-import { AssistantMessageComponent, SettingsSelectorComponent, VERSION, type ExtensionAPI, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, CustomMessageComponent, SettingsSelectorComponent, VERSION,
+  type ExtensionAPI, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Box, MouseRegion, Text, stripTerminalSequences, visibleWidth, type Container } from "@earendil-works/pi-tui";
 import { SettingsFile, selectedProfile } from "../../src/settings.js";
 import { compactionFixture, usage } from "./fixtures/compaction.js";
@@ -40,6 +41,16 @@ function clickLine(chat: Container, lines: string[], value: string) {
   expect(y, `Transcript line: ${value}`).toBeGreaterThanOrEqual(0);
   return chat.handleMouse({ type: "click", button: "left", x: 0, y, width: 100,
     height: lines.length, screenX: 0, screenY: y, shift: false, alt: false, ctrl: false });
+}
+
+function blockSpacingEditor(fixture: Awaited<ReturnType<typeof compactionFixture>>) {
+  const runner = fixture.owner.session.extensionRunner, ctx = runner.createCommandContext();
+  vi.spyOn(ctx.ui, "custom").mockResolvedValue(undefined);
+  const select = vi.spyOn(ctx.ui, "select");
+  return {ctx, async save(from: string, to: "Normal" | "Compact") {
+    for (const answer of ["Appearance", "Block spacing: " + from, to, "Back", "Save"]) select.mockResolvedValueOnce(answer);
+    await runner.getCommand("transcript-ui")!.handler("settings", ctx);
+  }};
 }
 
 it("applies profile title colors without changing native bodies, status or checkpoint warnings", async () => {
@@ -155,14 +166,14 @@ it("compacts live custom messages, preserves failed and unknown outcomes, and de
   publisher!.sendMessage({ customType: shellType, display: true, content: shellContent, details });
   publisher!.sendMessage({ customType: shellType, display: false, content: shellContent, details });
   const chat = f.mode.chatContainer;
-  const summary = f.lines()[0] ?? "";
-  expect(f.lines()).toHaveLength(1);
+  const summary = f.lines()[1] ?? "";
+  expect(f.lines()).toEqual(["", expect.stringContaining("Background shell completion")]);
   expect(summary).toContain("Background shell completion");
   expect(summary).toContain("1 failed");
   expect(summary).toContain("1 unknown");
-  expect(chat.render(100)[0]).not.toContain("\x1b[45m");
-  expect(visibleWidth(f.lines(28)[0]!)).toBeLessThanOrEqual(28);
-  expect(f.lines(28)[0]).toContain("1 failed, 1 unknown");
+  expect(chat.render(100)[1]).not.toContain("\x1b[45m");
+  expect(visibleWidth(f.lines(28)[1]!)).toBeLessThanOrEqual(28);
+  expect(f.lines(28)[1]).toContain("1 failed, 1 unknown");
 
   expect(clickLine(chat, f.lines(), summary)?.handled).toBe(true);
   expect(clickLine(chat, f.lines(), "NATIVE SHELL BODY")?.handled).toBe(true);
@@ -179,7 +190,7 @@ it("compacts live custom messages, preserves failed and unknown outcomes, and de
   const entries = JSON.stringify(f.manager.getEntries());
 
   f.draw();
-  expect(f.lines()).toEqual([summary, summary]);
+  expect(f.lines()).toEqual(["", summary, "", summary]);
   expect(JSON.stringify(f.manager.getEntries())).toBe(entries);
 
   expect(clickLine(chat, f.lines(), summary)?.handled).toBe(true);
@@ -202,12 +213,12 @@ it("folds a live custom entry in its native slot and preserves bulk disclosure o
     const entry = f.manager.getEntry(id);
     if (entry?.type !== "custom") throw new Error("Missing fixture entry");
     await f.mode.handleEvent({ type: "entry_appended", entry });
-    expect(f.lines()).toEqual(["▸ VM bindings unavailable", "STREAMING RESPONSE"]);
+    expect(f.lines()).toEqual(["", "▸ VM bindings unavailable", "STREAMING RESPONSE"]);
   } finally { f.mode.streamingComponent = undefined; }
 
   const entries = JSON.stringify(f.manager.getEntries());
   f.draw();
-  expect(f.lines()).toEqual(["▸ VM bindings unavailable"]);
+  expect(f.lines()).toEqual(["", "▸ VM bindings unavailable"]);
   f.mode.setToolsExpanded(true);
   expect(f.render()).toContain("RENDERER INVENTORY");
   expect(clickLine(chat, f.lines(), "RENDERER INVENTORY")?.handled).toBe(true);
@@ -218,8 +229,9 @@ it("folds a live custom entry in its native slot and preserves bulk disclosure o
   expect(JSON.stringify(f.manager.getEntries())).toBe(entries);
 });
 
-it("keeps ordinary notices between adjacent read calls rather than joining their group", async () => {
-  const f = await compactionFixture({ extraTools: ["read"], beforeProduct: [nativeRenderers([], () => {})] });
+it.each(["message", "entry"] as const)("keeps a %s notice boundary through spacing changes, disclosure and replay", async source => {
+  const controls: string[] = [];
+  const f = await compactionFixture({ extraTools: ["read"], beforeProduct: [nativeRenderers(controls, () => {})] });
   const read = (id: string, path: string) => {
     f.manager.appendMessage({ role: "assistant", content: [{ type: "toolCall", id, name: "read", arguments: { path } }],
       api: "openai-codex-responses", provider: "openai-codex", model: "fixture", usage: usage(), stopReason: "toolUse", timestamp: 1 });
@@ -227,12 +239,94 @@ it("keeps ordinary notices between adjacent read calls rather than joining their
       content: [{ type: "text", text: "read result" }] });
   };
   read("read-1", "before.txt");
-  f.manager.appendCustomEntry(bindingType, bindingStatus);
+  if (source === "entry") f.manager.appendCustomEntry(bindingType, bindingStatus);
+  else f.manager.appendCustomMessageEntry(shellType, shellContent, true, {completionBatchId: "between-tools"});
   read("read-2", "after.txt");
   f.draw();
-  expect(f.render().match(/Read .*before\.txt|VM bindings unavailable|Read .*after\.txt/g))
-    .toEqual([expect.stringContaining("before.txt"), "VM bindings unavailable", expect.stringContaining("after.txt")]);
-  expect(f.render()).not.toMatch(/2 (files|reads|calls)/);
+
+  const title = source === "entry" ? "VM bindings unavailable" : "Background shell completion";
+  const body = source === "entry" ? "RENDERER INVENTORY" : "NATIVE SHELL BODY";
+  const click = (label: string) => clickLine(f.mode.chatContainer, f.lines(), label);
+  const assertBoundary = (rows: string[], spacing: "normal" | "compact", open = false) => {
+    const before = rows.findIndex(line => line.includes("before.txt"));
+    const notice = rows.findIndex(line => line.includes(title));
+    const after = rows.findIndex(line => line.includes("after.txt"));
+    const gap = spacing === "normal" ? [""] : [];
+    expect(before).toBeGreaterThanOrEqual(0);
+    expect(notice).toBeGreaterThan(before);
+    expect(after).toBeGreaterThan(notice);
+    expect(rows.slice(before + 1, notice)).toEqual(gap);
+    if (open) expect(rows.slice(notice + 1, after).map(line => line.trim())).toEqual(["", body, "", ...gap]);
+    else expect(rows.slice(notice + 1, after)).toEqual(gap);
+  };
+  const spacing = blockSpacingEditor(f);
+
+  assertBoundary(f.lines(), "normal");
+  expect(click(title)?.handled).toBe(true);
+  assertBoundary(f.lines(), "normal", true);
+  expect(click(body)?.handled).toBe(true);
+  await spacing.save("Preset (Normal)", "Compact");
+  assertBoundary(f.lines(), "compact", true);
+  expect(click(body)?.handled).toBe(true);
+  expect(controls).toEqual(Array(2).fill(source === "entry" ? title : "Shell"));
+  expect(click(title)?.handled).toBe(true);
+  assertBoundary(f.lines(), "compact");
+
+  const entries = JSON.stringify(f.manager.getEntries());
+  f.draw();
+  assertBoundary(f.lines(), "compact");
+  await spacing.save("Compact", "Normal");
+  assertBoundary(f.lines(), "normal");
+  expect(JSON.stringify(f.manager.getEntries())).toBe(entries);
+});
+
+it.each(["before mount", "after mount"])("keeps native notice spacing when the host wraps its render method %s", async timing => {
+  const f = await compactionFixture({beforeProduct: [nativeRenderers([], () => {})]});
+  f.manager.appendCustomMessageEntry(shellType, shellContent, true, {completionBatchId: "wrapped-layout"});
+  const prototype = CustomMessageComponent.prototype;
+  const original = prototype.render, descriptor = Object.getOwnPropertyDescriptor(prototype, "render");
+  const wrap = () => Object.defineProperty(prototype, "render", {
+    configurable: true, writable: true,
+    value(this: CustomMessageComponent, width: number) { return original.call(this, width); },
+  });
+
+  try {
+    if (timing === "before mount") wrap();
+    f.draw();
+    if (timing === "after mount") {
+      expect(f.lines()[1]).toMatch(/^▸ Background shell completion/);
+      wrap();
+      f.mode.chatContainer.invalidate();
+    }
+
+    const card = () => f.lines().slice(0, 4).map(line => line.trim());
+    const folded = ["", "", "Shell (native folded card)", ""];
+    expect(card()).toEqual(folded);
+    await blockSpacingEditor(f).save("Preset (Normal)", "Compact");
+    expect(card()).toEqual(folded);
+    f.mode.setToolsExpanded(true);
+    expect(card()).toEqual(["", "", "NATIVE SHELL BODY", ""]);
+  } finally {
+    if (descriptor) Object.defineProperty(prototype, "render", descriptor);
+    else Reflect.deleteProperty(prototype, "render");
+  }
+});
+
+it("requests a repaint on saving block spacing even without tool presentation or notifications", async () => {
+  const f = await compactionFixture({rejectToolAttachment: true, beforeProduct: [nativeRenderers([], () => {})]});
+  f.manager.appendCustomEntry(bindingType, bindingStatus);
+  f.draw();
+  expect(f.lines()).toEqual(["", "▸ VM bindings unavailable"]);
+  const spacing = blockSpacingEditor(f);
+  vi.spyOn(spacing.ctx.ui, "notify").mockImplementation(() => {});
+  const ui = f.mode.ui, original = ui.requestRender;
+  let repaint = false;
+  ui.requestRender = () => { repaint = true; };
+  try {
+    await spacing.save("Preset (Normal)", "Compact");
+    expect(repaint).toBe(true);
+    expect(f.lines()).toEqual(["▸ VM bindings unavailable"]);
+  } finally { ui.requestRender = original; }
 });
 
 it("uses the padding selected in Pi while a notice is folded and a response is streaming", async () => {
@@ -309,21 +403,26 @@ it.each(["click", "bulk"] as const)("keeps the original folded card when %s expa
   }] });
   f.manager.appendCustomEntry(bindingType, bindingStatus);
   f.draw();
-  expect(f.lines()).toEqual(["▸ VM bindings unavailable"]);
+  expect(f.lines()).toEqual(["", "▸ VM bindings unavailable"]);
   if (action === "click") expect(clickLine(f.mode.chatContainer, f.lines(), "▸ VM bindings unavailable")?.handled).toBe(true);
   else f.mode.setToolsExpanded(true);
 
-  const expectNativeFolded = () => {
-    expect(f.lines().map(line => line.trim()).filter(line => line === "NATIVE FOLDED FALLBACK"))
-      .toEqual(["NATIVE FOLDED FALLBACK"]);
+  const expectNativeFolded = (normal: boolean) => {
+    const lines = f.lines().map(line => line.trim());
+    const body = lines.indexOf("NATIVE FOLDED FALLBACK");
+    expect(body).toBe(normal ? 2 : 1);
+    expect(lines[body + 1]).toBe("");
     expect(f.render()).not.toContain("▸ VM bindings unavailable");
   };
-  expectNativeFolded();
+  expectNativeFolded(true);
+
+  await blockSpacingEditor(f).save("Preset (Normal)", "Compact");
+  expectNativeFolded(false);
 
   if (action === "bulk") {
     f.mode.setToolsExpanded(false);
     f.mode.setToolsExpanded(true);
-    expectNativeFolded();
+    expectNativeFolded(false);
     await f.owner.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
     expect(f.render()).not.toContain("NATIVE FOLDED FALLBACK");
   }

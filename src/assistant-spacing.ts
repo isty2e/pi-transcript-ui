@@ -1,4 +1,5 @@
-import { Container, Markdown, MouseRegion, Spacer, Text, stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
+import { Container, Markdown, MouseRegion, Text, stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
+import { isNativeBlockSpacer } from "./block-boundary.js";
 import { boltMessageRendering, type BoltLiveLines } from "./bolt-message-render.js";
 import { isRecord } from "./intent.js";
 import { leadingShellZones } from "./message-appearance.js";
@@ -7,7 +8,6 @@ const containerRender = Container.prototype.render;
 const markdownRender = Markdown.prototype.render;
 const regionRender = MouseRegion.prototype.render;
 const textRender = Text.prototype.render;
-const spacerRender = Spacer.prototype.render;
 interface AssistantSpacing {
   readonly leading: number;
   readonly beforeThinking: readonly number[];
@@ -54,7 +54,7 @@ export function assistantSpacing(component: Container, width: number, lines: rea
   if (!blocks || blocks.length !== children.length) return NONE;
 
   const first = children[0];
-  const leading = first && Reflect.getPrototypeOf(first) === Spacer.prototype && first.render === spacerRender &&
+  const leading = isNativeBlockSpacer(first) &&
     blocks[0]?.height === 1 && lines[0] === leadingShellZones(lines[0]!) ? 1 : 0;
   const gaps: number[] = [];
   let row = 0, precededByProse = false;

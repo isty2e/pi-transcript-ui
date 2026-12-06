@@ -1,4 +1,5 @@
 import { Container, MouseRegion, type Component } from "@earendil-works/pi-tui";
+import { BlockBoundary, type BlockSpacing } from "../block-boundary.js";
 import { paintCaption } from "../caption-text.js";
 import { fitNoticeTitle, type PaintNoticeTitle } from "../notices/title.js";
 
@@ -10,7 +11,7 @@ export interface CompactionViewInput {
   readonly initialExpanded: boolean;
   readonly paintTitle?: PaintNoticeTitle;
   outputPad?(): number | undefined;
-  compactSpacing?(): boolean;
+  blockSpacing(): BlockSpacing;
   hasRouteMismatch(): boolean;
   canInteract(view: CompactionView): boolean;
   onChange(view: CompactionView, expanded: boolean): void;
@@ -19,10 +20,12 @@ export interface CompactionViewInput {
 export class CompactionView extends Container {
   private open: boolean;
   private readonly header: MouseRegion;
+  private readonly boundary: BlockBoundary;
 
   constructor(private readonly input: CompactionViewInput) {
     super();
     this.open = input.initialExpanded;
+    this.boundary = new BlockBoundary(() => input.blockSpacing());
     const label = `Compacted from ${input.tokensBefore.toLocaleString("en-US")} tokens`;
     this.header = new MouseRegion({
       render: width => {
@@ -48,13 +51,8 @@ export class CompactionView extends Container {
   }
 
   private rebuild(): void {
+    const rows = this.open ? [this.header, this.input.body, ...this.input.billing, ...this.input.details] : [this.header];
     this.clear();
-    this.addChild({render: () => this.input.compactSpacing?.() ? [] : [""], invalidate() {}});
-    this.addChild(this.header);
-    if (this.open) {
-      this.addChild(this.input.body);
-      for (const component of this.input.billing) this.addChild(component);
-      for (const component of this.input.details) this.addChild(component);
-    }
+    for (const row of this.boundary.before("start", rows)) this.addChild(row);
   }
 }

@@ -168,7 +168,9 @@ Codex-like and Claude-like use the theme's success color on the marker when a to
 
 **User message background** and **User message padding** are independent. **Theme color** uses the Pi theme's user message color; **Subtle** uses the same theme surface as pending tool output. Padding adds a row above and below the message. With **None** for background, those rows use the terminal's background.
 
-**Block spacing** reduces the known gaps around messages, tool groups and checkpoint notices when set to **Compact**. **Tool output spacing** controls only the gap above a compatible expanded tool body, including Code tool calls in nested and flat layouts. Both keep blank lines inside content and leave a blank line between prose and a following visible thinking block. Unrecognized layouts keep their native spacing.
+**Block spacing** shows a blank line before supported blocks in **Normal** and omits it in **Compact**. This includes tool groups, ordinary notices such as background shell completions, and checkpoints. A notice still separates tool groups in Compact.
+
+**Tool output spacing** controls only the gap above a compatible expanded tool body, including Code tool calls. Neither option removes blank lines inside content or between prose and a following visible thinking block. Unrecognized layouts keep their native spacing.
 
 An explicit choice stays with its profile when you change appearance. Choose **Preset** to follow the new default. Both alternate presets align wrapped messages; fullscreen selection includes any role marker it covers.
 
