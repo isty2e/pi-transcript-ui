@@ -29,6 +29,24 @@ it("joins escaped newlines without splitting words or arguments", () => {
     .toBe('echo "ab" ↵ git status');
 });
 
+it("normalizes tabs the same way in first-line and parsed command previews", () => {
+  const first = "echo 'a\tb' \"c\td\" e\\\tf";
+  const source = first + "\npwd";
+  const normalized = "echo 'a b' \"c d\" e\\ f";
+  const expected = normalized + " ↵ pwd";
+  for (const shell of ["bash", "zsh"] as const) {
+    expect(commandPreview(first, 40, shell)).toBe(normalized);
+    expect(commandPreview(source, 40, shell)).toBe(expected);
+  }
+
+  const plan = commandPreviewPlan(source, 40);
+  expect(plan.text).toBe(expected);
+  const originals = plan.spans?.flatMap(({start, end, origin}) => typeof origin === "number"
+    ? [{shown: plan.text.slice(start, end), original: source.slice(origin, origin + end - start)}] : []);
+  expect(originals).toContainEqual({shown: "pwd", original: "pwd"});
+  for (const {shown, original} of originals ?? []) expect(shown).toBe(original);
+});
+
 it.each([
   "echo 'payload\nhidden_command\ngit status",
   'echo "payload\nhidden_command\ngit status',

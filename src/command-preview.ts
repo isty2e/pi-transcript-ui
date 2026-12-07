@@ -201,10 +201,15 @@ function stages(source: string, tracing: boolean, opaqueHeads: ReadonlySet<strin
   let redirectArgumentAt: number | undefined;
 
   const checkpoint = (): Checkpoint => conditional?.checkpoint ?? {count: result.length, before, start};
-  const append = (text: string, origin: number | "marker") => {
+  const append = (text: string, origin?: number | "marker") => {
     if (quote?.opaque) return;
-    if (wordSpans) appendSpan(wordSpans, word.length, word.length + text.length, origin);
+    if (wordSpans && origin !== undefined) appendSpan(wordSpans, word.length, word.length + text.length, origin);
     word += text;
+  };
+  const appendLiteral = (char: string, origin: number) => {
+    // Tabs inside a word are projected as spaces, not as original source spans.
+    if (char === "\t") append(" ");
+    else append(char, origin);
   };
   const flush = (): boolean => {
     if (!word) return true;
@@ -280,7 +285,10 @@ function stages(source: string, tracing: boolean, opaqueHeads: ReadonlySet<strin
     if (char === "\\" && quote?.delimiter !== "'") {
       if (i + 1 === command.length) return tail();
       if (command[i + 1] === "\n") { i++; continue; }
-      append(command.slice(i, i + 2), i); i++; continue;
+      append(char, i);
+      i++;
+      appendLiteral(command[i]!, i);
+      continue;
     }
     if (char === "\n") {
       if (quote) {
@@ -306,7 +314,7 @@ function stages(source: string, tracing: boolean, opaqueHeads: ReadonlySet<strin
       start = i + 1;
       continue;
     }
-    if (quote?.delimiter === "'") { if (char === quote.delimiter) quote = undefined; append(char, i); continue; }
+    if (quote?.delimiter === "'") { if (char === quote.delimiter) quote = undefined; appendLiteral(char, i); continue; }
     if (char === "`") return tail();
     if (char === "$" && command[i + 1] === "(") {
       const end = substitutionEnd(command, i, opaqueHeads);
@@ -323,7 +331,7 @@ function stages(source: string, tracing: boolean, opaqueHeads: ReadonlySet<strin
       if (unsupportedDollarForm(form, quote !== undefined) ||
           next !== i + 1 && (form === "(" || form === "{")) return tail();
     }
-    if (quote) { if (char === quote.delimiter) quote = undefined; append(char, i); continue; }
+    if (quote) { if (char === quote.delimiter) quote = undefined; appendLiteral(char, i); continue; }
     if (char === "'" || char === '"') {
       append(char, i);
       quote = {delimiter: char, offset: word.length, opaque: false};
@@ -388,7 +396,7 @@ function stages(source: string, tracing: boolean, opaqueHeads: ReadonlySet<strin
       else operator = ";";
       if (!finish({operator, start: operatorStart})) return tail();
       start = i + 1;
-    } else append(char, i);
+    } else appendLiteral(char, i);
   }
   if (truncated || quote || pending || !flush() || conditional?.clauses.length) return tail();
   if (!words.length && !closedBlock) return needsOperand ? undefined : result;
