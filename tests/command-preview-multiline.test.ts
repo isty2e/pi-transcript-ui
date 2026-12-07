@@ -29,12 +29,36 @@ it("joins escaped newlines without splitting words or arguments", () => {
     .toBe('echo "ab" ↵ git status');
 });
 
+it("normalizes tabs the same way in first-line and parsed command previews", () => {
+  const first = "echo 'a\tb' \"c\td\" e\\\tf";
+  const source = first + "\npwd";
+  const normalized = "echo 'a b' \"c d\" e\\ f";
+  const expected = normalized + " ↵ pwd";
+  for (const shell of ["bash", "zsh"] as const) {
+    expect(commandPreview(first, 40, shell)).toBe(normalized);
+    expect(commandPreview(source, 40, shell)).toBe(expected);
+  }
+
+  const plan = commandPreviewPlan(source, 40);
+  expect(plan.text).toBe(expected);
+  const originals = plan.spans?.flatMap(({start, end, origin}) => typeof origin === "number"
+    ? [{shown: plan.text.slice(start, end), original: source.slice(origin, origin + end - start)}] : []);
+  expect(originals).toContainEqual({shown: "pwd", original: "pwd"});
+  for (const {shown, original} of originals ?? []) expect(shown).toBe(original);
+});
+
 it.each([
-  "echo 'payload\nhidden_command'\ngit status",
-  'echo "payload\nhidden_command"\ngit status',
-  "echo 'payload\\\nhidden_command'\ngit status",
+  "echo 'payload\nhidden_command\ngit status",
+  'echo "payload\nhidden_command\ngit status',
+  "echo 'payload\\\nhidden_command\ngit status",
   "python - <<$'PY'\nhidden_command()\nPY\ngit status",
-  "if true; then\nhidden_command\nfi\ngit status",
+  "if true; then\nhidden_command\ngit status",
+  "if true; then\nhidden_command &&\nfi\ngit status",
+  "if true; then\nprintf x\nelse\nelif true; then\nhidden_command\nfi\ngit status",
+  "if true; then\nwhile false; do\nhidden_command\nfi\ngit status",
+  "if true; then\ncat <<'DOC'\nfi\ngit status",
+  "if true; then\nhidden_command\n'fi'\ngit status",
+  "if true; then\nprintf '%s' value > # no target\nfi\ngit status",
   "echo $(printf x\nhidden_command)\ngit status",
   "echo $(ca\\\nse x in x) echo hidden_command;; esac)\ngit status",
 ])("retains only known outer boundaries before an opaque multiline remainder: %s", (tail) => {
@@ -50,9 +74,57 @@ it("does not mistake an escaped backslash for a line continuation", () => {
   expect(commandPreview("echo \\\\\ngit status", 120)).toBe("echo \\\\ ↵ git status");
 });
 
-it("retains recognized heads when a comment stops interpretation", () => {
-  const line = commandPreview("npm test\n# comment\ngit status", 120);
-  expect(line).toBe("npm test ↵ […]");
+it.each(["bash", "zsh"] as const)("keeps outer commands after comments, assignments, and multiline words (%s)", shell => {
+  const source = "set -euo pipefail\n# ignored && /SHELL_BODY\nREPORT=" + '"${TMPDIR:-/tmp}/report.txt"' +
+    "\nprintf '%s' 'quoted fi\nnot_a_command' 2>&1 # body\nnpm test | # comment\nhead -c 42\ngit diff --check";
+  const expected = "set -euo pipefail ↵ [env] ↵ printf '%s' '…' 2>&1 ↵ npm test | head -c 42 ↵ git diff --check";
+  expect(commandPreview(source, 120, shell)).toBe(expected);
+  if (shell === "bash") expect(commandPreviewPlan(source, 120).text).toBe(expected);
+  expect(commandPreview("pwd\nprintf '%s' 'a#b' a#b\nnpm test", 120, shell)).toBe("pwd ↵ printf '%s' 'a#b' a#b ↵ npm test");
+});
+
+it.each(["bash", "zsh"] as const)("keeps only the verified outer shape of nested conditionals (%s)", shell => {
+  const source = "set -euo pipefail\nif test -f package.json; then\n  cat <<'DOC' # fi\nfi\nBODY | NEVER_A_STAGE\nDOC\n" +
+    "  if test -n \"${FLAG:-none}\"; then\n    printf 'fi'\n  else\n    printf 'inner'\n  fi\n" +
+    "elif false; then printf 'elif'; else printf 'else'; fi && npm test\ngit diff --check";
+  const expected = "set -euo pipefail ↵ if […] && npm test ↵ git diff --check";
+  expect(commandPreview(source, 120, shell)).toBe(expected);
+  for (const width of [1, 12, 24, 40, 60, 120]) {
+    const preview = commandPreview(source, width, shell);
+    expect(visibleWidth(preview)).toBeLessThanOrEqual(width);
+    expect(preview).not.toMatch(/BODY|printf|DOC|NEVER_A_STAGE|\[more\]/);
+    if (shell === "bash") {
+      const plan = commandPreviewPlan(source, width);
+      expect(plan.text).toBe(preview);
+      for (const span of plan.spans ?? []) if (typeof span.origin === "number") {
+        expect(source.slice(span.origin, span.origin + span.end - span.start)).toBe(plan.text.slice(span.start, span.end));
+      }
+    }
+  }
+});
+
+it("keeps known prefixes when source, word, or stage budgets are reached", () => {
+  const prefix = "set -euo pipefail\nnpm test\n";
+  for (const body of ["x".repeat(COMMAND_SOURCE_LIMIT), "printf " + "arg ".repeat(257), "pwd;\n".repeat(64)]) {
+    const preview = commandPreview(prefix + body + "\nNOT_SCANNED", 60);
+    expect(preview).toContain("↵ npm test");
+    expect(preview).toMatch(/\[…\]|\[more\]/);
+    expect(preview).not.toMatch(/NOT_SCANNED|\[\+\d+\]/);
+    expect(visibleWidth(preview)).toBeLessThanOrEqual(60);
+  }
+});
+
+it.each(["bash", "zsh"] as const)("retains a known pipeline after a closed conditional with its own heredoc (%s)", shell => {
+  const source = "set -e\nif true; then cat; fi 2>&1 <<'DOC' | head -n 1\nfi\nBODY_ONLY\nDOC\nnpm test";
+  expect(commandPreview(source, 120, shell)).toBe("set -e ↵ if […] | head -n 1 ↵ npm test");
+  expect(commandPreview("pwd\nif true; then printf x; fi > # no target\nnpm test", 120, shell))
+    .toBe("pwd ↵ if […]");
+});
+
+it("does not mistake a heredoc delimiter at a scan cutoff for a whole line", () => {
+  const header = "npm test\ncat <<EOF | pwd\n";
+  const body = "x".repeat(COMMAND_SOURCE_LIMIT - header.length - "\nEOF".length);
+  expect(commandPreview(header + body + "\nEOF_NOT_A_DELIMITER\nAFTER", 100)).toBe("npm test ↵ cat […]");
 });
 
 it("marks unknown omitted syntax without counting its body lines", () => {
@@ -76,10 +148,7 @@ it("counts known omitted multiline stages and preserves Unicode width limits", (
 });
 
 it("distinguishes omitted source from incomplete first-line operators", () => {
-  for (const source of ["echo x\n" + "x".repeat(16384), "echo x\r\ngit status"]) {
-    expect(commandPreview(source, 80)).toContain("[…]");
-    expect(commandPreview(source, 80)).not.toContain("↵");
-  }
+  expect(commandPreview("echo x\r\ngit status", 80)).toBe("echo x […]");
   expect(commandPreview("npm test &&\n", 80)).toBe("npm test &&");
   expect(commandPreviewPlan("npm test &&\n", 80).text).toBe("npm test &&");
 });

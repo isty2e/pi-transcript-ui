@@ -32,8 +32,8 @@ it("keeps quoted and escaped operators inside their arguments", () => {
 it.each([
   "echo `date` && git status",
   "echo x & git status",
-  "if true; then echo x; fi", "echo x &&", "echo 'unclosed", "echo x;",
-  "echo x # comment && hidden", "(echo x) && git status",
+  "if true; then echo x", "echo x &&", "echo 'unclosed", "echo x;",
+  "(echo x) && git status",
   "echo x |& grep x", "echo x \\",
 ])("falls back without pretending to understand unsupported syntax: %s", (command) => {
   const first = command.split("\n")[0]!;

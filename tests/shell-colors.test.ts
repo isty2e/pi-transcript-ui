@@ -76,7 +76,7 @@ it("maps projections to original native colors or the unchanged plain fallback",
 
 it("colors confirmed regions without interpreting opaque tails, including long clipped names", () => {
   const prefixes = ['set -e\ncd /tmp\n', 'echo "cd"\ncd /tmp\n', 'pri\\\nntf x\ncd /tmp\n'];
-  const tails = ["node <<$'JS'\ncd fake\nJS\npwd", "very_long_opaque_program_name <<EOF\ncd fake", 'echo "first\ncd\nlast"', 'for x in a; do cd /tmp; done', 'echo `pwd`', '# cd comment\npwd'];
+  const tails = ["node <<$'JS'\ncd fake\nJS\npwd", "very_long_opaque_program_name <<EOF\ncd fake", 'echo "first\ncd\nlast', 'for x in a; do cd /tmp; done', 'echo `pwd`'];
   for (const palette of ["dark", "light"]) {
     initTheme(palette);
     for (const prefix of prefixes) for (const tail of tails) {
