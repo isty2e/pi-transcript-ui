@@ -250,11 +250,12 @@ Shell settings such as `set` are displayed as ordinary commands, not hidden or c
 | --- | --- |
 | `↵` | A newline separating outer commands |
 | `…/name` | A slash-shaped argument was shortened |
-| `[env]` | Environment assignments were abbreviated |
+| `[env]` | Shell assignments were abbreviated |
 | `$(…)` | Command-substitution contents were omitted |
+| `${…}` | A named parameter expansion was abbreviated |
 | `cat […]` | A confirmed heredoc was omitted, or the command has an unsupported remainder |
-| `if […]` | An unsupported remainder is shown without its details |
-| `[+N]` | Exactly N additional commands were omitted |
+| `if […]` | The conditional body is not shown |
+| `[+N]` | Exactly N more known outer commands or blocks did not fit |
 | `[more]` | More syntax was omitted, but the full omitted command count is unknown |
 | `…` | Text was clipped to fit |
 
@@ -277,6 +278,6 @@ With enough space, the preview is:
 Ran cd foo && python […] | grep -i "bar" ↵ git status
 ```
 
-When the preview cannot confirm the boundary of a heredoc or control construct, it can keep an earlier command followed by one opaque remainder, such as `Ran npm test ↵ repeat […]`. Compact Bash uses syntax colors where possible; zsh stays plain. For the recognized syntax and fallback rules, see the [command preview specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/command-previews/spec.md).
+When Compact confirms the end of an `if` block, it abbreviates the block and can show what follows: `Ran npm test ↵ if […] ↵ git diff --check`. When a boundary is unclear or the preview reaches its scan limit, it can still show the confirmed prefix without counting the rest. See the [command preview specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/command-previews/spec.md) for the supported syntax.
 
 Choose **Raw** in [command preview settings](settings.md#command-preview) to show the first line without compact transformations. PowerShell uses first-line previews in either mode.

@@ -19,10 +19,14 @@ it.each([
   'test -z "$(git diff --cached --name-only)"',
   'echo "$(printf \'%s\' "$(date)")"',
   'echo $HOME',
+  'echo "${VALUE:-fallback}"',
+  'echo "$(printf %s "${VALUE}")"',
+  'grep -q "name$" file',
   String.raw`echo "$(printf '%s' ') && not_outer')"`,
   String.raw`echo "$(printf '%s' \))"`,
   String.raw`echo "$(echo \"quoted\")"`,
   'echo ok 2>/dev/null',
+  'echo ok 2>&1',
   'echo ok > /tmp/output',
   'cat < input >> output',
 ])("retains outer operators around supported opaque arguments: %s", (first) => {
@@ -39,12 +43,13 @@ it.each([
   'echo "$((1 + 2))" && hidden_after',
   'echo $[1 | 2] && hidden_after',
   'cat <(echo hidden) && hidden_after',
-  'echo ${VALUE:-hidden} && hidden_after',
+  'echo ${VALUE/old/hidden} && hidden_after',
   'echo `date` && hidden_after',
   'echo "$(cat <<EOF)" && hidden_after',
   'echo "$(echo # comment )" && hidden_after',
+  'echo "$\\\n{VALUE:-"quoted\nhidden_after"}" && hidden_after',
   'echo \'unclosed && hidden_after',
-  'echo ok 2>&1 && hidden_after',
+  'echo ok 2>&hidden_fd && hidden_after',
 ])("retains a prefix but refuses to invent boundaries beyond unsupported syntax: %s", (tail) => {
   const command = `cd /Users/example/Desktop/long/project && ${tail} ${"padding".repeat(20)}`;
   const preview = commandPreview(command, 80);
@@ -64,7 +69,7 @@ it("handles simple substitutions at the nesting bound", () => {
 });
 
 it.each(["\u00a0echo", "echo\u00a0file"])("does not interpret Unicode filename spacing as a shell delimiter: %s", (head) => {
-  const command = `cd /a/b/c/project && ${head} ` + '${VALUE} ' + 'padding'.repeat(30);
+  const command = `cd /a/b/c/project && ${head} ` + '${VALUE/old/new} ' + 'padding'.repeat(30);
   expect(commandPreview(command, 80)).toBe('cd …/project && […]');
 });
 
@@ -75,7 +80,8 @@ it("reserves the opaque annotation even when the unparsed command name is long",
 });
 
 it("uses more without a numeric subtotal when an omitted remainder is unknown", () => {
-  const previews = Array.from({ length: 121 }, (_, width) => commandPreview(sample, width));
+  const source = sample + "\nwhile true; do\n  printf 'tail'\ndone";
+  const previews = Array.from({ length: 121 }, (_, width) => commandPreview(source, width));
   expect(previews.some(s => s.includes("[more]"))).toBe(true);
   expect(previews.some(s => s.includes("tail"))).toBe(false);
   for (const [width, preview] of previews.entries()) {
@@ -103,7 +109,7 @@ it("does not shorten URL-like, parent-relative or embedded prose fragments as pa
 
 it("retains raw fallback for unsupported initial single-line syntax and substitution-depth limits", () => {
   const deep = 'echo ' + '$(echo '.repeat(9) + 'x' + ')'.repeat(9) + ' && git status';
-  for (const command of ['if true; then echo x; fi', deep]) {
+  for (const command of ['if true; then echo x', deep]) {
     expect(commandPreview(command, 12)).toBe(stripTerminalSequences(truncateToWidth(command.split("\n")[0]!, 12, "…")));
   }
 });

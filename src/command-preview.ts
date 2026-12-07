@@ -13,11 +13,15 @@ export interface CommandPreviewPlan {
 type Operator = "|" | "&&" | "||" | ";" | "\n";
 type Before = { operator: Operator; start: number } | undefined;
 type Stage = { kind: "command"; before: Before; words: CommandPreviewPlan[] }
-  | { kind: "tail"; before: Before; source: string };
+  | { kind: "conditional"; before: Before; head: CommandPreviewPlan }
+  | { kind: "tail"; before: Before; head: string | undefined };
 const reserved = new Set(["if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "select", "function", "time", "coproc", "!", "[[", "]]"]);
 const zshOpaqueHeads = new Set([...reserved, "repeat", "foreach", "end", "always", "nocorrect", "noglob", "-"]);
 const subcommands = new Set(["git", "npm", "pnpm", "yarn", "bun", "uv", "pip", "cargo", "go", "docker", "kubectl", "kata"]);
 const assignment = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const opaqueHead = /^([A-Za-z_][A-Za-z0-9_.-]*)(?=[ \t\n]|$)/;
+const boundedOpaqueHead = /^([A-Za-z_][A-Za-z0-9_.-]*)(?=[ \t\n])/;
+const MAX_STAGES = 64, MAX_WORDS = 256, MAX_NESTING = 8;
 const canScan = (source: string) => source.length <= COMMAND_SOURCE_LIMIT && !/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/.test(source);
 const widthOf = (value: CommandPreviewPlan) => visibleWidth(value.text);
 const plain = (text: string): CommandPreviewPlan => ({ text, spans: undefined });
@@ -63,9 +67,35 @@ function clip(value: CommandPreviewPlan, width: number): CommandPreviewPlan {
   return concat(slice(value, 0, length), literal("…", true, "marker"));
 }
 
+function afterContinuations(source: string, start: number): number {
+  let index = start;
+  while (source[index] === "\\" && source[index + 1] === "\n") index += 2;
+  return index;
+}
+
+function unsupportedDollarForm(next: string | undefined, quoted: boolean): boolean {
+  return next === "[" || !quoted && (next === "'" || next === '"');
+}
+
+/** Named parameters and literal defaults; other expansion grammars stay opaque. */
+function parameterEnd(source: string, start: number): number | undefined {
+  let i = start + 2;
+  if (!/[A-Za-z_]/.test(source[i] ?? "")) return undefined;
+  while (/[A-Za-z0-9_]/.test(source[i] ?? "")) i++;
+  if (source[i] === "}") return i;
+  if (source[i] === ":") i++;
+  if (!/[-=+?]/.test(source[i] ?? "")) return undefined;
+
+  for (i++; i < source.length; i++) {
+    if (source[i] === "}") return i;
+    if (/[$"'`\\\n{}()[\]<>]/.test(source[i]!)) return undefined;
+  }
+  return undefined;
+}
+
 /** Find only simple substitution boundaries; contents never become outer command stages. */
 function substitutionEnd(source: string, start: number, opaqueHeads: ReadonlySet<string>, depth = 1): number | undefined {
-  if (depth > 8) return undefined;
+  if (depth > MAX_NESTING) return undefined;
   let quote: "'" | '"' | undefined, word = "";
   let commandHead = true;
   // Preserve Bash preview parity while distinguishing dialect-only words from arguments.
@@ -85,7 +115,12 @@ function substitutionEnd(source: string, start: number, opaqueHeads: ReadonlySet
       if (end === undefined) return undefined;
       word += source.slice(i, end + 1); i = end; continue;
     }
-    if (char === "$" && /[\[{'"]/.test(source[i + 1] ?? "")) return undefined;
+    if (char === "$" && source[i + 1] === "{") {
+      const end = parameterEnd(source, i);
+      if (end === undefined) return undefined;
+      word += source.slice(i, end + 1); i = end; continue;
+    }
+    if (char === "$" && unsupportedDollarForm(source[i + 1], quote !== undefined)) return undefined;
     if (quote) { word += char; if (char === quote) quote = undefined; continue; }
     if (char === "'" || char === '"') { quote = char; word += char; continue; }
     if ("(<>{}#".includes(char)) return undefined;
@@ -123,10 +158,11 @@ function heredocAt(source: string, start: number): { document: Heredoc; end: num
   return { document: { delimiter, quoted: quote !== undefined, stripTabs }, end: i };
 }
 
-function heredocEnd(source: string, start: number, document: Heredoc): number | undefined {
+function heredocEnd(source: string, start: number, document: Heredoc, truncated: boolean): number | undefined {
   let line = "";
   for (let i = start; i < source.length;) {
     const newline = source.indexOf("\n", i);
+    if (newline < 0 && truncated) return undefined;
     const end = newline < 0 ? source.length : newline;
     const part = source.slice(i, end);
     i = newline < 0 ? end : end + 1;
@@ -148,50 +184,119 @@ function heredocEnd(source: string, start: number, document: Heredoc): number | 
 }
 
 /** Bounded Bash/zsh preview with a known prefix and, at most, one unparsed remainder. */
-function stages(command: string, tracing: boolean, opaqueHeads: ReadonlySet<string>): Stage[] | undefined {
+function stages(source: string, tracing: boolean, opaqueHeads: ReadonlySet<string>): Stage[] | undefined {
+  const command = source.slice(0, COMMAND_SOURCE_LIMIT);
   if (!canScan(command)) return undefined;
+  const truncated = command.length < source.length;
+  type Checkpoint = { count: number; before: Before; start: number };
+  type Clause = { section: "condition" | "then" | "else"; hasList: boolean };
   const result: Stage[] = [];
   let words: CommandPreviewPlan[] = [], word = "", before: Before, start = 0;
   let wordSpans: PreviewSpan[] | undefined = tracing ? [] : undefined;
-  let quote: "'" | '"' | undefined, executable: string | undefined;
-  let pending: { documents: Heredoc[]; count: number; before: Before; start: number } | undefined;
+  let quote: {delimiter: "'" | '"'; offset: number; opaque: boolean} | undefined;
+  let executable: string | undefined;
+  let pending: { documents: Heredoc[]; checkpoint: Checkpoint } | undefined;
+  let conditional: { checkpoint: Checkpoint; head: CommandPreviewPlan; clauses: Clause[] } | undefined;
+  let closedBlock = false, needsOperand = false;
+  let redirectArgumentAt: number | undefined;
+
+  const checkpoint = (): Checkpoint => conditional?.checkpoint ?? {count: result.length, before, start};
   const append = (text: string, origin: number | "marker") => {
+    if (quote?.opaque) return;
     if (wordSpans) appendSpan(wordSpans, word.length, word.length + text.length, origin);
     word += text;
   };
-  const flush = () => {
-    if (word) {
-      words.push({ text: word, spans: wordSpans });
-      if (!executable && !assignment.test(word)) executable = word;
-      word = ""; wordSpans = tracing ? [] : undefined;
+  const flush = (): boolean => {
+    if (!word) return true;
+    const redirect = redirectArgumentAt !== undefined;
+    if (redirectArgumentAt !== undefined) redirectArgumentAt = word.length > redirectArgumentAt ? undefined : 0;
+    const token = {text: word, spans: wordSpans};
+    word = ""; wordSpans = tracing ? [] : undefined;
+    if (closedBlock) return redirect;
+
+    if (words.length === 0) {
+      if (token.text === "if") {
+        conditional ??= {checkpoint: checkpoint(), head: token, clauses: []};
+        if (conditional.clauses.length >= MAX_NESTING) return false;
+        conditional.clauses.push({section: "condition", hasList: false});
+        needsOperand = false;
+        return true;
+      }
+      const clause = conditional?.clauses.at(-1);
+      if (clause && /^(then|elif|else|fi)$/.test(token.text)) {
+        if (!clause.hasList || needsOperand) return false;
+        switch (token.text) {
+          case "then":
+            if (clause.section !== "condition") return false;
+            clause.section = "then";
+            break;
+          case "elif":
+            if (clause.section !== "then") return false;
+            clause.section = "condition";
+            break;
+          case "else":
+            if (clause.section !== "then") return false;
+            clause.section = "else";
+            break;
+          case "fi":
+            if (clause.section === "condition") return false;
+            conditional!.clauses.pop();
+            closedBlock = true;
+            break;
+        }
+        clause.hasList = false;
+        return true;
+      }
     }
+    words.push(token);
+    if (!executable && !assignment.test(token.text)) executable = token.text;
+    return words.length <= MAX_WORDS && !opaqueHeads.has(executable ?? "");
+  };
+  const finish = (next: Before): boolean => {
+    if (redirectArgumentAt !== undefined) return false;
+    const clause = conditional?.clauses.at(-1);
+    if (clause) {
+      if (next?.operator === ";" || next?.operator === "\n") clause.hasList = true;
+    } else {
+      if (result.length >= MAX_STAGES) return false;
+      result.push(conditional ? {kind: "conditional", before: conditional.checkpoint.before, head: conditional.head}
+        : {kind: "command", before, words});
+      conditional = undefined;
+    }
+    words = []; executable = undefined; closedBlock = false;
+    before = next;
+    needsOperand = next?.operator === "|" || next?.operator === "&&" || next?.operator === "||";
+    return true;
   };
   const tail = (): Stage[] | undefined => {
-    const checkpoint = pending ?? { count: result.length, before, start };
-    return (checkpoint.count || command.includes("\n")) && checkpoint.count < 64
-      ? [...result.slice(0, checkpoint.count), { kind: "tail", before: checkpoint.before,
-        source: command.slice(checkpoint.start).replace(/^[ \t]+/, "") }] : undefined;
+    const known = pending?.checkpoint ?? checkpoint();
+    if (!known.count && !command.includes("\n")) return undefined;
+    const remainder = command.slice(known.start).replace(/^[ \t]+/, "");
+    const head = (truncated ? boundedOpaqueHead : opaqueHead).exec(remainder)?.[1];
+    return [...result.slice(0, known.count), {kind: "tail", before: known.before, head}];
   };
   for (let i = 0; i < command.length; i++) {
     const char = command[i]!;
-    if (char === "\\" && quote !== "'") {
+    if (char === "\\" && quote?.delimiter !== "'") {
       if (i + 1 === command.length) return tail();
       if (command[i + 1] === "\n") { i++; continue; }
       append(command.slice(i, i + 2), i); i++; continue;
     }
     if (char === "\n") {
-      if (quote) return tail();
-      flush();
-      if (words.length > 256 || result.length >= 64) return undefined;
-      if (words.length) {
-        if (!executable || opaqueHeads.has(executable)) return tail();
-        result.push({ kind: "command", before, words });
-        words = []; executable = undefined; before = { operator: "\n", start: i };
+      if (quote) {
+        if (!quote.opaque) {
+          const prefix = slice({text: word, spans: wordSpans}, 0, quote.offset);
+          word = prefix.text; wordSpans = prefix.spans && [...prefix.spans];
+          append("…", "marker");
+          quote.opaque = true;
+        }
+        continue;
       }
+      if (!flush() || (words.length || closedBlock) && !finish({operator: "\n", start: i})) return tail();
       if (pending) {
         let bodyStart = i + 1;
         for (const document of pending.documents) {
-          const end = heredocEnd(command, bodyStart, document);
+          const end = heredocEnd(command, bodyStart, document, truncated);
           if (end === undefined) return tail();
           bodyStart = end;
         }
@@ -201,72 +306,93 @@ function stages(command: string, tracing: boolean, opaqueHeads: ReadonlySet<stri
       start = i + 1;
       continue;
     }
-    if (quote === "'") { append(char, i); if (char === quote) quote = undefined; continue; }
+    if (quote?.delimiter === "'") { if (char === quote.delimiter) quote = undefined; append(char, i); continue; }
     if (char === "`") return tail();
     if (char === "$" && command[i + 1] === "(") {
       const end = substitutionEnd(command, i, opaqueHeads);
       if (end === undefined) return tail();
       append("$(…)", "marker"); i = end; continue;
     }
-    if (char === "$" && /[\[{'"]/.test(command[i + 1] ?? "")) return tail();
-    if (quote) { append(char, i); if (char === quote) quote = undefined; continue; }
-    if (char === "'" || char === '"') { quote = char; append(char, i); continue; }
-    if ("(){}".includes(char) || (char === "#" && !word)) return tail();
+    if (char === "$" && command[i + 1] === "{") {
+      const end = parameterEnd(command, i);
+      if (end === undefined) return tail();
+      append("${…}", "marker"); i = end; continue;
+    }
+    if (char === "$") {
+      const next = afterContinuations(command, i + 1), form = command[next];
+      if (unsupportedDollarForm(form, quote !== undefined) ||
+          next !== i + 1 && (form === "(" || form === "{")) return tail();
+    }
+    if (quote) { if (char === quote.delimiter) quote = undefined; append(char, i); continue; }
+    if (char === "'" || char === '"') {
+      append(char, i);
+      quote = {delimiter: char, offset: word.length, opaque: false};
+      continue;
+    }
+    if (char === "#" && (!word || word.length === redirectArgumentAt)) {
+      const newline = command.indexOf("\n", i);
+      i = (newline < 0 ? command.length : newline) - 1;
+      continue;
+    }
+    if ("(){}".includes(char)) return tail();
     if (char === "<" || char === ">") {
+      if (!/^\d+$/.test(word) && !flush()) return tail();
+      if ((!executable && !closedBlock) || redirectArgumentAt !== undefined) return tail();
       const next = command[i + 1];
       if (char === "<" && next === "<" && command[i + 2] !== "<") {
         const header = heredocAt(command, i);
         if (!header) return tail();
-        if (!/^\d+$/.test(word)) flush();
-        if (!executable || opaqueHeads.has(executable)) return tail();
-        pending ??= { documents: [], count: result.length, before, start };
+        pending ??= { documents: [], checkpoint: checkpoint() };
         pending.documents.push(header.document);
         word = ""; wordSpans = tracing ? [] : undefined;
         words.push(literal("[…]", tracing, "marker"));
-        if (words.length > 256) return undefined;
+        if (words.length > MAX_WORDS) return tail();
         i = header.end - 1;
         continue;
       }
-      let nextIndex = i + 1;
-      while (command[nextIndex] === "\\" && command[nextIndex + 1] === "\n") nextIndex += 2;
+      const nextIndex = afterContinuations(command, i + 1);
       const appendIndex = char === ">" && command[nextIndex] === ">" ? nextIndex : undefined;
-      let followingIndex = appendIndex === undefined ? nextIndex : appendIndex + 1;
-      while (command[followingIndex] === "\\" && command[followingIndex + 1] === "\n") followingIndex += 2;
+      const followingIndex = appendIndex === undefined ? nextIndex : afterContinuations(command, appendIndex + 1);
       const following = command[followingIndex];
+      if (following === "&" && followingIndex === i + 1) {
+        let end = i + 2;
+        if (command[end] === "-") end++;
+        else while (/\d/.test(command[end] ?? "")) end++;
+        if (end === i + 2 || !/^[ \t\n;|&<>]?$/.test(command[end] ?? "")) return tail();
+        append(command.slice(i, end), i);
+        if (closedBlock) redirectArgumentAt = 0;
+        i = end - 1;
+        continue;
+      }
       if (following === "(" || following === "&" || following === "|" || following === ">" || (char === "<" && following === "<")) return tail();
-      if (!/^\d+$/.test(word)) flush();
-      if (!executable) return tail();
-      if (words.length > 256) return undefined;
       append(char, i);
       if (appendIndex !== undefined) { append(">", appendIndex); i = appendIndex; }
+      redirectArgumentAt = word.length;
       continue;
     }
     if (char === " " || char === "\t") {
-      flush();
-      if (words.length > 256) return undefined;
-      if (opaqueHeads.has(executable ?? "")) return tail();
+      if (!flush()) return tail();
       continue;
     }
     if (char === "|" || char === "&" || char === ";") {
-      flush();
-      if (words.length > 256 || result.length >= 64) return undefined;
-      if (!words.length || opaqueHeads.has(executable ?? "")) return tail();
+      if (!flush() || !words.length && !closedBlock) return tail();
       let operator: Operator;
       const operatorStart = i;
       if (char === "&") { if (command[i + 1] !== "&") return tail(); operator = "&&"; i++; }
-      else if (char === "|" && command[i + 1] === "&") return tail();
-      else if (char === "|" && command[i + 1] === "|") { operator = "||"; i++; }
-      else operator = char as "|" | ";";
-      result.push({ kind: "command", before, words });
-      words = []; executable = undefined; before = { operator, start: operatorStart }; start = i + 1;
+      else if (char === "|") {
+        const next = afterContinuations(command, i + 1);
+        if (command[next] === "&" || command[next] === "|" && next !== i + 1) return tail();
+        if (command[next] === "|") { operator = "||"; i++; }
+        else operator = "|";
+      }
+      else operator = ";";
+      if (!finish({operator, start: operatorStart})) return tail();
+      start = i + 1;
     } else append(char, i);
   }
-  if (quote || pending) return tail();
-  flush();
-  if (words.length > 256 || result.length >= 64) return undefined;
-  if (!words.length) return command.includes("\n") && (before?.operator === "\n" || before === undefined) ? result : undefined;
-  if (opaqueHeads.has(executable ?? "") || !executable) return tail();
-  result.push({ kind: "command", before, words });
+  if (truncated || quote || pending || !flush() || conditional?.clauses.length) return tail();
+  if (!words.length && !closedBlock) return needsOperand ? undefined : result;
+  if (!finish(undefined)) return tail();
   return result;
 }
 
@@ -288,14 +414,21 @@ function compactPath(token: CommandPreviewPlan, tracing: boolean): CommandPrevie
 }
 
 function stageText(stage: Stage, tracing: boolean, opaqueHeads: ReadonlySet<string>): { head: CommandPreviewPlan; full: CommandPreviewPlan } | undefined {
+  if (stage.kind === "conditional") {
+    const text = concat(stage.head, literal(" ", tracing), literal("[…]", tracing, "marker"));
+    return {head: text, full: text};
+  }
   if (stage.kind === "tail") {
-    const name = /^([A-Za-z_][A-Za-z0-9_.-]*)(?=[ \t\n]|$)/.exec(stage.source)?.[1];
-    const text = literal(name ? `${clip(literal(name, tracing), 20).text} […]` : "[…]", tracing);
+    const text = literal(stage.head ? `${clip(literal(stage.head, tracing), 20).text} […]` : "[…]", tracing);
     return { head: text, full: text };
   }
   let index = 0;
   while (assignment.test(stage.words[index]?.text ?? "")) index++;
   const executable = stage.words[index]?.text;
+  if (index > 0 && !executable) {
+    const text = literal("[env]", tracing, "marker");
+    return {head: text, full: text};
+  }
   if (!executable || opaqueHeads.has(executable)) return undefined;
   const tokens = stage.words.slice(index).map(token => compactPath(token, tracing));
   let head = tokens[0]!;
@@ -304,32 +437,25 @@ function stageText(stage: Stage, tracing: boolean, opaqueHeads: ReadonlySet<stri
   return { head: concat(prefix, head), full: concat(prefix, ...tokens.flatMap((token, i) => i ? [literal(" ", tracing), token] : [token])) };
 }
 
-function preview(command: string, width: number, shell: "bash" | "powershell" | "zsh", mode: CommandPreviewMode, tracing: boolean): CommandPreviewPlan {
-  if (width <= 0) return literal("", tracing);
+type CompactShell = "bash" | "zsh";
+interface MeasuredStage {
+  readonly head: CommandPreviewPlan;
+  readonly full: CommandPreviewPlan;
+  readonly separator: CommandPreviewPlan;
+  readonly headWidth: number;
+  readonly fullWidth: number;
+  readonly minimum: number;
+  readonly footprint: number;
+}
+interface MeasuredPreview { readonly parts: readonly MeasuredStage[]; readonly unknownTail: boolean }
 
-  const newline = command.indexOf("\n");
-  const first = newline < 0 ? command : command.slice(0, newline).replace(/\r$/, "");
-  let firstLine = plain(captionText(first));
-  if (tracing) {
-    const spans: PreviewSpan[] = [];
-    let start = 0;
-    for (const match of first.matchAll(/[\r\t]/g)) { appendSpan(spans, start, match.index, start); start = match.index + 1; }
-    appendSpan(spans, start, first.length, start);
-    firstLine = { text: firstLine.text, spans };
-  }
-  const fallback = () => {
-    if (newline < 0 || !/\S/.test(command.slice(newline + 1))) return plain(clip(firstLine, width).text);
-    const marker = " […]";
-    return plain(width <= visibleWidth(marker) ? clip(plain(marker.trimStart()), width).text
-      : clip(firstLine, width - visibleWidth(marker)).text + marker);
-  };
-  if (mode === "raw" || (shell !== "bash" && shell !== "zsh")) return fallback();
-  if (widthOf(firstLine) <= width && newline < 0) return clip(firstLine, width);
+function measure(command: string, shell: CompactShell): MeasuredPreview | undefined {
+  const tracing = shell === "bash" && canScan(command);
   const opaqueHeads = shell === "zsh" ? zshOpaqueHeads : reserved;
   const parsed = stages(command, tracing, opaqueHeads);
-  if (!parsed) return fallback();
+  if (!parsed?.length) return undefined;
   const descriptions = parsed.map(stage => stageText(stage, tracing, opaqueHeads));
-  if (descriptions.some(value => !value)) return fallback();
+  if (descriptions.some(value => !value)) return undefined;
   const parts = descriptions.map((value, i) => {
     const before = parsed[i]!.before;
     const separator = !i ? literal("", tracing) : before?.operator === "\n" ? literal(" ↵ ", tracing, "marker")
@@ -339,7 +465,19 @@ function preview(command: string, width: number, shell: "bash" | "powershell" | 
     const minimum = Math.min(24, headWidth);
     return { head, full, separator, headWidth, fullWidth: widthOf(full), minimum, footprint: minimum + widthOf(separator) };
   });
+  return {parts, unknownTail: parsed.at(-1)?.kind === "tail"};
+}
 
+// Plain fitting and Bash coloring often ask for the same source consecutively.
+let lastMeasured: {command: string; shell: CompactShell; measured: MeasuredPreview | undefined} | undefined;
+function measuredPreview(command: string, shell: CompactShell): MeasuredPreview | undefined {
+  if (lastMeasured?.command === command && lastMeasured.shell === shell) return lastMeasured.measured;
+  const measured = measure(command, shell);
+  lastMeasured = command.length <= COMMAND_SOURCE_LIMIT ? {command, shell, measured} : undefined;
+  return measured;
+}
+
+function fitMeasured({parts, unknownTail}: MeasuredPreview, width: number, tracing: boolean): CommandPreviewPlan {
   let count = parts.length;
   let minimum = parts.reduce((sum, part) => sum + part.footprint, 0);
   let marker = literal("", tracing);
@@ -347,7 +485,7 @@ function preview(command: string, width: number, shell: "bash" | "powershell" | 
   while (count > 1 && minimum + markerWidth > width) {
     count--;
     minimum -= parts[count]!.footprint;
-    marker = literal(parsed.at(-1)?.kind === "tail" ? " [more]" : ` [+${parts.length - count}]`, tracing, "marker");
+    marker = literal(unknownTail ? " [more]" : ` [+${parts.length - count}]`, tracing, "marker");
     markerWidth = widthOf(marker);
   }
   if (minimum + markerWidth > width) {
@@ -379,6 +517,31 @@ function preview(command: string, width: number, shell: "bash" | "powershell" | 
     const text = budget < headWidth ? clip(part.head, budget) : concat(part.head, clip(fragment, detailWidth));
     return concat(part.separator, text);
   }), marker);
+}
+
+function preview(command: string, width: number, shell: "bash" | "powershell" | "zsh", mode: CommandPreviewMode, tracing: boolean): CommandPreviewPlan {
+  if (width <= 0) return literal("", tracing);
+
+  const newline = command.indexOf("\n");
+  const first = newline < 0 ? command : command.slice(0, newline).replace(/\r$/, "");
+  let firstLine = plain(captionText(first));
+  if (tracing) {
+    const spans: PreviewSpan[] = [];
+    let start = 0;
+    for (const match of first.matchAll(/[\r\t]/g)) { appendSpan(spans, start, match.index, start); start = match.index + 1; }
+    appendSpan(spans, start, first.length, start);
+    firstLine = { text: firstLine.text, spans };
+  }
+  const fallback = () => {
+    if (newline < 0 || !/\S/.test(command.slice(newline + 1))) return plain(clip(firstLine, width).text);
+    const marker = " […]";
+    return plain(width <= visibleWidth(marker) ? clip(plain(marker.trimStart()), width).text
+      : clip(firstLine, width - visibleWidth(marker)).text + marker);
+  };
+  if (mode === "raw" || (shell !== "bash" && shell !== "zsh")) return fallback();
+  if (widthOf(firstLine) <= width && newline < 0) return clip(firstLine, width);
+  const measured = measuredPreview(command, shell);
+  return measured ? fitMeasured(measured, width, tracing) : fallback();
 }
 
 /** Compact prioritizes command heads; Raw retains the width-bounded first-line fallback. */

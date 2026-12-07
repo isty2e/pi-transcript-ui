@@ -163,6 +163,20 @@ it("marks omitted command lines before the whole-script exit code", () => {
   expect(joinLine(shellSessionLine(summary, false, "settled"))).toBe("▸ Ran cd repo […] (exit 0)");
 });
 
+it.each(["bash", "zsh"] as const)("shares a verified multiline preview between Started and Ran (%s)", shell => {
+  const cmd = "set -e\n# setup\nif true; then printf '%s' 'body'; fi\nnpm test";
+  const parameters = schema("exec_command", {shell: {type: "string"}});
+  const receipt = {chunk_id: "fixture", output: "", wall_time_seconds: 0.3};
+  const render = (explicitShell: string | undefined, details: unknown) => {
+    const args = {cmd, ...(explicitShell ? {shell: explicitShell} : {})};
+    const summary = summarize("exec_command", args, details, parameters)!;
+    return joinLine(shellSessionLine(summary, false, "settled", {layout: {width: 60}}));
+  };
+  expect(render(shell, {...receipt, session_id: 12})).toBe("▸ Started set -e ↵ if […] ↵ npm test");
+  expect(render(shell, {...receipt, exit_code: 0})).toBe("▸ Ran set -e ↵ if […] ↵ npm test (exit 0)");
+  expect(render(undefined, {...receipt, session_id: 12})).toBe("▸ Started set -e […]");
+});
+
 it.each(["\n", "\n\n  \n", "\r\n", "\r\n \t\r\n"])("keeps trailing whitespace out of the omission claim and exit label: %j", suffix => {
   const args = { cmd: "npm test" + suffix };
   const summary = summarize("exec_command", args, { output: "", wall_time_seconds: 1, exit_code: 0 })!;

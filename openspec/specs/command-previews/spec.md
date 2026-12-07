@@ -26,12 +26,30 @@ For a recognized exec_command, Compact SHALL use shell-specific handling only wh
 
 ### Requirement: Compact supported outer commands only
 
-Compact MAY shorten arguments, paths, environment assignments and opaque substitutions while preserving recognized outer command names and separators. Newline boundaries SHALL differ from continuations. Counted omissions SHALL differ from unparsed source. The preview SHALL NOT resume parsing after an uncertain boundary. Unsupported initial syntax or oversized input SHALL use first-line fallback.
+Compact MAY shorten arguments, paths, assignments, expansions and opaque blocks while preserving recognized outer command names and separators. Newline boundaries SHALL differ from continuations. Counted omissions SHALL represent only known outer display units, not unparsed source. The preview SHALL NOT resume parsing after an uncertain boundary. Inputs that do not produce a Compact preview use first-line fallback.
 
 #### Scenario: A command chain meets an uncertain boundary
 
 - **WHEN** a recognized prefix leads into an unsupported zsh control body, modifier or other unsupported remainder
 - **THEN** the preview can retain the prefix and one opaque remainder without inventing a stage count
+
+#### Scenario: A safe word or comment does not end a script preview
+
+- **WHEN** a Bash or zsh command uses a supported comment, assignment, named parameter expansion, quoted newline or numeric descriptor duplication
+- **THEN** a verified following outer command remains eligible for the preview
+- **AND** content within an argument does not start an outer command
+
+#### Scenario: A known conditional body is omitted
+
+- **WHEN** the preview verifies the end of an outer if block
+- **THEN** the block is one display unit, not a list of its body commands
+- **AND** a verified command after it remains eligible for the preview
+- **AND** a body with an unproved end remains an opaque suffix
+
+#### Scenario: A structural budget is reached
+
+- **WHEN** scanning reaches its source, word or stage budget after some outer commands have been verified
+- **THEN** the preview can retain those commands without counting the unknown remainder
 
 ### Requirement: Skip only confirmed heredoc bodies
 
