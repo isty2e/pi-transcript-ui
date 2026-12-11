@@ -10,6 +10,7 @@ const binary = process.env.PI_TRANSCRIPT_UI_TEST_BOLT;
 it.skipIf(!binary).each([
   { fixture: "bolt-children.ts", label: "preserves Pi-Bolt tool rendering, appearance switches and native reply compaction" },
   { fixture: "bolt-thinking-spacing.ts", label: "preserves prose-to-thinking spacing through Pi-Bolt compaction and disclosure" },
+  { fixture: "bolt-windowing.ts", label: "keeps native Pi-Bolt transcript windowing across attach, scroll and view changes" },
 ])("$label", async ({ fixture }) => {
   const directory = await mkdtemp(join(tmpdir(), "transcript-bolt-"));
   const report = join(directory, "report.json");

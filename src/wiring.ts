@@ -25,6 +25,7 @@ import { failureEmphasisKey, resolveAppearance, type AppearancePreset, type Tran
 import { boltMessageRendering, type BoltLiveLines } from "./bolt-message-render.js";
 import { BoltAssistantSpacing, assistantSpacing, spaceThinking } from "./assistant-spacing.js";
 import { shellSessionSummary } from "./shell-session-summary.js";
+import { canReadWholeTranscript, hasTranscriptWindowing, transcriptRows, type TranscriptWindowing } from "./native-transcript.js";
 
 /** Structural boundary for the actual Pi instance, not a locally imported class. */
 export interface NativeToolComponent extends Component {
@@ -47,7 +48,6 @@ export interface NativeToolComponent extends Component {
   clear(): void;
 }
 interface ChatContainer extends Component {
-  children: Component[];
   addChild(child: Component): void;
   removeChild(child: Component): void;
   clear(): void;
@@ -235,8 +235,8 @@ function combineCleanup(outcomes: Iterable<CleanupOutcome>): CleanupOutcome {
   return cleanupOutcome(failures);
 }
 
-function attemptCleanup(slot: string, action: () => void): CleanupOutcome {
-  try { action(); return COMPLETE; }
+function attemptCleanup(slot: string, action: () => CleanupOutcome | void): CleanupOutcome {
+  try { return action() ?? COMPLETE; }
   catch (error) { return cleanupOutcome([{ slot, error }]); }
 }
 
@@ -731,29 +731,41 @@ interface AssistantObservation {
   role: BoundaryRole;
 }
 
-/** Attach to the actual chat container without owning the editor or footer. */
-export function attachTranscriptPresentation(root: unknown, options: PresentationOptions): PresentationAttachment {
-  return bindTranscriptPresentation(root, options);
-}
-
-function bindTranscriptPresentation(root: unknown, options: PresentationOptions, handoff?: AssistantPresentationHandoff): PresentationAttachment {
-  const children = isRecord(root) ? root.children : undefined;
-  const document = (Array.isArray(children) ? children[0] : undefined) as Partial<ChatContainer> | undefined;
+export function findTranscriptContainer(root: unknown): Component | undefined {
+  const document = transcriptRows(root)?.[0];
+  if (!isRecord(document)) return undefined;
+  if (hasTranscriptWindowing(document)) return document;
   // Pi 0.85.1 puts header, resource notices and chat inside its document.
   // A directly supplied chat container remains supported by the adapter API.
-  const sections = isRecord(document) ? document.children : undefined;
-  if (!Array.isArray(sections)) throw new UnsupportedTranscriptContainerError();
-  for (const section of sections) if (!isRecord(section)) throw new UnsupportedTranscriptContainerError();
-  const nested = sections.length === 3 && sections.every((section) =>
-    !isTool(section) && Array.isArray((section as Partial<ChatContainer>).children) &&
-    typeof (section as Partial<ChatContainer>).addChild === "function" &&
-    typeof (section as Partial<ChatContainer>).clear === "function");
-  const chat = (nested ? sections[2] : document) as Partial<ChatContainer> | undefined;
-  if (!chat || !Array.isArray(chat.children) || typeof chat.addChild !== "function" ||
+  const sections = transcriptRows(document);
+  if (!sections || sections.some(section => !isRecord(section))) return undefined;
+  const nested = sections.length === 3 && sections.every(section =>
+    !isTool(section) && typeof (section as Partial<ChatContainer>).addChild === "function" &&
+    typeof (section as Partial<ChatContainer>).clear === "function" &&
+    (hasTranscriptWindowing(section) || transcriptRows(section) !== undefined));
+  return nested ? sections[2] : document;
+}
+
+/** Attach to the actual chat container without owning the editor or footer. */
+export function attachTranscriptPresentation(root: unknown, options: PresentationOptions,
+  windowing?: TranscriptWindowing): PresentationAttachment {
+  return bindTranscriptPresentation(root, options, windowing);
+}
+
+function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
+  windowing: TranscriptWindowing | undefined, handoff?: AssistantPresentationHandoff): PresentationAttachment {
+  const chat = findTranscriptContainer(root) as Partial<ChatContainer> | undefined;
+  if (!chat || typeof chat.addChild !== "function" ||
     typeof chat.removeChild !== "function" || typeof chat.clear !== "function") {
     throw new UnsupportedTranscriptContainerError();
   }
   const container = chat as ChatContainer;
+  const rows = (): Component[] => {
+    const value = transcriptRows(container, windowing);
+    if (!value) throw new UnsupportedTranscriptContainerError();
+    return value;
+  };
+  rows();
   const renderDescriptor = propertyDescriptor(container, "render");
   const canWrapDraw = Boolean(Object.isExtensible(container) && renderDescriptor &&
     "value" in renderDescriptor && renderDescriptor.writable && typeof renderDescriptor.value === "function");
@@ -778,7 +790,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const sources = new Map<Component, NativeToolComponent>();
   const {select: selectGroup, headings}: GroupingPolicy = options.grouping ?? relatedGroupingPolicy();
   const sourceOf = (child: Component): Component => sources.get(child) ?? child;
-  const sourceChildren = () => container.children.map(sourceOf);
+  const sourceChildren = () => rows().map(sourceOf);
   const renderGroup = (key: GroupingKey, members: readonly GroupMemberSummary[], expanded: boolean, width: number, indent = 0) => {
     const columns = captionIndent(width, indent);
     const lines = styleGroup(options.getTheme(), { members, expanded, heading: headings?.get(key),
@@ -1138,7 +1150,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     options.requestRender();
   };
   const replaceScopeSlot = (index: number, expected: Component, replacement: Component): void => {
-    const children = container.children;
+    const children = rows();
     if (children[index] !== expected) { structureDirty = true; return; }
     if (expected !== replacement) children[index] = replacement;
     if (observedChildren[index] === expected) observedChildren[index] = replacement;
@@ -1188,7 +1200,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   };
   const project = () => {
     if (!active || reconciling) return;
-    const children = container.children, suffix = unpublishedSuffix(children);
+    const children = rows(), suffix = unpublishedSuffix(children);
     const code = options.codemode;
     reconciling = true;
     structureDirty = false;
@@ -1223,7 +1235,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       }
       for (const child of current) observeSafely(child);
       for (const [parent, scope] of scopes) if (!present.has(parent) || !decorations.has(parent)) {
-        const index = container.children.indexOf(scope);
+        const index = rows().indexOf(scope);
         if (index >= 0) replaceScopeSlot(index, scope, parent);
         scopes.delete(parent); sources.delete(scope);
         promotedSlots.delete(parent);
@@ -1242,14 +1254,17 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     } finally { reconciling = false; }
   };
   const unproject = () => {
-    for (let index = 0; index < container.children.length; index++) {
-      const source = sources.get(container.children[index]!);
-      if (source) container.children[index] = source;
+    if (!sources.size) return;
+    const children = rows();
+    for (let index = 0; index < children.length; index++) {
+      const source = sources.get(children[index]!);
+      if (source) children[index] = source;
     }
   };
   const clearDecorations = () => {
     const outcomes: CleanupOutcome[] = [];
-    for (const child of [...releases.keys(), ...messageLooks.keys()]) outcomes.push(releaseChild(child));
+    for (const child of [...releases.keys(), ...messageLooks.keys()])
+      outcomes.push(attemptCleanup("component release", () => releaseChild(child)));
     run = null;
     return combineCleanup(outcomes);
   };
@@ -1261,9 +1276,9 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     if (!publishesOnDraw()) project();
   };
   const remove = function (this: ChatContainer, child: Component): void {
+    if (!active) { originalRemove.call(this, child); return; }
     const scope = isTool(child) ? scopes.get(child) : undefined;
-    originalRemove.call(this, scope && this.children.includes(scope) ? scope : child);
-    if (!active) return;
+    originalRemove.call(this, scope && rows().includes(scope) ? scope : child);
     const binding = decorations.get(child as NativeToolComponent);
     const source: CleanupSource = binding ? { kind: "tool", toolName: binding.toolName } : { kind: "attachment" };
     const cleanup = releaseChild(child);
@@ -1273,8 +1288,13 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     catch { /* A failed redraw does not mean restoration failed. */ }
   };
   const clear = function (this: ChatContainer): void {
-    unproject();
-    const cleanup = active ? clearDecorations() : COMPLETE;
+    if (!active) { originalClear.call(this); return; }
+    if (!canReadWholeTranscript(container, windowing)) {
+      release();
+      originalClear.call(this);
+      return;
+    }
+    const cleanup = combineCleanup([attemptCleanup("projected slots", unproject), clearDecorations()]);
     try { originalClear.call(this); }
     finally {
       const reconciled = attemptCleanup("transcript reconciliation", project);
@@ -1288,10 +1308,13 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     drawing = true;
     try {
       // New metadata can admit an unchanged parent without changing its group.
-      if (active && scopes.size) for (let index = 0; index < this.children.length; index++) {
-        const value = this.children[index]!, source = sources.get(value) ?? value as NativeToolComponent;
-        const scope = scopes.get(source);
-        if (scope) replaceScopeSlot(index, value, scope.prepare(width) ? scope : source);
+      if (active && scopes.size) {
+        const children = rows();
+        for (let index = 0; index < children.length; index++) {
+          const value = children[index]!, source = sources.get(value) ?? value as NativeToolComponent;
+          const scope = scopes.get(source);
+          if (scope) replaceScopeSlot(index, value, scope.prepare(width) ? scope : source);
+        }
       }
       const frame = activityFrame;
       const lines = originalRender.call(this, width);
@@ -1317,10 +1340,25 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     return combineCleanup(outcomes);
   };
   let releaseMountReader: (() => void) | undefined;
+  const release = () => {
+    if (!active) return COMPLETE;
+    active = false;
+    observedChildren = [];
+    promotedSlots.clear(); promotedGroups.clear(); retainedCode.clear();
+    const cleanup = combineCleanup([
+      attemptCleanup("Code mount reader", () => releaseMountReader?.()),
+      attemptCleanup("projected slots", unproject),
+      attemptCleanup("Code presentation", () => options.codemode?.suspend()),
+      clearDecorations(),
+      restoreChatMethods(),
+    ]);
+    reportCleanup({ kind: "attachment" }, cleanup);
+    return cleanup;
+  };
   try {
     releaseMountReader = options.codemode?.runtime.observeCurrentMounts((ids, accepts) => {
       const mounted = new Map<string, NativeToolComponent | null>();
-      if (active) for (const physical of container.children) {
+      if (active) for (const physical of rows()) {
         const source = sourceOf(physical);
         const id = (source as Partial<NativeToolComponent>).toolCallId;
         if (typeof id === "string" && ids.has(id) && isTool(source) && (!accepts || accepts(source)))
@@ -1338,37 +1376,22 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     }
     project();
   } catch (error) {
-    active = false;
-    releaseMountReader?.();
-    observedChildren = [];
-    unproject(); options.codemode?.suspend();
-    reportCleanup({ kind: "attachment" }, combineCleanup([clearDecorations(), restoreChatMethods()]));
+    release();
     throw error;
   }
-  const release = () => {
-    if (!active) return COMPLETE;
-    active = false;
-    releaseMountReader?.();
-    observedChildren = [];
-    promotedSlots.clear(); promotedGroups.clear(); retainedCode.clear();
-    unproject(); options.codemode?.suspend();
-    const cleanup = combineCleanup([clearDecorations(), restoreChatMethods()]);
-    reportCleanup({ kind: "attachment" }, cleanup);
-    return cleanup;
-  };
   return Object.assign(() => { release(); }, {
     replace(next: PresentationOptions): PresentationAttachment {
       if (!active) throw new Error("Cannot replace a detached transcript presentation");
       const bridges = new WeakSet<Component>();
       // Only carry observations for instances still in this chat into the synchronous successor.
-      for (const child of container.children) {
+      for (const child of rows()) {
         const observation = assistantObservations.get(child);
         if (pendingAssistantBridges.has(child) ||
             observation?.role === GROUP_BRIDGE && Reflect.get(child, "updateContent") === observation.update)
           bridges.add(child);
       }
       const cleanup = release();
-      return bindTranscriptPresentation(root, next, cleanup.kind === "complete" ? { chat: container, bridges, spacing } : undefined);
+      return bindTranscriptPresentation(root, next, windowing, cleanup.kind === "complete" ? { chat: container, bridges, spacing } : undefined);
     },
     setAppearance(next: TranscriptAppearance): void {
       const before = appearance.layout, after = next.layout;
@@ -1390,6 +1413,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       options.requestRender();
     },
     targets: (): readonly DisclosureTarget[] => {
+      if (!active) return [];
       project();
       const visible: DisclosureTarget[] = [];
       const groups = new Set<DisclosureTarget>();

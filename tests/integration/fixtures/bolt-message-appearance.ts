@@ -81,7 +81,8 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
     const terminal: Terminal = { columns: width, rows: 38, kittyProtocolActive: false,
       start() {}, stop() {}, drainInput: async () => {}, write() {}, moveBy() {}, hideCursor() {}, showCursor() {},
       clearLine() {}, clearFromCursor() {}, clearScreen() {}, setTitle() {}, setProgress() {}, setProgramStatus() {} };
-    mode = new InteractiveMode(owner, { terminal }) as unknown as ModeFixture;
+    const options = { terminal, tuiMode: "regular" as const };
+    mode = new InteractiveMode(owner, options) as unknown as ModeFixture;
     mode.ui.addChild(mode.documentContainer);
     mode.isInitialized = true;
     await mode.bindCurrentSessionExtensions();
