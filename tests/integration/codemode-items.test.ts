@@ -2185,6 +2185,45 @@ it.skipIf(!toolViewsSource)("keeps actual Tool Views call renderers while output
   expect(native).toEqual(before);
 });
 
+it.each(["new call", "renamed call", "layout change"])("cancels a Code click across a %s", change => {
+  const h = fixture();
+  h.start(); h.nestedStart("p/1"); h.nestedEnd("p/1");
+  h.parent.updateResult(result([call("p/1")]), false);
+  const screen = fullscreenInput(h.root);
+  try {
+    const y = h.render().split("\n").findIndex(line => line.includes("file.ts"));
+    expect(y).toBeGreaterThanOrEqual(0);
+    screen.clickLine(y, { afterPress() {
+      if (change === "layout change") h.layout("flat");
+      else h.parent.updateResult(result([change === "new call" ? call("p/2") : call("p/1", "bash")]), false);
+    } });
+
+    const replacement = h.targets().at(-1)!;
+    expect(replacement.expanded).toBe(false);
+    screen.clickLine(y);
+    expect(replacement.expanded).toBe(true);
+  } finally { screen.stop(); }
+});
+
+it("does not transfer a click or open body to a different Script output section", () => {
+  const h = fixture();
+  const parts = "==> text 1/2 <==\nFIRST\n==> text 2/2 <==\nSECOND";
+  h.parent.updateResult(result([], parts), false);
+  h.render();
+  h.targets().at(-1)!.setExpanded(true);
+  const screen = fullscreenInput(h.root);
+  try {
+    const y = h.render().split("\n").findIndex(line => line.includes("Output 1/2"));
+    expect(y).toBeGreaterThanOrEqual(0);
+    h.targets().at(-1)!.setExpanded(true);
+    screen.clickLine(y, { afterPress: () => h.parent.updateResult(result([], "NOTE\n" + parts), false) });
+    const sections = h.targets().slice(-3);
+    expect(sections[0]!.label).toContain("Additional output");
+    expect(sections[0]!.expanded).toBe(false);
+    expect(sections[1]!.expanded).toBe(false);
+  } finally { screen.stop(); }
+});
+
 it("routes independent Code disclosure and source controls through Pi native fullscreen", () => {
   const h = fixture();
   h.start();

@@ -24,7 +24,7 @@ it.skipIf(!binary).each(["regular", "fullscreen"])("projects codemode items thro
       ok: boolean; version: string; cases: string[]; executed?: number; vmExecutions?: number; terminalStarts?: number; terminalWrites?: number; error?: string; stack?: string;
     };
     expect(result, result.stack ?? result.error).toMatchObject({ ok: true, executed: 0, vmExecutions: 1, terminalStarts: 0, terminalWrites: 0 });
-    expect(result.cases).toHaveLength(4);
+    expect(result.cases).toHaveLength(5);
     console.info(`Pi-Bolt codemode: SDK ${result.version}; ${result.cases.length} native-mode/renderer/lifecycle cases; one pure VM execution, no nested tool execution`);
   } finally { await rm(directory, { recursive: true, force: true }); }
 }, 100_000);

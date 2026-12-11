@@ -231,6 +231,7 @@ Children SHALL retain Pi's selected call and result bodies in place with their c
 
 - **WHEN** a final replacement removes, renames or reorders children
 - **THEN** activity and output reflect the replacement, surviving children keep renderer state through reorder, and removed or renamed child bodies cannot reappear from discarded results
+- **AND** a different child at the same position does not inherit the previous child's disclosure choice or pending click
 
 #### Scenario: A child body fails to display
 
@@ -238,6 +239,17 @@ Children SHALL retain Pi's selected call and result bodies in place with their c
 - **THEN** its row tries Pi's generic display of the same current original request and result when available, or shows supported retained details or status if it cannot display a body
 - **AND** other activity, existing disclosure choices and Script output remain available without changing the call's execution status
 - **AND** the failed body does not retry on every frame or regain control through an old callback; shared invocation failures still use Original
+
+#### Scenario: Revised Script output inserts a section
+
+- **WHEN** revised Script output places a different section at a previously displayed position
+- **THEN** that section does not inherit the former section's open state or pending click
+
+#### Scenario: Return from Original after idle compaction
+
+- **WHEN** Pi-Bolt compacts the transcript while a live or replayed Code card is shown in Original
+- **THEN** returning to the detail layout preserves independent disclosure choices, available child results and Script output roles without executing tools again
+- **AND** a replay or a different parent cannot inherit a live result by matching the call ID
 
 ### Requirement: Label and bound saved evidence
 

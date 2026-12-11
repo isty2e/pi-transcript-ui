@@ -2,7 +2,7 @@ import { Container, Text, stripTerminalSequences, visibleWidth, type Component }
 import { adjacentRuns, GROUP_BARRIER } from "../adjacent-runs.js";
 import { BlockBoundary } from "../block-boundary.js";
 import { captionIndent, captionText } from "../caption-text.js";
-import type { DisclosureTarget } from "../navigation.js";
+import { consumeMouse, type DisclosureControls, type DisclosureTarget } from "../navigation.js";
 import type { GroupingKey, ToolGroupingRole } from "../grouping-policy.js";
 import type { GroupMemberSummary } from "../group-summary.js";
 import { failureEmphasisKey, type TranscriptAppearance } from "../transcript-appearance.js";
@@ -32,7 +32,7 @@ export interface PromotedToolRow extends Component, DisclosureTarget {
   groupMember(): GroupMemberSummary;
   setGroup(group: GroupRow | undefined, first: boolean): void;
 }
-export interface ItemToolkit {
+export interface ItemToolkit extends DisclosureControls {
   row(read: (width: number, format: (parts: LineParts) => string) => string): Component & { readonly text: string; dispose(): void };
   getTheme(): RowTheme;
   readonly appearance: TranscriptAppearance;
@@ -40,13 +40,12 @@ export interface ItemToolkit {
   describe(record: ActivityRecord, source: ActivitySummarySource, parentFinal: boolean, activity?: CodeActivityRow): ItemDescription;
   group(key: GroupingKey, members: () => readonly GroupMemberSummary[], parent: () => DisclosureTarget,
     indent: () => number): GroupRow;
-  requestRender(): void;
-  readOrder(): void;
   activityChanged(scope: CodemodeScope): void;
 }
 export interface CodemodeProjection {
   readonly items: boolean;
   readonly hasPromotedActivity: boolean;
+  readonly hasDetailState: boolean;
   parentLines(width: number, read: () => string[]): string[];
   parentChildren(read: () => Component[]): Component[];
   current(width: number): boolean;
@@ -159,15 +158,11 @@ class SectionRow implements Component, DisclosureTarget {
   render(width: number): string[] { return !this.live ? [] : this.published?.width === width ? this.published.lines : this.prepare(width); }
   handleMouse(event: Parameters<NonNullable<Component["handleMouse"]>>[0]) {
     if (this.flat) this.scope.toolkit.readOrder();
-    if (!this.live || !this.scope.isAttached) return { handled: true };
+    if (!this.live || !this.scope.isAttached) return consumeMouse(event);
     if (!this.scope.pointerCurrent(event.width) || !this.scope.children.includes(this)) {
-      this.scope.toolkit.requestRender(); return { handled: true };
+      this.scope.toolkit.requestRender(); return consumeMouse(event);
     }
-    if (event.y === 0) {
-      if (event.button === "left" && event.type === "press") return { handled: true };
-      if (event.button === "left" && event.type === "click") { this.setExpanded(!this.expanded); return { handled: true }; }
-      return undefined;
-    }
+    if (event.y === 0) return this.scope.toolkit.disclose(event, this);
     let offset = 1;
     for (const [index, child] of (this.published?.children.slice(1) ?? []).entries()) {
       const height = this.published!.heights[index + 1]!;
@@ -190,6 +185,7 @@ class ItemRow implements PromotedToolRow {
   expanded: boolean;
   description: ItemDescription | undefined;
   private body: CompletedBody | undefined;
+  private settledRecord: ActivityRecord | undefined;
   private matched: MatchedTerminal | undefined;
   private saved: SavedActivityPreview | undefined;
   private recordedPatchBody: Container | undefined;
@@ -228,6 +224,12 @@ class ItemRow implements PromotedToolRow {
   }
   get receipt(): MatchedTerminal | undefined { return this.matched; }
 
+  acceptsRecord(record: ActivityRecord): boolean {
+    // Pi can refine a pending call in place. A later final snapshot can replace it entirely.
+    const prior = this.settledRecord;
+    return !prior || (prior.name === record.name && prior.id === record.id && prior.preview === record.preview);
+  }
+
   updateActivity(activity: CodeActivityRow): void {
     if (this.activity !== activity) { this.body?.dispose(); this.body = undefined; }
     this.activity = activity;
@@ -238,6 +240,7 @@ class ItemRow implements PromotedToolRow {
     this.published = undefined;
     this.recordedPatchBody = undefined;
     const binding = this.scope.binding;
+    if (binding.facts.final) this.settledRecord = record;
     const saved = binding.facts.savedPreview(record);
     if (this.matched?.terminal !== matched?.terminal || this.matched?.request !== matched?.request || this.saved !== saved) {
       this.body?.dispose(); this.body = undefined;
@@ -259,6 +262,14 @@ class ItemRow implements PromotedToolRow {
       "Detailed result unavailable for this recorded activity.",
     ].filter(value => value !== undefined).map(value => stripTerminalSequences(value!)).join("\n"), 0, 0);
   }
+
+  acceptsPart(part: OutputPart): boolean {
+    const prior = this.output;
+    if (!prior || !("kind" in prior)) return false;
+    return prior.kind === "formatted" ? part.kind === "formatted" && prior.printedIndex === part.printedIndex
+      : prior.kind === part.kind;
+  }
+
   updateOutput(output: ScriptOutput | OutputPart, caption = "Script output", preview = ""): void {
     this.published = undefined;
     if (this.output !== output) { this.body?.dispose(); this.body = undefined; }
@@ -329,15 +340,11 @@ class ItemRow implements PromotedToolRow {
   render(width: number): string[] { return this.published?.width === width ? this.published.lines : this.prepare(width); }
   handleMouse(event: Parameters<NonNullable<Component["handleMouse"]>>[0]) {
     if (this.activity) this.scope.toolkit.readOrder();
-    if (!this.live || !this.scope.isAttached) return { handled: true };
+    if (!this.live || !this.scope.isAttached) return consumeMouse(event);
     if (!this.scope.pointerCurrent(event.width) || !this.scope.children.includes(this)) {
-      this.scope.toolkit.requestRender(); return { handled: true };
+      this.scope.toolkit.requestRender(); return consumeMouse(event);
     }
-    if (event.y === 0) {
-      if (event.button === "left" && event.type === "press") return { handled: true };
-      if (event.button === "left" && event.type === "click") { this.setExpanded(!this.expanded); return { handled: true }; }
-      return undefined;
-    }
+    if (event.y === 0) return this.scope.toolkit.disclose(event, this);
     return this.published?.children[1]?.handleMouse?.({ ...event, y: event.y - 1, height: Math.max(0, event.height - 1) });
   }
   invalidate(): void {
@@ -354,7 +361,8 @@ class ItemRow implements PromotedToolRow {
     this.body = undefined; this.metadata = undefined; this.published = undefined;
     this.group = undefined;
     this.recordedPatchBody = undefined;
-    this.matched = undefined; this.saved = undefined; this.output = undefined; this.description = undefined;
+    this.settledRecord = undefined; this.matched = undefined; this.saved = undefined;
+    this.output = undefined; this.description = undefined;
   }
 }
 
@@ -422,11 +430,14 @@ export class CodemodeScope implements Component, CodemodeProjection {
       },
       invalidate: () => this.changed(),
       handleMouse: event => this.current(event.width)
-        ? this.sourceSlot?.handleMouse?.(event) : (this.toolkit.requestRender(), { handled: true }),
+        ? this.sourceSlot?.handleMouse?.(event) : (this.toolkit.requestRender(), consumeMouse(event)),
     };
   }
   get original(): NativeToolComponent { return this.binding.parent; }
   get hasPromotedActivity(): boolean { return this.activitySource !== undefined; }
+  get hasDetailState(): boolean {
+    return this.rows.size > 0 || !!this.sourceRow || !!this.outputRow || !!this.outputSection;
+  }
   get hasNestedToolActivity(): boolean { return this.binding.facts.hasChildToolActivity && this.items; }
   get isAttached(): boolean { return this.attached; }
   get headingIndent(): number { return this.parentTarget.parent ? 4 : 2; }
@@ -628,7 +639,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
     this.ordered = (facts.records ?? []).map(record => {
       let row = preferred.get(record.ordinal);
       const existing = prior.get(record.ordinal);
-      if (!row && existing && !reserved.has(existing)) row = existing;
+      if (!row && existing && !reserved.has(existing) && existing.acceptsRecord(record)) row = existing;
       row ??= new ItemRow(this, this.rowSerial++, initialExpansion);
       next.set(record.ordinal, row);
       row.update(record, facts.matched(record));
@@ -668,7 +679,9 @@ export class CodemodeScope implements Component, CodemodeProjection {
         let texts = 0, images = 0;
         for (const row of this.outputRows.slice(output.parts.length)) row.dispose();
         this.outputRows = output.parts.map(part => {
-          const row = this.outputRows[part.ordinal] ?? new ItemRow(this, this.rowSerial++, initialExpansion);
+          let row = this.outputRows[part.ordinal];
+          if (row && !row.acceptsPart(part)) { row.dispose(); row = undefined; }
+          row ??= new ItemRow(this, this.rowSerial++, initialExpansion);
           if (part.kind === "text") texts++;
           if (part.kind === "image") images++;
           const captions = { text: `Text ${texts}`, return: "Return value", console: "Console output",
@@ -771,9 +784,9 @@ export class CodemodeScope implements Component, CodemodeProjection {
     this.changed();
   }
   handleMouse(event: Parameters<NonNullable<Component["handleMouse"]>>[0]) {
-    if (!this.attached) return { handled: true };
+    if (!this.attached) return consumeMouse(event);
     if (this.binding.runtime.requested() === "flat") this.toolkit.readOrder();
-    if (!this.pointerCurrent(event.width)) { this.toolkit.requestRender(); return { handled: true }; }
+    if (!this.pointerCurrent(event.width)) { this.toolkit.requestRender(); return consumeMouse(event); }
     let offset = 0;
     for (const [index, child] of this.frame!.children.entries()) {
       const height = this.frame!.heights[index]!;

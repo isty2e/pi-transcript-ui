@@ -30,7 +30,7 @@ model {
       description 'Each adapter owns the header fold for a run of multiple members. Pi owns native tool expansion; Code owns its projected item folds. One heading renderer uses the selected caption format: Activity projects each action and its evidence; Call counts activities. Neither changes membership or disclosure.'
     }
     disclosure = projection 'Disclosure target' {
-      description 'An attachment-local reference to a row, its parent and its expansion actions. A group target allows keyboard entry into its members. A native tool and its compacted replacement share a selection key, not a control. The key neither identifies an execution nor selects a renderer.'
+      description 'An attachment-local reference to a row, its parent and its expansion actions. A native tool and its compacted replacement share a selection key, not a control. The key neither identifies an execution nor selects a renderer. Keyboard navigation can enter a group or fall back to a visible ancestor or another target. A click toggles only the pressed disclosure while it remains visible in the same attachment.'
     }
 
     request -> operation 'Supplies supported patch request evidence'

@@ -223,6 +223,17 @@ Groups and members SHALL have separate expansion states, even after native row r
 - **THEN** if the transcript is unchanged, the click controls the replacement at that position
 - **AND** if the layout changed, the old coordinates do not toggle a control in the new layout
 
+#### Scenario: A tool or group moves between press and release
+
+- **WHEN** the user presses a tool or group header and Pi-Bolt replaces the tool rows before completing the click
+- **THEN** the click toggles the same visible disclosure once on the mounted rows
+- **AND** a rejected press or a disclosure that is no longer visible cannot toggle another control after a redraw
+
+#### Scenario: A disclosure changes before a click finishes
+
+- **WHEN** a new group has replaced the painted tool header, or the presentation is reattached during a press
+- **THEN** the unfinished click is cancelled and the next click uses the newly drawn controls
+
 #### Scenario: Pi-Bolt replaces members of a folded group
 
 - **WHEN** Pi-Bolt replaces some or all members of a folded group with their compacted copies

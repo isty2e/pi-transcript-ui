@@ -76,8 +76,9 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<void
   const { session } = await createAgentSessionFromServices({ services, sessionManager: manager, model, tools: ["read"] });
   const owner = new AgentSessionRuntime(session, services, async () => { throw Error("Unexpected session replacement"); });
   let writes: string[] | undefined;
-  const terminal: Terminal = { columns: viewport.width, rows: viewport.height, kittyProtocolActive: false,
-    start() {}, stop() {}, drainInput: async () => {}, write(text) { writes?.push(text); }, moveBy() {}, hideCursor() {}, showCursor() {},
+  let input: ((data: string) => void) | undefined, terminalRows = viewport.height;
+  const terminal: Terminal = { columns: viewport.width, get rows() { return terminalRows; }, kittyProtocolActive: false,
+    start(onInput) { input = onInput; }, stop() {}, drainInput: async () => {}, write(text) { writes?.push(text); }, moveBy() {}, hideCursor() {}, showCursor() {},
     clearLine() {}, clearFromCursor() {}, clearScreen() {}, setTitle() {}, setProgress() {}, setProgramStatus() {} };
   const options = { terminal, tuiMode: initial };
   const mode = new InteractiveMode(owner, options) as unknown as ModeFixture;
@@ -158,9 +159,16 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<void
       navigator.handleInput("\r");
       assert.equal(draw(), selected, "Rebuilding the native body must keep the configured output gap");
 
+      navigator.handleInput("\x1b[A");
+      navigator.handleInput("\r");
+      assert.ok(!draw().includes("saved-0.txt"));
+      assert.equal(relocateTools().length, 1);
+      assert.match(navigation(), /1\/1\b/, "Moving just the open member must not unfold its group");
+      navigator.handleInput("\r");
+      assert.equal(draw(), selected);
+
       mode.setToolsExpanded(true);
       assert.equal(draw().match(/SAVED BODY \d+/g)?.length, 32);
-      navigator.handleInput("\x1b[A");
       navigator.handleInput("\r");
       assert.ok(!draw().includes("saved-0.txt"));
 
@@ -195,27 +203,69 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<void
     const scrolled = draw();
     assert.match(scrolled, group);
     assert.deepEqual(scrolled.match(/SAVED BODY \d+/g), ["SAVED BODY 0"]);
-    const toggleFirst = (frame: string) => {
-      const lines = frame.split("\n");
-      const y = lines.findIndex(line => line.includes("saved-0.txt"));
-      assert.ok(y >= 0);
-      assert.equal(click(lines.length, y)?.handled, true);
+    // Pi routes the release and synthetic click to the component that handled the press.
+    const screen = mode.renderer as { start(): void; renderNow(): void; getScreenLines(): string[] };
+    terminalRows = 80;
+    screen.start();
+    screen.renderNow();
+    const lines = () => screen.getScreenLines().map(line => stripTerminalSequences(line));
+    const header = (pattern: RegExp) => {
+      const y = lines().findIndex(line => pattern.test(line));
+      assert.ok(y >= 0, "Expected a visible header: " + pattern);
+      return y;
     };
-    const moved = relocateTools();
-    assert.equal(moved.length, 1);
-    toggleFirst(scrolled);
-    assert.equal(moved[0]!.copy.expanded, false);
-    assert.equal(moved[0]!.original.expanded, true);
-    const closed = draw();
-    assert.ok(!closed.includes("SAVED BODY"));
-    toggleFirst(closed);
+    const press = (y: number) => {
+      assert.ok(input);
+      const sgr = "\x1b[<0;6;" + (y + 1);
+      input(sgr + "M");
+      return () => { input!(sgr + "m"); screen.renderNow(); };
+    };
+
+    const firstHeader = /saved-0\.txt/;
+    const inPlace = chat.mountedRows.find(row => row instanceof ToolExecutionComponent) as unknown as CompactableTool;
+    assert.ok(inPlace.compact());
+    press(header(/SAVED BODY 0\b/))();
+    assert.equal(inPlace.expanded, false, "The compacted result must still handle its native click");
+    press(header(firstHeader))();
     assert.deepEqual(draw().match(/SAVED BODY \d+/g), ["SAVED BODY 0"]);
 
+    const release = press(header(firstHeader));
+    const moved = relocateTools();
+    assert.equal(moved.length, 1);
+    screen.renderNow();
+    release();
+    assert.equal(moved[0]!.copy.expanded, false, "Finish the click on the mounted tool");
+    assert.equal(moved[0]!.original.expanded, true);
+    assert.ok(!draw().includes("SAVED BODY"));
+
+    press(header(firstHeader))();
+    assert.deepEqual(draw().match(/SAVED BODY \d+/g), ["SAVED BODY 0"]);
+    const groupLine = header(group);
+    const foldBeforeMove = initial === "fullscreen" ? press(groupLine) : undefined;
     assert.equal(relocateTools().length, 1);
+    const fold = foldBeforeMove ?? press(groupLine);
+    screen.renderNow();
+    fold();
+    assert.doesNotMatch(draw(), firstHeader);
+    press(header(group))();
+    assert.deepEqual(draw().match(/SAVED BODY \d+/g), ["SAVED BODY 0"]);
+
     mode.setToolsExpanded(true);
-    toggleFirst(scrolled);
+    const tools = () => chat.mountedRows.filter(row => row instanceof ToolExecutionComponent);
+    for (const tool of tools().slice(2)) tool.setExpanded(false);
+    screen.renderNow();
+    const y = header(/saved-1\.txt/);
+    assert.equal(relocateTools().length, 2);
+    mode.setToolsExpanded(false);
+    const rejected = press(y);
+    screen.renderNow();
+    assert.match(lines()[y]!, /saved-\d+\.txt/);
+    assert.notEqual(header(/saved-1\.txt/), y);
+    rejected();
+    assert.ok(!draw().includes("SAVED BODY"), "A rejected press must not click another tool after redraw");
+
+    mode.setToolsExpanded(true);
     const expanded = draw();
-    assert.ok(expanded.includes("SAVED BODY 0"), "Do not dispatch an old click after the layout changes");
     assert.ok(expanded.includes(checkpoint));
     assert.ok(expanded.includes("SAVED BODY 31"));
     checkGap(expanded, "Saved prose before thinking", "Thinking...");

@@ -21,6 +21,7 @@ model {
     invocation = fact 'Invocation facts' {
       description '''
         CodemodeFacts holds the current ordered activity, optional parent outcome and Script output, and admitted evidence for one parent call.
+        Child handles and observed Script output belong to this mounted parent. Pi cannot reconstruct them from a copied card.
         Capture can close before the final saved source is admitted. A sealed source can be revised or withdrawn without restarting capture. An invalid or retired owner no longer supplies renderer evidence.
         An absent activity list is not an observed empty list. Incompleteness of a saved recording is separate from the outcome of the parent.
       '''
@@ -92,7 +93,8 @@ model {
         The scope can publish a replacement child body without losing healthy siblings or their folds. Shared projection or parent failures still select Original.
         Section and row disclosure, Pi\'s normal expansion flag and renderer-local controls have distinct owners. A parent fold preserves member choices; Pi\'s bulk action forwards normal expansion without operating local renderer controls.
         Navigation uses the presented row objects and their parents. Call, Script output, output parts and group headers have disclosure roles, not tool identities.
-        Group keys are local to the scope. When final records are reordered, surviving admitted children can keep the existing row and renderer state through the matching receipt; display order still follows the supplied records.
+        Group keys are local to the scope. On reorder, a matching receipt keeps the child row and its renderer state in the new position. A new child or a different output section in the same slot gets a new control.
+        The scope retains independent folds across layout switches, including on replayed cards without live evidence.
       '''
     }
 

@@ -133,6 +133,7 @@ export class CodemodeFacts {
   }
   get output(): ScriptOutput | undefined { return this.outputValue; }
   get outcome(): ParentOutcome | undefined { return this.outcomeValue; }
+  get hasLiveEvidence(): boolean { return this.invocations.size > 0 || this.outputValue?.partition === "observed"; }
   get available(): boolean { return this.saved !== undefined || this.current !== undefined; }
   get incomplete(): boolean { return this.saved?.incomplete ?? false; }
   get faulted(): boolean { return this.invalid; }
