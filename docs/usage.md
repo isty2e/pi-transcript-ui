@@ -40,7 +40,7 @@ Click the line in Pi native fullscreen to open the original card. If Pi handles 
 
 ## Compaction
 
-Each recorded compaction checkpoint has its own row, separated from preceding activity by a blank line:
+Each recorded compaction checkpoint has its own row. [Block spacing](settings.md#transcript-appearance) adds a blank line before it in **Normal** and omits it in **Compact**:
 
 ```text
 ▸ Compacted from 42,123 tokens
