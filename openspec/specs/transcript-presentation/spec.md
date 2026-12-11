@@ -299,6 +299,11 @@ The extension SHALL NOT materialize the whole transcript while the host manages 
 - **THEN** the affected projections are retired before the host adopts the windowed view
 - **AND** a later full-document view can resume compatible presentation without re-executing tools
 
+#### Scenario: A host prints the transcript while leaving a windowed session
+
+- **WHEN** the host switches to a full-document layout solely to print the transcript during exit
+- **THEN** the extension does not resume suspended projection for that output
+
 ### Requirement: Keep per-component fallback and cleanup local
 
 An individual component whose structure cannot be safely adapted SHALL stay native with a diagnostic without preventing compatible rows from attaching. This is separate from Pi's selection of body renderers. Detection of arbitrary live structure overrides and repair of later foreign replacements are unsupported. Cleanup SHALL restore only changes the extension still owns.

@@ -20,12 +20,13 @@ interface ModeFixture {
   readonly documentContainer: Component;
   readonly chatContainer: WindowedChat;
   isInitialized: boolean;
+  isShuttingDown: boolean;
   bindCurrentSessionExtensions(): Promise<void>;
   renderSessionEntries(entries: ReturnType<SessionManager["buildContextEntries"]>): void;
   mountInteractiveTui(renderer: unknown, components: Component[]): void;
   switchTuiMode(mode: TuiMode, restoreProgress: boolean, startRenderer: boolean): boolean;
   setToolsExpanded(value: boolean): void;
-  stop(): void;
+  stop(output?: "transcript"): void;
 }
 
 const viewport = { width: 100, height: 30 };
@@ -56,8 +57,9 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<{ini
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
   const { session } = await createAgentSessionFromServices({ services, sessionManager: manager, model, tools: ["read"] });
   const owner = new AgentSessionRuntime(session, services, async () => { throw Error("Unexpected session replacement"); });
+  let writes: string[] | undefined;
   const terminal: Terminal = { columns: viewport.width, rows: viewport.height, kittyProtocolActive: false,
-    start() {}, stop() {}, drainInput: async () => {}, write() {}, moveBy() {}, hideCursor() {}, showCursor() {},
+    start() {}, stop() {}, drainInput: async () => {}, write(text) { writes?.push(text); }, moveBy() {}, hideCursor() {}, showCursor() {},
     clearLine() {}, clearFromCursor() {}, clearScreen() {}, setTitle() {}, setProgress() {}, setProgramStatus() {} };
   const options = { terminal, tuiMode: initial };
   const mode = new InteractiveMode(owner, options) as unknown as ModeFixture;
@@ -129,11 +131,24 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<{ini
     assert.ok(mode.switchTuiMode("fullscreen", false, false));
     replay();
     draw();
-    await runner.emit({ type: "session_shutdown", reason: "quit" });
-    assert.equal(fullReads, 2, "Windowed replay and retirement must leave the viewport native");
+    assert.equal(fullReads, 2, "Windowed replay must leave the viewport native");
+    // Interactive quit prints through the host before it emits session_shutdown.
+    mode.isShuttingDown = true;
+    writes = [];
+    mode.stop("transcript");
+    const printed = stripTerminalSequences(writes.join(""));
+    assert.match(printed, /read first\.txt/, "The exit transcript must keep the first native tool row");
+    assert.match(printed, /read second\.txt/, "The exit transcript must keep the second native tool row");
+    assert.doesNotMatch(printed, group, "Preparing the exit transcript must not restart grouping");
+    assert.equal(fullReads, 3, "Only the host may materialize the exit transcript");
     return { initial, constructed };
   } finally {
-    try { mode.stop(); } finally { session.dispose(); }
+    try { if (mode.isInitialized) mode.stop(); }
+    finally {
+      const beforeRetirement = fullReads;
+      await owner.dispose();
+      assert.equal(fullReads, beforeRetirement, "Retirement must not materialize the transcript again");
+    }
   }
 }
 

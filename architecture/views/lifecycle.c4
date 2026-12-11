@@ -92,14 +92,14 @@ views {
 
   dynamic view transcript-windowing {
     title 'Keep native transcript windowing'
-    description 'Pi-Bolt owns which rows exist in a windowed view. Whole-transcript projections require a complete document, not just the mounted rows. An explicit native read for search or selection does not resume projection.'
+    description 'Pi-Bolt owns which rows exist in a windowed view. Whole-transcript projections require a complete document in a live view. Native reads for search, selection or exit output do not resume projection.'
     variant sequence
 
     pi.tui -> transcript.integration 'Begin the transition from a full document to a windowed view'
     transcript.integration -> transcript.rows 'Restore native tool, Code and message rows before the transition'
     transcript.integration -> transcript.compaction 'Restore native checkpoints and notices before the transition'
     transcript.integration -> pi.tui 'Return control to the host without requesting the complete document'
-    pi.tui -> transcript.integration 'Complete a later transition to a full-document view'
+    pi.tui -> transcript.integration 'Complete a later transition to a live full-document view'
     transcript.integration -> transcript.compaction 'Resume native entry observation'
     transcript.integration -> transcript.rows 'Reattach compatible row presentation'
   }

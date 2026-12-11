@@ -25,7 +25,7 @@ import { failureEmphasisKey, resolveAppearance, type AppearancePreset, type Tran
 import { boltMessageRendering, type BoltLiveLines } from "./bolt-message-render.js";
 import { BoltAssistantSpacing, assistantSpacing, spaceThinking } from "./assistant-spacing.js";
 import { shellSessionSummary } from "./shell-session-summary.js";
-import { hasTranscriptWindowing, transcriptRows, type TranscriptWindowing } from "./native-transcript.js";
+import { canReadWholeTranscript, hasTranscriptWindowing, transcriptRows, type TranscriptWindowing } from "./native-transcript.js";
 
 /** Structural boundary for the actual Pi instance, not a locally imported class. */
 export interface NativeToolComponent extends Component {
@@ -235,8 +235,8 @@ function combineCleanup(outcomes: Iterable<CleanupOutcome>): CleanupOutcome {
   return cleanupOutcome(failures);
 }
 
-function attemptCleanup(slot: string, action: () => void): CleanupOutcome {
-  try { action(); return COMPLETE; }
+function attemptCleanup(slot: string, action: () => CleanupOutcome | void): CleanupOutcome {
+  try { return action() ?? COMPLETE; }
   catch (error) { return cleanupOutcome([{ slot, error }]); }
 }
 
@@ -1254,6 +1254,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     } finally { reconciling = false; }
   };
   const unproject = () => {
+    if (!sources.size) return;
     const children = rows();
     for (let index = 0; index < children.length; index++) {
       const source = sources.get(children[index]!);
@@ -1262,7 +1263,8 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   };
   const clearDecorations = () => {
     const outcomes: CleanupOutcome[] = [];
-    for (const child of [...releases.keys(), ...messageLooks.keys()]) outcomes.push(releaseChild(child));
+    for (const child of [...releases.keys(), ...messageLooks.keys()])
+      outcomes.push(attemptCleanup("component release", () => releaseChild(child)));
     run = null;
     return combineCleanup(outcomes);
   };
@@ -1287,8 +1289,12 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   };
   const clear = function (this: ChatContainer): void {
     if (!active) { originalClear.call(this); return; }
-    unproject();
-    const cleanup = clearDecorations();
+    if (!canReadWholeTranscript(container, windowing)) {
+      release();
+      originalClear.call(this);
+      return;
+    }
+    const cleanup = combineCleanup([attemptCleanup("projected slots", unproject), clearDecorations()]);
     try { originalClear.call(this); }
     finally {
       const reconciled = attemptCleanup("transcript reconciliation", project);
@@ -1334,6 +1340,21 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     return combineCleanup(outcomes);
   };
   let releaseMountReader: (() => void) | undefined;
+  const release = () => {
+    if (!active) return COMPLETE;
+    active = false;
+    observedChildren = [];
+    promotedSlots.clear(); promotedGroups.clear(); retainedCode.clear();
+    const cleanup = combineCleanup([
+      attemptCleanup("Code mount reader", () => releaseMountReader?.()),
+      attemptCleanup("projected slots", unproject),
+      attemptCleanup("Code presentation", () => options.codemode?.suspend()),
+      clearDecorations(),
+      restoreChatMethods(),
+    ]);
+    reportCleanup({ kind: "attachment" }, cleanup);
+    return cleanup;
+  };
   try {
     releaseMountReader = options.codemode?.runtime.observeCurrentMounts((ids, accepts) => {
       const mounted = new Map<string, NativeToolComponent | null>();
@@ -1355,24 +1376,9 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     }
     project();
   } catch (error) {
-    active = false;
-    releaseMountReader?.();
-    observedChildren = [];
-    unproject(); options.codemode?.suspend();
-    reportCleanup({ kind: "attachment" }, combineCleanup([clearDecorations(), restoreChatMethods()]));
+    release();
     throw error;
   }
-  const release = () => {
-    if (!active) return COMPLETE;
-    active = false;
-    releaseMountReader?.();
-    observedChildren = [];
-    promotedSlots.clear(); promotedGroups.clear(); retainedCode.clear();
-    unproject(); options.codemode?.suspend();
-    const cleanup = combineCleanup([clearDecorations(), restoreChatMethods()]);
-    reportCleanup({ kind: "attachment" }, cleanup);
-    return cleanup;
-  };
   return Object.assign(() => { release(); }, {
     replace(next: PresentationOptions): PresentationAttachment {
       if (!active) throw new Error("Cannot replace a detached transcript presentation");

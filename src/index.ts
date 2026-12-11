@@ -111,14 +111,20 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     const message = `Native transcript presentation kept its existing display: ${String(error)}`;
     if (!warned.has(message)) { warned.add(message); notify(nativeContext, message, "warning"); }
   };
-  const stopNative = (): void => {
+  const cleanNative = (description: string, ...steps: (() => void)[]): void => {
     const failures: unknown[] = [];
-    try { compaction.dispose(); } catch (error) { failures.push(error); }
-    try { windowing?.dispose(); windowing = undefined; } catch (error) { failures.push(error); }
-    try { nativeObservation?.dispose(); nativeObservation = undefined; } catch (error) { failures.push(error); }
-    try { pendingDiscoveryCleanup?.(); pendingDiscoveryCleanup = undefined; } catch (error) { failures.push(error); }
-    if (failures.length) reportNativeFailure(new AggregateError(failures, "Native transcript cleanup is incomplete"));
+    for (const step of steps) try { step(); } catch (error) { failures.push(error); }
+    if (failures.length) reportNativeFailure(new AggregateError(failures, description));
   };
+  const releaseWindowing = (): void => {
+    const previous = windowing;
+    windowing = undefined;
+    previous?.dispose();
+  };
+  const stopNative = (): void => cleanNative("Native transcript cleanup is incomplete",
+    () => compaction.dispose(), releaseWindowing,
+    () => { nativeObservation?.dispose(); nativeObservation = undefined; },
+    () => { pendingDiscoveryCleanup?.(); pendingDiscoveryCleanup = undefined; });
   const retireToolPresentation = (): void => {
     try { closeNavigator?.(); }
     finally {
@@ -130,23 +136,24 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   const stopCodePresentation = (): void => {
     try { codemodePresentation.dispose(); } finally { codemode.shutdown(); }
   };
+  // Pi-Bolt prints the exit transcript before it emits session_shutdown.
+  const hostIsQuitting = (mode: unknown): boolean => isRecord(mode) && mode.isShuttingDown === true;
   const observeWindowing = (container: unknown, tui: unknown): TranscriptWindowing | undefined => {
     if (!hasTranscriptWindowing(container)) return undefined;
     if (windowing?.container === container) return windowing;
-    windowing?.dispose();
+    if (windowing) cleanNative("Previous transcript cleanup is incomplete",
+      retireToolPresentation, () => compaction.dispose(), releaseWindowing);
 
     windowing = observeTranscriptWindowing(container, tui, {
       beforeWindowing() {
-        const failures: unknown[] = [];
-        for (const cleanup of [retireToolPresentation, () => compaction.dispose(), stopCodePresentation]) {
-          try { cleanup(); } catch (error) { failures.push(error); }
-        }
-        if (failures.length) throw new AggregateError(failures, "Transcript presentation could not be retired cleanly");
+        toolAttachmentFailure = "windowed";
+        cleanNative("Transcript presentation could not be retired cleanly",
+          retireToolPresentation, () => compaction.dispose(), stopCodePresentation);
       },
       afterTransition() {
-        if (!live) return;
         const mode = nativeObservation?.mode;
-        if (windowing?.wholeDocument && mode) {
+        if (!live || hostIsQuitting(mode)) return;
+        if (windowing?.wholeDocument && isRecord(mode) && mode.chatContainer === windowing.container) {
           try { compaction.attach(mode, windowing); } catch (error) { reportNativeFailure(error); }
         }
         reconfigure?.();
@@ -164,8 +171,9 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     settingsSession = Symbol();
     runPurpose = undefined;
     nativeContext = ctx;
-    closeNavigator?.();
-    detach?.(); detach = undefined; reconfigure = undefined;
+    live = false;
+    reconfigure = undefined;
+    retireToolPresentation();
     codemodePresentation.dispose(); codemode.stop();
     toolAttachmentFailure = undefined;
     reportPersistenceError = (error) => {
@@ -185,9 +193,10 @@ export default function transcriptUi(pi: ExtensionAPI): void {
       settingsWindow = tui;
       codemode.setRoot(tui);
       reconfigure = () => {
-        closeNavigator?.();
-        if (!live) { detach?.(); detach = undefined; return; }
+        if (!live) { retireToolPresentation(); return; }
+        if (hostIsQuitting(nativeObservation?.mode)) return;
         try {
+          closeNavigator?.();
           const container = findTranscriptContainer(tui);
           const access = observeWindowing(container, tui);
           if (!canReadWholeTranscript(container, access)) {
@@ -398,6 +407,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
 
   try {
     nativeObservation = observeNativeMode(pi, commandHandler, (mode, original, args) => {
+      if (hostIsQuitting(mode)) return undefined;
       codemode.captureMode(mode);
       let attachment;
       try {
