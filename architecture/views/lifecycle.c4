@@ -96,9 +96,11 @@ views {
     variant sequence
 
     pi.tui -> transcript.integration 'Begin the transition from a full document to a windowed view'
-    transcript.integration -> transcript.rows 'Restore native tool, Code and message rows before the transition'
+    transcript.integration -> transcript.rows 'Retire full-document tool, Code and message styling'
     transcript.integration -> transcript.compaction 'Restore native checkpoints and notices before the transition'
     transcript.integration -> pi.tui 'Return control to the host without requesting the complete document'
+    pi.tui -> transcript.integration 'Mount a reply in the window'
+    transcript.integration -> transcript.rows 'Apply reply-local prose-to-thinking spacing'
     pi.tui -> transcript.integration 'Complete a later transition to a live full-document view'
     transcript.integration -> transcript.compaction 'Resume native entry observation'
     transcript.integration -> transcript.rows 'Reattach compatible row presentation'

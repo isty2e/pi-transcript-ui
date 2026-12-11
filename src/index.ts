@@ -3,7 +3,7 @@ import type { TUI } from "@earendil-works/pi-tui";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { attachTranscriptPresentation, findTranscriptContainer, UnsupportedTranscriptContainerError,
+import { attachTranscriptPresentation, findTranscriptContainer, UnsupportedTranscriptContainerError, WindowedReplyPresentation,
   type PresentationAttachment, type PresentationOptions } from "./wiring.js";
 import { ToolNavigation, navigationComponent } from "./navigation.js";
 import { intentGuideline, isRecord, type IntentPolicy } from "./intent.js";
@@ -24,7 +24,7 @@ export const TRANSCRIPT_UI_VERSION = packageMetadata.version;
 const WIDGET_KEY = "pi-transcript-ui-attachment";
 const INTENT_PROMPT_SECTION = "pi_transcript_ui_intent";
 const NATIVE_HOST_NOTICE = "Transcript UI cannot attach to this host's transcript; original tool display is unchanged.";
-const WINDOWING_NOTICE = "Transcript UI keeps Pi-Bolt's native transcript in a windowed view. Use regular mode for enhanced transcript display.";
+const WINDOWING_NOTICE = "Transcript UI keeps Pi-Bolt's native tool display in a windowed view. Use regular mode for compact tool rows and navigation.";
 const SETTINGS_NOTICE = Symbol.for("pi-transcript-ui.settings-save-notice.v1");
 
 interface SettingsNotice {
@@ -82,6 +82,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     () => resolveAppearance(runningProfile.settings.display).layout.blockSpacing);
   let detach: PresentationAttachment | undefined;
   let windowing: TranscriptWindowing | undefined;
+  let replyRows: WindowedReplyPresentation | undefined;
   let closeNavigator: (() => void) | undefined;
   let reconfigure: (() => void) | undefined;
   let live = false;
@@ -119,6 +120,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   const releaseWindowing = (): void => {
     const previous = windowing;
     windowing = undefined;
+    replyRows = undefined;
     previous?.dispose();
   };
   const stopNative = (): void => cleanNative("Native transcript cleanup is incomplete",
@@ -144,6 +146,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     if (windowing) cleanNative("Previous transcript cleanup is incomplete",
       retireToolPresentation, () => compaction.dispose(), releaseWindowing);
 
+    const replies = new WindowedReplyPresentation(reportNativeFailure);
     windowing = observeTranscriptWindowing(container, tui, {
       beforeWindowing() {
         toolAttachmentFailure = "windowed";
@@ -159,7 +162,9 @@ export default function transcriptUi(pi: ExtensionAPI): void {
         reconfigure?.();
       },
       onError: reportNativeFailure,
+      replyRows: replies,
     });
+    if (windowing) replyRows = replies;
     return windowing;
   };
   pi.registerShortcut("ctrl+shift+o", { description: "Navigate tool groups and members", handler: navigate });
@@ -215,6 +220,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
           const options: PresentationOptions = {
             getTheme: () => ctx.ui.theme, requestRender: () => tui.requestRender(), grouping: groupingPolicy(settings.grouping), displayLimits: settings.display,
             appearance: resolveAppearance(settings.display), outputPad,
+            ...(replyRows ? { replyRows } : {}),
             codemode: codemodePresentation,
             showCodeSections: settings.display.showCodeSections,
             resolveParameters: name => pi.getAllTools().find(tool => tool.name === name)?.parameters,

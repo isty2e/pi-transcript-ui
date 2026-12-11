@@ -5,7 +5,7 @@ import { isRecord } from "./intent.js";
 import { leadingShellZones } from "./message-appearance.js";
 
 const containerRender = Container.prototype.render;
-const markdownRender = Markdown.prototype.render;
+const inspectChildren: unknown = Reflect.get(Container.prototype, "childComponents");
 const regionRender = MouseRegion.prototype.render;
 const textRender = Text.prototype.render;
 interface AssistantSpacing {
@@ -36,8 +36,13 @@ function isThinking(child: Component): boolean {
   const inner: unknown = Reflect.get(child, "child");
   if (!(inner instanceof Markdown) && !(inner instanceof Text)) return false;
   const prototype = Reflect.getPrototypeOf(inner);
-  return (prototype === Markdown.prototype && inner.render === markdownRender) ||
-    (prototype === Text.prototype && inner.render === textRender);
+  return prototype === Markdown.prototype || (prototype === Text.prototype && inner.render === textRender);
+}
+
+function replyChildren(component: Container): readonly Component[] {
+  // On live Pi-Bolt containers, the mutable getter dirties the layout even on a read.
+  return boltMessageRendering && typeof inspectChildren === "function" ?
+    Reflect.apply(inspectChildren, component, []) as readonly Component[] : component.children;
 }
 
 export function assistantSpacing(component: Container, width: number, lines: readonly string[]): AssistantSpacing {
@@ -46,11 +51,13 @@ export function assistantSpacing(component: Container, width: number, lines: rea
   // Pi-Bolt's public contentContainer getter can restore a compacted reply.
   const content: unknown = Reflect.get(component, boltMessageRendering ? "content" : "contentContainer");
   if (!(content instanceof Container) || Reflect.getPrototypeOf(content) !== Container.prototype ||
-      content.render !== containerRender || component.children.length !== 1 || component.children[0] !== content)
+      content.render !== containerRender)
     return NONE;
+  const nested = replyChildren(component);
+  if (nested.length !== 1 || nested[0] !== content) return NONE;
 
   const blocks = readBlocks(content, width);
-  const children = content.children;
+  const children = replyChildren(content);
   if (!blocks || blocks.length !== children.length) return NONE;
 
   const first = children[0];
@@ -68,7 +75,7 @@ export function assistantSpacing(component: Container, width: number, lines: rea
         stripTerminalSequences(lines[row - 1]!).trim() && stripTerminalSequences(lines[row]!).trim())
       gaps.push(row);
 
-    precededByProse = Reflect.getPrototypeOf(child) === Markdown.prototype && child.render === markdownRender;
+    precededByProse = Reflect.getPrototypeOf(child) === Markdown.prototype;
     row += height;
   }
   return row === lines.length ? {leading, beforeThinking: gaps} : NONE;

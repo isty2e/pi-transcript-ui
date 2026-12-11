@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { AssistantMessageComponent, UserMessageComponent, initTheme } from "@earendil-works/pi-coding-agent";
-import { Container, Spacer, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { Container, Markdown, Spacer, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
 import { resolveAppearance } from "../../src/transcript-appearance.js";
 import { fullscreenInput } from "../fixtures/native-fullscreen.js";
@@ -223,6 +223,38 @@ it("separates prose from the next thinking block in every appearance and preserv
     look();
     expect(gap(rows(), "Before reasoning", "Native reasoning")).toEqual([]);
   } finally { look(); }
+});
+
+it.each(["DECORATION", ""])("separates thinking at the decorated Markdown edge (%j)", decoration => {
+  initTheme("dark", false);
+  const { root, chat } = nativeTranscript();
+  const reply = new AssistantMessageComponent(assistant([
+    text("Before reasoning"), { type: "thinking", thinking: "Native reasoning" },
+  ]), true);
+  chat.addChild(reply);
+  const look = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender() {} });
+  const render = Markdown.prototype.render;
+  const wrapped = vi.spyOn(Markdown.prototype, "render").mockImplementation(function (this: Markdown, width: number) {
+    const lines = render.call(this, width);
+    return lines.some(line => stripTerminalSequences(line).includes("Before reasoning")) ? [...lines, decoration] : lines;
+  });
+  const width = 72;
+  const rows = () => chat.render(width).map(line => stripTerminalSequences(line).trim());
+  const click = (lines: string[], y: number) => chat.handleMouse({
+    type: "click", button: "left", x: 5, y, width, height: lines.length,
+    screenX: 5, screenY: y, shift: false, alt: false, ctrl: false,
+  });
+  try {
+    const drawn = rows(), before = drawn.indexOf("Before reasoning");
+    const label = drawn.findIndex(line => line.includes("Thinking..."));
+    expect(before).toBeGreaterThanOrEqual(0);
+    expect(drawn.slice(before + 1, label)).toEqual(decoration ? [decoration, ""] : [""]);
+    expect(click(drawn, label - 1)?.handled).not.toBe(true);
+    expect(click(drawn, label)?.handled).toBe(true);
+    const expanded = rows();
+    expect(expanded.slice(expanded.indexOf("Before reasoning") + 1, expanded.indexOf("Native reasoning")))
+      .toEqual(decoration ? [decoration, ""] : [""]);
+  } finally { wrapped.mockRestore(); look(); }
 });
 
 it("does not add rows for a native separator, an invisible label, or a separate reply", () => {

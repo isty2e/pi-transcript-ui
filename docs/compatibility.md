@@ -26,9 +26,9 @@ Test admission follows release capabilities: structured prompt sections from 0.8
 
 ## Pi-Bolt
 
-Pi-Bolt's fullscreen view keeps older rows unloaded until needed. In that view, Transcript UI leaves messages, tools, notices and checkpoints in Pi-Bolt's native display, with their original controls. Use regular mode (`pi --tui-mode regular`) for compact tool rows, groups, tool navigation and other transcript appearance settings. You can still edit your profile in fullscreen.
+Pi-Bolt's fullscreen view keeps older rows unloaded until needed. Transcript UI keeps the native display and controls, including a blank row between prose and the visible thinking that follows it. Use regular mode (`pi --tui-mode regular`) for compact tool rows, groups, tool navigation and other transcript appearance settings. You can still edit your profile in fullscreen.
 
-When switching back to regular mode, existing checkpoints, notices, and user-message spacing stay native until Pi-Bolt replays the saved transcript. If Pi-Bolt prints the transcript on exit from fullscreen, that output also stays native.
+When switching back to regular mode, existing checkpoints, notices, and user-message spacing stay native until Pi-Bolt replays the saved transcript. If Pi-Bolt prints the transcript on exit from fullscreen, tool rows keep their native display.
 
 Opening a saved transcript in fullscreen and switching between the two modes are tested on Pi-Bolt 1.4.0 (Pi 1.7.0) and 1.4.1 (Pi 1.9.0), both `darwin-arm64-jit`.
 
