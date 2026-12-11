@@ -187,7 +187,7 @@ Transcript UI SHALL leave tools inside opaque entries of the attached transcript
 
 ### Requirement: Keep disclosures independent
 
-Groups and members SHALL have separate expansion states. New groups SHALL start folded unless they inherit an existing expansion. Execution phase SHALL update the summary without opening or closing the group. Closing a group SHALL hide members without losing their choices. The keyboard navigator SHALL traverse visible groups and members, toggle them independently, and restore editor focus on exit. The extension SHALL preserve Pi's native bulk output toggle.
+Groups and members SHALL have separate expansion states, even after native row replacement. New groups SHALL start folded unless they inherit an existing expansion. Execution phase SHALL update the summary without opening or closing the group. Closing a group SHALL hide members without losing their choices. The keyboard navigator SHALL traverse visible groups and members, toggle them independently, and restore editor focus on exit. The extension SHALL preserve Pi's native bulk output toggle.
 
 #### Scenario: A running activity group is folded
 
@@ -203,13 +203,31 @@ Groups and members SHALL have separate expansion states. New groups SHALL start 
 #### Scenario: Use Pi's bulk output toggle
 
 - **WHEN** Pi expands member outputs in bulk
-- **THEN** their groups can open to reveal the outputs
+- **THEN** their groups open to reveal the outputs, even if Pi has replaced the rows since the last draw
 - **AND** bulk collapse closes those outputs without independently folding the group headers
 
 #### Scenario: A new member joins an existing folded group
 
 - **WHEN** an appended member starts with its output expanded because of Pi's current default
 - **THEN** the folded group stays folded and the member's output remains expanded when the group is opened
+
+#### Scenario: Pi-Bolt replaces a selected tool with its compacted copy
+
+- **WHEN** Pi-Bolt replaces a tool while its row is selected in the navigator
+- **THEN** the same tool remains selected and toggling it closes and reopens the mounted output
+- **AND** the configured output spacing is unchanged while the body is compacted and when Pi rebuilds it
+
+#### Scenario: A fullscreen click arrives before the replacement rows are drawn
+
+- **WHEN** Pi-Bolt replaces compacted rows and the user clicks a header before the next draw
+- **THEN** if the transcript is unchanged, the click controls the replacement at that position
+- **AND** if the layout changed, the old coordinates do not toggle a control in the new layout
+
+#### Scenario: Pi-Bolt replaces members of a folded group
+
+- **WHEN** Pi-Bolt replaces some or all members of a folded group with their compacted copies
+- **THEN** the group stays folded even if every member output is expanded
+- **AND** opening the group reveals the members with their previous expansion states
 
 ### Requirement: Support native Pi disclosure controls
 

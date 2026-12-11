@@ -93,6 +93,23 @@ it.each(["regular", "fullscreen"])("presents the complete saved and live group f
   }
 });
 
+it("does not carry a group fold to unrelated tools with the same call IDs", () => {
+  const chat = new WindowedChat();
+  const calls = () => [finishedTool("a.txt"), finishedTool("b.txt")];
+  chat.children.push(...calls());
+  const detach = attachTranscriptPresentation(rootFor(chat), { getTheme: () => theme, requestRender() {} });
+  try {
+    const folded = detach.targets()[0]!;
+    expect(folded.expanded).toBe(false);
+
+    const next = calls();
+    for (const call of next) call.setExpanded(true);
+    chat.children.splice(0, 2, ...next);
+    expect(detach.targets().map(target => target.expanded)).toEqual([true, true, true]);
+    expect(chat.render(80).join("\n").match(/NATIVE TOOL RESULT/g)).toHaveLength(2);
+  } finally { detach(); }
+});
+
 it.each(["detach", "clear"])("restores the native tool on %s", operation => {
   const chat = new WindowedChat(), native = finishedTool();
   const originalRender = chat.render, nativeFrame = native.render(80);

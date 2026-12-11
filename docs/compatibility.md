@@ -12,7 +12,7 @@ pi-transcript-ui presents messages, tool activity and compaction checkpoints in 
 | 1.1.0 | Shared UI, session and compaction tests, structured prompts and native codemode execution |
 | 0.85.1 | Shared UI, session and compaction tests and legacy string prompts; no native codemode |
 
-Opt-in checks on Pi-Bolt use a memory terminal. Set `PI_TRANSCRIPT_UI_TEST_BOLT` to a Pi-Bolt executable to run them locally; CI runs the stock Pi suites. The checks exercise appearance, reply compaction, disclosure, image rendering, Codemode renderer dispatch, and [display mode changes](#pi-bolt).
+Opt-in checks on Pi-Bolt use a memory terminal. Set `PI_TRANSCRIPT_UI_TEST_BOLT` to a Pi-Bolt executable to run them locally; CI runs the stock Pi suites. The checks exercise appearance, reply and tool compaction, disclosure, image rendering, Codemode renderer dispatch, and [display mode changes](#pi-bolt).
 
 The SDK-based suites use matching versions of their Pi runtime dependencies, including core, AI and TUI, plus codemode and MCP where present. Vitest isolates test execution and binds this extension to the selected SDK/TUI. Compatibility hosts share a focused set of grouping, navigation, native fullscreen input and session/prompt checks. Unit, parser, detailed formatting and publication-workflow tests run only on the primary host.
 
@@ -28,7 +28,7 @@ Test admission follows release capabilities: structured prompt sections from 0.8
 
 Regular and fullscreen modes both support compact tool rows, groups, tool navigation, message styling and checkpoints. Switching modes keeps the same transcript controls.
 
-To group calls and navigate beyond the visible rows, Transcript UI reads the full transcript in order. In fullscreen, this can make Pi-Bolt load older rows immediately and use more memory in long sessions. Pi-Bolt can still compact individual replies.
+To group calls and navigate beyond the visible rows, Transcript UI reads the full transcript in order. In fullscreen, this can make Pi-Bolt load older rows immediately and use more memory in long sessions. When Pi-Bolt compacts replies and tool rows while idle, open outputs stay open, folded groups stay folded, and the navigator keeps the same tool selected.
 
 Opening a saved transcript in fullscreen and switching between the two modes are tested on Pi-Bolt 1.4.0 (Pi 1.7.0) and 1.4.1 (Pi 1.9.0), both `darwin-arm64-jit`.
 

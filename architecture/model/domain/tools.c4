@@ -15,7 +15,7 @@ model {
       description 'The attached policy uses the exact tool name, recognized operation and settings. An exclusion, first matching rule or fallback chooses a key or a barrier.'
     }
     ordering = fact 'Local order and boundary roles' {
-      description 'The transcript adapter supplies mounted order, including barriers and recognized empty, completed tool-only responses. Code supplies sibling order inside one invocation. The adapters do not discover tools inside opaque transcript entries.'
+      description 'The transcript adapter supplies the complete chat order, including barriers and recognized empty, completed tool-only responses. Code supplies sibling order inside one invocation. The adapters do not discover tools inside opaque transcript entries.'
     }
     metrics = fact 'Measured and requested quantities' {
       description 'Returned Read text, successful Write input size and applied result diff are separate measurements. Generic output distinguishes text, image and unavailable output. A known zero is not an absent measurement. Requested quantities describe inputs, not application.'
@@ -27,10 +27,10 @@ model {
       description 'A common rule joins neighboring members with the same key. A transparent boundary passes without becoming a member; any other intervening item ends the run. A run can contain one member.'
     }
     group = projection 'Adjacent tool group' {
-      description 'Each adapter presents runs with multiple members and owns their group and member folds. One heading renderer uses the selected caption format: Activity projects each action and its evidence; Call counts activities. Neither changes membership or disclosure.'
+      description 'Each adapter owns the header fold for a run of multiple members. Pi owns native tool expansion; Code owns its projected item folds. One heading renderer uses the selected caption format: Activity projects each action and its evidence; Call counts activities. Neither changes membership or disclosure.'
     }
     disclosure = projection 'Disclosure target' {
-      description 'An attachment-local reference to a row, its parent and its expansion actions. The group role allows keyboard entry into its members. Neither role identifies an execution or selects a renderer.'
+      description 'An attachment-local reference to a row, its parent and its expansion actions. A group target allows keyboard entry into its members. A native tool and its compacted replacement share a selection key, not a control. The key neither identifies an execution nor selects a renderer.'
     }
 
     request -> operation 'Supplies supported patch request evidence'

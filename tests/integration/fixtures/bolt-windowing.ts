@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AgentSessionRuntime, AssistantMessageComponent, InteractiveMode, ModelRuntime, SessionManager, SettingsManager, VERSION,
+import { AgentSessionRuntime, AssistantMessageComponent, InteractiveMode, ModelRuntime, SessionManager, SettingsManager, ToolExecutionComponent, VERSION,
   createAgentSessionFromServices, createAgentSessionServices, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Markdown, stripTerminalSequences, type Component, type Terminal } from "@earendil-works/pi-tui";
 import product from "../../../src/index.js";
+import { defaultSettings, singleProfileSettings } from "../../../src/settings.js";
 
 type TuiMode = "regular" | "fullscreen";
 interface WindowedChat extends Component {
@@ -19,6 +20,11 @@ interface CompactableReply extends AssistantMessageComponent {
   compact(): boolean;
   isCompacted(): boolean;
   compactedCopy(): CompactableReply;
+}
+interface CompactableTool extends Component {
+  readonly expanded: boolean;
+  compact(): boolean;
+  compactedCopy(): CompactableTool;
 }
 interface ModeFixture {
   readonly renderer: unknown;
@@ -90,10 +96,29 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<void
     type: "click", button: "left", x: 5, y, width: viewport.width, height, screenX: 5, screenY: y,
     shift: false, alt: false, ctrl: false,
   });
+  const relocateTools = (before?: string) => {
+    const moves: { index: number; original: CompactableTool }[] = [];
+    for (const [index, row] of chat.mountedRows.entries()) {
+      if (!(row instanceof ToolExecutionComponent)) continue;
+      const original = row as unknown as CompactableTool;
+      if (original.compact()) moves.push({ index, original });
+    }
+    if (before !== undefined) assert.equal(draw(), before, "In-place compaction changed the tool layout");
+    return moves.map(({ index, original }) => {
+      const copy = original.compactedCopy();
+      chat.replaceMountedChild(index, copy);
+      assert.notEqual(copy, original);
+      assert.equal(chat.mountedRows[index], copy);
+      return { original, copy };
+    });
+  };
   const replay = () => { chat.clear(); mode.renderSessionEntries(manager.buildContextEntries()); };
   const group = /Read (?:32 files|\(32 calls)/;
 
   try {
+    const settings = defaultSettings();
+    settings.display.toolOutputSpacing = initial === "fullscreen" ? "inline" : "native";
+    writeFileSync(process.env.PI_TRANSCRIPT_UI_SETTINGS!, JSON.stringify({ version: 2, ...singleProfileSettings(settings) }));
     await mode.bindCurrentSessionExtensions();
     replay();
     const first = draw();
@@ -118,6 +143,46 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<void
       assert.ok(!members.includes("SAVED BODY"), "Opening a group must not open its members");
       navigator.handleInput("\x1b[B");
       navigator.handleInput("\r");
+      const selected = draw();
+      assert.deepEqual(selected.match(/SAVED BODY \d+/g), ["SAVED BODY 0"]);
+
+      const moved = relocateTools(selected);
+      assert.equal(moved.length, 1);
+      const { original, copy } = moved[0]!;
+      assert.match(navigation(), /2\/33\b/, "The navigator must stay on the relocated member");
+      assert.equal(draw(), selected, "The copy must keep the configured output gap");
+      navigator.handleInput("\r");
+      assert.ok(!draw().includes("SAVED BODY"));
+      assert.equal(copy.expanded, false);
+      assert.equal(original.expanded, true);
+      navigator.handleInput("\r");
+      assert.equal(draw(), selected, "Rebuilding the native body must keep the configured output gap");
+
+      mode.setToolsExpanded(true);
+      assert.equal(draw().match(/SAVED BODY \d+/g)?.length, 32);
+      navigator.handleInput("\x1b[A");
+      navigator.handleInput("\r");
+      assert.ok(!draw().includes("saved-0.txt"));
+
+      assert.equal(relocateTools().length, 32);
+      assert.match(navigation(), /1\/1\b/, "Relocation must not open a folded group");
+      assert.ok(!draw().includes("SAVED BODY"));
+      navigator.handleInput("\r");
+      assert.equal(draw().match(/SAVED BODY \d+/g)?.length, 32);
+      mode.setToolsExpanded(false);
+      assert.ok(!draw().includes("SAVED BODY"));
+
+      for (const row of chat.mountedRows) if (row instanceof ToolExecutionComponent) row.setExpanded(true);
+      assert.equal(draw().match(/SAVED BODY \d+/g)?.length, 32);
+      navigator.handleInput("\r");
+      assert.ok(!draw().includes("saved-0.txt"));
+      assert.equal(relocateTools().length, 32);
+      navigator.handleInput("\x0f");
+      assert.equal(draw().match(/SAVED BODY \d+/g)?.length, 32, "Bulk expansion before repaint must open the relocated group");
+      mode.setToolsExpanded(false);
+      assert.ok(!draw().includes("SAVED BODY"));
+      navigator.handleInput("\x1b[B");
+      navigator.handleInput("\r");
       assert.deepEqual(draw().match(/SAVED BODY \d+/g), ["SAVED BODY 0"]);
     } finally {
       navigator.handleInput("\x1b");
@@ -130,8 +195,27 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<void
     const scrolled = draw();
     assert.match(scrolled, group);
     assert.deepEqual(scrolled.match(/SAVED BODY \d+/g), ["SAVED BODY 0"]);
+    const toggleFirst = (frame: string) => {
+      const lines = frame.split("\n");
+      const y = lines.findIndex(line => line.includes("saved-0.txt"));
+      assert.ok(y >= 0);
+      assert.equal(click(lines.length, y)?.handled, true);
+    };
+    const moved = relocateTools();
+    assert.equal(moved.length, 1);
+    toggleFirst(scrolled);
+    assert.equal(moved[0]!.copy.expanded, false);
+    assert.equal(moved[0]!.original.expanded, true);
+    const closed = draw();
+    assert.ok(!closed.includes("SAVED BODY"));
+    toggleFirst(closed);
+    assert.deepEqual(draw().match(/SAVED BODY \d+/g), ["SAVED BODY 0"]);
+
+    assert.equal(relocateTools().length, 1);
     mode.setToolsExpanded(true);
+    toggleFirst(scrolled);
     const expanded = draw();
+    assert.ok(expanded.includes("SAVED BODY 0"), "Do not dispatch an old click after the layout changes");
     assert.ok(expanded.includes(checkpoint));
     assert.ok(expanded.includes("SAVED BODY 31"));
     checkGap(expanded, "Saved prose before thinking", "Thinking...");
@@ -141,7 +225,10 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<void
     assert.ok(reply.compact());
     const copy = reply.compactedCopy();
     chat.replaceMountedChild(replyIndex, copy);
-    const { height, label } = checkGap(draw(), "Saved prose before thinking", "Thinking...");
+
+    // Exercise both orders: a click just before the requested frame, or just after it.
+    const shown = initial === "fullscreen" ? expanded : draw();
+    const { height, label } = checkGap(shown, "Saved prose before thinking", "Thinking...");
     assert.notEqual(click(height, label - 1)?.handled, true);
     assert.ok(copy.isCompacted(), "The added row is not a control");
     assert.equal(click(height, label)?.handled, true);

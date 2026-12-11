@@ -1,4 +1,5 @@
 import type { Component } from "@earendil-works/pi-tui";
+import { isNativeBlockSpacer } from "./block-boundary.js";
 
 export type NativeToolBody = Component & { readonly children: Component[] };
 
@@ -9,26 +10,35 @@ interface BodyFrame {
   readonly top: number;
 }
 
-export function inlineNativeToolBody(host: Component, body: NativeToolBody, shouldInline: () => boolean = () => true): NativeToolBody {
-  const first = body.children[0];
-  const initial = first?.constructor.name === "Spacer" ? first.render(1) : undefined;
-  const separator = initial?.length === 1 && initial[0] === "" ? first : undefined;
+function readSeparator(first: Component | undefined): Component | undefined {
+  return isNativeBlockSpacer(first) ? first : undefined;
+}
+
+export function inlineNativeToolBody(host: Component, body: NativeToolBody,
+  shouldInline: () => boolean = () => true): NativeToolBody & { onCompact(): void } {
+  let separator: Component | "compacted" | undefined = readSeparator(body.children[0]);
   let frame: BodyFrame | undefined;
   const matches = (children: readonly Component[]) => frame?.rawChildren.length === children.length &&
     frame.rawChildren.every((child, index) => child === children[index]);
 
   return {
+    onCompact() {
+      // Pi-Bolt keeps the rendered lines but discards the shell that supplied the gap.
+      frame = undefined;
+      separator = "compacted";
+    },
     get children() {
       const children = body.children;
       return frame && matches(children) ? frame.children : children;
     },
     render(width) {
-      const currentChildren = body.children, rawChildren = [...currentChildren];
       const native = body.render(width);
+      const currentChildren = body.children, rawChildren = [...currentChildren];
+      if (separator === "compacted" && rawChildren.length) separator = readSeparator(rawChildren[0]);
       const definition: unknown = Reflect.get(host, "toolDefinition");
       const self = typeof definition === "object" && definition !== null && Reflect.get(definition, "renderShell") === "self";
       const contentHeight: unknown = Reflect.get(host, "selfRenderHeight");
-      const omitSeparator = shouldInline() && separator !== undefined && rawChildren[0] === separator;
+      const omitSeparator = shouldInline() && (separator === "compacted" || separator !== undefined && rawChildren[0] === separator);
       const top = omitSeparator && native[0] === "" &&
         (!self || (typeof contentHeight === "number" && contentHeight > 0)) ? 1 : 0;
       const lines = top ? native.slice(top) : native;

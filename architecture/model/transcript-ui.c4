@@ -10,7 +10,7 @@ model {
       description 'Registers Pi hooks, commands and shortcut; discovers the native interactive instance and owns attachment, reconfiguration and teardown. Gives the same TUI the outcome of a settings write interrupted by session replacement. Source: src/index.ts and src/native-mode.ts.'
     }
     rows = component 'Transcript rows and disclosure' {
-      description 'Adapts mounted Pi components for compact rows, adjacency groups and navigation. Attaches individual rows as they arrive and reconciles their order when drawn or navigated. Extends a verified suffix without regrouping the prefix. Projects user card fill and supported spacing from native layout evidence; maps clicks back to the same painted geometry. Pi owns the native list, theme and tool bodies; Pi-Bolt retains ownership of memory compaction and instance replacement. Source: src/wiring.ts, src/message-appearance.ts, src/assistant-spacing.ts, src/display.ts, src/bolt-message-render.ts and src/navigation.ts.'
+      description 'Presents compact tool rows and groups. Binds controls on append or replacement and reconciles the complete chat order on draw, navigation or disclosure. Verified appends keep existing groups. Pi owns the list, theme, tool bodies and idle compaction. The attachment carries group folds and selection across verified copies, derives card fill and spacing from native layout, and checks the painted frame before routing clicks across a replacement. Source: src/wiring.ts, src/navigation.ts, src/native-tool-body.ts, src/message-appearance.ts, src/assistant-spacing.ts, src/display.ts and src/bolt-message-render.ts.'
     }
     grouping = component 'Adjacent tool membership' {
       description 'Resolves rules and fallback keys from normalized tool facts. Computes local runs from keys and boundary roles without owning mounted components, bodies or folds. Source: src/grouping-policy.ts and src/adjacent-runs.ts.'
@@ -59,9 +59,9 @@ model {
     integration -> settings 'Loads the startup selection and opens a draft for the applied profile'
     integration -> intent 'Routes prompt, provider, message and session hooks'
 
-    rows -[hostSeam]-> pi.tui 'Decorates mounted chat and tool components and reads the native assistant block layout'
+    rows -[hostSeam]-> pi.tui 'Decorates mounted chat and tool components and observes native row copies and assistant block layout'
     rows -[publicApi]-> pi.tui 'Uses native text, theme and Bash syntax highlighting'
-    rows -> grouping 'Supplies normalized call facts and mounted order with boundary roles'
+    rows -> grouping 'Supplies normalized call facts and complete chat order with boundary roles'
     rows -> blockBoundaries 'Declares direct block starts and group continuations'
     rows -> summaries 'Supplies tool evidence, display policy and columns inside the shared transcript inset'
     rows -> code.items 'Attaches Code scopes and supplies the row and grouping toolkit'
