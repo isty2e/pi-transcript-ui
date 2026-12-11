@@ -207,6 +207,7 @@ export interface PresentationOptions {
   resolveIntent?(toolCallId: string): string | undefined;
   resolveParameters?(toolName: string): unknown;
   codemode?: CodemodePresentation;
+  replyRows?: WindowedReplyPresentation;
   onUnsupported?(toolName: string, error: unknown): void;
   onCleanupIncomplete?(source: CleanupSource, failure: CleanupIncomplete): void;
 }
@@ -289,9 +290,12 @@ function hasNativeUserPadding(component: Component): boolean {
     prototype === Box.prototype && child.render === boxRender) && Reflect.get(child, "paddingY") === 1;
 }
 
-function bindMessageAppearance(component: Component, role: MessageRole, appearance: () => TranscriptAppearance,
-    getTheme: PresentationOptions["getTheme"], spacing: BoltAssistantSpacing,
-    onFailure: (failure: CleanupOutcome) => void): MessageAppearanceBinding | undefined {
+type MessagePaint = { role: "assistant" } | { role: "user"; getTheme: PresentationOptions["getTheme"] };
+
+function bindMessageAppearance(component: Component, paintPolicy: MessagePaint, appearance: () => TranscriptAppearance,
+    spacing: BoltAssistantSpacing,
+    onFailure: (failure: CleanupOutcome) => void, ownsView: () => boolean = () => true): MessageAppearanceBinding | undefined {
+  const { role } = paintPolicy;
   const prototype = role === "user" ? userPrototype : assistantPrototype;
   const render = role === "user" ? userRender : assistantRender;
   const mouse = role === "user" ? containerMouse : assistantMouse;
@@ -305,7 +309,7 @@ function bindMessageAppearance(component: Component, role: MessageRole, appearan
   if (!hasNativeLiveRender()) return undefined;
 
   let active = true;
-  const compatible = () => active && prototype.render === render && prototype.handleMouse === mouse &&
+  const compatible = () => active && ownsView() && prototype.render === render && prototype.handleMouse === mouse &&
     Container.prototype.render === containerRender && Container.prototype.handleMouse === containerMouse &&
     component.render === paint && component.handleMouse === handleMouse && hasNativeLiveRender();
   const gutter = (width: number) => {
@@ -327,13 +331,13 @@ function bindMessageAppearance(component: Component, role: MessageRole, appearan
       lines = content;
     }
 
-    if (role === "user") {
+    if (paintPolicy.role === "user") {
       if (userMessagePadding === "flush" && hasNativeUserPadding(component)) {
         const unpadded = omitUserPadding(native);
         if (unpadded) { lines = unpadded; top = 1; }
       }
       if (layout || background !== "theme") {
-        const theme = getTheme();
+        const theme = paintPolicy.getTheme();
         lines = addMessageGutter(lines ?? native, layout, {
           width, native: userMessageBackground(theme, "theme"), color: userMessageBackground(theme, background),
         });
@@ -413,13 +417,82 @@ function bindMessageAppearance(component: Component, role: MessageRole, appearan
     ]);
   };
   try {
-    if (live) bolt?.markLive(paint, live);
+    if (live && bolt) {
+      bolt.markLive(paint, live);
+      bolt.markReports?.({ prototype: { render: paint } });
+    }
     Object.defineProperties(component, { render: ownRender, handleMouse: ownMouse });
     boltMessageRendering?.notify(component);
     return { ownsRender: compatible, release };
   } catch (error) {
     onFailure(release());
     throw error;
+  }
+}
+
+const nativeReplyAppearance = resolveAppearance();
+interface MountedReplyAppearance {
+  readonly binding: MessageAppearanceBinding;
+  appearance: (() => TranscriptAppearance) | undefined;
+}
+
+/** The host may evict a reply without notifying us. Only the native view keeps its rows alive. */
+export class WindowedReplyPresentation {
+  private readonly replies = new WeakMap<Component, MountedReplyAppearance>();
+  private readonly spacing = new BoltAssistantSpacing();
+  private active = true;
+
+  constructor(private readonly onError: (error: unknown) => void) {}
+
+  mount(value: unknown, replaces?: unknown): void {
+    const child = value as Component | undefined;
+    if (!this.active || !child || typeof child !== "object" || !isAssistant(child) || this.replies.has(child)) return;
+
+    const original = replaces as Component | undefined;
+    if (original && this.replies.has(original)) this.spacing.followCopy(original, child);
+    let row: MountedReplyAppearance | undefined;
+    const binding = bindMessageAppearance(child, { role: "assistant" }, () => row?.appearance?.() ?? nativeReplyAppearance,
+      this.spacing, cleanup => this.report(cleanup), () => this.active);
+    if (binding) {
+      row = { binding, appearance: undefined };
+      this.replies.set(child, row);
+    }
+  }
+
+  lendAppearance(child: Component, appearance: () => TranscriptAppearance): MessageAppearanceBinding | undefined {
+    const row = this.replies.get(child);
+    if (!row || row.appearance || !row.binding.ownsRender()) return undefined;
+    row.appearance = appearance;
+    const repaint = () => attemptCleanup("reply repaint", () => boltMessageRendering?.notify(child));
+    this.report(repaint());
+    return {
+      ownsRender: () => row.appearance === appearance && row.binding.ownsRender(),
+      release: () => {
+        if (row.appearance !== appearance) return COMPLETE;
+        row.appearance = undefined;
+        return repaint();
+      },
+    };
+  }
+
+  retire(residents: () => Iterable<unknown>): void {
+    this.active = false;
+    const outcomes: CleanupOutcome[] = [];
+    outcomes.push(attemptCleanup("resident replies", () => {
+      for (const value of residents()) {
+        const child = value as Component;
+        const row = this.replies.get(child);
+        if (!row) continue;
+        this.replies.delete(child);
+        outcomes.push(attemptCleanup("reply release", row.binding.release));
+      }
+    }));
+    this.report(combineCleanup(outcomes));
+  }
+
+  private report(cleanup: CleanupOutcome): void {
+    if (cleanup.kind === "cleanup-incomplete")
+      reportSafely(() => this.onError(new AggregateError(cleanup.failures.map(failure => failure.error), "Reply presentation cleanup is incomplete")));
   }
 }
 
@@ -880,7 +953,9 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       const role = isAssistant(child) ? "assistant"
         : stylesUserCard(appearance) && userPrototype && Reflect.getPrototypeOf(child) === userPrototype ? "user" : undefined;
       if (!role) return;
-      const binding = bindMessageAppearance(child, role, () => appearance, options.getTheme, spacing,
+      const loan = role === "assistant" ? options.replyRows?.lendAppearance(child, () => appearance) : undefined;
+      const paint: MessagePaint = role === "assistant" ? { role } : { role, getTheme: options.getTheme };
+      const binding = loan ?? bindMessageAppearance(child, paint, () => appearance, spacing,
         failure => reportCleanup({ kind: "attachment" }, failure));
       if (binding) messageLooks.set(child, binding);
     } catch (error) {
@@ -916,6 +991,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     if (!active || releases.has(child) || declined.has(child)) return;
     const priorAssistantRole = pendingAssistantBridges.delete(child) ? GROUP_BRIDGE : GROUP_BARRIER;
     if (!isTool(child)) {
+      observeMessageAppearance(child);
       if (isAssistant(child)) {
         const original = child.updateContent;
         const descriptor = Object.getOwnPropertyDescriptor(child, "updateContent");
@@ -965,7 +1041,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
         try {
           Object.defineProperty(child, "updateContent", expected);
           if (compactedCopy) Object.defineProperty(child, "compactedCopy", compactedCopy);
-          assistantObservations.set(child, { update, role: assistantGroupingRole(child, false, priorAssistantRole) });
+          assistantObservations.set(child, { update, role: assistantGroupingRole(child, messageLooks.get(child)?.ownsRender(), priorAssistantRole) });
           releases.set(child, release);
         } catch (error) {
           declined.add(child);
@@ -974,7 +1050,6 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
           else reportCleanup({ kind: "attachment" }, cleanup);
         }
       }
-      observeMessageAppearance(child);
       return;
     }
     let capability: FileCapabilities = { mutation: undefined, read: undefined };

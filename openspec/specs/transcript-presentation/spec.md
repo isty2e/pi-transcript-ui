@@ -395,6 +395,16 @@ Across transcript appearances, a visible thinking block following prose within o
 - **THEN** the spacing is preserved without reopening the reply
 - **AND** the reply can still be restored by its native interaction
 
+#### Scenario: A Markdown decorator changes how prose or thinking is drawn
+
+- **WHEN** a compatible reply keeps its native block structure and controls while a renderer decorates its Markdown
+- **THEN** the blank row is determined from the displayed blocks, without duplicating spacing or changing the decorator's output
+
+#### Scenario: Pi renders a reply in a windowed transcript
+
+- **WHEN** a compatible host paints a reply in a windowed view
+- **THEN** prose and following visible thinking are separated without loading deferred history or enabling whole-transcript presentation
+
 ### Requirement: Apply transcript appearances to tool groups
 
 Classic SHALL keep its disclosure markers. Alternate appearances SHALL style existing groups in the transcript and among Code siblings without changing group membership, renderer-owned bodies, or disclosure targets. All appearances SHALL use the same evidenced counts, metrics, user headings and status with the same resolved caption format and available width.

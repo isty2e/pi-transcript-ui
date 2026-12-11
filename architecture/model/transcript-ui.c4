@@ -7,7 +7,7 @@ model {
     description 'In-process Pi extension. Adds transcript presentation and optional intent without taking ownership of tools or session history.'
 
     integration = component 'Extension integration' {
-      description 'Registers Pi hooks, commands and shortcut; discovers the native interactive instance and owns attachment, reconfiguration and teardown. Shares full-document admission across transcript rows and native entry presentation. Gives the same TUI the outcome of a settings write interrupted by session replacement. Source: src/index.ts, src/native-mode.ts and src/native-transcript.ts.'
+      description 'Registers Pi hooks, commands and shortcut; discovers the native interactive instance and owns attachment, reconfiguration and teardown. Shares full-document admission across transcript rows and native entry presentation. Observes reply mounts independently of full-document admission. Gives the same TUI the outcome of a settings write interrupted by session replacement. Source: src/index.ts, src/native-mode.ts and src/native-transcript.ts.'
     }
     rows = component 'Transcript rows and disclosure' {
       description 'Adapts mounted Pi components for compact rows, adjacency groups and navigation. Attaches individual rows as they arrive and reconciles their order when drawn or navigated. Extends a verified suffix without regrouping the prefix. Projects user card fill and supported spacing from native layout evidence; maps clicks back to the same painted geometry. Pi owns the native list, theme and tool bodies; Pi-Bolt retains ownership of memory compaction and instance replacement. Source: src/wiring.ts, src/message-appearance.ts, src/assistant-spacing.ts, src/display.ts, src/bolt-message-render.ts and src/navigation.ts.'

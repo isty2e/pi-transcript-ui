@@ -3,6 +3,7 @@ import { isRecord } from "./intent.js";
 
 const OWNER = Symbol.for("pi-transcript-ui.transcript-windowing.v1");
 const transitions = ["renderEndFirst", "renderWholeDocument"] as const;
+const rowMounts = ["addChild", "materialize", "replaceMountedChild"] as const;
 type Transition = (this: unknown, ...args: unknown[]) => unknown;
 interface WindowingHost extends Record<string, unknown> {
   addDeferredChild: Transition;
@@ -37,6 +38,15 @@ interface ViewChanges {
   beforeWindowing(): void;
   afterTransition(): void;
   onError(error: unknown): void;
+  replyRows?: {
+    mount(row: unknown, replaces?: unknown): void;
+    retire(residents: () => Iterable<unknown>): void;
+  };
+}
+
+function residentRows(host: WindowingHost): Iterable<unknown> {
+  const rows = host.residentChildren as Iterable<unknown> | undefined;
+  return typeof rows?.[Symbol.iterator] === "function" ? rows : [];
 }
 
 export function observeTranscriptWindowing(container: unknown, tui: unknown, changes: ViewChanges): TranscriptWindowing | undefined {
@@ -52,15 +62,20 @@ export function observeTranscriptWindowing(container: unknown, tui: unknown, cha
     if (Object.hasOwn(host, OWNER)) return undefined;
   }
 
-  const methods = transitions.map(name => ({
+  const method = <Name extends string>(name: Name) => ({
     name, original: container[name], own: Object.getOwnPropertyDescriptor(container, name),
-  }));
-  if (methods.some(({original, own}) => typeof original !== "function" ||
-      own !== undefined && (!own.configurable || !("value" in own)))) return undefined;
+  });
+  const canWrap = ({original, own}: ReturnType<typeof method>) => typeof original === "function" &&
+    (own === undefined || own.configurable && "value" in own);
+  const methods = transitions.map(method);
+  if (!methods.every(canWrap)) return undefined;
+  const mounts = changes.replyRows && "residentChildren" in host && "mountedRows" in host
+    ? rowMounts.map(method) : undefined;
 
   let active = true;
   // The initial TUI mode distinguishes an empty fullscreen window from a full document.
   let whole = tui.mode === "regular" && host.isHoldingBack === false;
+  let retireRows: (() => void) | undefined;
   const installed: { name: string; own: PropertyDescriptor | undefined; wrapper: Transition }[] = [];
   const owner = { protocol: 1, container, get active() { return active; }, get wholeDocument() { return active && whole; }, dispose };
   function report(error: unknown): void {
@@ -70,6 +85,9 @@ export function observeTranscriptWindowing(container: unknown, tui: unknown, cha
     active = false;
     whole = false;
     const errors: unknown[] = [];
+    const retire = retireRows;
+    retireRows = undefined;
+    try { retire?.(); } catch (error) { errors.push(error); }
     for (const {name, own, wrapper} of installed) {
       try {
         if (Object.getOwnPropertyDescriptor(host, name)?.value !== wrapper) continue;
@@ -80,6 +98,10 @@ export function observeTranscriptWindowing(container: unknown, tui: unknown, cha
     if (!errors.length && Object.getOwnPropertyDescriptor(host, OWNER)?.value === owner && !Reflect.deleteProperty(host, OWNER))
       errors.push(new Error("Could not release transcript view observation ownership"));
     if (errors.length) throw new AggregateError(errors, "Transcript view observation cleanup is incomplete");
+  }
+  function wrap(name: string, own: PropertyDescriptor | undefined, wrapper: Transition): void {
+    installed.push({name, own, wrapper});
+    Object.defineProperty(host, name, { ...(own ?? {configurable: true, writable: true}), value: wrapper });
   }
 
   try {
@@ -102,8 +124,34 @@ export function observeTranscriptWindowing(container: unknown, tui: unknown, cha
         }
         return result;
       };
-      installed.push({name, own, wrapper});
-      Object.defineProperty(container, name, { ...(own ?? {configurable: true, writable: true}), value: wrapper });
+      wrap(name, own, wrapper);
+    }
+
+    const replies = changes.replyRows;
+    if (replies && mounts?.every(canWrap)) {
+      const mounted = (row: unknown, replaces?: unknown) => {
+        try { replies.mount(row, replaces); } catch (error) { report(error); }
+      };
+      retireRows = () => replies.retire(() => residentRows(host));
+      // Observe lazy rows when Pi constructs them, not when Pi stores their factories.
+      for (const {name, original, own} of mounts) {
+        const call = original as Transition;
+        wrap(name, own, function (...args) {
+          if (!active || this !== host) return Reflect.apply(call, this, args);
+          let replaced: unknown;
+          if (name === "replaceMountedChild" && typeof args[0] === "number") {
+            try {
+              const rows = host.mountedRows;
+              if (Array.isArray(rows)) replaced = rows[args[0]];
+            }
+            catch (error) { report(error); }
+          }
+          const result = Reflect.apply(call, this, args);
+          if (active) mounted(name === "materialize" ? result : args[name === "addChild" ? 0 : 1], replaced);
+          return result;
+        });
+      }
+      for (const row of residentRows(host)) mounted(row);
     }
   } catch (error) {
     try { dispose(); }

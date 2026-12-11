@@ -15,6 +15,7 @@ function readBoltMessageRendering() {
   if (!assistant) return undefined;
 
   const markLive: unknown = Reflect.get(Tui, "markLiveRender");
+  const markReports: unknown = Reflect.get(Tui, "markReportsChanges");
   const notify: unknown = Reflect.get(Tui, "reportRenderChange");
   const lines: unknown = Reflect.get(Tui, "LiveLineArray");
   const renderLive: unknown = Reflect.get(assistant, "renderLive");
@@ -26,6 +27,8 @@ function readBoltMessageRendering() {
 
   return {
     markLive: markLive as (paint: Component["render"], live: LivePaint) => void,
+    markReports: typeof markReports === "function" ? markReports as
+      (type: { prototype: Pick<Component, "render"> }) => void : undefined,
     notify: notify as (component: Component) => void,
     Lines: lines as new () => BoltLiveLines & { lines: string[] },
     renderLive: renderLive as (this: Component, width: number) => BoltLiveLines,

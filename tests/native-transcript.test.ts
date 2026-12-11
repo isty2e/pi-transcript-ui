@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initTheme, ToolExecutionComponent, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { Component } from "@earendil-works/pi-tui";
+import { Text, type Component } from "@earendil-works/pi-tui";
 import { expect, it, vi } from "vitest";
 import transcriptUi from "../src/index.js";
 import * as nativeMode from "../src/native-mode.js";
@@ -76,6 +76,39 @@ it("follows the host's view transitions, not a stale mode label or a native docu
     expect(transcriptRows(chat, first)).toBe(chat.mountedChildren);
     expect(fresh.afterTransition).toHaveBeenCalledOnce();
   } finally { first.dispose(); }
+});
+
+it("observes native row construction and replacement without touching deferred history", () => {
+  const chat = new WindowedChat();
+  const saved = new Text("saved"), copy = new Text("copy"), live = new Text("live");
+  const factory = vi.fn(() => saved);
+  const native = Object.assign(chat, {
+    residentChildren: chat.mountedChildren,
+    mountedRows: chat.mountedChildren,
+    materialize: (create: () => Component) => create(),
+    replaceMountedChild: (index: number, row: Component) => { chat.mountedChildren[index] = row; },
+  });
+  const changes = callbacks(), mount = vi.fn();
+  const retire = vi.fn((residents: () => Iterable<unknown>) => [...residents()]);
+  const observation = observeTranscriptWindowing(native, { mode: "fullscreen" }, { ...changes, replyRows: { mount, retire } })!;
+  try {
+    expect(factory).not.toHaveBeenCalled();
+    expect(mount).not.toHaveBeenCalled();
+    native.addChild(live);
+    expect(mount).toHaveBeenCalledWith(live, undefined);
+    expect(native.materialize(factory)).toBe(saved);
+    expect(mount).toHaveBeenCalledWith(saved, undefined);
+    native.addChild(saved);
+    native.replaceMountedChild(1, copy);
+    expect(mount).toHaveBeenCalledWith(copy, saved);
+    expect(chat.readAll).not.toHaveBeenCalled();
+  } finally { observation.dispose(); }
+
+  expect(retire).toHaveReturnedWith([live, copy]);
+  mount.mockClear();
+  expect(native.materialize(factory)).toBe(saved);
+  expect(mount).not.toHaveBeenCalled();
+  expect(changes.onError).not.toHaveBeenCalled();
 });
 
 it("does not wrap a concurrent observer or revive it after an incomplete retirement", () => {
