@@ -3,6 +3,7 @@ import { UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, type Component, type MarkdownTheme } from "@earendil-works/pi-tui";
 import { hasBlockGap, isNativeBlockSpacer, type BlockSpacing } from "../block-boundary.js";
 import { isRecord } from "../intent.js";
+import { canReadWholeTranscript, transcriptRows, type TranscriptWindowing } from "../native-transcript.js";
 import { entryNotice, messageNotice, noticeEnrichment, type Notice } from "../notices/source.js";
 import { OrdinaryNoticeView } from "../notices/pi.js";
 import { currentCheckpointReader, type CheckpointSource } from "./source.js";
@@ -14,7 +15,7 @@ const METHODS = ["renderSessionEntries", "addMessageToChat", "addCompactionCostN
 type NativeMethod = (this: unknown, ...args: unknown[]) => unknown;
 type PaintEntryTitle = (kind: "notice" | "compaction", title: string) => string;
 interface Mode {
-  readonly chatContainer: { children: Component[] };
+  readonly chatContainer: unknown;
   readonly sessionManager: CheckpointSource;
   readonly session?: {
     readonly model?: unknown;
@@ -68,9 +69,9 @@ function noticeSlot(mount: MountedNotice): Component {
   return typeof mount.placement === "object" ? mount.placement.slot.replacement : mount.original;
 }
 
-function nativeMode(value: unknown): Mode {
-  if (!isRecord(value) || !Object.isExtensible(value) || !isRecord(value.chatContainer) ||
-      !Array.isArray(value.chatContainer.children) || !isRecord(value.sessionManager) ||
+function nativeMode(value: unknown, windowing: TranscriptWindowing | undefined): Mode {
+  if (!isRecord(value) || !Object.isExtensible(value) ||
+      !transcriptRows(value.chatContainer, windowing) || !isRecord(value.sessionManager) ||
       !isRecord(value.ui) || typeof value.ui.requestRender !== "function" ||
       typeof value.getMarkdownThemeWithSettings !== "function") throw new Error("Unsupported native compaction view");
   for (const method of ["getSessionId", "getLeafId", "getEntry"])
@@ -96,13 +97,18 @@ export class CompactionAttachment {
   private readonly patches: Patch[] = [];
   private current: () => CompactionEntry | undefined;
 
-  constructor(private readonly mode: Mode, private readonly paintTitle: PaintEntryTitle, private readonly blockSpacing: () => BlockSpacing) {
+  constructor(private readonly mode: Mode, private readonly paintTitle: PaintEntryTitle, private readonly blockSpacing: () => BlockSpacing,
+    private readonly windowing: TranscriptWindowing | undefined) {
     this.current = currentCheckpointReader(() => mode.sessionManager);
   }
 
   get isActive(): boolean { return this.active; }
 
-  private chat(): Component[] { return this.mode.chatContainer.children; }
+  private chat(): Component[] {
+    const rows = transcriptRows(this.mode.chatContainer, this.windowing);
+    if (!rows) throw new Error("Native checkpoint slots are not available");
+    return rows;
+  }
   private key(id: string): string { return entryKey(this.mode.sessionManager.getSessionId(), id); }
 
   private prune(): void {
@@ -396,14 +402,15 @@ export class CompactionRuntime {
 
   constructor(private readonly paintTitle: PaintEntryTitle, private readonly blockSpacing: () => BlockSpacing) {}
 
-  attach(value: unknown): CompactionAttachment | undefined {
+  attach(value: unknown, windowing?: TranscriptWindowing): CompactionAttachment | undefined {
     if (isRecord(value)) {
+      if (!canReadWholeTranscript(value.chatContainer, windowing)) return undefined;
       const previous: unknown = Object.getOwnPropertyDescriptor(value, OWNER)?.value;
       if (isRecord(previous) && previous.protocol === 1 && previous.isActive === false && typeof previous.dispose === "function")
         Reflect.apply(previous.dispose, previous, []);
     }
     if (isRecord(value) && Object.hasOwn(value, "renderSessionEntries")) return undefined;
-    const attachment = new CompactionAttachment(nativeMode(value), this.paintTitle, this.blockSpacing);
+    const attachment = new CompactionAttachment(nativeMode(value, windowing), this.paintTitle, this.blockSpacing, windowing);
     this.owned.add(attachment);
     try { attachment.install(); return attachment; }
     catch (error) {

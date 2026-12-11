@@ -5,11 +5,12 @@ import { AgentSessionRuntime, InteractiveMode, ModelRuntime, SessionManager, Set
   createAgentSessionServices, createAgentSessionFromServices, createCodemodeExtension,
   type ExtensionAPI, type ExtensionContext, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Container, MouseRegion, Text, stripTerminalSequences, type Component, type Terminal } from "@earendil-works/pi-tui";
-import { attachTranscriptPresentation, type NativeToolComponent } from "../../../src/wiring.js";
+import { attachTranscriptPresentation } from "../../../src/wiring.js";
 import { CodemodeRuntime } from "../../../src/codemode/pi.js";
 import { CodemodePresentation } from "../../../src/codemode/view.js";
 import type { CodeLayout } from "../../../src/settings.js";
 import { observeNativeMode, type NativeModeObservation } from "../../../src/native-mode.js";
+import { observeTranscriptWindowing, transcriptRows, type TranscriptWindowing } from "../../../src/native-transcript.js";
 
 interface ModeFixtureAccess {
   ui: Container;
@@ -30,6 +31,7 @@ export default function codemodeFixture(pi: ExtensionAPI) {
     let session: Awaited<ReturnType<typeof createAgentSessionFromServices>>["session"] | undefined;
     let runtime: CodemodeRuntime | undefined, presentation: CodemodePresentation | undefined;
     let observation: NativeModeObservation | undefined;
+    let windowing: TranscriptWindowing | undefined;
     let mode: InteractiveMode | undefined, detach: ReturnType<typeof attachTranscriptPresentation> | undefined;
     let layout: CodeLayout = "items", ownSource = false, executed = 0, requests = 0;
     let terminalStarts = 0, terminalWrites = 0, invalidateChild: (() => void) | undefined;
@@ -86,18 +88,23 @@ export default function codemodeFixture(pi: ExtensionAPI) {
       const terminal: Terminal = { columns: 100, rows: 40, kittyProtocolActive: false,
         start() { terminalStarts++; }, stop() {}, drainInput: async () => {}, write() { terminalWrites++; }, moveBy() {},
         hideCursor() {}, showCursor() {}, clearLine() {}, clearFromCursor() {}, clearScreen() {}, setTitle() {}, setProgress() {}, setProgramStatus() {} };
-      mode = new InteractiveMode(owner, { terminal });
+      const options = { terminal, tuiMode: "regular" as const };
+      mode = new InteractiveMode(owner, options);
       const access = mode as unknown as ModeFixtureAccess;
 
       // Keep native construction/binding/dispatch, but bypass startup's managed tools and terminal negotiation.
       access.ui.addChild(access.documentContainer); access.isInitialized = true;
       await access.bindCurrentSessionExtensions();
       access.renderSessionEntries(session.sessionManager.buildContextEntries());
+      windowing = observeTranscriptWindowing(access.chatContainer, access.ui, {
+        beforeWindowing() { detach?.(); }, afterTransition() {}, onError() {},
+      });
+      assert.ok(windowing?.wholeDocument, "The fixture requires Pi-Bolt's regular full-document view");
       presentation = new CodemodePresentation(runtime!);
       const attach = () => attachTranscriptPresentation(access.ui, {
         getTheme: () => ({ bold: text => text, fg: (_style, text) => text }), requestRender() { requests++; },
         codemode: presentation!, showCodeSections: true, resolveParameters: name => runtime!.parameters(name),
-      });
+      }, windowing);
       detach = attach();
       const render = () => access.chatContainer.render(100).map(stripTerminalSequences).join("\n");
       const emit = async (event: Record<string, unknown>) => {
@@ -115,7 +122,8 @@ export default function codemodeFixture(pi: ExtensionAPI) {
         if (selected) { detach(); layout = "flat"; detach = attach(); }
         const id = selected ? "selected" : "native";
         await emit({ type: "tool_execution_start", toolName: "codemode", toolCallId: id, args: { code: "return 'SOURCE-CODE'" } });
-        const parent = access.chatContainer.children[0] as unknown as NativeToolComponent;
+        const parent: Component | undefined = transcriptRows(access.chatContainer, windowing)?.[0];
+        assert.ok(parent);
         await emit({ type: "tool_execution_start", parentToolCallId: id, toolName: "fixture_child", toolCallId: `${id}/1`, args: {} });
         await emit({ type: "tool_execution_end", parentToolCallId: id, toolName: "fixture_child", toolCallId: `${id}/1`,
           result: { content: [{ type: "text", text: "CHILD BODY" }] }, isError: false, durationMs: 1 });
@@ -135,7 +143,7 @@ export default function codemodeFixture(pi: ExtensionAPI) {
         source!.setExpanded(true);
         assert.ok(render().includes("CHILD CALL"));
 
-        const currentSource = () => Reflect.get(parent, "callRendererComponent") as Component;
+        const currentSource = (): Component => Reflect.get(parent, "callRendererComponent") as Component;
         if (selected) {
           assert.ok(!render().includes("SOURCE-CODE"));
           currentSource().handleMouse?.({ type: "click", button: "left", x: 0, y: 0, width: 100, height: 1,
@@ -164,7 +172,8 @@ export default function codemodeFixture(pi: ExtensionAPI) {
         assert.ok(!restored.includes("ORIGINAL BODY"));
         const bodies = () => detach!.targets().slice(1).map(target =>
           (target as unknown as { children: Component[] }).children[1]!.render(100));
-        const indentedBodies = bodies(), sourceLines = currentSource().render(100);
+        const indentedBodies = bodies();
+        const sourceLines: readonly string[] = currentSource().render(100);
         assert.equal(detach.targets()[1]!.label.match(/^ */)![0].length, 2);
         detach(); layout = "flat"; detach = attach(); render();
         assert.equal(detach.targets()[1]!.label.match(/^ */)![0].length, 2, "Unverified scopes retain nested headings");
@@ -249,7 +258,7 @@ export default function codemodeFixture(pi: ExtensionAPI) {
       writeFileSync(output, JSON.stringify({ ok: false, version: VERSION, cases, error: String(error), stack: error instanceof Error ? error.stack : undefined }));
     } finally {
       detach?.(); presentation?.dispose(); runtime?.shutdown();
-      observation?.dispose();
+      windowing?.dispose(); observation?.dispose();
       (mode as unknown as ModeFixtureAccess | undefined)?.stop(); session?.dispose(); context.shutdown();
     }
   });
