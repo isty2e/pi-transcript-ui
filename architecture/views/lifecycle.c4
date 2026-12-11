@@ -45,7 +45,7 @@ views {
 
   dynamic view attachment-lifecycle {
     title 'Attach, reconfigure and detach transcript presentation'
-    description 'Interactive full-document path. Native-mode discovery for Code, checkpoints and notices is separate from widget attachment, but both use the same admission for whole-transcript access. Overlapping session replacements share one cleanup and wait for an already submitted settings swap. The same TUI receives a single outcome without retaining the retired context or writing to Pi history.'
+    description 'One attachment follows the chat across display modes. Native-mode discovery for Code, checkpoints and notices is separate from widget attachment. Overlapping session replacements share one cleanup and wait for an already submitted settings swap. The same TUI receives a single outcome without retaining the retired context or writing to Pi history.'
     variant sequence
 
     pi.agent -> transcript.integration 'session_start: scope lifecycle to the current session'
@@ -68,7 +68,7 @@ views {
     transcript.integration -> transcript.code.sources 'Stop observation and release capture'
     transcript.integration -> transcript.rows 'Close navigation, then detach row and disclosure state'
     transcript.integration -> transcript.compaction 'Restore owned checkpoint and notice slots'
-    transcript.integration -> pi.tui 'Release native view observation and discovery'
+    transcript.integration -> pi.tui 'Release native instance discovery'
     transcript.integration -> transcript.code.items 'Dispose Code presentation scopes'
     transcript.integration -> pi.tui 'Remove the attachment widget'
   }
@@ -88,22 +88,6 @@ views {
 
     pi.agent -> transcript.integration 'Compose a later request'
     transcript.integration -> transcript.intent 'Prepare compatible purpose fields when enabled'
-  }
-
-  dynamic view transcript-windowing {
-    title 'Keep native transcript windowing'
-    description 'Pi-Bolt owns which rows exist in a windowed view. Whole-transcript projections require a complete document in a live view. Native reads for search, selection or exit output do not resume projection.'
-    variant sequence
-
-    pi.tui -> transcript.integration 'Begin the transition from a full document to a windowed view'
-    transcript.integration -> transcript.rows 'Retire full-document tool, Code and message styling'
-    transcript.integration -> transcript.compaction 'Restore native checkpoints and notices before the transition'
-    transcript.integration -> pi.tui 'Return control to the host without requesting the complete document'
-    pi.tui -> transcript.integration 'Mount a reply in the window'
-    transcript.integration -> transcript.rows 'Apply reply-local prose-to-thinking spacing'
-    pi.tui -> transcript.integration 'Complete a later transition to a live full-document view'
-    transcript.integration -> transcript.compaction 'Resume native entry observation'
-    transcript.integration -> transcript.rows 'Reattach compatible row presentation'
   }
 
   dynamic view publish-code-tool-activity {

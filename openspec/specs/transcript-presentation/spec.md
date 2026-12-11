@@ -283,26 +283,30 @@ After a tool-row attachment failure, tool rows and dependent Code display SHALL 
 - **WHEN** tool-row attachment fails but the checkpoint projection's own source and attachment are valid
 - **THEN** the tool rows and dependent Code display use Pi's original presentation and the checkpoint remains independently available
 
-### Requirement: Preserve native transcript windowing
+### Requirement: Preserve transcript presentation across display modes
 
-The extension SHALL NOT materialize the whole transcript while the host manages a windowed view. A resident slice SHALL NOT stand in for the whole transcript. Where windowing prevents safe projection, the extension SHALL keep the affected original presentation and controls and report the limitation. Full-document views SHALL remain eligible under their existing contracts.
+On compatible hosts, regular and fullscreen views SHALL provide the same configured transcript presentation and tool navigation. The extension SHALL use the complete transcript order for grouping and navigation, even when this requires the host to load earlier rows. Preserving deferred loading at the expense of these features is a non-goal.
 
 #### Scenario: Opening or redrawing a windowed transcript
 
-- **WHEN** the host supplies a windowed transcript, even if no rows have been deferred yet
-- **THEN** attachment and ordinary interaction do not force deferred rows to be materialized
-- **AND** whole-transcript projections without a compatible boundary leave the original message, tool and checkpoint presentation available
+- **WHEN** the host supplies a windowed transcript
+- **THEN** supported saved and live rows use the configured message, tool, Code, checkpoint and notice presentation
+- **AND** tool groups and their members can be expanded independently
+
+#### Scenario: A group spans a window boundary
+
+- **WHEN** only part of a run of related calls fits in the viewport
+- **THEN** the group includes the entire run and navigation can reach its members in transcript order
 
 #### Scenario: Switching between full-document and windowed views
 
-- **WHEN** a supported native host enables windowing while whole-transcript projections are active
-- **THEN** the affected projections are retired before the host adopts the windowed view
-- **AND** a later full-document view can resume compatible presentation without re-executing tools
+- **WHEN** a supported native host switches modes
+- **THEN** the same transcript controls and presentation remain usable without re-executing tools
 
 #### Scenario: A host prints the transcript while leaving a windowed session
 
 - **WHEN** the host switches to a full-document layout solely to print the transcript during exit
-- **THEN** the extension does not resume suspended projection for that output
+- **THEN** the extension does not start a new attachment for that output
 
 ### Requirement: Keep per-component fallback and cleanup local
 
@@ -403,7 +407,7 @@ Across transcript appearances, a visible thinking block following prose within o
 #### Scenario: Pi renders a reply in a windowed transcript
 
 - **WHEN** a compatible host paints a reply in a windowed view
-- **THEN** prose and following visible thinking are separated without loading deferred history or enabling whole-transcript presentation
+- **THEN** prose and following visible thinking are separated by the same blank row as in a full-document view
 
 ### Requirement: Apply transcript appearances to tool groups
 

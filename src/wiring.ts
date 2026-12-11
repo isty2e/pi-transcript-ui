@@ -25,7 +25,6 @@ import { failureEmphasisKey, resolveAppearance, type AppearancePreset, type Tran
 import { boltMessageRendering, type BoltLiveLines } from "./bolt-message-render.js";
 import { BoltAssistantSpacing, assistantSpacing, spaceThinking } from "./assistant-spacing.js";
 import { shellSessionSummary } from "./shell-session-summary.js";
-import { canReadWholeTranscript, hasTranscriptWindowing, transcriptRows, type TranscriptWindowing } from "./native-transcript.js";
 
 /** Structural boundary for the actual Pi instance, not a locally imported class. */
 export interface NativeToolComponent extends Component {
@@ -48,6 +47,7 @@ export interface NativeToolComponent extends Component {
   clear(): void;
 }
 interface ChatContainer extends Component {
+  children: Component[];
   addChild(child: Component): void;
   removeChild(child: Component): void;
   clear(): void;
@@ -207,7 +207,6 @@ export interface PresentationOptions {
   resolveIntent?(toolCallId: string): string | undefined;
   resolveParameters?(toolName: string): unknown;
   codemode?: CodemodePresentation;
-  replyRows?: WindowedReplyPresentation;
   onUnsupported?(toolName: string, error: unknown): void;
   onCleanupIncomplete?(source: CleanupSource, failure: CleanupIncomplete): void;
 }
@@ -290,12 +289,9 @@ function hasNativeUserPadding(component: Component): boolean {
     prototype === Box.prototype && child.render === boxRender) && Reflect.get(child, "paddingY") === 1;
 }
 
-type MessagePaint = { role: "assistant" } | { role: "user"; getTheme: PresentationOptions["getTheme"] };
-
-function bindMessageAppearance(component: Component, paintPolicy: MessagePaint, appearance: () => TranscriptAppearance,
-    spacing: BoltAssistantSpacing,
-    onFailure: (failure: CleanupOutcome) => void, ownsView: () => boolean = () => true): MessageAppearanceBinding | undefined {
-  const { role } = paintPolicy;
+function bindMessageAppearance(component: Component, role: MessageRole, appearance: () => TranscriptAppearance,
+    getTheme: PresentationOptions["getTheme"], spacing: BoltAssistantSpacing,
+    onFailure: (failure: CleanupOutcome) => void): MessageAppearanceBinding | undefined {
   const prototype = role === "user" ? userPrototype : assistantPrototype;
   const render = role === "user" ? userRender : assistantRender;
   const mouse = role === "user" ? containerMouse : assistantMouse;
@@ -309,7 +305,7 @@ function bindMessageAppearance(component: Component, paintPolicy: MessagePaint, 
   if (!hasNativeLiveRender()) return undefined;
 
   let active = true;
-  const compatible = () => active && ownsView() && prototype.render === render && prototype.handleMouse === mouse &&
+  const compatible = () => active && prototype.render === render && prototype.handleMouse === mouse &&
     Container.prototype.render === containerRender && Container.prototype.handleMouse === containerMouse &&
     component.render === paint && component.handleMouse === handleMouse && hasNativeLiveRender();
   const gutter = (width: number) => {
@@ -331,13 +327,13 @@ function bindMessageAppearance(component: Component, paintPolicy: MessagePaint, 
       lines = content;
     }
 
-    if (paintPolicy.role === "user") {
+    if (role === "user") {
       if (userMessagePadding === "flush" && hasNativeUserPadding(component)) {
         const unpadded = omitUserPadding(native);
         if (unpadded) { lines = unpadded; top = 1; }
       }
       if (layout || background !== "theme") {
-        const theme = paintPolicy.getTheme();
+        const theme = getTheme();
         lines = addMessageGutter(lines ?? native, layout, {
           width, native: userMessageBackground(theme, "theme"), color: userMessageBackground(theme, background),
         });
@@ -427,72 +423,6 @@ function bindMessageAppearance(component: Component, paintPolicy: MessagePaint, 
   } catch (error) {
     onFailure(release());
     throw error;
-  }
-}
-
-const nativeReplyAppearance = resolveAppearance();
-interface MountedReplyAppearance {
-  readonly binding: MessageAppearanceBinding;
-  appearance: (() => TranscriptAppearance) | undefined;
-}
-
-/** The host may evict a reply without notifying us. Only the native view keeps its rows alive. */
-export class WindowedReplyPresentation {
-  private readonly replies = new WeakMap<Component, MountedReplyAppearance>();
-  private readonly spacing = new BoltAssistantSpacing();
-  private active = true;
-
-  constructor(private readonly onError: (error: unknown) => void) {}
-
-  mount(value: unknown, replaces?: unknown): void {
-    const child = value as Component | undefined;
-    if (!this.active || !child || typeof child !== "object" || !isAssistant(child) || this.replies.has(child)) return;
-
-    const original = replaces as Component | undefined;
-    if (original && this.replies.has(original)) this.spacing.followCopy(original, child);
-    let row: MountedReplyAppearance | undefined;
-    const binding = bindMessageAppearance(child, { role: "assistant" }, () => row?.appearance?.() ?? nativeReplyAppearance,
-      this.spacing, cleanup => this.report(cleanup), () => this.active);
-    if (binding) {
-      row = { binding, appearance: undefined };
-      this.replies.set(child, row);
-    }
-  }
-
-  lendAppearance(child: Component, appearance: () => TranscriptAppearance): MessageAppearanceBinding | undefined {
-    const row = this.replies.get(child);
-    if (!row || row.appearance || !row.binding.ownsRender()) return undefined;
-    row.appearance = appearance;
-    const repaint = () => attemptCleanup("reply repaint", () => boltMessageRendering?.notify(child));
-    this.report(repaint());
-    return {
-      ownsRender: () => row.appearance === appearance && row.binding.ownsRender(),
-      release: () => {
-        if (row.appearance !== appearance) return COMPLETE;
-        row.appearance = undefined;
-        return repaint();
-      },
-    };
-  }
-
-  retire(residents: () => Iterable<unknown>): void {
-    this.active = false;
-    const outcomes: CleanupOutcome[] = [];
-    outcomes.push(attemptCleanup("resident replies", () => {
-      for (const value of residents()) {
-        const child = value as Component;
-        const row = this.replies.get(child);
-        if (!row) continue;
-        this.replies.delete(child);
-        outcomes.push(attemptCleanup("reply release", row.binding.release));
-      }
-    }));
-    this.report(combineCleanup(outcomes));
-  }
-
-  private report(cleanup: CleanupOutcome): void {
-    if (cleanup.kind === "cleanup-incomplete")
-      reportSafely(() => this.onError(new AggregateError(cleanup.failures.map(failure => failure.error), "Reply presentation cleanup is incomplete")));
   }
 }
 
@@ -804,41 +734,29 @@ interface AssistantObservation {
   role: BoundaryRole;
 }
 
-export function findTranscriptContainer(root: unknown): Component | undefined {
-  const document = transcriptRows(root)?.[0];
-  if (!isRecord(document)) return undefined;
-  if (hasTranscriptWindowing(document)) return document;
+/** Attach to the actual chat container without owning the editor or footer. */
+export function attachTranscriptPresentation(root: unknown, options: PresentationOptions): PresentationAttachment {
+  return bindTranscriptPresentation(root, options);
+}
+
+function bindTranscriptPresentation(root: unknown, options: PresentationOptions, handoff?: AssistantPresentationHandoff): PresentationAttachment {
+  const children = isRecord(root) ? root.children : undefined;
+  const document = (Array.isArray(children) ? children[0] : undefined) as Partial<ChatContainer> | undefined;
   // Pi 0.85.1 puts header, resource notices and chat inside its document.
   // A directly supplied chat container remains supported by the adapter API.
-  const sections = transcriptRows(document);
-  if (!sections || sections.some(section => !isRecord(section))) return undefined;
-  const nested = sections.length === 3 && sections.every(section =>
-    !isTool(section) && typeof (section as Partial<ChatContainer>).addChild === "function" &&
-    typeof (section as Partial<ChatContainer>).clear === "function" &&
-    (hasTranscriptWindowing(section) || transcriptRows(section) !== undefined));
-  return nested ? sections[2] : document;
-}
-
-/** Attach to the actual chat container without owning the editor or footer. */
-export function attachTranscriptPresentation(root: unknown, options: PresentationOptions,
-  windowing?: TranscriptWindowing): PresentationAttachment {
-  return bindTranscriptPresentation(root, options, windowing);
-}
-
-function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
-  windowing: TranscriptWindowing | undefined, handoff?: AssistantPresentationHandoff): PresentationAttachment {
-  const chat = findTranscriptContainer(root) as Partial<ChatContainer> | undefined;
-  if (!chat || typeof chat.addChild !== "function" ||
+  const sections = isRecord(document) ? document.children : undefined;
+  if (!Array.isArray(sections)) throw new UnsupportedTranscriptContainerError();
+  for (const section of sections) if (!isRecord(section)) throw new UnsupportedTranscriptContainerError();
+  const nested = sections.length === 3 && sections.every((section) =>
+    !isTool(section) && Array.isArray((section as Partial<ChatContainer>).children) &&
+    typeof (section as Partial<ChatContainer>).addChild === "function" &&
+    typeof (section as Partial<ChatContainer>).clear === "function");
+  const chat = (nested ? sections[2] : document) as Partial<ChatContainer> | undefined;
+  if (!chat || !Array.isArray(chat.children) || typeof chat.addChild !== "function" ||
     typeof chat.removeChild !== "function" || typeof chat.clear !== "function") {
     throw new UnsupportedTranscriptContainerError();
   }
   const container = chat as ChatContainer;
-  const rows = (): Component[] => {
-    const value = transcriptRows(container, windowing);
-    if (!value) throw new UnsupportedTranscriptContainerError();
-    return value;
-  };
-  rows();
   const renderDescriptor = propertyDescriptor(container, "render");
   const canWrapDraw = Boolean(Object.isExtensible(container) && renderDescriptor &&
     "value" in renderDescriptor && renderDescriptor.writable && typeof renderDescriptor.value === "function");
@@ -863,7 +781,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const sources = new Map<Component, NativeToolComponent>();
   const {select: selectGroup, headings}: GroupingPolicy = options.grouping ?? relatedGroupingPolicy();
   const sourceOf = (child: Component): Component => sources.get(child) ?? child;
-  const sourceChildren = () => rows().map(sourceOf);
+  const sourceChildren = () => container.children.map(sourceOf);
   const renderGroup = (key: GroupingKey, members: readonly GroupMemberSummary[], expanded: boolean, width: number, indent = 0) => {
     const columns = captionIndent(width, indent);
     const lines = styleGroup(options.getTheme(), { members, expanded, heading: headings?.get(key),
@@ -953,9 +871,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       const role = isAssistant(child) ? "assistant"
         : stylesUserCard(appearance) && userPrototype && Reflect.getPrototypeOf(child) === userPrototype ? "user" : undefined;
       if (!role) return;
-      const loan = role === "assistant" ? options.replyRows?.lendAppearance(child, () => appearance) : undefined;
-      const paint: MessagePaint = role === "assistant" ? { role } : { role, getTheme: options.getTheme };
-      const binding = loan ?? bindMessageAppearance(child, paint, () => appearance, spacing,
+      const binding = bindMessageAppearance(child, role, () => appearance, options.getTheme, spacing,
         failure => reportCleanup({ kind: "attachment" }, failure));
       if (binding) messageLooks.set(child, binding);
     } catch (error) {
@@ -1225,7 +1141,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     options.requestRender();
   };
   const replaceScopeSlot = (index: number, expected: Component, replacement: Component): void => {
-    const children = rows();
+    const children = container.children;
     if (children[index] !== expected) { structureDirty = true; return; }
     if (expected !== replacement) children[index] = replacement;
     if (observedChildren[index] === expected) observedChildren[index] = replacement;
@@ -1275,10 +1191,10 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   };
   const project = () => {
     if (!active || reconciling) return;
-    const children = rows(), suffix = unpublishedSuffix(children);
+    // A viewport can start inside a group. Reconcile against Pi's complete order, even on lazy hosts.
+    const children = container.children, suffix = unpublishedSuffix(children);
     const code = options.codemode;
     reconciling = true;
-    structureDirty = false;
     orderPending = false;
     try {
       if (suffix) {
@@ -1308,9 +1224,11 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       for (const child of [...releases.keys(), ...messageLooks.keys()]) {
         if (!present.has(child)) reportCleanup({ kind: "attachment" }, releaseChild(child));
       }
+      // This rebuild accounts for retired rows. A second rebuild would discard the first click on the new frame.
+      structureDirty = false;
       for (const child of current) observeSafely(child);
       for (const [parent, scope] of scopes) if (!present.has(parent) || !decorations.has(parent)) {
-        const index = rows().indexOf(scope);
+        const index = container.children.indexOf(scope);
         if (index >= 0) replaceScopeSlot(index, scope, parent);
         scopes.delete(parent); sources.delete(scope);
         promotedSlots.delete(parent);
@@ -1330,7 +1248,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   };
   const unproject = () => {
     if (!sources.size) return;
-    const children = rows();
+    const children = container.children;
     for (let index = 0; index < children.length; index++) {
       const source = sources.get(children[index]!);
       if (source) children[index] = source;
@@ -1353,7 +1271,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const remove = function (this: ChatContainer, child: Component): void {
     if (!active) { originalRemove.call(this, child); return; }
     const scope = isTool(child) ? scopes.get(child) : undefined;
-    originalRemove.call(this, scope && rows().includes(scope) ? scope : child);
+    originalRemove.call(this, scope && container.children.includes(scope) ? scope : child);
     const binding = decorations.get(child as NativeToolComponent);
     const source: CleanupSource = binding ? { kind: "tool", toolName: binding.toolName } : { kind: "attachment" };
     const cleanup = releaseChild(child);
@@ -1364,11 +1282,6 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   };
   const clear = function (this: ChatContainer): void {
     if (!active) { originalClear.call(this); return; }
-    if (!canReadWholeTranscript(container, windowing)) {
-      release();
-      originalClear.call(this);
-      return;
-    }
     const cleanup = combineCleanup([attemptCleanup("projected slots", unproject), clearDecorations()]);
     try { originalClear.call(this); }
     finally {
@@ -1384,7 +1297,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     try {
       // New metadata can admit an unchanged parent without changing its group.
       if (active && scopes.size) {
-        const children = rows();
+        const children = container.children;
         for (let index = 0; index < children.length; index++) {
           const value = children[index]!, source = sources.get(value) ?? value as NativeToolComponent;
           const scope = scopes.get(source);
@@ -1433,7 +1346,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   try {
     releaseMountReader = options.codemode?.runtime.observeCurrentMounts((ids, accepts) => {
       const mounted = new Map<string, NativeToolComponent | null>();
-      if (active) for (const physical of rows()) {
+      if (active) for (const physical of container.children) {
         const source = sourceOf(physical);
         const id = (source as Partial<NativeToolComponent>).toolCallId;
         if (typeof id === "string" && ids.has(id) && isTool(source) && (!accepts || accepts(source)))
@@ -1459,14 +1372,14 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       if (!active) throw new Error("Cannot replace a detached transcript presentation");
       const bridges = new WeakSet<Component>();
       // Only carry observations for instances still in this chat into the synchronous successor.
-      for (const child of rows()) {
+      for (const child of container.children) {
         const observation = assistantObservations.get(child);
         if (pendingAssistantBridges.has(child) ||
             observation?.role === GROUP_BRIDGE && Reflect.get(child, "updateContent") === observation.update)
           bridges.add(child);
       }
       const cleanup = release();
-      return bindTranscriptPresentation(root, next, windowing, cleanup.kind === "complete" ? { chat: container, bridges, spacing } : undefined);
+      return bindTranscriptPresentation(root, next, cleanup.kind === "complete" ? { chat: container, bridges, spacing } : undefined);
     },
     setAppearance(next: TranscriptAppearance): void {
       const before = appearance.layout, after = next.layout;

@@ -3,8 +3,7 @@ import type { TUI } from "@earendil-works/pi-tui";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { attachTranscriptPresentation, findTranscriptContainer, UnsupportedTranscriptContainerError, WindowedReplyPresentation,
-  type PresentationAttachment, type PresentationOptions } from "./wiring.js";
+import { attachTranscriptPresentation, UnsupportedTranscriptContainerError, type PresentationAttachment, type PresentationOptions } from "./wiring.js";
 import { ToolNavigation, navigationComponent } from "./navigation.js";
 import { intentGuideline, isRecord, type IntentPolicy } from "./intent.js";
 import { INTENT_ENTRY, IntentTransport } from "./intent-transport.js";
@@ -17,14 +16,12 @@ import { CodemodePresentation } from "./codemode/view.js";
 import { CompactionRuntime } from "./compaction/pi.js";
 import { paintNoticeTitle } from "./notices/title.js";
 import { observeNativeMode, NativeModeCleanupError, type NativeModeObservation } from "./native-mode.js";
-import { canReadWholeTranscript, hasTranscriptWindowing, observeTranscriptWindowing, type TranscriptWindowing } from "./native-transcript.js";
 import packageMetadata from "../package.json" with { type: "json" };
 
 export const TRANSCRIPT_UI_VERSION = packageMetadata.version;
 const WIDGET_KEY = "pi-transcript-ui-attachment";
 const INTENT_PROMPT_SECTION = "pi_transcript_ui_intent";
 const NATIVE_HOST_NOTICE = "Transcript UI cannot attach to this host's transcript; original tool display is unchanged.";
-const WINDOWING_NOTICE = "Transcript UI keeps Pi-Bolt's native tool display in a windowed view. Use regular mode for compact tool rows and navigation.";
 const SETTINGS_NOTICE = Symbol.for("pi-transcript-ui.settings-save-notice.v1");
 
 interface SettingsNotice {
@@ -81,16 +78,13 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     paintNoticeTitle(nativeContext?.ui.theme, resolveNoticeTitleColors(runningProfile.settings.display)[kind], title),
     () => resolveAppearance(runningProfile.settings.display).layout.blockSpacing);
   let detach: PresentationAttachment | undefined;
-  let windowing: TranscriptWindowing | undefined;
-  let replyRows: WindowedReplyPresentation | undefined;
   let closeNavigator: (() => void) | undefined;
   let reconfigure: (() => void) | undefined;
   let live = false;
-  let toolAttachmentFailure: "unsupported" | "windowed" | "error" | undefined;
+  let toolAttachmentFailure: "unsupported" | "error" | undefined;
   const warned = new Set<string>();
   const navigate = async (ctx: ExtensionContext): Promise<void> => {
     if (ctx.mode !== "tui" || closeNavigator) return;
-    if (toolAttachmentFailure === "windowed") { notify(ctx, WINDOWING_NOTICE, "info"); return; }
     if (toolAttachmentFailure === "unsupported") { notify(ctx, NATIVE_HOST_NOTICE, "info"); return; }
     if (!detach) { notify(ctx, "Tool presentation is not attached", "warning"); return; }
     const navigation = new ToolNavigation(() => detach?.targets() ?? []);
@@ -112,21 +106,13 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     const message = `Native transcript presentation kept its existing display: ${String(error)}`;
     if (!warned.has(message)) { warned.add(message); notify(nativeContext, message, "warning"); }
   };
-  const cleanNative = (description: string, ...steps: (() => void)[]): void => {
+  const stopNative = (): void => {
     const failures: unknown[] = [];
-    for (const step of steps) try { step(); } catch (error) { failures.push(error); }
-    if (failures.length) reportNativeFailure(new AggregateError(failures, description));
+    try { compaction.dispose(); } catch (error) { failures.push(error); }
+    try { nativeObservation?.dispose(); nativeObservation = undefined; } catch (error) { failures.push(error); }
+    try { pendingDiscoveryCleanup?.(); pendingDiscoveryCleanup = undefined; } catch (error) { failures.push(error); }
+    if (failures.length) reportNativeFailure(new AggregateError(failures, "Native transcript cleanup is incomplete"));
   };
-  const releaseWindowing = (): void => {
-    const previous = windowing;
-    windowing = undefined;
-    replyRows = undefined;
-    previous?.dispose();
-  };
-  const stopNative = (): void => cleanNative("Native transcript cleanup is incomplete",
-    () => compaction.dispose(), releaseWindowing,
-    () => { nativeObservation?.dispose(); nativeObservation = undefined; },
-    () => { pendingDiscoveryCleanup?.(); pendingDiscoveryCleanup = undefined; });
   const retireToolPresentation = (): void => {
     try { closeNavigator?.(); }
     finally {
@@ -140,33 +126,6 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   };
   // Pi-Bolt prints the exit transcript before it emits session_shutdown.
   const hostIsQuitting = (mode: unknown): boolean => isRecord(mode) && mode.isShuttingDown === true;
-  const observeWindowing = (container: unknown, tui: unknown): TranscriptWindowing | undefined => {
-    if (!hasTranscriptWindowing(container)) return undefined;
-    if (windowing?.container === container) return windowing;
-    if (windowing) cleanNative("Previous transcript cleanup is incomplete",
-      retireToolPresentation, () => compaction.dispose(), releaseWindowing);
-
-    const replies = new WindowedReplyPresentation(reportNativeFailure);
-    windowing = observeTranscriptWindowing(container, tui, {
-      beforeWindowing() {
-        toolAttachmentFailure = "windowed";
-        cleanNative("Transcript presentation could not be retired cleanly",
-          retireToolPresentation, () => compaction.dispose(), stopCodePresentation);
-      },
-      afterTransition() {
-        const mode = nativeObservation?.mode;
-        if (!live || hostIsQuitting(mode)) return;
-        if (windowing?.wholeDocument && isRecord(mode) && mode.chatContainer === windowing.container) {
-          try { compaction.attach(mode, windowing); } catch (error) { reportNativeFailure(error); }
-        }
-        reconfigure?.();
-      },
-      onError: reportNativeFailure,
-      replyRows: replies,
-    });
-    if (windowing) replyRows = replies;
-    return windowing;
-  };
   pi.registerShortcut("ctrl+shift+o", { description: "Navigate tool groups and members", handler: navigate });
   pi.on("session_start", async (_event, ctx) => {
     if (retiringSession) {
@@ -202,25 +161,11 @@ export default function transcriptUi(pi: ExtensionAPI): void {
         if (hostIsQuitting(nativeObservation?.mode)) return;
         try {
           closeNavigator?.();
-          const container = findTranscriptContainer(tui);
-          const access = observeWindowing(container, tui);
-          if (!canReadWholeTranscript(container, access)) {
-            if (!access) throw new UnsupportedTranscriptContainerError();
-            retireToolPresentation();
-            stopCodePresentation();
-            toolAttachmentFailure = "windowed";
-            if (!warned.has(WINDOWING_NOTICE)) {
-              warned.add(WINDOWING_NOTICE);
-              notify(ctx, WINDOWING_NOTICE, "info");
-            }
-            return;
-          }
           if (toolAttachmentFailure) { codemode.start(ctx); codemode.captureMode(nativeObservation?.mode); codemode.setRoot(tui); }
           const {settings} = runningProfile;
           const options: PresentationOptions = {
             getTheme: () => ctx.ui.theme, requestRender: () => tui.requestRender(), grouping: groupingPolicy(settings.grouping), displayLimits: settings.display,
             appearance: resolveAppearance(settings.display), outputPad,
-            ...(replyRows ? { replyRows } : {}),
             codemode: codemodePresentation,
             showCodeSections: settings.display.showCodeSections,
             resolveParameters: name => pi.getAllTools().find(tool => tool.name === name)?.parameters,
@@ -233,7 +178,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
               ctx.ui.notify(`transcript-ui cleanup incomplete (${context}, ${issueCount} issue${issueCount === 1 ? "" : "s"}): ${first.slot}: ${String(first.error)}`, "error");
             },
           };
-          detach = detach ? detach.replace(options) : attachTranscriptPresentation(tui, options, access);
+          detach = detach ? detach.replace(options) : attachTranscriptPresentation(tui, options);
           toolAttachmentFailure = undefined;
           tui.requestRender();
         } catch (error) {
@@ -416,10 +361,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
       if (hostIsQuitting(mode)) return undefined;
       codemode.captureMode(mode);
       let attachment;
-      try {
-        const access = isRecord(mode) ? observeWindowing(mode.chatContainer, mode.ui) : undefined;
-        attachment = compaction.attach(mode, access);
-      } catch (error) { reportNativeFailure(error); }
+      try { attachment = compaction.attach(mode); } catch (error) { reportNativeFailure(error); }
       return attachment ? () => attachment.adoptSourceRender(args, () => Reflect.apply(original, mode, args)) : undefined;
     });
   } catch (error) { reportNativeFailure(error); }

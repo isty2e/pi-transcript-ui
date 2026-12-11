@@ -10,10 +10,9 @@ import { CodemodeRuntime } from "../../../src/codemode/pi.js";
 import { CodemodePresentation } from "../../../src/codemode/view.js";
 import type { CodeLayout } from "../../../src/settings.js";
 import { observeNativeMode, type NativeModeObservation } from "../../../src/native-mode.js";
-import { observeTranscriptWindowing, transcriptRows, type TranscriptWindowing } from "../../../src/native-transcript.js";
 
 interface ModeFixtureAccess {
-  ui: Container;
+  ui: Container & { requestRender(): void };
   chatContainer: Container;
   documentContainer: Container;
   isInitialized: boolean;
@@ -31,7 +30,6 @@ export default function codemodeFixture(pi: ExtensionAPI) {
     let session: Awaited<ReturnType<typeof createAgentSessionFromServices>>["session"] | undefined;
     let runtime: CodemodeRuntime | undefined, presentation: CodemodePresentation | undefined;
     let observation: NativeModeObservation | undefined;
-    let windowing: TranscriptWindowing | undefined;
     let mode: InteractiveMode | undefined, detach: ReturnType<typeof attachTranscriptPresentation> | undefined;
     let layout: CodeLayout = "items", ownSource = false, executed = 0, requests = 0;
     let terminalStarts = 0, terminalWrites = 0, invalidateChild: (() => void) | undefined;
@@ -88,23 +86,22 @@ export default function codemodeFixture(pi: ExtensionAPI) {
       const terminal: Terminal = { columns: 100, rows: 40, kittyProtocolActive: false,
         start() { terminalStarts++; }, stop() {}, drainInput: async () => {}, write() { terminalWrites++; }, moveBy() {},
         hideCursor() {}, showCursor() {}, clearLine() {}, clearFromCursor() {}, clearScreen() {}, setTitle() {}, setProgress() {}, setProgramStatus() {} };
-      const options = { terminal, tuiMode: "regular" as const };
+      const tuiMode = process.env.PI_TRANSCRIPT_UI_TEST_MODE;
+      assert.ok(tuiMode === "regular" || tuiMode === "fullscreen");
+      const options = { terminal, tuiMode } as const;
       mode = new InteractiveMode(owner, options);
       const access = mode as unknown as ModeFixtureAccess;
 
-      // Keep native construction/binding/dispatch, but bypass startup's managed tools and terminal negotiation.
+      // Drive frames synchronously below, without scheduling terminal writes during the VM run.
+      access.ui.requestRender = () => {};
       access.ui.addChild(access.documentContainer); access.isInitialized = true;
       await access.bindCurrentSessionExtensions();
       access.renderSessionEntries(session.sessionManager.buildContextEntries());
-      windowing = observeTranscriptWindowing(access.chatContainer, access.ui, {
-        beforeWindowing() { detach?.(); }, afterTransition() {}, onError() {},
-      });
-      assert.ok(windowing?.wholeDocument, "The fixture requires Pi-Bolt's regular full-document view");
       presentation = new CodemodePresentation(runtime!);
       const attach = () => attachTranscriptPresentation(access.ui, {
         getTheme: () => ({ bold: text => text, fg: (_style, text) => text }), requestRender() { requests++; },
         codemode: presentation!, showCodeSections: true, resolveParameters: name => runtime!.parameters(name),
-      }, windowing);
+      });
       detach = attach();
       const render = () => access.chatContainer.render(100).map(stripTerminalSequences).join("\n");
       const emit = async (event: Record<string, unknown>) => {
@@ -122,7 +119,7 @@ export default function codemodeFixture(pi: ExtensionAPI) {
         if (selected) { detach(); layout = "flat"; detach = attach(); }
         const id = selected ? "selected" : "native";
         await emit({ type: "tool_execution_start", toolName: "codemode", toolCallId: id, args: { code: "return 'SOURCE-CODE'" } });
-        const parent: Component | undefined = transcriptRows(access.chatContainer, windowing)?.[0];
+        const parent: Component | undefined = access.chatContainer.children[0];
         assert.ok(parent);
         await emit({ type: "tool_execution_start", parentToolCallId: id, toolName: "fixture_child", toolCallId: `${id}/1`, args: {} });
         await emit({ type: "tool_execution_end", parentToolCallId: id, toolName: "fixture_child", toolCallId: `${id}/1`,
@@ -197,7 +194,10 @@ export default function codemodeFixture(pi: ExtensionAPI) {
       // Exercise the real registered executor separately from the display-only event fixtures.
       codeDefinition.execute = originalExecute;
       assert.ok(fixtureContext);
+      // Restarting the runtime also retires the attachment's reader for mounted Code parents.
+      detach();
       runtime!.start(fixtureContext); runtime!.setRoot(access.ui);
+      detach = attach();
       const code = "text({first:1}); console.log('NOTE'); return 'RETURN';";
       await emit({type: "tool_execution_start", toolName: "codemode", toolCallId: "vm-output", args: {code}});
       const tool = session.agent.state.tools.find(tool => tool.name === "codemode");
@@ -258,7 +258,7 @@ export default function codemodeFixture(pi: ExtensionAPI) {
       writeFileSync(output, JSON.stringify({ ok: false, version: VERSION, cases, error: String(error), stack: error instanceof Error ? error.stack : undefined }));
     } finally {
       detach?.(); presentation?.dispose(); runtime?.shutdown();
-      windowing?.dispose(); observation?.dispose();
+      observation?.dispose();
       (mode as unknown as ModeFixtureAccess | undefined)?.stop(); session?.dispose(); context.shutdown();
     }
   });
