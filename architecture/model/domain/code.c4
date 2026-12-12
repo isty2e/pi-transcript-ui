@@ -56,7 +56,7 @@ model {
     terminal = fact 'Matched terminal child' {
       description '''
         MatchedTerminal carries the parent-facts owner, actual child ID/name and the request/terminal handles. It records a current association, not permission to execute.
-        The body adapter rechecks ownership against current facts before resolving a native renderer. If the parent is replaced, or the child removed or renamed, a previously constructed body cannot establish current evidence.
+        CodemodeParent checks ownership against current facts. The body adapter uses that check throughout renderer selection and recovery. A previously constructed body cannot establish current evidence.
       '''
     }
     request = fact 'Historical request evidence' {
@@ -83,7 +83,7 @@ model {
     }
     bodyAdapter = projection 'Pi body adapter' {
       description '''
-        CodemodeParent creates bodies under the current binding. A verified child keeps the call and result bodies Pi selects. In a saved exec child, the call renderer can use the retained request; the preview and Script output remain native text and media.
+        NativeCodeBodies builds the body from inputs authorized by CodemodeParent. A verified child keeps the call and result bodies Pi selects. For a saved exec child, the call renderer can use the retained request; the preview and Script output remain native text and media.
         A child body failure revokes only that body. The adapter tries Pi\'s generic display of the matched input when available, then the recorded request, preview or status. A retired body cannot update the row.
         For inline child layout, the adapter reads the public renderShell option through Pi\'s private toolDefinition and checks private selfRenderHeight after rendering. Those checks distinguish Pi\'s leading separator from renderer and image spacing and align the exposed children and pointer coordinates.
         Recheck rendered lines and pointer ranges, including image-only bodies, when a supported host changes this seam.

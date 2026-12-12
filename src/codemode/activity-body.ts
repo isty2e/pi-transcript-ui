@@ -1,5 +1,16 @@
 import type { Component } from "@earendil-works/pi-tui";
-import type { Appearance, CompletedBody, MountedBody } from "./native-body.js";
+import type { NativeToolAppearance as Appearance } from "../transcript/native-tool.js";
+import type { NativeToolBody } from "../native-tool-body.js";
+
+export interface MountedBody extends NativeToolBody {
+  setExpanded(value: boolean): void;
+  appearance(value: Appearance): void;
+}
+export interface CompletedBody extends MountedBody {
+  readonly degraded?: boolean;
+  suspend(value: boolean): void;
+  dispose(): void;
+}
 
 export interface CompletedInput {
   readonly name: string;

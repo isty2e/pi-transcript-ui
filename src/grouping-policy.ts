@@ -44,6 +44,12 @@ export interface GroupingPolicy {
   readonly headings?: ReadonlyMap<GroupingKey, RuleHeading>;
 }
 
+/** A retained Code parent is a boundary in flat layout; nested layouts still honor explicit rules. */
+export function retainedCodeRole(role: ToolGroupingRole, flat: boolean): ToolGroupingRole {
+  const execution = role === "execution" || typeof role === "string" && role.startsWith("operation:execution:");
+  return flat || execution ? GROUP_BARRIER : role;
+}
+
 const ruleKey = (index: number): GroupingKey => `rule:${index}`;
 
 export function relatedGroupingPolicy(rules?: ToolGroupingRules) {
