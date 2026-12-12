@@ -162,6 +162,44 @@ it("promotes a mounted settled result into the same independent sections as nati
   expect(h.manager.getEntry(toolResultEntryId)).toMatchObject({message: before});
 });
 
+it.each(["tree", "compact"])("preserves independent nested disclosures when Pi rechecks the same saved exec (%s)", async event => {
+  const h = await savedCodeFixture({extraTools: ["exec"], beforeProduct: [fixtureTool()]});
+  const first = h.manager.appendMessage(declaration("call"));
+  const saved = receipt(), entry = h.manager.appendMessage(saved);
+  h.manager.appendMessage({...declaration("tail"), content: [text("Done")], stopReason: "stop"});
+  h.draw();
+  openItems(h, "▸ Ran code", "▸ Call", "▸ fixture_read", "▸ Script output");
+  const expectChoices = () => {
+    const frame = h.render();
+    expect(frame).toContain("SOURCE CONTROL");
+    expect(frame).toContain("SAVED CHILD ONLY");
+    expect(frame).toContain("INDEPENDENT SCRIPT PRINT");
+    expect(frame).not.toContain("CAUGHT CHILD FAILURE");
+  };
+  expectChoices();
+
+  if (event === "tree") {
+    await h.owner.session.navigateTree(entry);
+    expect(h.manager.getLeafId()).toBe(entry);
+  } else {
+    const cp = h.checkpoint("kept", undefined, first);
+    if (cp.type !== "compaction") throw new Error("Expected a checkpoint");
+    await h.owner.session.extensionRunner.emit({type: "session_compact", compactionEntry: cp,
+      fromExtension: true, reason: "manual", willRetry: false});
+  }
+  expectChoices();
+
+  saved.content[1]!.text = "REVISED SCRIPT PRINT";
+  saved.details.traces[0]!.result!.content[0]!.text = "REVISED CHILD";
+  const leaf = h.manager.getLeafId();
+  await h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
+  const revised = h.render();
+  expect(revised).toContain("REVISED CHILD");
+  expect(revised).not.toMatch(/SAVED CHILD ONLY|INDEPENDENT SCRIPT PRINT|REVISED SCRIPT PRINT/);
+  openItems(h, "▸ Script output");
+  expect(h.render()).toContain("REVISED SCRIPT PRINT");
+});
+
 it("preserves image occurrences and does not mistake a printed native framing line for a protocol block", async () => {
   const caps = getCapabilities();
   setCapabilities({...caps, images: "kitty"});
@@ -342,8 +380,16 @@ const replaceBeforeSaveTool: ExtensionFactory = pi => {
       parameters: {type: "object", properties: {invocation: {type: "string"}}, required: ["invocation"]},
       execute: async (_id, {invocation}) => ({ content: [text(`CAPTURED ${name} IN ${invocation}`)], details: {} }),
       renderCall: () => new Text("SELECTED CALL " + name, 0, 0),
-      renderResult: result => new Text("SELECTED RESULT " + name + " " +
-        result.content.map(block => block.type === "text" ? block.text : "").join("\n"), 0, 0),
+      renderResult(result, _options, _theme, ctx) {
+        const body = result.content.map(block => block.type === "text" ? block.text : "").join("\n");
+        const label = "SELECTED RESULT " + name + " " + body + (ctx.state.detail ? "\nDETAIL " + name : "");
+        return new MouseRegion(new Text(label, 0, 0), event => {
+          if (event.type !== "click") return undefined;
+          ctx.state.detail = !ctx.state.detail;
+          ctx.invalidate();
+          return {handled: true};
+        });
+      },
     });
   }
   pi.registerTool({
@@ -409,6 +455,18 @@ it.each(["items", "Original", "changed invocation ID"] as const)("reconciles Pi'
     h.manager.branch(nextLeaf);
     await h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId, newLeafId: nextLeaf});
   };
+  openItems(h, "SELECTED RESULT fixture_kept");
+  expect(h.render()).toContain("DETAIL fixture_kept");
+  await branch(entry.id);
+  const rechecked = h.render();
+  expect(rechecked).toContain("SELECTED RESULT fixture_kept CAPTURED fixture_kept");
+  expect(rechecked).toContain("DETAIL fixture_kept");
+  expect(rechecked).toContain("SAVED CHILD REPLACEMENT");
+  expect(rechecked).not.toMatch(/SELECTED RESULT fixture_changed|CAPTURED fixture_changed/);
+  expect(rechecked).toContain("SAVED SCRIPT OUTPUT");
+  openItems(h, "SELECTED RESULT fixture_kept");
+  expect(h.render()).not.toContain("DETAIL fixture_kept");
+
   await branch(entry.parentId);
   expect(h.render()).toContain("LIVE SCRIPT OUTPUT");
   expect(h.render()).not.toMatch(/Ran code ·|SAVED SCRIPT OUTPUT|SELECTED RESULT/);
@@ -421,6 +479,43 @@ it.each(["items", "Original", "changed invocation ID"] as const)("reconciles Pi'
   expect(rebuilt).toContain("SAVED CHILD REPLACEMENT");
   expect(rebuilt).not.toMatch(/LIVE SCRIPT OUTPUT|SELECTED RESULT/);
   expect(h.manager.getEntry(entry.id)).toMatchObject({message: recorded});
+});
+
+it("revokes only the changed child result when Pi rechecks a saved exec after compaction", async () => {
+  const h = await savedCodeFixture({extraTools: ["exec", "fixture_kept", "fixture_changed"], beforeProduct: [replaceBeforeSaveTool]});
+  await runCode(h, declaration("call"));
+  const entry = h.manager.getBranch().find(row => row.type === "message" && row.message.role === "toolResult" &&
+    row.message.toolName === "exec");
+  if (entry?.type !== "message" || entry.message.role !== "toolResult" || !entry.parentId) throw new Error("Expected an exec result");
+  const details = entry.message.details;
+  if (!details || typeof details !== "object" || !("traces" in details) || !Array.isArray(details.traces)) {
+    throw new Error("Expected the fixture's Code receipt");
+  }
+  const traces: unknown[] = details.traces;
+  const child = traces.find(row => row && typeof row === "object" && "name" in row && row.name === "fixture_changed");
+  if (!child || typeof child !== "object" || !("result" in child)) throw new Error("Expected a child result");
+  const original = child.result;
+  expect(h.render()).toContain("SELECTED RESULT fixture_changed");
+  openItems(h, "SELECTED RESULT fixture_kept");
+  expect(h.render()).toContain("DETAIL fixture_kept");
+
+  child.result = {content: [text("REVISED CHILD")]};
+  const cp = h.checkpoint("kept", undefined, entry.parentId);
+  if (cp.type !== "compaction") throw new Error("Expected a checkpoint");
+  await h.owner.session.extensionRunner.emit({type: "session_compact", compactionEntry: cp,
+    fromExtension: true, reason: "manual", willRetry: false});
+  const revised = h.render();
+  expect(revised).toContain("DETAIL fixture_kept");
+  expect(revised).toContain("REVISED CHILD");
+  expect(revised).not.toMatch(/SELECTED RESULT fixture_changed|CAPTURED fixture_changed/);
+
+  child.result = original;
+  const leaf = h.manager.getLeafId();
+  await h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
+  const restored = h.render();
+  expect(restored).toContain("DETAIL fixture_kept");
+  expect(restored).toContain("CAPTURED fixture_changed");
+  expect(restored).not.toMatch(/SELECTED RESULT fixture_changed|REVISED CHILD/);
 });
 
 it("keeps parallel exec deliveries and verified children separate when only one result changes before save", async () => {
@@ -535,7 +630,7 @@ it.each(["exact", "redacted", "oversized-sibling"] as const)("keeps verified res
   expect(h.render()).not.toContain("PRODUCER RESULT DETAIL");
 });
 
-it("keeps a linked saved preview when native and generic displays of the verified child fail", async () => {
+it.each([false, true])("keeps a linked saved preview when native and generic child displays fail (recheck: %s)", async recheck => {
   const nativeRender = ToolExecutionComponent.prototype.render;
   const attempts = vi.fn(() => { throw new Error("unavailable child display"); });
   const spy = vi.spyOn(ToolExecutionComponent.prototype, "render").mockImplementation(function (this: ToolExecutionComponent, width) {
@@ -544,6 +639,10 @@ it("keeps a linked saved preview when native and generic displays of the verifie
   try {
     const h = await patchFixture([patchCall("exact")], []);
     await runCode(h, declaration("call"), true);
+    if (recheck) {
+      const leaf = h.manager.getLeafId();
+      await h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
+    }
     openItems(h, "▸ Ran code", "▸ Edit", "▸ Script output");
     const visible = h.render();
     expect(visible).toContain("Requested patch");

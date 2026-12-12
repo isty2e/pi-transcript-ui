@@ -2259,6 +2259,53 @@ it.each([
   } finally { screen.stop(); }
 });
 
+it.each([true, false])("keeps a single Script output open only across equivalent deliveries (redraw: %s)", redrawBeforeRelease => {
+  const h = fixture();
+  const initial = result([], "FIRST BODY");
+  h.parent.updateResult(initial, false);
+  const screen = fullscreenInput(h.root);
+  try {
+    const y = h.render().split("\n").findIndex(line => line.includes("▸ Script output"));
+    expect(y).toBeGreaterThanOrEqual(0);
+    const repeated = structuredClone(initial);
+    screen.clickLine(y, {redrawBeforeRelease, afterPress: () => h.parent.updateResult(repeated, false)});
+    expect(h.render()).toContain("FIRST BODY");
+
+    repeated.content[1]!.text = "SECOND BODY";
+    h.parent.updateResult(repeated, false);
+    expect(h.render()).not.toMatch(/FIRST BODY|SECOND BODY/);
+
+    screen.clickLine(y, {redrawBeforeRelease, afterPress: () => h.parent.updateResult(result([], "THIRD BODY"), false)});
+    expect(h.render()).not.toContain("THIRD BODY");
+    screen.clickLine(y);
+    expect(h.render()).toContain("THIRD BODY");
+  } finally { screen.stop(); }
+});
+
+it.each([[true, true], [true, false], [false, true], [false, false]])
+("resolves a pending click on a single observed return when Pi saves it (unchanged: %s, redraw: %s)", async (same, redrawBeforeRelease) => {
+  const history = SessionManager.inMemory("/tmp"), h = fixture({nativeCode: true, history});
+  history.appendMessage(assistantCall("p"));
+  const observed = await h.run('return "OLD-BODY";');
+  const y = h.render().split("\n").findIndex(line => line.includes("▸ Script output"));
+  expect(y).toBeGreaterThanOrEqual(0);
+  const screen = fullscreenInput(h.root);
+  try {
+    screen.clickLine(y, {redrawBeforeRelease, afterPress() {
+      const final = {...savedParent([], {complete: true, calls: []}),
+        content: same ? structuredClone(observed.content) : result([], "NEW-BODY").content};
+      h.emit("message_end", {message: final});
+      history.appendMessage(final); h.emit("turn_end", {});
+    }});
+    if (same) expect(h.render()).toContain("OLD-BODY");
+    else {
+      expect(h.render()).not.toMatch(/OLD-BODY|NEW-BODY/);
+      screen.clickLine(y);
+      expect(h.render()).toContain("NEW-BODY");
+    }
+  } finally { screen.stop(); }
+});
+
 it("routes independent Code disclosure and source controls through Pi native fullscreen", () => {
   const h = fixture();
   h.start();

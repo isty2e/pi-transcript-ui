@@ -25,8 +25,8 @@ views {
     operator -> transcript.code.items 'Expand the child to reveal its prepared body'
 
     pi.agent -> transcript.code.sources 'On tree or compaction change, release provisional capture and reconcile the current branch'
-    transcript.code.sources -> transcript.code.facts 'Withdraw evidence whose source is no longer current'
-    transcript.code.sources -> transcript.code.items 'Invalidate retired bodies instead of restoring discarded results'
+    transcript.code.sources -> transcript.code.facts 'Recheck the saved entry and retire unsupported evidence'
+    transcript.code.sources -> transcript.code.items 'Refresh bodies and keep folds for surviving calls and unchanged output'
   }
 
   dynamic view retained-code-display {

@@ -1,6 +1,7 @@
 import { isRecord } from "../intent.js";
 import { toolDurationMs } from "../tool-duration.js";
-import { scriptOutput, type OutputBlock, type OutputPart, type OutputWitness, type ScriptOutput } from "./output.js";
+import { reconcileOutput, scriptOutput, type OutputBlock, type OutputDelivery, type OutputPart,
+  type OutputWitness, type ScriptOutput } from "./output.js";
 export { scriptOutput } from "./output.js";
 export type { OutputBlock, ScriptOutput } from "./output.js";
 
@@ -95,24 +96,30 @@ export class CodemodeFacts {
   private current: readonly ActivityRecord[] | undefined;
   private currentById = new Map<string, ActivityRecord>();
   private readonly disclosureKeys = new WeakMap<ActivityRecord, symbol>();
-  private outputValue: ScriptOutput | undefined;
+  private outputValue: OutputDelivery | undefined;
   private outcomeValue: ParentOutcome | undefined;
   private saved: SavedCodeInvocation | undefined;
   revision = 0;
 
   constructor(readonly parentId: string) {}
   sealSaved(saved: SavedCodeInvocation, matches: (record: ActivityRecord, invocation: CompleteInvocation) => boolean): void {
-    this.currentById.clear();
+    const ids = new Map<string, ActivityRecord>();
     for (const record of saved.records ?? []) {
       const id = this.realId(record);
-      const invocation = id ? this.invocations.get(id) : undefined;
-      if (id && invocation && invocation.name === record.name && invocation.terminal &&
-          matches(record, { ...invocation, terminal: invocation.terminal })) this.currentById.set(id, record);
+      if (!id) continue;
+      this.inheritDisclosure(record, this.currentById.get(id));
+      ids.set(id, record);
+
+      const invocation = this.invocations.get(id);
+      if (invocation && (invocation.name !== record.name || !invocation.terminal ||
+          !matches(record, {...invocation, terminal: invocation.terminal}))) this.invocations.delete(id);
     }
-    for (const id of this.invocations.keys()) if (!this.currentById.has(id)) this.invocations.delete(id);
+    for (const id of this.invocations.keys()) if (!ids.has(id)) this.invocations.delete(id);
+
+    this.currentById = ids;
     this.saved = saved;
     this.current = saved.records;
-    this.outputValue = saved.output;
+    this.outputValue = reconcileOutput(this.outputValue, saved.output);
     this.outcomeValue = saved.outcome;
     this.sealed = this.captureClosed = true;
     this.ambiguous.clear();
@@ -132,7 +139,7 @@ export class CodemodeFacts {
       return id.startsWith(prefix) && /^[1-9]\d*$/.test(id.slice(prefix.length));
     }) ?? false;
   }
-  get output(): ScriptOutput | undefined { return this.outputValue; }
+  get output(): OutputDelivery | undefined { return this.outputValue; }
   get outcome(): ParentOutcome | undefined { return this.outcomeValue; }
   get hasLiveEvidence(): boolean { return this.invocations.size > 0 || this.outputValue?.partition === "observed"; }
   get available(): boolean { return this.saved !== undefined || this.current !== undefined; }
@@ -141,6 +148,10 @@ export class CodemodeFacts {
   get final(): boolean { return this.sealed; }
   private realId(record: ActivityRecord): string | undefined {
     return record.id === `${this.parentId}/?` ? undefined : record.id;
+  }
+
+  private inheritDisclosure(record: ActivityRecord, predecessor: ActivityRecord | undefined): void {
+    if (predecessor?.name === record.name) this.disclosureKeys.set(record, this.disclosureKey(predecessor));
   }
 
   disclosureKey(record: ActivityRecord): symbol {
@@ -207,8 +218,7 @@ export class CodemodeFacts {
       }
       if (id) ids.set(id, record);
 
-      const predecessor = previous ?? (this.sealed && id ? this.currentById.get(id) : undefined);
-      if (predecessor?.name === record.name) this.disclosureKeys.set(record, this.disclosureKey(predecessor));
+      this.inheritDisclosure(record, previous ?? (this.sealed && id ? this.currentById.get(id) : undefined));
       if (!this.sealed) this.known.set(record.ordinal, priorId && !id ? previous! : record);
     }
     this.current = records;
@@ -216,7 +226,7 @@ export class CodemodeFacts {
     if (!isPartial) {
       this.closeCapture();
       this.sealed = true;
-      this.outputValue = scriptOutput(result, witness, this.outputValue);
+      this.outputValue = reconcileOutput(this.outputValue, scriptOutput(result, witness));
       this.outcomeValue = Object.freeze({ isError: isRecord(result) && result.isError === true, durationMs: toolDurationMs(result, false) });
       for (const [id, invocation] of this.invocations) if (ids.get(id)?.name !== invocation.name) this.invocations.delete(id);
       this.known.clear(); this.ambiguous.clear();
@@ -244,7 +254,11 @@ export class CodemodeFacts {
       ("segments" in output && this.outputValue?.parts?.[output.ordinal] === output));
   }
 
-  savedPreview(record: ActivityRecord): SavedActivityPreview | undefined { return this.saved?.previews.get(record); }
+  savedPreview(source: ActivityRecord | MatchedTerminal): SavedActivityPreview | undefined {
+    if (!(terminalBrand in source)) return this.saved?.previews.get(source);
+    const record = this.currentById.get(source.id);
+    return record && this.owns(source) ? this.saved?.previews.get(record) : undefined;
+  }
   ownsPreview(preview: SavedActivityPreview): boolean {
     const record = this.current?.[preview.ordinal];
     return record !== undefined && this.savedPreview(record) === preview;

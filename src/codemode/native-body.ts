@@ -72,9 +72,7 @@ export class NativeCodeBodies {
     owned: () => boolean, expanded: boolean, controls: ToolBodyControls): CompletedBody {
     const mounts: ActivityBodyMount[] = [];
     const tool = input();
-    const saved = preview();
-    const request = controls.savedRequestFallback ? saved?.retainedRequest : undefined;
-    const name = tool?.name ?? request?.name;
+    const name = tool?.name ?? (controls.savedRequestFallback && preview()?.retainedRequest?.name);
     let selected: ToolRenderers | undefined, selectionFailed = false;
     if (name) {
       try { selected = mode.getRegisteredToolDefinition(name); }
@@ -95,27 +93,31 @@ export class NativeCodeBodies {
       mounts.push(attempt => mountTool(attempt, undefined));
     }
 
-    if (saved) {
-      const mountSaved = (attempt: BodyAttempt, source: NativeBodySource) => preview() === saved
+    if (preview()) {
+      const mountSaved = (attempt: BodyAttempt, saved: SavedActivityPreview, source: NativeBodySource) => preview() === saved
         ? this.mountBody(source, {...attempt, active: () => attempt.active() && preview() === saved,
           setExpanded: controls.setExpanded})
         : undefined;
       const renderCall = selected?.renderCall, renderShell = selected?.renderShell;
-      if (request && renderCall) mounts.push(attempt => {
+      if (controls.savedRequestFallback && renderCall) mounts.push(attempt => {
+        const saved = preview(), request = saved?.retainedRequest;
+        if (!saved || !request) return undefined;
         const args = retainJson(request.args, {bytes: RETAINED_CHILD_BYTES});
         if (!isRecord(args)) return undefined;
 
         // The call renderer gets the recorded arguments. Pi displays the saved reply
         // as text/media; it is not passed to the tool's result renderer.
         const result = {...this.previewResult(saved), isError: request.isError, durationMs: request.durationMs};
-        return mountSaved(attempt, {kind: "retained-request", request: {...request, args}, result,
+        return mountSaved(attempt, saved, {kind: "retained-request", request: {...request, args}, result,
           definition: {renderCall: watchRenderer(renderCall, attempt), ...(renderShell === undefined ? {} : {renderShell})},
           inlineOutput: controls.inlineOutput});
       });
       mounts.push(attempt => {
+        const saved = preview();
+        if (!saved) return undefined;
         const fallback = controls.savedRequestFallback?.();
         if (!saved.content.length && !fallback) return undefined;
-        return mountSaved(attempt, {kind: "text", result: this.previewResult(saved),
+        return mountSaved(attempt, saved, {kind: "text", result: this.previewResult(saved),
           ...(fallback ? {renderRequest: () => fallback} : {})});
       });
     }

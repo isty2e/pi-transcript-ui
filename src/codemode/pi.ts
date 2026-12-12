@@ -656,7 +656,8 @@ export class CodemodeRuntime {
 
   adoptSaved(binding: CodemodeParent, source: SavedAssociation, saved: SavedInvocationRead | undefined): CodemodeFacts {
     const matched = this.matchingSavedCapture(binding, source);
-    const facts = saved && matched ? matched.facts : new CodemodeFacts(binding.parent.toolCallId);
+    const facts = saved && (matched || binding.continuesSavedEntry(source))
+      ? binding.facts : new CodemodeFacts(binding.parent.toolCallId);
     if (matched && facts !== matched.facts) {
       const activity = this.activityCaptures.get(matched.facts);
       if (activity) {
@@ -667,7 +668,6 @@ export class CodemodeRuntime {
     if (!saved) return facts;
     const budget = {bytes: RETAINED_CHILD_BYTES};
     facts.sealSaved(saved.snapshot, (record, invocation) => {
-      if (!matched) return false;
       const delivery = saved.deliveredChildren.get(record);
       const start = this.payloads.get(invocation.request), end = this.payloads.get(invocation.terminal);
       if (!delivery || start?.owner !== facts || end?.owner !== facts ||
@@ -783,17 +783,25 @@ export class CodemodeParent {
     this.observedSource = savedSource?.entry.message;
     this.changed(initialExpansion);
   }
+
+  continuesSavedEntry(source: SavedAssociation): boolean {
+    return this.savedSource?.entry.id === source.entry.id && this.savedSource.entry.code === source.entry.code;
+  }
+
   observeSaved(mounted: MountedCodeParents, reobserve = false, initialExpansion?: boolean): SavedAssociation | undefined {
     const source = this.runtime.savedSource(this, this.savedSource, mounted);
-    if (!reobserve && source?.entry.id === this.savedSource?.entry.id && source?.entry.message === this.savedSource?.entry.message &&
-        source?.cardResult === this.savedSource?.cardResult) return source;
     if (!source && !this.savedSource) return undefined;
+    if (!reobserve && source && this.continuesSavedEntry(source) && source.entry.message === this.savedSource?.entry.message &&
+        source.cardResult === this.savedSource.cardResult) return source;
+
     let saved;
     try { saved = source && readSavedCodeInvocation(source.entry.message); }
     catch { /* An unreadable result keeps its original renderer. */ }
     const facts = source ? this.runtime.adoptSaved(this, source, saved) : new CodemodeFacts(this.parent.toolCallId);
     if (facts === this.facts) {
-      this.savedSource = source; this.observedSource = source?.entry.message; this.changed(initialExpansion);
+      this.savedSource = source; this.observedSource = source?.entry.message;
+      this.historyRequests = undefined;
+      this.changed(initialExpansion);
     } else this.replaceFacts(facts, false, source, initialExpansion);
     return source;
   }
@@ -949,22 +957,17 @@ export class CodemodeParent {
     return {request: recordedRequest(row.args), parameters};
   }
 
-  createBody(input: MatchedTerminal | TextBodyEvidence, expanded: boolean, controls: ToolBodyControls & {
-    readonly preview: SavedActivityPreview | undefined;
-  }): CompletedBody {
+  createBody(input: MatchedTerminal | TextBodyEvidence, expanded: boolean, controls: ToolBodyControls): CompletedBody {
     const mode = this.runtime.mode();
     if (!mode) throw new Error("Codemode host unavailable");
     const facts = this.facts;
-    const owns = (evidence: MatchedTerminal | TextBodyEvidence) => this.facts === facts && ("request" in evidence ? facts.owns(evidence)
-      : "kind" in evidence && evidence.kind === "saved-preview" ? facts.ownsPreview(evidence) : facts.ownsOutput(evidence));
-    const owned = () => owns(input);
-    if (!owned())
-      throw new Error("Completed display evidence unavailable");
+    const owned = () => this.facts === facts && ("request" in input ? facts.owns(input)
+      : "kind" in input && input.kind === "saved-preview" ? facts.ownsPreview(input) : facts.ownsOutput(input));
+    if (!owned()) throw new Error("Completed display evidence unavailable");
     if ("request" in input || ("kind" in input && input.kind === "saved-preview")) {
       const matched = "request" in input ? input : undefined;
-      const preview = "request" in input ? controls.preview : input;
-      return this.bodies.child(mode, () => matched && this.runtime.input(matched), () => preview && owns(preview) ? preview : undefined,
-        owned, expanded, controls);
+      const preview = () => "request" in input ? facts.savedPreview(input) : input;
+      return this.bodies.child(mode, () => matched && this.runtime.input(matched), preview, owned, expanded, controls);
     }
 
     return this.bodies.text(this.textBodyResult(input), owned, expanded, controls);

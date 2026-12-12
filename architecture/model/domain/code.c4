@@ -23,6 +23,7 @@ model {
         CodemodeFacts holds the current ordered activity, optional parent outcome and Script output, and admitted evidence for one parent call.
         Child handles and observed Script output belong to this mounted parent. Pi cannot reconstruct them from a copied card.
         Capture can close before the final saved source is admitted. A sealed source can be revised or withdrawn without restarting capture. An invalid or retired owner no longer supplies renderer evidence.
+        On a recheck of the same entry and code request, the binding revalidates each retained child against the current delivery. A match preserves the selected body and its controls. A mismatch revokes the body, not the call’s disclosure.
         An absent activity list is not an observed empty list. Incompleteness of a saved recording is separate from the outcome of the parent.
       '''
     }
@@ -78,7 +79,8 @@ model {
       description '''
         ScriptOutput owns the supplied final blocks and any full-output reference. Optional OutputParts select ranges or blocks in that content.
         Part provenance is observed (verified against final content) or formatted (known printed boundaries). A combined output has neither. Parts identify presentation sections, not nested calls, and do not confer tool renderer authority.
-        Identical deliveries can retain the same partition and disclosure keys, but only fresh selections identify current content. A printed number alone cannot identify a section across partitions.
+        OutputDelivery gives consecutive results one disclosure key while the content, full-output reference, informational prefix and partition agree.
+        A repeated result can keep its observed partition without a new witness. Only fresh selections identify current content.
       '''
     }
     bodyAdapter = projection 'Pi body adapter' {
@@ -94,8 +96,9 @@ model {
         CodemodeScope publishes Call, ordered activity and Script output beneath the existing parent. Call keeps the selected call component, whose content can overlap with independently supplied Script output. Original keeps the whole parent renderer.
         The scope can publish a replacement child body without losing healthy siblings or their folds. Shared projection or parent failures still select Original.
         Section and row disclosure, Pi\'s normal expansion flag and renderer-local controls have distinct owners. A parent fold preserves member choices; Pi\'s bulk action forwards normal expansion without operating local renderer controls.
-        Navigation uses the presented row objects and their parents. Call, Script output, output parts and group headers have disclosure roles, not tool identities.
+        A press uses the painted header. Navigation and click completion use the current visible rows and their parents, even before the next draw. Call, Script output, output parts and group headers have disclosure roles, not tool identities.
         Group keys are local to the scope. Child folds follow disclosure keys through reorder. Renderer reuse also requires current matching evidence.
+        A single output and the members of a multipart output follow the delivery key. The multipart header belongs to the invocation.
         The scope retains nested folds even on replayed cards. Leaving flat layout retires controls. The same scope restores choices once for surviving calls and scripts in the same result entry, even after Pi rechecks it.
       '''
     }

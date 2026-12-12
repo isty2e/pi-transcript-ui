@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { isRecord } from "../intent.js";
 
 export type ObservedOutputItem =
@@ -13,7 +14,6 @@ export interface OutputBlock { readonly type: string; readonly [key: string]: un
 type OutputSegment = { readonly kind: "text"; readonly index: number; readonly from: number; readonly to: number }
   | { readonly kind: "block"; readonly index: number };
 interface OutputSelection {
-  readonly disclosureKey: symbol;
   readonly ordinal: number;
   readonly segments: readonly OutputSegment[];
 }
@@ -28,6 +28,7 @@ export type ScriptOutput = {
   | {readonly parts: readonly OutputPart[]; readonly partition: "observed" | "formatted"; readonly leadingInformationBlocks?: never}
   | {readonly parts?: never; readonly partition?: never; readonly leadingInformationBlocks?: 0 | 1 | 2}
 );
+export type OutputDelivery = ScriptOutput & {readonly disclosureKey: symbol};
 
 class OutputCursor {
   private index = 0;
@@ -87,7 +88,7 @@ function observedPartition(content: readonly OutputBlock[], witness: OutputWitne
   try {
     const cursor = new OutputCursor(content), parts: OutputPart[] = [];
     const append = (kind: Exclude<OutputPart["kind"], "formatted">, segments: readonly OutputSegment[]) => {
-      parts.push(Object.freeze({kind, disclosureKey: Symbol(), ordinal: parts.length,
+      parts.push(Object.freeze({kind, ordinal: parts.length,
         segments: Object.freeze(segments.map(segment => Object.freeze(segment)))}));
     };
 
@@ -149,16 +150,20 @@ function formattedPartition(content: readonly OutputBlock[]): readonly OutputPar
 
   const parts: OutputPart[] = [], first = markers[0]!;
   const prelude = select({index: 0, offset: 0}, first);
-  if (prelude.length > 0) parts.push(Object.freeze({kind: "additional", disclosureKey: Symbol(), ordinal: 0, segments: prelude}));
+  if (prelude.length > 0) parts.push(Object.freeze({kind: "additional", ordinal: 0, segments: prelude}));
   for (const [index, marker] of markers.entries()) {
     const end = markers[index + 1] ?? {index: content.length, offset: 0};
-    parts.push(Object.freeze({kind: "formatted", disclosureKey: Symbol(), ordinal: parts.length, printedIndex: marker.number,
+    parts.push(Object.freeze({kind: "formatted", ordinal: parts.length, printedIndex: marker.number,
       printedTotal: total, segments: select({index: marker.index, offset: marker.contentOffset}, end)}));
   }
   return Object.freeze(parts);
 }
 
-export function scriptOutput(result: unknown, witness?: OutputWitness, previous?: ScriptOutput): ScriptOutput | undefined {
+function sealBlocks(content: readonly OutputBlock[]): readonly OutputBlock[] {
+  return Object.freeze(content.map(block => Object.freeze({...block})));
+}
+
+export function scriptOutput(result: unknown, witness?: OutputWitness): ScriptOutput | undefined {
   if (!isRecord(result) || !Array.isArray(result.content)) return undefined;
   if (!result.content.every(block => isRecord(block) && typeof block.type === "string")) return undefined;
   let content = result.content as OutputBlock[];
@@ -168,25 +173,29 @@ export function scriptOutput(result: unknown, witness?: OutputWitness, previous?
   if (framed) content = content.slice(1);
   if (!content.some(block => block.type !== "text" || typeof block.text !== "string" || block.text.length > 0)) return undefined;
 
-  const snapshot = Object.freeze([...content]);
   const fullOutputPath = isRecord(result.details) && typeof result.details.fullOutputPath === "string" ? result.details.fullOutputPath : undefined;
   if (fullOutputPath === undefined) {
-    const sealed = Object.freeze(snapshot.map(block => Object.freeze({...block})));
-    const observed = framed && witness ? observedPartition(sealed, witness) : undefined;
-    if (observed) return Object.freeze({content: sealed, fullOutputPath, parts: observed, partition: "observed"});
-    if (previous?.parts && previous.content.length === sealed.length && sealed.every((block, index) => {
-      const prior = previous.content[index]!;
-      const keys = Object.keys(block);
-      return keys.length === Object.keys(prior).length && keys.every(key => Object.hasOwn(prior, key) && Object.is(block[key], prior[key]));
-    })) {
-      // Reuse disclosure keys, but only the new selections belong to this result.
-      return Object.freeze({content: sealed, fullOutputPath, partition: previous.partition,
-        parts: Object.freeze(previous.parts.map(part => Object.freeze({...part})))});
-    }
-    const formatted = formattedPartition(sealed);
-    if (formatted) return Object.freeze({content: sealed, fullOutputPath, parts: formatted, partition: "formatted"});
+    const observed = framed && witness ? observedPartition(content, witness) : undefined;
+    const parts = observed ?? formattedPartition(content);
+    if (parts) return Object.freeze({content: sealBlocks(content), fullOutputPath, parts, partition: observed ? "observed" : "formatted"});
   }
-  return Object.freeze({content: snapshot, fullOutputPath});
+  return Object.freeze({content: Object.freeze([...content]), fullOutputPath});
+}
+
+export function reconcileOutput(previous: OutputDelivery | undefined, next: ScriptOutput | undefined): OutputDelivery | undefined {
+  if (!next) return undefined;
+  const content = next.content.every(Object.isFrozen) ? next.content : sealBlocks(next.content);
+  const sameContent = previous && previous.fullOutputPath === next.fullOutputPath &&
+    previous.leadingInformationBlocks === next.leadingInformationBlocks && isDeepStrictEqual(previous.content, content);
+
+  // Pi can redeliver the same result without the live witness. Only fresh selections may render it.
+  if (sameContent && previous.partition === "observed" && next.partition !== "observed") {
+    return Object.freeze({...previous, content, parts: Object.freeze(previous.parts.map(part => Object.freeze({...part})))});
+  }
+
+  const disclosureKey = sameContent && previous.partition === next.partition && isDeepStrictEqual(previous.parts, next.parts)
+    ? previous.disclosureKey : Symbol();
+  return Object.freeze({...next, content, disclosureKey});
 }
 
 export function outputPartContent(output: ScriptOutput, selected: OutputPart): readonly OutputBlock[] {

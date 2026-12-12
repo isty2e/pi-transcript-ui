@@ -133,6 +133,28 @@ describe("verified native script-output partitions", () => {
       {kind: "additional", content: [text("\nNATIVE NOTICE"), extra]}]);
   });
 
+  it("reissues selections for an equivalent result and retires them when the spill reference changes", () => {
+    const native = result([text("A")]);
+    const facts = new CodemodeFacts("parent");
+    facts.observe(native, false, witness([], '"A"'));
+    const first = facts.output!;
+    const selected = first.parts![0]!;
+    facts.observe(structuredClone(native), false);
+    const repeated = facts.output!;
+    expect(repeated.disclosureKey).toBe(first.disclosureKey);
+    expect(facts.ownsOutput(first)).toBe(false);
+    expect(facts.ownsOutput(selected)).toBe(false);
+    expect(facts.ownsOutput(repeated.parts![0]!)).toBe(true);
+    expect(bodies(repeated)).toEqual([{kind: "return", content: [text("A")]}]);
+
+    facts.observe(result([text("A")], {fullOutputPath: "/first"}), false);
+    const truncated = facts.output!;
+    expect(truncated.parts).toBeUndefined();
+    expect(truncated.disclosureKey).not.toBe(repeated.disclosureKey);
+    facts.observe(result([text("A")], {fullOutputPath: "/second"}), false);
+    expect(facts.output!.disclosureKey).not.toBe(truncated.disclosureKey);
+  });
+
   it("seals content and member identity against later native updates and forged selections", () => {
     const block = text("==> text 1/2 <==\nA\n==> text 2/2 <==\nB");
     const native = result([block]);

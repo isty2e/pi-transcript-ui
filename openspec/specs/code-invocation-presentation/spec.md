@@ -251,6 +251,19 @@ Children SHALL retain Pi's selected call and result bodies in place with their c
 - **WHEN** revised Script output places a different section at a previously displayed position, even with the same printed number
 - **THEN** that section does not inherit the former section's open state or pending click
 
+#### Scenario: Recheck Script output before a click finishes
+
+- **WHEN** Pi delivers the same Script output again, whether combined, a single return value or multiple sections
+- **THEN** each section keeps its open or closed state, and a pending click controls the same visible section whether or not Pi has redrawn it
+- **AND** if Pi replaces the output instead, even a single replacement does not inherit the old section's open state or pending click
+
+#### Scenario: Pi rechecks a mounted saved Code invocation
+
+- **WHEN** a branch or compaction event rechecks the same saved exec entry on the same mounted card in Separate (nested)
+- **THEN** Call, surviving child calls and unchanged Script output keep their independent open or closed states
+- **AND** a child whose retained request and result still match the saved delivery keeps its selected renderer and local controls
+- **AND** if that evidence no longer matches, only the current saved request, preview or status can supply the child body
+
 #### Scenario: Return to the same flat activity
 
 - **WHEN** a user switches to Original and back to Separate (flat) for the same invocation, even if Pi rechecks its saved result in between
