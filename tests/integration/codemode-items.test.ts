@@ -582,6 +582,31 @@ describe("current Codemode parent revisions", () => {
     expect(child.parent).toBe(group);
   });
 
+  it("keeps a recorded child's fold through preview changes and reorder without granting a result", () => {
+    const h = fixture();
+    const read = {...call("p/1"), args: '{"path":"/same.txt"}'};
+    const other = call("p/2", "bash");
+    h.parent.updateResult(result([read, other]), false);
+    h.render();
+    const child = () => h.targets().find(target => target.label.includes("/same.txt"))!;
+    child().setExpanded(true);
+
+    const revised = {...read, args: '{ "path": "/same.txt" }'};
+    h.parent.updateResult(result([revised, other]), false);
+    expect(h.render()).toContain("Detailed result unavailable");
+    expect(child().expanded).toBe(true);
+
+    h.parent.updateResult(result([other, revised]), false);
+    h.render();
+    expect(child().expanded).toBe(true);
+    expect(h.targets().at(-1)).toBe(child());
+
+    h.parent.updateResult(result([other]), false);
+    h.parent.updateResult(result([other, revised]), false);
+    h.render();
+    expect(child().expanded).toBe(false);
+  });
+
   it("preserves actual native callback pairs and row state when final activities reorder", () => {
     const callRenderer = vi.fn((args: unknown, _theme: unknown, ctx: {state: Record<string, unknown>; toolCallId: string}) => {
       ctx.state.marker ??= `STATE-${ctx.toolCallId}`;
@@ -2205,20 +2230,30 @@ it.each(["new call", "renamed call", "layout change"])("cancels a Code click acr
   } finally { screen.stop(); }
 });
 
-it("does not transfer a click or open body to a different Script output section", () => {
+it.each([
+  ["a prelude", "NOTE\n==> text 1/2 <==\nFIRST\n==> text 2/2 <==\nSECOND", "Additional output"],
+  ["another numbered section", "==> text 1/3 <==\nNEW\n==> text 2/3 <==\nFIRST\n==> text 3/3 <==\nSECOND", "Output 1/3"],
+  ["replacement sections", "==> text 1/2 <==\nNEW\n==> text 2/2 <==\nOTHER", "Output 1/2"],
+])("does not transfer a click or open body when Script output gains %s", (_, revised, first) => {
   const h = fixture();
   const parts = "==> text 1/2 <==\nFIRST\n==> text 2/2 <==\nSECOND";
   h.parent.updateResult(result([], parts), false);
   h.render();
-  h.targets().at(-1)!.setExpanded(true);
+  const output = h.targets().at(-1)!;
+  output.setExpanded(true);
   const screen = fullscreenInput(h.root);
   try {
-    const y = h.render().split("\n").findIndex(line => line.includes("Output 1/2"));
-    expect(y).toBeGreaterThanOrEqual(0);
+    h.render();
     h.targets().at(-1)!.setExpanded(true);
-    screen.clickLine(y, { afterPress: () => h.parent.updateResult(result([], "NOTE\n" + parts), false) });
-    const sections = h.targets().slice(-3);
-    expect(sections[0]!.label).toContain("Additional output");
+    h.parent.updateResult(result([], parts), false);
+    const lines = h.render().split("\n");
+    expect(lines.some(line => line.includes("SECOND"))).toBe(true);
+    const y = lines.findIndex(line => line.includes("Output 1/2"));
+    expect(y).toBeGreaterThanOrEqual(0);
+
+    screen.clickLine(y, { afterPress: () => h.parent.updateResult(result([], revised), false) });
+    const sections = h.targets().filter(target => target.parent === output);
+    expect(sections[0]!.label).toContain(first);
     expect(sections[0]!.expanded).toBe(false);
     expect(sections[1]!.expanded).toBe(false);
   } finally { screen.stop(); }

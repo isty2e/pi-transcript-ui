@@ -28,8 +28,9 @@ model {
     }
     activity = fact 'Activity record' {
       description '''
-        ActivityRecord is a position in the supplied order, with name, recorded running / ok / error / cancelled status, and optional call ID, request preview, error, duration and cost.
-        Ordinal is a display position. A concrete call ID is optional association evidence; a placeholder does not attest an invocation. A supported record can describe a model operation as well as a tool.
+        ActivityRecord describes a tool call or model operation in the supplied order, with name, recorded running / ok / error / cancelled status, and optional call ID, request preview, error, duration and cost.
+        CodemodeFacts follows a validated slot during progress. Across final revisions it carries disclosure identity only for a surviving concrete call ID and tool name under the same parent.
+        A preview is display data. Neither a placeholder nor a disclosure key proves that a child ran.
         Completion unknown is a summary interpretation of missing terminal evidence, not an additional recorded status.
       '''
     }
@@ -77,6 +78,7 @@ model {
       description '''
         ScriptOutput owns the supplied final blocks and any full-output reference. Optional OutputParts select ranges or blocks in that content.
         Part provenance is observed (verified against final content) or formatted (known printed boundaries). A combined output has neither. Parts identify presentation sections, not nested calls, and do not confer tool renderer authority.
+        Identical deliveries can retain the same partition and disclosure keys, but only fresh selections identify current content. A printed number alone cannot identify a section across partitions.
       '''
     }
     bodyAdapter = projection 'Pi body adapter' {
@@ -93,8 +95,8 @@ model {
         The scope can publish a replacement child body without losing healthy siblings or their folds. Shared projection or parent failures still select Original.
         Section and row disclosure, Pi\'s normal expansion flag and renderer-local controls have distinct owners. A parent fold preserves member choices; Pi\'s bulk action forwards normal expansion without operating local renderer controls.
         Navigation uses the presented row objects and their parents. Call, Script output, output parts and group headers have disclosure roles, not tool identities.
-        Group keys are local to the scope. On reorder, a matching receipt keeps the child row and its renderer state in the new position. A new child or a different output section in the same slot gets a new control.
-        The scope retains independent folds across layout switches, including on replayed cards without live evidence.
+        Group keys are local to the scope. Child folds follow disclosure keys through reorder. Renderer reuse also requires current matching evidence.
+        The scope retains nested folds even on replayed cards. Leaving flat layout retires controls. The same scope restores choices once for surviving calls and scripts in the same result entry, even after Pi rechecks it.
       '''
     }
 

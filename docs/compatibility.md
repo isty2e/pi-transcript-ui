@@ -32,7 +32,7 @@ To group calls and navigate beyond the visible rows, Transcript UI reads the ful
 
 When Pi-Bolt compacts the transcript, open outputs stay open, folded groups stay folded, and the navigator keeps the same tool selected. In **Original**, Transcript UI keeps Code cards in memory if needed to preserve child results, Script output details or your choice of open sections.
 
-A click follows the header you pressed. If you change the Code layout or a different call replaces the one you pressed, Transcript UI cancels the click.
+A click follows the header you pressed. Transcript UI cancels the click if you switch Code layouts or if a different call or Script output section replaces the one you pressed.
 
 Opening a saved transcript in fullscreen and switching between the two modes are tested on Pi-Bolt 1.4.0 (Pi 1.7.0) and 1.4.1 (Pi 1.9.0), both `darwin-arm64-jit`.
 

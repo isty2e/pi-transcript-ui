@@ -208,6 +208,8 @@ A retained Code card names the child activities it can identify. It uses `record
 
 With **Call & script output** set to **Show**, open **Script details** or **Script failed** after the script's last displayed call. If that call is grouped, expand the group first. Nested scripts show their call path: `call 2.1` is the first call inside the outer script's second call. **Hide** omits these detail rows. Tool failures and retained Code cards still show their own status.
 
+If you switch to **Original** and back, the same calls and script details keep their open or closed state.
+
 A scope that is still running, yielded or cannot be placed from the available evidence keeps its own card. A rebuilt transcript may show fewer flat calls if the saved record does not contain the inner script's result or establish the order of its calls.
 
 See the [Codemode setting](settings.md#codemode) and the [code invocation specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/code-invocation-presentation/spec.md).

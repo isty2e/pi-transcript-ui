@@ -434,6 +434,54 @@ it("keeps the same flat rows visible to keyboard and pointer, then withdraws the
   }
 });
 
+function codeSettings(host: TestHost) {
+  const runner = host.owner.session.extensionRunner, context = runner.createCommandContext();
+  vi.spyOn(context.ui, "custom").mockResolvedValue(undefined);
+  const select = vi.spyOn(context.ui, "select");
+  return async (from: string, to: string, setting = "Tool calls in Codemode") => {
+    for (const choice of ["Tools & groups", setting + ": " + from, to, "Back", "Save"])
+      select.mockResolvedValueOnce(choice);
+    await runner.getCommand("transcript-ui")!.handler("settings", context);
+  };
+}
+
+it("restores promoted call and script folds independently after Original", async () => {
+  const {host, starts, result} = await runNestedActivity(false, "flat", {noGrouping: true, showCodeSections: true});
+  const count = starts.length;
+  const change = codeSettings(host);
+
+  expect(click(host, host.lines(), /Read .*?b\.txt/)?.handled).toBe(true);
+  expect(click(host, host.lines(), /Script details — exec/)?.handled).toBe(true);
+  const checkFolds = () => {
+    const visible = host.render();
+    expect(visible).toContain("FILE b");
+    expect(visible).toContain("INNER OUTPUT ONLY");
+    expect(visible).not.toMatch(/FILE [acde]|OUTER PRINT ONLY/);
+  };
+  checkFolds();
+  await change("Separate (flat)", "Original");
+  expect(host.render()).not.toMatch(/Script details|FILE b/);
+  await change("Original", "Separate (flat)");
+  checkFolds();
+
+  expect(click(host, host.lines(), /Script details — exec/)?.handled).toBe(true);
+  await change("Show", "Hide", "Call & script output");
+  expect(host.render()).not.toContain("Script details");
+  await change("Hide", "Show", "Call & script output");
+  const shown = host.render();
+  expect(shown).toContain("Script details — exec");
+  expect(shown).not.toContain("INNER OUTPUT ONLY");
+  expect(shown).toContain("FILE b");
+
+  await change("Separate (flat)", "Original");
+  const leaf = host.manager.getLeafId()!, runner = host.owner.session.extensionRunner;
+  Object.assign(result.details as object, {deliveryPending: true});
+  await runner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
+  await change("Original", "Separate (flat)");
+  expect(host.render()).not.toMatch(/Script details|FILE b|INNER OUTPUT ONLY/);
+  expect(starts).toHaveLength(count);
+});
+
 it("keeps the flat layout a profile choice and switches layouts without changing Pi's invocations", async () => {
   const {host, result} = await runNestedActivity(false, "items", {showCodeSections: true});
   const original = structuredClone(result);
@@ -482,17 +530,27 @@ it("rechecks a saved result whose eligibility changed without a new message or c
   expect(click(host, host.lines(), /Read(?: 3 files| \(3 calls)/)?.handled).toBe(true);
   expect(click(host, host.lines(), /Read.*b\.txt/)?.handled).toBe(true);
   expect(click(host, host.lines(), /Script details$/)?.handled).toBe(true);
-  expect(host.render()).toContain("Detailed result unavailable");
-  expect(host.render()).toContain("OUTER PRINT ONLY");
+  const checkFolds = () => {
+    const visible = host.render();
+    expect(visible).toContain("Detailed result unavailable");
+    expect(visible).toContain("OUTER PRINT ONLY");
+  };
+  checkFolds();
 
   const leaf = host.manager.getLeafId()!, runner = host.owner.session.extensionRunner;
-  await runner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
-  expect(host.render()).toContain("Detailed result unavailable");
-  expect(host.render()).toContain("OUTER PRINT ONLY");
+  const recheck = () => runner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
+  await recheck();
+  checkFolds();
+
+  const change = codeSettings(host);
+  await change("Separate (flat)", "Original");
+  await recheck();
+  await change("Original", "Separate (flat)");
+  checkFolds();
 
   expect(result.details).toBeTypeOf("object");
   Object.assign(result.details as object, {deliveryPending: true});
-  await runner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
+  await recheck();
   const rendered = host.render();
   expect(rendered).not.toMatch(/Read(?: 3 files| \(3 calls)/);
   expect(rendered).not.toMatch(/Script details|OUTER PRINT ONLY/);

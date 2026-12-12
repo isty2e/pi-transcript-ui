@@ -233,6 +233,12 @@ Children SHALL retain Pi's selected call and result bodies in place with their c
 - **THEN** activity and output reflect the replacement, surviving children keep renderer state through reorder, and removed or renamed child bodies cannot reappear from discarded results
 - **AND** a different child at the same position does not inherit the previous child's disclosure choice or pending click
 
+#### Scenario: A recorded call survives a final revision
+
+- **WHEN** the same uniquely identified child with the same tool name remains in a native invocation but its argument preview or position changes
+- **THEN** its disclosure follows the child even without a retained result
+- **AND** keeping that choice does not authorize a renderer body or revive a removed call
+
 #### Scenario: A child body fails to display
 
 - **WHEN** an isolated child's renderer cannot construct or display its body
@@ -242,8 +248,14 @@ Children SHALL retain Pi's selected call and result bodies in place with their c
 
 #### Scenario: Revised Script output inserts a section
 
-- **WHEN** revised Script output places a different section at a previously displayed position
+- **WHEN** revised Script output places a different section at a previously displayed position, even with the same printed number
 - **THEN** that section does not inherit the former section's open state or pending click
+
+#### Scenario: Return to the same flat activity
+
+- **WHEN** a user switches to Original and back to Separate (flat) for the same invocation, even if Pi rechecks its saved result in between
+- **THEN** surviving calls and script details recover their individual open or closed states without running tools again
+- **AND** only the current linked result can supply controls or bodies
 
 #### Scenario: Return from Original after idle compaction
 

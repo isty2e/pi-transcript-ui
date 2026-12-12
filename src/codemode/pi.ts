@@ -517,7 +517,7 @@ export class CodemodeRuntime {
       const id = binding.parent.toolCallId;
       const updated = reobserve || this.dirtyParents.has(id);
       const prepare = settling && this.dirtyParents.has(id);
-      if (updated && this.requested() === "flat") binding.recheckActivity(reobserve);
+      if (updated) binding.recheckActivity(reobserve);
       if (!binding.native) {
         const expanded = this.pendingSaved.get(binding);
         this.pendingSaved.delete(binding);
