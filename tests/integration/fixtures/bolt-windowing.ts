@@ -53,6 +53,7 @@ const checkpoint = "Saved checkpoint summary";
 async function checkReading(mode: ModeFixture, created: () => number, use: (name: string) => Promise<void>) {
   const chat = mode.chatContainer;
   const screen = () => mode.renderer as {
+    readonly isFollowingOutput: boolean;
     start(): void;
     renderNow(): void;
     getScreenLines(): string[];
@@ -72,6 +73,14 @@ async function checkReading(mode: ModeFixture, created: () => number, use: (name
   screen().start();
   draw();
   const initial = created();
+  for (const profile of ["Untimed", "Default"]) {
+    await use(profile);
+    draw();
+    assert.ok(screen().isFollowingOutput);
+    assert.equal(created(), initial, "Changing tool timing should not construct earlier messages");
+    assert.ok(chat.isHoldingBack);
+  }
+
   screen().scrollBy(-distance);
   const first = draw();
   const cold = created() - initial;
@@ -98,6 +107,12 @@ async function checkReading(mode: ModeFixture, created: () => number, use: (name
   const passage = atTop(before);
   assert.ok(passage);
   const samePassage = ({line}: {line: string}) => line.match(message)?.[0] === passage;
+
+  const whileReading = created();
+  await use("Untimed");
+  assert.deepEqual(visibleMessages(), visibleMessages(before));
+  assert.equal(created(), whileReading, "Replacing tool bindings should preserve measured history");
+  assert.ok(chat.isHoldingBack);
 
   await use("Compact");
   const compact = draw();
@@ -267,7 +282,10 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
       compact.display.userMessagePadding = "flush";
       const marked = structuredClone(settings);
       marked.display.messageAppearance = "codex";
+      const untimed = structuredClone(settings);
+      untimed.display.toolDuration = false;
       file = { ...file, profiles: [...file.profiles,
+        {id: "untimed", name: "Untimed", settings: untimed},
         {id: "compact", name: "Compact", settings: compact}, {id: "marked", name: "Marked", settings: marked}] };
     }
     writeFileSync(process.env.PI_TRANSCRIPT_UI_SETTINGS!, JSON.stringify({ version: 2, ...file }));
@@ -291,8 +309,10 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
         manager.appendMessage({role: "user", timestamp: 5,
           content: scenario === "reading" ? (question + " ").padEnd(99, "x") : question});
         const answer = {type: "text" as const, text: "Answer " + i};
-        manager.appendMessage({...savedReply, content: scenario === "reading" && i % 9 === 0 ?
-          [{type: "thinking", thinking: "First\n\nSecond\n\nThird\n\nFourth"}, answer] : [answer]});
+        const thinking = {type: "thinking" as const, thinking: "First\n\nSecond\n\nThird\n\nFourth"};
+        const content = scenario !== "reading" ? [answer] : i % 23 === 7 ? []
+          : i % 9 === 0 ? [{type: "text" as const, text: "Before"}, thinking, answer] : [answer];
+        manager.appendMessage({...savedReply, content});
       }
       appendRead(32);
       if (scenario === "reading") {
@@ -319,6 +339,7 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
       }
       replay();
       const tail = draw().split("\n");
+      assert.deepEqual(draw().split("\n"), tail, "Redrawing before a click must preserve the window");
       const header = tail.findIndex(line => line.includes("saved-32.txt"));
       assert.ok(header >= 0, "Offscreen messages must separate the later read from the earlier group");
       assert.ok(chat.isHoldingBack, "The first draw loaded the entire message history");
@@ -458,6 +479,9 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
       return () => { input!(sgr + "m"); screen.renderNow(); };
     };
 
+    const firstFrame = lines();
+    screen.renderNow();
+    assert.deepEqual(lines(), firstFrame);
     const firstHeader = /saved-0\.txt/;
     const inPlace = chat.mountedRows.find(row => row instanceof ToolExecutionComponent) as unknown as CompactableTool;
     assert.ok(inPlace.compact());
@@ -545,9 +569,10 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
       ctx.ui.input = async () => "121";
       await control.handler("settings", ctx);
       assert.deepEqual(choices, []);
-      const configured = draw();
-      assert.match(configured, group);
-      assert.match(configured, liveGroup);
+      assert.match(draw(), liveGroup);
+      // The saved group header can still be above the window after settings are applied.
+      chat.completeNow();
+      assert.match(draw(), group);
     }
 
     assert.ok(mode.switchTuiMode("regular", false, false));

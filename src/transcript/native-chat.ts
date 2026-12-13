@@ -175,24 +175,28 @@ interface ChatPresentation {
   requestRender(): void;
 }
 
-export function captureChat(root: unknown) {
+export function captureChat(root: unknown, previous?: WindowedChat) {
   const children = isRecord(root) ? root.children : undefined;
   const document = (Array.isArray(children) ? children[0] : undefined) as Partial<ChatContainer> | undefined;
+  // The successor only needs to check the shape. Reading all children here would pin the window.
+  const inspect = (node: object) => node === previous && supportsWindow(previous) ? previous.mountedRows : mutableChat(node);
+
   // Pi 0.85.1 puts header, resource notices and chat inside its document.
   // A directly supplied chat container remains supported by the adapter API.
-  const sections = isRecord(document) ? mutableChat(document) : undefined;
+  const sections = isRecord(document) ? inspect(document) : undefined;
   if (!Array.isArray(sections)) throw new UnsupportedTranscriptContainerError();
   for (const section of sections) if (!isRecord(section)) throw new UnsupportedTranscriptContainerError();
-  const nested = sections.length === 3 && sections.every((section) =>
-    !isTool(section) && Array.isArray(mutableChat(section)) &&
+  const nested = document !== previous && sections.length === 3 && sections.every((section) =>
+    !isTool(section) && Array.isArray(inspect(section)) &&
     typeof (section as Partial<ChatContainer>).addChild === "function" &&
     typeof (section as Partial<ChatContainer>).clear === "function");
   const chat = (nested ? sections[2] : document) as Partial<ChatContainer> | undefined;
-  if (!chat || !Array.isArray(mutableChat(chat)) || typeof chat.addChild !== "function" ||
+  if (!chat || !Array.isArray(inspect(chat)) || typeof chat.addChild !== "function" ||
     typeof chat.removeChild !== "function" || typeof chat.clear !== "function") {
     throw new UnsupportedTranscriptContainerError();
   }
   const container = chat as ChatContainer;
+  const continuing = container === previous;
   const renderDescriptor = propertyDescriptor(container, "render");
   const canWrapDraw = Boolean(Object.isExtensible(container) && renderDescriptor &&
     "value" in renderDescriptor && renderDescriptor.writable && typeof renderDescriptor.value === "function");
@@ -282,7 +286,7 @@ export function captureChat(root: unknown) {
           }
           return child;
         });
-        if (!host.childCount) windows.set(host, {chat: host, addingMessage: false, measure: view.measure});
+        if (continuing || !host.childCount) windows.set(host, {chat: host, addingMessage: false, measure: view.measure});
       }
       methods.install("addChild", function (this: ChatContainer, child: Component) {
         originalAdd.call(this, child);

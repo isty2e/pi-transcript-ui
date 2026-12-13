@@ -226,7 +226,7 @@ export function observeReading(host: unknown, report: (error: unknown) => void) 
   return {
     reset() { reset(); movement?.reset(); },
     dispose,
-    apply(previous: TranscriptAppearance, next: TranscriptAppearance, inPlace: boolean, apply: () => void) {
+    apply(previous: TranscriptAppearance, next: TranscriptAppearance, apply: () => void) {
       if (!current() || mode.renderer.mode !== "fullscreen") return apply();
       if (changing) throw new Error("Transcript layout is already changing");
       movement?.forget();
@@ -234,7 +234,8 @@ export function observeReading(host: unknown, report: (error: unknown) => void) 
         const screen = mode.renderer;
         let projected = false;
         if (Reflect.get(chat, "isHoldingBack") && screen.prepareDocumentReflow) {
-          if (inPlace && view && !view.isFollowingEnd && available(screen, view)) {
+          // Runs contain only messages and their separators. Tool bindings can change independently.
+          if (view && !view.isFollowingEnd && available(screen, view)) {
             try {
               projected = movement?.pending ? startLocal() : projectWindow(chat, previous, next, mode.outputPad, startLocal);
             }
@@ -248,6 +249,7 @@ export function observeReading(host: unknown, report: (error: unknown) => void) 
           if (projected) screen.prepareDocumentReflow?.();
           throw error;
         }
+        if (projected && !messageWindow(chat)) screen.prepareDocumentReflow?.();
       });
     },
   };

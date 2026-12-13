@@ -369,6 +369,21 @@ On compatible native hosts, applying a transcript profile, toggling all tool out
 - **WHEN** the transcript is replaced or no surviving passage can be matched unambiguously
 - **THEN** the extension leaves positioning to Pi rather than guessing from text, call IDs or old coordinates
 
+### Requirement: Preserve native movement through transcript history
+
+On stock Pi and Pi-Bolt, Transcript UI SHALL preserve the result of each supported movement on the same configured transcript. Preparing less history SHALL NOT change the destination, visible content, selection, scrollbar or whether the reader follows new output. Regular mode SHALL continue to leave scrollback to the terminal.
+
+#### Scenario: Jump past messages that have not been displayed
+
+- **WHEN** the reader jumps back through earlier messages for the first time, then returns to the end and repeats the jump
+- **THEN** each jump shows the same rows and scrollbar as that host would show without the optimization, including when a message wraps or occupies no rows
+- **AND** the displayed rows respond to selection and disclosure at the positions where they appear
+
+#### Scenario: A host can display messages but cannot measure history separately
+
+- **WHEN** the reader moves to the previous prompt on a host that lays out the entire transcript
+- **THEN** the native action still reaches the same prompt with the configured message styling and tool controls
+
 ### Requirement: Keep per-component fallback and cleanup local
 
 An individual component whose structure cannot be safely adapted SHALL stay native with a diagnostic without preventing compatible rows from attaching. This is separate from Pi's selection of body renderers. Detection of arbitrary live structure overrides and repair of later foreign replacements are unsupported. Cleanup SHALL restore only changes the extension still owns.

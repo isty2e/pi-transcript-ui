@@ -318,7 +318,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
             if (detach && inPlace) detach.setAppearance(appearance);
             else reconfigure?.();
           };
-          if (reading && detach) reading.apply(prior, appearance, inPlace, apply);
+          if (reading && detach) reading.apply(prior, appearance, apply);
           else apply();
 
           const nativeSpacingChanged = !detach && prior.layout.blockSpacing !== appearance.layout.blockSpacing;

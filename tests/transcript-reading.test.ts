@@ -31,7 +31,7 @@ function reader() {
   draw();
   view.scrollTo(10);
   const reading = observeReading(mode, error => { throw error; })!;
-  const apply = (n: number) => reading.apply(resolveAppearance(), resolveAppearance(), true, () => resize(n));
+  const apply = (n: number) => reading.apply(resolveAppearance(), resolveAppearance(), () => resize(n));
   return { mode, chat, view, apply, draw, reading, passage };
 }
 
