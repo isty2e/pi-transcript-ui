@@ -23,9 +23,11 @@ export function fullscreenInput(document: Container, copySelection?: (text: stri
   tui.start();
 
   return {
-    clickLine(line: number) {
+    clickLine(line: number, changes?: { beforePress?(): void; afterPress?(): void }) {
       tui.renderNow();
+      changes?.beforePress?.();
       input(`\x1b[<0;2;${line + 1}M`);
+      if (changes?.afterPress) { changes.afterPress(); tui.renderNow(); }
       input(`\x1b[<0;2;${line + 1}m`);
       tui.renderNow();
     },

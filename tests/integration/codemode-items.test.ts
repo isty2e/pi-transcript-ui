@@ -582,6 +582,31 @@ describe("current Codemode parent revisions", () => {
     expect(child.parent).toBe(group);
   });
 
+  it("keeps a recorded child's fold through preview changes and reorder without granting a result", () => {
+    const h = fixture();
+    const read = {...call("p/1"), args: '{"path":"/same.txt"}'};
+    const other = call("p/2", "bash");
+    h.parent.updateResult(result([read, other]), false);
+    h.render();
+    const child = () => h.targets().find(target => target.label.includes("/same.txt"))!;
+    child().setExpanded(true);
+
+    const revised = {...read, args: '{ "path": "/same.txt" }'};
+    h.parent.updateResult(result([revised, other]), false);
+    expect(h.render()).toContain("Detailed result unavailable");
+    expect(child().expanded).toBe(true);
+
+    h.parent.updateResult(result([other, revised]), false);
+    h.render();
+    expect(child().expanded).toBe(true);
+    expect(h.targets().at(-1)).toBe(child());
+
+    h.parent.updateResult(result([other]), false);
+    h.parent.updateResult(result([other, revised]), false);
+    h.render();
+    expect(child().expanded).toBe(false);
+  });
+
   it("preserves actual native callback pairs and row state when final activities reorder", () => {
     const callRenderer = vi.fn((args: unknown, _theme: unknown, ctx: {state: Record<string, unknown>; toolCallId: string}) => {
       ctx.state.marker ??= `STATE-${ctx.toolCallId}`;
@@ -2183,6 +2208,55 @@ it.skipIf(!toolViewsSource)("keeps actual Tool Views call renderers while output
   expect(names).not.toContain("pi-transcript-ui:codemode-output");
   expect(rendered).not.toContain("pi-transcript-ui:codemode-output");
   expect(native).toEqual(before);
+});
+
+it.each(["new call", "renamed call", "layout change"])("cancels a Code click across a %s", change => {
+  const h = fixture();
+  h.start(); h.nestedStart("p/1"); h.nestedEnd("p/1");
+  h.parent.updateResult(result([call("p/1")]), false);
+  const screen = fullscreenInput(h.root);
+  try {
+    const y = h.render().split("\n").findIndex(line => line.includes("file.ts"));
+    expect(y).toBeGreaterThanOrEqual(0);
+    screen.clickLine(y, { afterPress() {
+      if (change === "layout change") h.layout("flat");
+      else h.parent.updateResult(result([change === "new call" ? call("p/2") : call("p/1", "bash")]), false);
+    } });
+
+    const replacement = h.targets().at(-1)!;
+    expect(replacement.expanded).toBe(false);
+    screen.clickLine(y);
+    expect(replacement.expanded).toBe(true);
+  } finally { screen.stop(); }
+});
+
+it.each([
+  ["a prelude", "NOTE\n==> text 1/2 <==\nFIRST\n==> text 2/2 <==\nSECOND", "Additional output"],
+  ["another numbered section", "==> text 1/3 <==\nNEW\n==> text 2/3 <==\nFIRST\n==> text 3/3 <==\nSECOND", "Output 1/3"],
+  ["replacement sections", "==> text 1/2 <==\nNEW\n==> text 2/2 <==\nOTHER", "Output 1/2"],
+])("does not transfer a click or open body when Script output gains %s", (_, revised, first) => {
+  const h = fixture();
+  const parts = "==> text 1/2 <==\nFIRST\n==> text 2/2 <==\nSECOND";
+  h.parent.updateResult(result([], parts), false);
+  h.render();
+  const output = h.targets().at(-1)!;
+  output.setExpanded(true);
+  const screen = fullscreenInput(h.root);
+  try {
+    h.render();
+    h.targets().at(-1)!.setExpanded(true);
+    h.parent.updateResult(result([], parts), false);
+    const lines = h.render().split("\n");
+    expect(lines.some(line => line.includes("SECOND"))).toBe(true);
+    const y = lines.findIndex(line => line.includes("Output 1/2"));
+    expect(y).toBeGreaterThanOrEqual(0);
+
+    screen.clickLine(y, { afterPress: () => h.parent.updateResult(result([], revised), false) });
+    const sections = h.targets().filter(target => target.parent === output);
+    expect(sections[0]!.label).toContain(first);
+    expect(sections[0]!.expanded).toBe(false);
+    expect(sections[1]!.expanded).toBe(false);
+  } finally { screen.stop(); }
 });
 
 it("routes independent Code disclosure and source controls through Pi native fullscreen", () => {

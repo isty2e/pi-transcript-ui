@@ -13,6 +13,7 @@ export interface OutputBlock { readonly type: string; readonly [key: string]: un
 type OutputSegment = { readonly kind: "text"; readonly index: number; readonly from: number; readonly to: number }
   | { readonly kind: "block"; readonly index: number };
 interface OutputSelection {
+  readonly disclosureKey: symbol;
   readonly ordinal: number;
   readonly segments: readonly OutputSegment[];
 }
@@ -86,7 +87,7 @@ function observedPartition(content: readonly OutputBlock[], witness: OutputWitne
   try {
     const cursor = new OutputCursor(content), parts: OutputPart[] = [];
     const append = (kind: Exclude<OutputPart["kind"], "formatted">, segments: readonly OutputSegment[]) => {
-      parts.push(Object.freeze({kind, ordinal: parts.length,
+      parts.push(Object.freeze({kind, disclosureKey: Symbol(), ordinal: parts.length,
         segments: Object.freeze(segments.map(segment => Object.freeze(segment)))}));
     };
 
@@ -148,10 +149,10 @@ function formattedPartition(content: readonly OutputBlock[]): readonly OutputPar
 
   const parts: OutputPart[] = [], first = markers[0]!;
   const prelude = select({index: 0, offset: 0}, first);
-  if (prelude.length > 0) parts.push(Object.freeze({kind: "additional", ordinal: 0, segments: prelude}));
+  if (prelude.length > 0) parts.push(Object.freeze({kind: "additional", disclosureKey: Symbol(), ordinal: 0, segments: prelude}));
   for (const [index, marker] of markers.entries()) {
     const end = markers[index + 1] ?? {index: content.length, offset: 0};
-    parts.push(Object.freeze({kind: "formatted", ordinal: parts.length, printedIndex: marker.number,
+    parts.push(Object.freeze({kind: "formatted", disclosureKey: Symbol(), ordinal: parts.length, printedIndex: marker.number,
       printedTotal: total, segments: select({index: marker.index, offset: marker.contentOffset}, end)}));
   }
   return Object.freeze(parts);
@@ -178,6 +179,7 @@ export function scriptOutput(result: unknown, witness?: OutputWitness, previous?
       const keys = Object.keys(block);
       return keys.length === Object.keys(prior).length && keys.every(key => Object.hasOwn(prior, key) && Object.is(block[key], prior[key]));
     })) {
+      // Reuse disclosure keys, but only the new selections belong to this result.
       return Object.freeze({content: sealed, fullOutputPath, partition: previous.partition,
         parts: Object.freeze(previous.parts.map(part => Object.freeze({...part})))});
     }

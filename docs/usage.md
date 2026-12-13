@@ -40,7 +40,7 @@ Click the line in Pi native fullscreen to open the original card. If Pi handles 
 
 ## Compaction
 
-Each recorded compaction checkpoint has its own row, separated from preceding activity by a blank line:
+Each recorded compaction checkpoint has its own row. [Block spacing](settings.md#transcript-appearance) adds a blank line before it in **Normal** and omits it in **Compact**:
 
 ```text
 ▸ Compacted from 42,123 tokens
@@ -207,6 +207,8 @@ A retained Code card names the child activities it can identify. It uses `record
 **Separate (flat)** shows verified calls from the script alongside ordinary tools. A Read, a Code invocation with two verified Reads, and another Read can form one four-call group. With **No grouping**, they appear as four separate tool rows.
 
 With **Call & script output** set to **Show**, open **Script details** or **Script failed** after the script's last displayed call. If that call is grouped, expand the group first. Nested scripts show their call path: `call 2.1` is the first call inside the outer script's second call. **Hide** omits these detail rows. Tool failures and retained Code cards still show their own status.
+
+If you switch to **Original** and back, the same calls and script details keep their open or closed state.
 
 A scope that is still running, yielded or cannot be placed from the available evidence keeps its own card. A rebuilt transcript may show fewer flat calls if the saved record does not contain the inner script's result or establish the order of its calls.
 

@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import * as Pi from "@earendil-works/pi-coding-agent";
 import { isRecord } from "./intent.js";
-import { Box, Container, Markdown, Spacer, stripTerminalSequences, truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import { Box, Container, Markdown, stripTerminalSequences, truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import { GROUP_BARRIER, GROUP_BRIDGE, stepAdjacentRun, type GroupingRole } from "./adjacent-runs.js";
 import { BlockBoundary, hasBlockGap } from "./block-boundary.js";
 import { recognizedToolOperation, type FileCapabilities } from "./classify.js";
@@ -10,7 +10,7 @@ import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts } from "./di
 import { captionIndent, captionWidth, paintCaption } from "./caption-text.js";
 import { styleGroup, styleLine, type RowTheme } from "./summary-style.js";
 import { createNativeSummaryReader, describeToolSchema, interpretToolSummary, toolSummaryLine, type SummaryPathBase } from "./tool-summary.js";
-import type { DisclosureTarget } from "./navigation.js";
+import { consumeMouse, disclosureMouse, type DisclosureControls, type DisclosureTarget } from "./navigation.js";
 import type { PatchRequest } from "./patch-request.js";
 import type { GroupMemberSummary } from "./group-summary.js";
 import type { CodemodePresentation, CodemodeScope, GroupRow, ItemToolkit, CodemodeProjection, PromotedToolRow } from "./codemode/view.js";
@@ -25,7 +25,6 @@ import { failureEmphasisKey, resolveAppearance, type AppearancePreset, type Tran
 import { boltMessageRendering, type BoltLiveLines } from "./bolt-message-render.js";
 import { BoltAssistantSpacing, assistantSpacing, spaceThinking } from "./assistant-spacing.js";
 import { shellSessionSummary } from "./shell-session-summary.js";
-import { canReadWholeTranscript, hasTranscriptWindowing, transcriptRows, type TranscriptWindowing } from "./native-transcript.js";
 
 /** Structural boundary for the actual Pi instance, not a locally imported class. */
 export interface NativeToolComponent extends Component {
@@ -48,6 +47,7 @@ export interface NativeToolComponent extends Component {
   clear(): void;
 }
 interface ChatContainer extends Component {
+  children: Component[];
   addChild(child: Component): void;
   removeChild(child: Component): void;
   clear(): void;
@@ -79,6 +79,10 @@ interface NativeAssistantComponent extends Component {
 }
 
 type BoundaryRole = typeof GROUP_BARRIER | typeof GROUP_BRIDGE;
+const toolPrototype = Pi.ToolExecutionComponent?.prototype;
+const nativeCompact: unknown = toolPrototype && Reflect.get(toolPrototype, "compact");
+const nativeToolCopy: unknown = toolPrototype && Reflect.get(toolPrototype, "compactedCopy");
+const isToolCompacted: unknown = toolPrototype && Reflect.get(toolPrototype, "isCompacted");
 const assistantPrototype = Pi.AssistantMessageComponent?.prototype;
 const userPrototype = Pi.UserMessageComponent?.prototype;
 // These references detect later prototype changes, not wrappers installed before this module loads.
@@ -89,7 +93,6 @@ const containerRender = Container.prototype.render;
 const containerMouse = Container.prototype.handleMouse;
 const markdownRender = Markdown.prototype.render;
 const boxRender = Box.prototype.render;
-const spacerRender = Spacer.prototype.render;
 
 function isAssistant(component: Component): component is NativeAssistantComponent {
   if (!assistantPrototype || Reflect.getPrototypeOf(component) !== assistantPrototype) return false;
@@ -153,21 +156,17 @@ class DisclosureGroup extends SummaryLines implements GroupRow {
   get label(): string { return this.text; }
   protected open = false;
   constructor(read: (width: number) => readonly string[],
-    private readonly redraw: () => void, layout: SummaryLayout, private readonly getParent?: () => DisclosureTarget) { super(read, layout); }
+    private readonly controls: DisclosureControls, layout: SummaryLayout,
+    private readonly getParent?: () => DisclosureTarget) { super(read, layout); }
   get parent(): DisclosureTarget | undefined { return this.getParent?.(); }
   get expanded(): boolean { return this.open; }
   setExpanded(value: boolean): void {
     if (this.open !== value) this.revision++;
-    this.open = value; this.redraw();
+    this.open = value; this.controls.requestRender();
   }
   override invalidate(): void { super.invalidate(); this.revision++; }
   inheritExpansion(other: GroupRow): void { if (other instanceof DisclosureGroup) this.open ||= other.open; }
-  handleMouse(event: Parameters<NonNullable<Component["handleMouse"]>>[0]) {
-    if (event.button !== "left") return undefined;
-    if (event.type === "press") return { handled: true };
-    if (event.type === "click") { this.setExpanded(!this.expanded); return { handled: true }; }
-    return undefined;
-  }
+  handleMouse(event: Parameters<NonNullable<Component["handleMouse"]>>[0]) { return this.controls.disclose(event, this); }
 }
 
 type GroupMember = ToolDecoration | PromotedToolRow;
@@ -191,8 +190,8 @@ class ToolGroup extends DisclosureGroup {
   }
   constructor(readonly key: GroupingKey,
     read: (members: readonly GroupMember[], expanded: boolean, width: number) => readonly string[],
-    requestRender: () => void, layout: SummaryLayout, readOrder: () => void) {
-    super(width => { readOrder(); return read(this.members, this.expanded, width); }, requestRender, layout);
+    controls: DisclosureControls, layout: SummaryLayout) {
+    super(width => { controls.readOrder(); return read(this.members, this.expanded, width); }, controls, layout);
   }
 }
 
@@ -207,7 +206,6 @@ export interface PresentationOptions {
   resolveIntent?(toolCallId: string): string | undefined;
   resolveParameters?(toolName: string): unknown;
   codemode?: CodemodePresentation;
-  replyRows?: WindowedReplyPresentation;
   onUnsupported?(toolName: string, error: unknown): void;
   onCleanupIncomplete?(source: CleanupSource, failure: CleanupIncomplete): void;
 }
@@ -290,12 +288,9 @@ function hasNativeUserPadding(component: Component): boolean {
     prototype === Box.prototype && child.render === boxRender) && Reflect.get(child, "paddingY") === 1;
 }
 
-type MessagePaint = { role: "assistant" } | { role: "user"; getTheme: PresentationOptions["getTheme"] };
-
-function bindMessageAppearance(component: Component, paintPolicy: MessagePaint, appearance: () => TranscriptAppearance,
-    spacing: BoltAssistantSpacing,
-    onFailure: (failure: CleanupOutcome) => void, ownsView: () => boolean = () => true): MessageAppearanceBinding | undefined {
-  const { role } = paintPolicy;
+function bindMessageAppearance(component: Component, role: MessageRole, appearance: () => TranscriptAppearance,
+    getTheme: PresentationOptions["getTheme"], spacing: BoltAssistantSpacing,
+    onFailure: (failure: CleanupOutcome) => void): MessageAppearanceBinding | undefined {
   const prototype = role === "user" ? userPrototype : assistantPrototype;
   const render = role === "user" ? userRender : assistantRender;
   const mouse = role === "user" ? containerMouse : assistantMouse;
@@ -309,7 +304,7 @@ function bindMessageAppearance(component: Component, paintPolicy: MessagePaint, 
   if (!hasNativeLiveRender()) return undefined;
 
   let active = true;
-  const compatible = () => active && ownsView() && prototype.render === render && prototype.handleMouse === mouse &&
+  const compatible = () => active && prototype.render === render && prototype.handleMouse === mouse &&
     Container.prototype.render === containerRender && Container.prototype.handleMouse === containerMouse &&
     component.render === paint && component.handleMouse === handleMouse && hasNativeLiveRender();
   const gutter = (width: number) => {
@@ -331,13 +326,13 @@ function bindMessageAppearance(component: Component, paintPolicy: MessagePaint, 
       lines = content;
     }
 
-    if (paintPolicy.role === "user") {
+    if (role === "user") {
       if (userMessagePadding === "flush" && hasNativeUserPadding(component)) {
         const unpadded = omitUserPadding(native);
         if (unpadded) { lines = unpadded; top = 1; }
       }
       if (layout || background !== "theme") {
-        const theme = paintPolicy.getTheme();
+        const theme = getTheme();
         lines = addMessageGutter(lines ?? native, layout, {
           width, native: userMessageBackground(theme, "theme"), color: userMessageBackground(theme, background),
         });
@@ -430,72 +425,6 @@ function bindMessageAppearance(component: Component, paintPolicy: MessagePaint, 
   }
 }
 
-const nativeReplyAppearance = resolveAppearance();
-interface MountedReplyAppearance {
-  readonly binding: MessageAppearanceBinding;
-  appearance: (() => TranscriptAppearance) | undefined;
-}
-
-/** The host may evict a reply without notifying us. Only the native view keeps its rows alive. */
-export class WindowedReplyPresentation {
-  private readonly replies = new WeakMap<Component, MountedReplyAppearance>();
-  private readonly spacing = new BoltAssistantSpacing();
-  private active = true;
-
-  constructor(private readonly onError: (error: unknown) => void) {}
-
-  mount(value: unknown, replaces?: unknown): void {
-    const child = value as Component | undefined;
-    if (!this.active || !child || typeof child !== "object" || !isAssistant(child) || this.replies.has(child)) return;
-
-    const original = replaces as Component | undefined;
-    if (original && this.replies.has(original)) this.spacing.followCopy(original, child);
-    let row: MountedReplyAppearance | undefined;
-    const binding = bindMessageAppearance(child, { role: "assistant" }, () => row?.appearance?.() ?? nativeReplyAppearance,
-      this.spacing, cleanup => this.report(cleanup), () => this.active);
-    if (binding) {
-      row = { binding, appearance: undefined };
-      this.replies.set(child, row);
-    }
-  }
-
-  lendAppearance(child: Component, appearance: () => TranscriptAppearance): MessageAppearanceBinding | undefined {
-    const row = this.replies.get(child);
-    if (!row || row.appearance || !row.binding.ownsRender()) return undefined;
-    row.appearance = appearance;
-    const repaint = () => attemptCleanup("reply repaint", () => boltMessageRendering?.notify(child));
-    this.report(repaint());
-    return {
-      ownsRender: () => row.appearance === appearance && row.binding.ownsRender(),
-      release: () => {
-        if (row.appearance !== appearance) return COMPLETE;
-        row.appearance = undefined;
-        return repaint();
-      },
-    };
-  }
-
-  retire(residents: () => Iterable<unknown>): void {
-    this.active = false;
-    const outcomes: CleanupOutcome[] = [];
-    outcomes.push(attemptCleanup("resident replies", () => {
-      for (const value of residents()) {
-        const child = value as Component;
-        const row = this.replies.get(child);
-        if (!row) continue;
-        this.replies.delete(child);
-        outcomes.push(attemptCleanup("reply release", row.binding.release));
-      }
-    }));
-    this.report(combineCleanup(outcomes));
-  }
-
-  private report(cleanup: CleanupOutcome): void {
-    if (cleanup.kind === "cleanup-incomplete")
-      reportSafely(() => this.onError(new AggregateError(cleanup.failures.map(failure => failure.error), "Reply presentation cleanup is incomplete")));
-  }
-}
-
 interface NativeChildrenAccess {
   readonly enumerable: boolean;
   read(): Component[];
@@ -541,7 +470,7 @@ function captureNativeChildren(tool: NativeToolComponent): NativeChildrenAccess 
 type ToolDecoration = {
   readonly expanded: boolean;
   readonly toolName: string;
-  target: DisclosureTarget;
+  readonly target: DisclosureTarget & { selectionKey: symbol };
   readonly group: ToolGroup | null;
   setGroup(group: ToolGroup | null): void;
   setCode(code: CodemodeParent): void;
@@ -549,17 +478,19 @@ type ToolDecoration = {
   groupMember(): GroupMemberSummary;
   release(): CleanupOutcome;
 };
+type ToolCopy = { readonly source: NativeToolComponent; readonly group: ToolGroup | null; readonly selectionKey: symbol };
 type DecorationAttempt = { kind: "decorated"; binding: ToolDecoration } |
   { kind: "native"; error: unknown } | { kind: "cleanup-incomplete"; error: unknown; cleanup: CleanupIncomplete };
 
 /** Scoped native-tree access leaves Pi's state, definition, shell and lifecycle authoritative. */
-function decorateTool(tool: NativeToolComponent, readOrder: () => void, options: PresentationOptions, capabilities: FileCapabilities,
+function decorateTool(tool: NativeToolComponent, controls: DisclosureControls, options: PresentationOptions, capabilities: FileCapabilities,
   appearance: () => TranscriptAppearance,
-  onUpdate: (() => void) | undefined,
+  copies: WeakMap<Component, ToolCopy>, onUpdate: (() => void) | undefined,
   onFailure: (error: unknown, cleanup: CleanupOutcome) => void, parameters?: unknown): DecorationAttempt {
   let group: ToolGroup | null = null;
   let binding: ToolDecoration | undefined;
   const toolName = tool.toolName;
+  const { readOrder } = controls;
   const children = captureNativeChildren(tool);
   const methodKeys = ["render", "invalidate", "updateDisplay", "updateArgs", "updateResult", "handleMouse", "setExpanded", "addChild", "removeChild", "clear"] as const;
   if (!Object.isExtensible(tool) || methodKeys.some((key) => {
@@ -658,7 +589,13 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     invalidate: () => native(() => originalInvalidate.call(tool)),
     handleMouse: (event) => native(() => originalMouse?.call(tool, event)),
   };
-  const inlineBody = body.children[0]?.render === spacerRender ? inlineNativeToolBody(tool, body) : body;
+  const inlineBody = inlineNativeToolBody(tool, body);
+  const nativeTool = Reflect.getPrototypeOf(tool) === toolPrototype;
+  const observeCompaction = () => {
+    if (nativeTool && typeof isToolCompacted === "function" && isToolCompacted.call(tool)) inlineBody.onCompact();
+  };
+  observeCompaction();
+
   const boundary = new BlockBoundary(() => appearance().layout.blockSpacing);
   const projectedChildren = (): Component[] => {
     const current = group;
@@ -672,7 +609,8 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
     }
     return boundary.before(first ? "start" : "continuation", rows);
   };
-  const target: DisclosureTarget = {
+  const target: ToolDecoration["target"] = {
+    selectionKey: Symbol(),
     kind: "item",
     get label() { return row.text; },
     get expanded() { return tool.expanded; },
@@ -685,11 +623,19 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
   const childrenGet = () => nativeDepth > 0 || !active ? children.read()
     : projection?.items ? projection.parentChildren(projectedChildren) : projectedChildren();
   const childrenSet = (next: Component[]) => children.write(next);
+  // A group can replace a painted tool header before Pi draws the new block.
+  const blockHeader = (rows: Component[]) => rows[0] === boundary ? rows[1] : undefined;
+  let paintedHeader: Component | undefined;
+  const paint = (width: number, rows: Component[]) => {
+    const lines = rows.flatMap(child => child.render(width));
+    paintedHeader = blockHeader(rows);
+    return lines;
+  };
   const render: NativeToolComponent["render"] = function (width) {
     if (!active || nativeDepth > 0) return native(() => originalRender.call(tool, width));
     readOrder();
-    return projection?.items ? projection.parentLines(width, () => childrenGet().flatMap(child => child.render(width)))
-      : projectedChildren().flatMap((child) => child.render(width));
+    return projection?.items ? projection.parentLines(width, () => paint(width, childrenGet()))
+      : paint(width, projectedChildren());
   };
   const update = () => {
     dirtySummary();
@@ -714,21 +660,19 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
   const updateResult: NativeToolComponent["updateResult"] = (result, partial) => { dirtySummary(); native(() => originalResult.call(tool, result, partial)); changedData(); };
   const mouse: NonNullable<Component["handleMouse"]> = (event) => {
     if (!active || nativeDepth > 0) return native(() => originalMouse?.call(tool, event));
-    if (projection?.items && !projection.current(event.width)) { options.requestRender(); return { handled: true }; }
+    if (projection?.items && !projection.current(event.width)) { options.requestRender(); return consumeMouse(event); }
     const children = projectedChildren();
+    if (event.type === "press" && blockHeader(children) !== paintedHeader) {
+      options.requestRender();
+      return consumeMouse(event);
+    }
     let offset = 0;
     for (const child of children) {
       const height = child.render(event.width).length;
       if (event.y >= offset && event.y < offset + height) {
         if (child === body || child === inlineBody) return child.handleMouse?.({ ...event, y: event.y - offset, height });
         if (child === boundary) return undefined;
-        if (event.type === "press" && event.button === "left") return { handled: true };
-        if (event.type === "click" && event.button === "left") {
-          const selected = child === group ? group : target;
-          selected.setExpanded(!selected.expanded);
-          options.requestRender();
-          return { handled: true };
-        }
+        return controls.disclose(event, child === group ? group : target);
       }
       offset += height;
     }
@@ -746,7 +690,10 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
   };
   const add = (child: Component) => native(() => originalAdd.call(tool, child));
   const remove = (child: Component) => native(() => originalRemove.call(tool, child));
-  const clear = () => native(() => originalClear.call(tool));
+  const clear = () => {
+    native(() => originalClear.call(tool));
+    observeCompaction();
+  };
   const replacements = { render, invalidate, updateDisplay: update, updateArgs, updateResult, handleMouse: mouse, setExpanded, addChild: add, removeChild: remove, clear };
   const installed = new Map<string, PropertyDescriptor>();
   function release(): CleanupOutcome {
@@ -764,9 +711,29 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
   try {
     Object.defineProperty(tool, "children", { configurable: true, enumerable: children.enumerable, get: childrenGet, set: childrenSet });
     for (const key of methodKeys) {
-      const expected = { ...(descriptors.get(key) ?? { configurable: true, enumerable: true, writable: true }), value: replacements[key] };
+      const expected = { ...(descriptors.get(key) ?? { configurable: true, enumerable: false, writable: true }), value: replacements[key] };
       installed.set(key, expected);
       Object.defineProperty(tool, key, expected);
+    }
+
+    // Pi-Bolt copies enumerable fields. Instance hooks stay local; only a native copy can carry disclosure forward.
+    if (typeof nativeToolCopy === "function" && nativeTool &&
+        !Object.hasOwn(tool, "compactedCopy") && Reflect.get(tool, "compactedCopy") === nativeToolCopy) {
+      const compactedCopy = function (this: NativeToolComponent) {
+        const copy: NativeToolComponent = nativeToolCopy.call(this);
+        if (active && this === tool && copy !== tool) {
+          // An existing enumerable instance method must survive without our wrapper.
+          for (const [key, hook] of installed) {
+            if (hook.enumerable && Object.getOwnPropertyDescriptor(copy, key)?.value === hook.value)
+              restoreDescriptor(copy, key, descriptors.get(key));
+          }
+          copies.set(copy, { source: tool, group, selectionKey: target.selectionKey });
+        }
+        return copy;
+      };
+      const expected = { configurable: true, enumerable: false, writable: true, value: compactedCopy };
+      installed.set("compactedCopy", expected);
+      Object.defineProperty(tool, "compactedCopy", expected);
     }
   } catch (error) {
     const cleanup = release();
@@ -779,6 +746,19 @@ function decorateTool(tool: NativeToolComponent, readOrder: () => void, options:
       if (codeParent?.onSummaryChange === codeChanged) codeParent.onSummaryChange = () => {};
       codeParent = next;
       next.onSummaryChange = codeChanged;
+
+      // In Original, Pi can copy the parent but not its live evidence or independent detail controls.
+      if (installed.has("compactedCopy") && typeof nativeCompact === "function" &&
+          !Object.hasOwn(tool, "compact") && Reflect.get(tool, "compact") === nativeCompact) {
+        const compact = function (this: NativeToolComponent): boolean {
+          if (active && this === tool && (codeParent?.facts.hasLiveEvidence || projection?.hasDetailState)) return false;
+          return nativeCompact.call(this);
+        };
+        const expected = { configurable: true, enumerable: false, writable: true, value: compact };
+        installed.set("compact", expected);
+        Object.defineProperty(tool, "compact", expected);
+      }
+
       dirtySummary();
     },
     setProjection(next) { projection = next; dirtySummary(); },
@@ -804,47 +784,36 @@ interface AssistantObservation {
   role: BoundaryRole;
 }
 
-export function findTranscriptContainer(root: unknown): Component | undefined {
-  const document = transcriptRows(root)?.[0];
-  if (!isRecord(document)) return undefined;
-  if (hasTranscriptWindowing(document)) return document;
+/** Attach to the actual chat container without owning the editor or footer. */
+export function attachTranscriptPresentation(root: unknown, options: PresentationOptions): PresentationAttachment {
+  return bindTranscriptPresentation(root, options);
+}
+
+function bindTranscriptPresentation(root: unknown, options: PresentationOptions, handoff?: AssistantPresentationHandoff): PresentationAttachment {
+  const children = isRecord(root) ? root.children : undefined;
+  const document = (Array.isArray(children) ? children[0] : undefined) as Partial<ChatContainer> | undefined;
   // Pi 0.85.1 puts header, resource notices and chat inside its document.
   // A directly supplied chat container remains supported by the adapter API.
-  const sections = transcriptRows(document);
-  if (!sections || sections.some(section => !isRecord(section))) return undefined;
-  const nested = sections.length === 3 && sections.every(section =>
-    !isTool(section) && typeof (section as Partial<ChatContainer>).addChild === "function" &&
-    typeof (section as Partial<ChatContainer>).clear === "function" &&
-    (hasTranscriptWindowing(section) || transcriptRows(section) !== undefined));
-  return nested ? sections[2] : document;
-}
-
-/** Attach to the actual chat container without owning the editor or footer. */
-export function attachTranscriptPresentation(root: unknown, options: PresentationOptions,
-  windowing?: TranscriptWindowing): PresentationAttachment {
-  return bindTranscriptPresentation(root, options, windowing);
-}
-
-function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
-  windowing: TranscriptWindowing | undefined, handoff?: AssistantPresentationHandoff): PresentationAttachment {
-  const chat = findTranscriptContainer(root) as Partial<ChatContainer> | undefined;
-  if (!chat || typeof chat.addChild !== "function" ||
+  const sections = isRecord(document) ? document.children : undefined;
+  if (!Array.isArray(sections)) throw new UnsupportedTranscriptContainerError();
+  for (const section of sections) if (!isRecord(section)) throw new UnsupportedTranscriptContainerError();
+  const nested = sections.length === 3 && sections.every((section) =>
+    !isTool(section) && Array.isArray((section as Partial<ChatContainer>).children) &&
+    typeof (section as Partial<ChatContainer>).addChild === "function" &&
+    typeof (section as Partial<ChatContainer>).clear === "function");
+  const chat = (nested ? sections[2] : document) as Partial<ChatContainer> | undefined;
+  if (!chat || !Array.isArray(chat.children) || typeof chat.addChild !== "function" ||
     typeof chat.removeChild !== "function" || typeof chat.clear !== "function") {
     throw new UnsupportedTranscriptContainerError();
   }
   const container = chat as ChatContainer;
-  const rows = (): Component[] => {
-    const value = transcriptRows(container, windowing);
-    if (!value) throw new UnsupportedTranscriptContainerError();
-    return value;
-  };
-  rows();
   const renderDescriptor = propertyDescriptor(container, "render");
   const canWrapDraw = Boolean(Object.isExtensible(container) && renderDescriptor &&
     "value" in renderDescriptor && renderDescriptor.writable && typeof renderDescriptor.value === "function");
   const releases = new Map<Component, () => CleanupOutcome>();
   const declined = new WeakSet<Component>();
   const decorations = new Map<NativeToolComponent, ToolDecoration>();
+  const toolCopies = new WeakMap<Component, ToolCopy>();
   const groupingRoles = new Map<NativeToolComponent, ToolGroupingRole>();
   const assistantObservations = new Map<Component, AssistantObservation>();
   const pendingAssistantBridges = handoff?.chat === container ? handoff.bridges : new WeakSet<Component>();
@@ -859,11 +828,13 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const wantsActivity = () => canWrapDraw && options.codemode?.runtime.requested() === "flat";
   const showsActivity = () => wantsActivity() && publishesOnDraw();
   let activityFrame = 0, paintedActivityFrame = -1;
+  // Keep the stable array returned by Pi-Bolt, not a second copy of the document.
+  let paintedChat: { width: number; lines: readonly string[]; relocated: boolean } | undefined;
   const changedFrame = () => { if (showsActivity()) activityFrame++; };
   const sources = new Map<Component, NativeToolComponent>();
   const {select: selectGroup, headings}: GroupingPolicy = options.grouping ?? relatedGroupingPolicy();
   const sourceOf = (child: Component): Component => sources.get(child) ?? child;
-  const sourceChildren = () => rows().map(sourceOf);
+  const sourceChildren = () => container.children.map(sourceOf);
   const renderGroup = (key: GroupingKey, members: readonly GroupMemberSummary[], expanded: boolean, width: number, indent = 0) => {
     const columns = captionIndent(width, indent);
     const lines = styleGroup(options.getTheme(), { members, expanded, heading: headings?.get(key),
@@ -875,7 +846,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   let run: ToolGroup | null = null;
   const newGroup = (key: GroupingKey) => new ToolGroup(key,
     (members, expanded, width) => renderGroup(key, members.map(member => member.groupMember()), expanded, width),
-    options.requestRender, options, readPendingOrder);
+    controls, options);
   const advanceGroup = (role: GroupingRole<GroupingKey>, start = newGroup): ToolGroup | null => {
     const step = stepAdjacentRun(run?.key, role);
     if (step.kind === "start") run = start(step.key);
@@ -902,15 +873,19 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const originalRender = container.render;
   const originalMouse = container.handleMouse;
   const mouseDescriptor = propertyDescriptor(container, "handleMouse");
-  const originalDescriptors = new Map(["addChild", "removeChild", "clear", "render", "handleMouse"].map((key) =>
+  const originalDescriptors = new Map(["addChild", "replaceMountedChild", "removeChild", "clear", "render", "handleMouse"].map((key) =>
     [key, Object.getOwnPropertyDescriptor(container, key)]));
+  const controls: DisclosureControls = {
+    readOrder: () => readPendingOrder(),
+    requestRender: options.requestRender,
+    disclose: disclosureMouse(targets, options.requestRender),
+  };
   const toolkit: ItemToolkit = {
+    ...controls,
     row: read => createSummaryRow(read, options),
     getTheme: () => options.getTheme(),
     get appearance() { return appearance; },
     showScriptSections: options.showCodeSections === true,
-    requestRender: options.requestRender,
-    readOrder: () => readPendingOrder(),
     activityChanged(scope) {
       if (showsActivity() || scope.hasNestedToolActivity !== retainedCode.has(scope.original)) activityDirty = true;
     },
@@ -939,7 +914,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     },
     group(key, members, parent, indent) {
       const header: DisclosureGroup = new DisclosureGroup(width => renderGroup(key, members(), header.expanded, width, indent()),
-        options.requestRender, options, parent);
+        controls, options, parent);
       return header;
     },
   };
@@ -953,9 +928,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       const role = isAssistant(child) ? "assistant"
         : stylesUserCard(appearance) && userPrototype && Reflect.getPrototypeOf(child) === userPrototype ? "user" : undefined;
       if (!role) return;
-      const loan = role === "assistant" ? options.replyRows?.lendAppearance(child, () => appearance) : undefined;
-      const paint: MessagePaint = role === "assistant" ? { role } : { role, getTheme: options.getTheme };
-      const binding = loan ?? bindMessageAppearance(child, paint, () => appearance, spacing,
+      const binding = bindMessageAppearance(child, role, () => appearance, options.getTheme, spacing,
         failure => reportCleanup({ kind: "attachment" }, failure));
       if (binding) messageLooks.set(child, binding);
     } catch (error) {
@@ -1105,7 +1078,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     };
     let attempt: DecorationAttempt;
     try {
-      attempt = decorateTool(child, readPendingOrder, options, capability, () => appearance, () => {
+      attempt = decorateTool(child, controls, options, capability, () => appearance, toolCopies, () => {
         attachCodeScope();
         if (parsePatch || codeBinding || name === "exec_command") refresh();
       }, failed, parameters.get(child));
@@ -1225,7 +1198,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     options.requestRender();
   };
   const replaceScopeSlot = (index: number, expected: Component, replacement: Component): void => {
-    const children = rows();
+    const children = container.children;
     if (children[index] !== expected) { structureDirty = true; return; }
     if (expected !== replacement) children[index] = replacement;
     if (observedChildren[index] === expected) observedChildren[index] = replacement;
@@ -1275,10 +1248,10 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   };
   const project = () => {
     if (!active || reconciling) return;
-    const children = rows(), suffix = unpublishedSuffix(children);
+    // A viewport can start inside a group. Reconcile against Pi's complete order, even on lazy hosts.
+    const children = container.children, suffix = unpublishedSuffix(children);
     const code = options.codemode;
     reconciling = true;
-    structureDirty = false;
     orderPending = false;
     try {
       if (suffix) {
@@ -1286,6 +1259,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
         for (const slot of suffix) {
           const child = sourceOf(slot);
           observeSafely(child);
+          toolCopies.delete(child);
           if (code && isTool(child)) mounted.push(child);
           observedChildren.push(slot);
         }
@@ -1308,9 +1282,24 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       for (const child of [...releases.keys(), ...messageLooks.keys()]) {
         if (!present.has(child)) reportCleanup({ kind: "attachment" }, releaseChild(child));
       }
-      for (const child of current) observeSafely(child);
+      // This rebuild accounts for retired rows. A second rebuild would discard the first click on the new frame.
+      structureDirty = false;
+      for (const child of current) {
+        observeSafely(child);
+        const prior = toolCopies.get(child);
+        if (!prior) continue;
+        toolCopies.delete(child);
+        // A copy mounted alongside its source is a separate row, not a replacement.
+        if (present.has(prior.source) || !published.has(prior.source) || published.has(child) || !isTool(child)) continue;
+        const binding = decorations.get(child);
+        if (!binding) continue;
+        binding.target.selectionKey = prior.selectionKey;
+        binding.setGroup(prior.group);
+        published.delete(prior.source);
+        published.add(child);
+      }
       for (const [parent, scope] of scopes) if (!present.has(parent) || !decorations.has(parent)) {
-        const index = rows().indexOf(scope);
+        const index = container.children.indexOf(scope);
         if (index >= 0) replaceScopeSlot(index, scope, parent);
         scopes.delete(parent); sources.delete(scope);
         promotedSlots.delete(parent);
@@ -1330,7 +1319,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   };
   const unproject = () => {
     if (!sources.size) return;
-    const children = rows();
+    const children = container.children;
     for (let index = 0; index < children.length; index++) {
       const source = sources.get(children[index]!);
       if (source) children[index] = source;
@@ -1345,6 +1334,10 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   };
   const add = function (this: ChatContainer, child: Component): void {
     originalAdd.call(this, child);
+    didMount(child);
+  };
+  // Bulk disclosure can address a newly mounted row before the next frame.
+  const didMount = (child: Component) => {
     if (!active) return;
     orderPending = true;
     observeSafely(child);
@@ -1353,7 +1346,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const remove = function (this: ChatContainer, child: Component): void {
     if (!active) { originalRemove.call(this, child); return; }
     const scope = isTool(child) ? scopes.get(child) : undefined;
-    originalRemove.call(this, scope && rows().includes(scope) ? scope : child);
+    originalRemove.call(this, scope && container.children.includes(scope) ? scope : child);
     const binding = decorations.get(child as NativeToolComponent);
     const source: CleanupSource = binding ? { kind: "tool", toolName: binding.toolName } : { kind: "attachment" };
     const cleanup = releaseChild(child);
@@ -1364,11 +1357,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   };
   const clear = function (this: ChatContainer): void {
     if (!active) { originalClear.call(this); return; }
-    if (!canReadWholeTranscript(container, windowing)) {
-      release();
-      originalClear.call(this);
-      return;
-    }
+    paintedChat = undefined;
     const cleanup = combineCleanup([attemptCleanup("projected slots", unproject), clearDecorations()]);
     try { originalClear.call(this); }
     finally {
@@ -1377,14 +1366,14 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     }
   };
   const publishesOnDraw = (): boolean => canWrapDraw && Object.getOwnPropertyDescriptor(container, "render")?.value === render;
-  const render = function (this: ChatContainer, width: number): readonly string[] {
+  const layout = function (this: ChatContainer, width: number) {
     project();
     const wasDrawing = drawing;
     drawing = true;
     try {
       // New metadata can admit an unchanged parent without changing its group.
       if (active && scopes.size) {
-        const children = rows();
+        const children = container.children;
         for (let index = 0; index < children.length; index++) {
           const value = children[index]!, source = sources.get(value) ?? value as NativeToolComponent;
           const scope = scopes.get(source);
@@ -1392,17 +1381,33 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
         }
       }
       const frame = activityFrame;
-      const lines = originalRender.call(this, width);
-      paintedActivityFrame = frame;
-      return lines;
+      return { frame, lines: originalRender.call(this, width) };
     } finally {
       drawing = wasDrawing;
     }
   };
+  const render = function (this: ChatContainer, width: number): readonly string[] {
+    const { frame, lines } = layout.call(this, width);
+    paintedActivityFrame = frame;
+    if (active && installedChat.has("replaceMountedChild")) paintedChat = { width, lines, relocated: false };
+    return lines;
+  };
   const mouse: NonNullable<ChatContainer["handleMouse"]> = function (this: ChatContainer, event) {
+    // Pi hit-tests the last layout. A click can reach it after an idle copy but before the requested redraw.
+    const paint = paintedChat;
+    if (active && paint?.relocated) {
+      const { width, lines } = paint;
+      const current = width === event.width ? layout.call(this, width) : undefined;
+      if (paint !== paintedChat || !current || current.lines.length !== lines.length || current.lines.some((line, i) => line !== lines[i])) {
+        options.requestRender();
+        return consumeMouse(event);
+      }
+      paintedActivityFrame = current.frame;
+      paint.relocated = false;
+    }
     if (active && showsActivity()) {
       project();
-      if (paintedActivityFrame !== activityFrame) { options.requestRender(); return {handled: true}; }
+      if (paintedActivityFrame !== activityFrame) { options.requestRender(); return consumeMouse(event); }
     }
     return originalMouse?.call(this, event);
   };
@@ -1419,6 +1424,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     if (!active) return COMPLETE;
     active = false;
     observedChildren = [];
+    paintedChat = undefined;
     promotedSlots.clear(); promotedGroups.clear(); retainedCode.clear();
     const cleanup = combineCleanup([
       attemptCleanup("Code mount reader", () => releaseMountReader?.()),
@@ -1433,7 +1439,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   try {
     releaseMountReader = options.codemode?.runtime.observeCurrentMounts((ids, accepts) => {
       const mounted = new Map<string, NativeToolComponent | null>();
-      if (active) for (const physical of rows()) {
+      if (active) for (const physical of container.children) {
         const source = sourceOf(physical);
         const id = (source as Partial<NativeToolComponent>).toolCallId;
         if (typeof id === "string" && ids.has(id) && isTool(source) && (!accepts || accepts(source)))
@@ -1441,10 +1447,18 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       }
       return mounted;
     }, () => reconciling || publishesOnDraw());
-    const mouseHook = wantsActivity() && mouseDescriptor && "value" in mouseDescriptor && mouseDescriptor.writable &&
+    const replace = propertyDescriptor(container, "replaceMountedChild");
+    const originalReplace: unknown = replace?.value;
+    const replaceHook = typeof nativeToolCopy === "function" && replace?.writable && typeof originalReplace === "function"
+      ? [["replaceMountedChild", function (this: ChatContainer, index: number, child: Component) {
+        originalReplace.call(this, index, child);
+        if (paintedChat) paintedChat.relocated = true;
+        didMount(child);
+      }] as const] : [];
+    const mouseHook = (wantsActivity() || replaceHook.length > 0) && mouseDescriptor && "value" in mouseDescriptor && mouseDescriptor.writable &&
       typeof originalMouse === "function" ? [["handleMouse", mouse] as const] : [];
     for (const [key, replacement] of [["addChild", add], ["removeChild", remove], ["clear", clear],
-      ...(canWrapDraw ? [["render", render] as const] : []), ...mouseHook] as const) {
+      ...(canWrapDraw ? [["render", render] as const] : []), ...replaceHook, ...mouseHook] as const) {
       const expected = { ...(originalDescriptors.get(key) ?? { configurable: true, enumerable: true, writable: true }), value: replacement };
       installedChat.set(key, expected);
       Object.defineProperty(container, key, expected);
@@ -1454,19 +1468,46 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     release();
     throw error;
   }
+
+  function targets(): readonly DisclosureTarget[] {
+    if (!active) return [];
+    project();
+    const visible: DisclosureTarget[] = [];
+    const groups = new Set<DisclosureTarget>();
+    for (const child of sourceChildren()) {
+      const scope = isTool(child) ? scopes.get(child) : undefined;
+      if (scope?.hasPromotedActivity) {
+        for (const target of scope.targets()) {
+          if (target.kind === "group") {
+            if (groups.has(target)) continue;
+            groups.add(target);
+          }
+          visible.push(target);
+        }
+        continue;
+      }
+      const target = isTool(child) ? decorations.get(child)?.target : undefined;
+      if (!target) continue;
+      const parent = target.parent;
+      if (parent && !groups.has(parent)) { groups.add(parent); visible.push(parent); }
+      if (!parent || parent.expanded) { visible.push(target); visible.push(...scope?.targets() ?? []); }
+    }
+    return visible;
+  }
+
   return Object.assign(() => { release(); }, {
     replace(next: PresentationOptions): PresentationAttachment {
       if (!active) throw new Error("Cannot replace a detached transcript presentation");
       const bridges = new WeakSet<Component>();
       // Only carry observations for instances still in this chat into the synchronous successor.
-      for (const child of rows()) {
+      for (const child of container.children) {
         const observation = assistantObservations.get(child);
         if (pendingAssistantBridges.has(child) ||
             observation?.role === GROUP_BRIDGE && Reflect.get(child, "updateContent") === observation.update)
           bridges.add(child);
       }
       const cleanup = release();
-      return bindTranscriptPresentation(root, next, windowing, cleanup.kind === "complete" ? { chat: container, bridges, spacing } : undefined);
+      return bindTranscriptPresentation(root, next, cleanup.kind === "complete" ? { chat: container, bridges, spacing } : undefined);
     },
     setAppearance(next: TranscriptAppearance): void {
       const before = appearance.layout, after = next.layout;
@@ -1487,30 +1528,6 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       changedFrame();
       options.requestRender();
     },
-    targets: (): readonly DisclosureTarget[] => {
-      if (!active) return [];
-      project();
-      const visible: DisclosureTarget[] = [];
-      const groups = new Set<DisclosureTarget>();
-      for (const child of sourceChildren()) {
-        const scope = isTool(child) ? scopes.get(child) : undefined;
-        if (scope?.hasPromotedActivity) {
-          for (const target of scope.targets()) {
-            if (target.kind === "group") {
-              if (groups.has(target)) continue;
-              groups.add(target);
-            }
-            visible.push(target);
-          }
-          continue;
-        }
-        const target = isTool(child) ? decorations.get(child)?.target : undefined;
-        if (!target) continue;
-        const parent = target.parent;
-        if (parent && !groups.has(parent)) { groups.add(parent); visible.push(parent); }
-        if (!parent || parent.expanded) { visible.push(target); visible.push(...scope?.targets() ?? []); }
-      }
-      return visible;
-    },
+    targets,
   });
 }

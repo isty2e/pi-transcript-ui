@@ -12,7 +12,7 @@ pi-transcript-ui presents messages, tool activity and compaction checkpoints in 
 | 1.1.0 | Shared UI, session and compaction tests, structured prompts and native codemode execution |
 | 0.85.1 | Shared UI, session and compaction tests and legacy string prompts; no native codemode |
 
-Opt-in checks on Pi-Bolt use a memory terminal. Set `PI_TRANSCRIPT_UI_TEST_BOLT` to a Pi-Bolt executable to run them locally; CI runs the stock Pi suites. The checks exercise appearance, reply compaction, disclosure, image rendering, Codemode renderer dispatch, and [transcript windowing](#pi-bolt).
+Opt-in checks on Pi-Bolt use a memory terminal. Set `PI_TRANSCRIPT_UI_TEST_BOLT` to a Pi-Bolt executable to run them locally; CI runs the stock Pi suites. The checks exercise appearance, reply and tool compaction, disclosure, image rendering, Codemode renderer dispatch, and [display mode changes](#pi-bolt).
 
 The SDK-based suites use matching versions of their Pi runtime dependencies, including core, AI and TUI, plus codemode and MCP where present. Vitest isolates test execution and binds this extension to the selected SDK/TUI. Compatibility hosts share a focused set of grouping, navigation, native fullscreen input and session/prompt checks. Unit, parser, detailed formatting and publication-workflow tests run only on the primary host.
 
@@ -26,9 +26,13 @@ Test admission follows release capabilities: structured prompt sections from 0.8
 
 ## Pi-Bolt
 
-Pi-Bolt's fullscreen view keeps older rows unloaded until needed. Transcript UI keeps the native display and controls, including a blank row between prose and the visible thinking that follows it. Use regular mode (`pi --tui-mode regular`) for compact tool rows, groups, tool navigation and other transcript appearance settings. You can still edit your profile in fullscreen.
+Regular and fullscreen modes both support compact tool rows, groups, tool navigation, message styling and checkpoints. Switching modes keeps the same transcript controls.
 
-When switching back to regular mode, existing checkpoints, notices, and user-message spacing stay native until Pi-Bolt replays the saved transcript. If Pi-Bolt prints the transcript on exit from fullscreen, tool rows keep their native display.
+To group calls and navigate beyond the visible rows, Transcript UI reads the full transcript in order. In fullscreen, this can make Pi-Bolt load older rows immediately and use more memory in long sessions.
+
+When Pi-Bolt compacts the transcript, open outputs stay open, folded groups stay folded, and the navigator keeps the same tool selected. In **Original**, Transcript UI keeps Code cards in memory if needed to preserve child results, Script output details or your choice of open sections.
+
+A click follows the header you pressed. Transcript UI cancels the click if you switch Code layouts or if a different call or Script output section replaces the one you pressed.
 
 Opening a saved transcript in fullscreen and switching between the two modes are tested on Pi-Bolt 1.4.0 (Pi 1.7.0) and 1.4.1 (Pi 1.9.0), both `darwin-arm64-jit`.
 
@@ -43,7 +47,7 @@ See the [native fallback specification](https://github.com/isty2e/pi-transcript-
 | Pi mode | Individual tool and group disclosure |
 | --- | --- |
 | Regular | Keyboard |
-| Native fullscreen (stock Pi) | Mouse and keyboard |
+| Native fullscreen | Mouse and keyboard |
 
 Disclosure integration with `pi-alternative-compositor` is no longer supported. If you use it, disable it before starting Pi in native fullscreen:
 
@@ -81,7 +85,7 @@ If you installed a local checkout, make sure the directory still exists at the i
 
 ### Clicking a row does nothing
 
-In regular mode, use `/transcript-ui tools`. In [Pi-Bolt fullscreen](#pi-bolt), use Pi-Bolt's native controls. In stock Pi, use [native fullscreen](#input-support) for mouse disclosure.
+In regular mode, use `/transcript-ui tools`. For mouse disclosure, use [native fullscreen](#input-support).
 
 ### Commands or counts are cut off
 

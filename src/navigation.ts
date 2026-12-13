@@ -1,11 +1,60 @@
-import { matchesKey, truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import { matchesKey, truncateToWidth, type Component, type Container, type TuiMouseEvent } from "@earendil-works/pi-tui";
 
 export interface DisclosureTarget {
   readonly kind: "group" | "item";
+  readonly selectionKey?: symbol;
   readonly label: string;
   readonly expanded: boolean;
   readonly parent?: DisclosureTarget | undefined;
   setExpanded(expanded: boolean): void;
+}
+
+export interface DisclosureControls {
+  readOrder(): void;
+  requestRender(): void;
+  disclose: ReturnType<typeof disclosureMouse>;
+}
+
+// Pi sends release and click directly to the press target, even after a redraw.
+export function consumeMouse(event: TuiMouseEvent, onClick?: () => void) {
+  if (event.type !== "press") return { handled: true };
+  const component: Component = {
+    render: () => [],
+    invalidate() {},
+    handleMouse(next) {
+      if (next.type === "click") {
+        const finish = onClick;
+        onClick = undefined;
+        if (next.button === "left") finish?.();
+      }
+      return { handled: true };
+    },
+  };
+  return {
+    handled: true,
+    target: { component, originX: event.screenX - event.x, originY: event.screenY - event.y,
+      width: event.width, height: event.height },
+  } satisfies NonNullable<ReturnType<Container["handleMouse"]>>;
+}
+
+export function disclosureMouse(getTargets: () => readonly DisclosureTarget[], requestRender: () => void) {
+  const toggle = (target: DisclosureTarget) => {
+    target.setExpanded(!target.expanded);
+    requestRender();
+  };
+
+  return (event: TuiMouseEvent, pressed: DisclosureTarget) => {
+    if (event.button !== "left") return undefined;
+    if (event.type === "press") {
+      const key = pressed.selectionKey ?? pressed;
+      return consumeMouse(event, () => {
+        const current = getTargets().find(target => (target.selectionKey ?? target) === key);
+        if (current) toggle(current);
+      });
+    }
+    if (event.type === "click") { toggle(pressed); return { handled: true }; }
+    return undefined;
+  };
 }
 
 /** Selection is local; expansion remains owned by the actual target. */
@@ -21,7 +70,9 @@ export class ToolNavigation {
       while (ancestor && !targets.includes(ancestor) && !visited.has(ancestor)) {
         visited.add(ancestor); ancestor = ancestor.parent;
       }
-      this.selected = ancestor && targets.includes(ancestor) ? ancestor : targets.at(-1);
+      const key = this.selected?.selectionKey;
+      const replacement = key && targets.find(target => target.selectionKey === key);
+      this.selected = replacement ?? (ancestor && targets.includes(ancestor) ? ancestor : targets.at(-1));
     }
     return { targets, selected: this.selected, index: this.selected ? targets.indexOf(this.selected) : -1 };
   }

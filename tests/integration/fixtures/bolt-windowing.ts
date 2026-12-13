@@ -1,17 +1,15 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AgentSessionRuntime, AssistantMessageComponent, InteractiveMode, ModelRuntime, SessionManager, SettingsManager, VERSION,
+import { AgentSessionRuntime, AssistantMessageComponent, InteractiveMode, ModelRuntime, SessionManager, SettingsManager, ToolExecutionComponent, VERSION,
   createAgentSessionFromServices, createAgentSessionServices, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Markdown, Text, stripTerminalSequences, type Component, type Terminal } from "@earendil-works/pi-tui";
+import { Markdown, stripTerminalSequences, type Component, type Terminal } from "@earendil-works/pi-tui";
 import product from "../../../src/index.js";
+import { defaultSettings, singleProfileSettings } from "../../../src/settings.js";
 
 type TuiMode = "regular" | "fullscreen";
 interface WindowedChat extends Component {
-  readonly isHoldingBack: boolean;
   readonly mountedRows: readonly Component[];
-  completeNow(): boolean;
-  addDeferredChild(create: () => Component): void;
   ensureRowsFromEnd(rows: number, viewportHeight: number): void;
   followEnd(): void;
   clear(): void;
@@ -23,8 +21,15 @@ interface CompactableReply extends AssistantMessageComponent {
   isCompacted(): boolean;
   compactedCopy(): CompactableReply;
 }
+interface CompactableTool extends Component {
+  readonly expanded: boolean;
+  compact(): boolean;
+  compactedCopy(): CompactableTool;
+}
 interface ModeFixture {
   readonly renderer: unknown;
+  readonly ui: { getFocusedComponent(): Component | null };
+  handleEvent(event: Record<string, unknown>): Promise<void> | undefined;
   readonly documentContainer: Component;
   readonly chatContainer: WindowedChat;
   isInitialized: boolean;
@@ -39,20 +44,20 @@ interface ModeFixture {
 
 const viewport = { width: 100, height: 30 };
 const checkpoint = "Saved checkpoint summary";
-const historySize = 250;
 
-async function checkWindowing(directory: string, initial: TuiMode): Promise<{initial: TuiMode; constructed: number}> {
+async function checkWindowing(directory: string, initial: TuiMode): Promise<void> {
   mkdirSync(directory, { recursive: true });
   const manager = SessionManager.inMemory(directory);
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
   const user = manager.appendMessage({ role: "user", timestamp: 1, content: [{type: "text", text: "Read the fixture files"}] });
   manager.appendCompaction(checkpoint, user, 42_123);
-  for (const id of ["first", "second"]) {
+  for (let i = 0; i < 32; i++) {
+    const id = "saved-" + i;
     manager.appendMessage({ role: "assistant", timestamp: 2, api: "openai-completions", provider: "fixture", model: "fixture",
       usage, stopReason: "toolUse", content: [{ type: "toolCall", id, name: "read", arguments: { path: id + ".txt" } }] });
     manager.appendMessage({ role: "toolResult", toolCallId: id, toolName: "read", timestamp: 3,
-      content: [{ type: "text", text: "SAVED BODY" }], isError: false });
+      content: [{ type: "text", text: "SAVED BODY " + i }], isError: false });
   }
   const savedReply: Parameters<AssistantMessageComponent["updateContent"]>[0] = {
     role: "assistant", timestamp: 4, api: "openai-completions", provider: "fixture", model: "fixture", usage, stopReason: "stop",
@@ -71,8 +76,9 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<{ini
   const { session } = await createAgentSessionFromServices({ services, sessionManager: manager, model, tools: ["read"] });
   const owner = new AgentSessionRuntime(session, services, async () => { throw Error("Unexpected session replacement"); });
   let writes: string[] | undefined;
-  const terminal: Terminal = { columns: viewport.width, rows: viewport.height, kittyProtocolActive: false,
-    start() {}, stop() {}, drainInput: async () => {}, write(text) { writes?.push(text); }, moveBy() {}, hideCursor() {}, showCursor() {},
+  let input: ((data: string) => void) | undefined, terminalRows = viewport.height;
+  const terminal: Terminal = { columns: viewport.width, get rows() { return terminalRows; }, kittyProtocolActive: false,
+    start(onInput) { input = onInput; }, stop() {}, drainInput: async () => {}, write(text) { writes?.push(text); }, moveBy() {}, hideCursor() {}, showCursor() {},
     clearLine() {}, clearFromCursor() {}, clearScreen() {}, setTitle() {}, setProgress() {}, setProgramStatus() {} };
   const options = { terminal, tuiMode: initial };
   const mode = new InteractiveMode(owner, options) as unknown as ModeFixture;
@@ -91,34 +97,188 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<{ini
     type: "click", button: "left", x: 5, y, width: viewport.width, height, screenX: 5, screenY: y,
     shift: false, alt: false, ctrl: false,
   });
+  const relocateTools = (before?: string) => {
+    const moves: { index: number; original: CompactableTool }[] = [];
+    for (const [index, row] of chat.mountedRows.entries()) {
+      if (!(row instanceof ToolExecutionComponent)) continue;
+      const original = row as unknown as CompactableTool;
+      if (original.compact()) moves.push({ index, original });
+    }
+    if (before !== undefined) assert.equal(draw(), before, "In-place compaction changed the tool layout");
+    return moves.map(({ index, original }) => {
+      const copy = original.compactedCopy();
+      chat.replaceMountedChild(index, copy);
+      assert.notEqual(copy, original);
+      assert.equal(chat.mountedRows[index], copy);
+      return { original, copy };
+    });
+  };
   const replay = () => { chat.clear(); mode.renderSessionEntries(manager.buildContextEntries()); };
-  const group = /Read (?:2 files|\(2 calls)/;
-  let fullReads = 0, created = 0;
-  const complete = chat.completeNow;
-  chat.completeNow = function () { fullReads++; return complete.call(this); };
+  const group = /Read (?:32 files|\(32 calls)/;
 
   try {
+    const settings = defaultSettings();
+    settings.display.toolOutputSpacing = initial === "fullscreen" ? "inline" : "native";
+    writeFileSync(process.env.PI_TRANSCRIPT_UI_SETTINGS!, JSON.stringify({ version: 2, ...singleProfileSettings(settings) }));
     await mode.bindCurrentSessionExtensions();
-    if (initial === "fullscreen") assert.equal(fullReads, 0, "Attaching to an empty window must not pin future rows");
     replay();
-    if (initial === "regular") {
-      assert.match(draw(), group);
-      assert.match(draw(), /▸ Compacted from 42,123 tokens/);
-      assert.ok(mode.switchTuiMode("fullscreen", false, false));
+    const first = draw();
+    assert.match(first, group, "Saved calls must group even when the run is longer than the viewport");
+    assert.match(first, /▸ Compacted from 42,123 tokens/);
+    assert.ok(!first.includes("SAVED BODY"));
+
+    const runner = session.extensionRunner!;
+    const ctx = runner.createCommandContext(), control = runner.getCommand("transcript-ui")!;
+    const opened = control.handler("tools", ctx);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const navigator = mode.ui.getFocusedComponent();
+    assert.ok(navigator?.handleInput);
+    const navigation = () => stripTerminalSequences(navigator.render(viewport.width).join("\n"));
+    assert.match(navigation(), /Tool navigation/);
+    try {
+      assert.match(navigation(), /1\/1\b/);
+      navigator.handleInput("\r");
+      assert.match(navigation(), /1\/33\b/);
+      const members = draw();
+      assert.ok(members.includes("saved-0.txt") && members.includes("saved-31.txt"));
+      assert.ok(!members.includes("SAVED BODY"), "Opening a group must not open its members");
+      navigator.handleInput("\x1b[B");
+      navigator.handleInput("\r");
+      const selected = draw();
+      assert.deepEqual(selected.match(/SAVED BODY \d+/g), ["SAVED BODY 0"]);
+
+      const moved = relocateTools(selected);
+      assert.equal(moved.length, 1);
+      const { original, copy } = moved[0]!;
+      assert.match(navigation(), /2\/33\b/, "The navigator must stay on the relocated member");
+      assert.equal(draw(), selected, "The copy must keep the configured output gap");
+      navigator.handleInput("\r");
+      assert.ok(!draw().includes("SAVED BODY"));
+      assert.equal(copy.expanded, false);
+      assert.equal(original.expanded, true);
+      navigator.handleInput("\r");
+      assert.equal(draw(), selected, "Rebuilding the native body must keep the configured output gap");
+
+      navigator.handleInput("\x1b[A");
+      navigator.handleInput("\r");
+      assert.ok(!draw().includes("saved-0.txt"));
+      assert.equal(relocateTools().length, 1);
+      assert.match(navigation(), /1\/1\b/, "Moving just the open member must not unfold its group");
+      navigator.handleInput("\r");
+      assert.equal(draw(), selected);
+
+      mode.setToolsExpanded(true);
+      assert.equal(draw().match(/SAVED BODY \d+/g)?.length, 32);
+      navigator.handleInput("\r");
+      assert.ok(!draw().includes("saved-0.txt"));
+
+      assert.equal(relocateTools().length, 32);
+      assert.match(navigation(), /1\/1\b/, "Relocation must not open a folded group");
+      assert.ok(!draw().includes("SAVED BODY"));
+      navigator.handleInput("\r");
+      assert.equal(draw().match(/SAVED BODY \d+/g)?.length, 32);
+      mode.setToolsExpanded(false);
+      assert.ok(!draw().includes("SAVED BODY"));
+
+      for (const row of chat.mountedRows) if (row instanceof ToolExecutionComponent) row.setExpanded(true);
+      assert.equal(draw().match(/SAVED BODY \d+/g)?.length, 32);
+      navigator.handleInput("\r");
+      assert.ok(!draw().includes("saved-0.txt"));
+      assert.equal(relocateTools().length, 32);
+      navigator.handleInput("\x0f");
+      assert.equal(draw().match(/SAVED BODY \d+/g)?.length, 32, "Bulk expansion before repaint must open the relocated group");
+      mode.setToolsExpanded(false);
+      assert.ok(!draw().includes("SAVED BODY"));
+      navigator.handleInput("\x1b[B");
+      navigator.handleInput("\r");
+      assert.deepEqual(draw().match(/SAVED BODY \d+/g), ["SAVED BODY 0"]);
+    } finally {
+      navigator.handleInput("\x1b");
+      await opened;
     }
+
+    if (initial === "regular") assert.ok(mode.switchTuiMode("fullscreen", false, false));
+    chat.followEnd();
+    chat.ensureRowsFromEnd(40, viewport.height);
+    const scrolled = draw();
+    assert.match(scrolled, group);
+    assert.deepEqual(scrolled.match(/SAVED BODY \d+/g), ["SAVED BODY 0"]);
+    // Pi routes the release and synthetic click to the component that handled the press.
+    const screen = mode.renderer as { start(): void; renderNow(): void; getScreenLines(): string[] };
+    terminalRows = 80;
+    screen.start();
+    screen.renderNow();
+    const lines = () => screen.getScreenLines().map(line => stripTerminalSequences(line));
+    const header = (pattern: RegExp) => {
+      const y = lines().findIndex(line => pattern.test(line));
+      assert.ok(y >= 0, "Expected a visible header: " + pattern);
+      return y;
+    };
+    const press = (y: number) => {
+      assert.ok(input);
+      const sgr = "\x1b[<0;6;" + (y + 1);
+      input(sgr + "M");
+      return () => { input!(sgr + "m"); screen.renderNow(); };
+    };
+
+    const firstHeader = /saved-0\.txt/;
+    const inPlace = chat.mountedRows.find(row => row instanceof ToolExecutionComponent) as unknown as CompactableTool;
+    assert.ok(inPlace.compact());
+    press(header(/SAVED BODY 0\b/))();
+    assert.equal(inPlace.expanded, false, "The compacted result must still handle its native click");
+    press(header(firstHeader))();
+    assert.deepEqual(draw().match(/SAVED BODY \d+/g), ["SAVED BODY 0"]);
+
+    const release = press(header(firstHeader));
+    const moved = relocateTools();
+    assert.equal(moved.length, 1);
+    screen.renderNow();
+    release();
+    assert.equal(moved[0]!.copy.expanded, false, "Finish the click on the mounted tool");
+    assert.equal(moved[0]!.original.expanded, true);
+    assert.ok(!draw().includes("SAVED BODY"));
+
+    press(header(firstHeader))();
+    assert.deepEqual(draw().match(/SAVED BODY \d+/g), ["SAVED BODY 0"]);
+    const groupLine = header(group);
+    const foldBeforeMove = initial === "fullscreen" ? press(groupLine) : undefined;
+    assert.equal(relocateTools().length, 1);
+    const fold = foldBeforeMove ?? press(groupLine);
+    screen.renderNow();
+    fold();
+    assert.doesNotMatch(draw(), firstHeader);
+    press(header(group))();
+    assert.deepEqual(draw().match(/SAVED BODY \d+/g), ["SAVED BODY 0"]);
+
     mode.setToolsExpanded(true);
-    assert.ok(draw().includes(checkpoint), "The original checkpoint must still be usable");
-    assert.ok(draw().includes("SAVED BODY"), "Native tool details must still be usable");
-    assert.doesNotMatch(draw(), group);
-    const collapsed = draw();
-    checkGap(collapsed, "Saved prose before thinking", "Thinking...");
+    const tools = () => chat.mountedRows.filter(row => row instanceof ToolExecutionComponent);
+    for (const tool of tools().slice(2)) tool.setExpanded(false);
+    screen.renderNow();
+    const y = header(/saved-1\.txt/);
+    assert.equal(relocateTools().length, 2);
+    mode.setToolsExpanded(false);
+    const rejected = press(y);
+    screen.renderNow();
+    assert.match(lines()[y]!, /saved-\d+\.txt/);
+    assert.notEqual(header(/saved-1\.txt/), y);
+    rejected();
+    assert.ok(!draw().includes("SAVED BODY"), "A rejected press must not click another tool after redraw");
+
+    mode.setToolsExpanded(true);
+    const expanded = draw();
+    assert.ok(expanded.includes(checkpoint));
+    assert.ok(expanded.includes("SAVED BODY 31"));
+    checkGap(expanded, "Saved prose before thinking", "Thinking...");
     const replyIndex = chat.mountedRows.findLastIndex(row => row instanceof AssistantMessageComponent);
     assert.ok(replyIndex >= 0);
     const reply = chat.mountedRows[replyIndex] as CompactableReply;
     assert.ok(reply.compact());
     const copy = reply.compactedCopy();
     chat.replaceMountedChild(replyIndex, copy);
-    const { height, label } = checkGap(draw(), "Saved prose before thinking", "Thinking...");
+
+    // Exercise both orders: a click just before the requested frame, or just after it.
+    const shown = initial === "fullscreen" ? expanded : draw();
+    const { height, label } = checkGap(shown, "Saved prose before thinking", "Thinking...");
     assert.notEqual(click(height, label - 1)?.handled, true);
     assert.ok(copy.isCompacted(), "The added row is not a control");
     assert.equal(click(height, label)?.handled, true);
@@ -132,70 +292,53 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<{ini
     ] }, true);
     checkGap(draw(), "Live prose before thinking", "Live reasoning");
 
-    for (let i = 0; i < historySize; i++) {
-      chat.addDeferredChild(() => { created++; return new Text("Window fixture row " + i, 0, 0); });
+    for (const id of ["live-a", "live-b"]) {
+      const tool = { toolName: "read", toolCallId: id, args: { path: id + ".txt" } };
+      await mode.handleEvent({ type: "tool_execution_start", ...tool });
+      await mode.handleEvent({ type: "tool_execution_end", ...tool, isError: false,
+        result: { content: [{ type: "text", text: "LIVE BODY " + id }] } });
     }
-    assert.ok(draw().includes("Window fixture row " + (historySize - 1)));
-    assert.equal(fullReads, 0, "Attaching or drawing asked Pi-Bolt for the whole transcript");
-    assert.ok(chat.isHoldingBack && created > 0 && created < historySize);
-    const constructed = created;
+    const liveGroup = /Read (?:2 files|\(2 calls)/;
+    assert.match(draw(), liveGroup);
+    assert.ok(draw().includes("LIVE BODY live-b"));
 
-    chat.ensureRowsFromEnd(40, viewport.height);
-    draw();
-    assert.equal(fullReads, 0, "Scrolling should not cause extension-owned full reads");
-    assert.ok(created < historySize);
-
-    const runner = session.extensionRunner!;
-    const ctx = runner.createCommandContext(), control = runner.getCommand("transcript-ui")!;
-    await control.handler("tools", ctx);
     if (initial === "fullscreen") {
       const choices = ["Summary details", "Command display width: 120", "Back", "Save"];
       ctx.ui.select = async () => choices.shift();
       ctx.ui.input = async () => "121";
       await control.handler("settings", ctx);
       assert.deepEqual(choices, []);
+      const configured = draw();
+      assert.match(configured, group);
+      assert.match(configured, liveGroup);
     }
-    assert.equal(fullReads, 0, "Commands must not reattach a whole-document view to a window");
-
-    // A deliberate full-document request by Pi-Bolt does not admit our projections.
-    chat.completeNow();
-    assert.doesNotMatch(draw(), group);
-    chat.followEnd();
-    draw();
-    assert.equal(fullReads, 1);
-    assert.ok(chat.isHoldingBack);
 
     assert.ok(mode.switchTuiMode("regular", false, false));
     const switched = draw();
     assert.match(switched, group);
+    assert.match(switched, liveGroup);
+    assert.ok(switched.includes(checkpoint));
     checkGap(switched, "Live prose before thinking", "Live reasoning");
-    assert.equal(fullReads, 2, "Only the explicit host request and its regular layout may materialize the document");
-    replay();
-    const regular = draw();
-    assert.match(regular, /Compacted from 42,123 tokens/, "Checkpoint presentation should resume on regular replay");
-    assert.ok(regular.includes(checkpoint), "The native expanded state should carry into regular replay");
 
     assert.ok(mode.switchTuiMode("fullscreen", false, false));
     replay();
-    checkGap(draw(), "Saved prose before thinking", "Thinking...");
-    assert.equal(fullReads, 2, "Windowed replay must leave the viewport native");
+    const restored = draw();
+    assert.match(restored, group);
+    assert.doesNotMatch(restored, liveGroup);
+    assert.match(restored, /Compacted from 42,123 tokens/);
+    assert.ok(restored.includes(checkpoint));
+    checkGap(restored, "Saved prose before thinking", "Thinking...");
+
     // Interactive quit prints through the host before it emits session_shutdown.
     mode.isShuttingDown = true;
     writes = [];
     mode.stop("transcript");
     const printed = stripTerminalSequences(writes.join(""));
-    assert.match(printed, /read first\.txt/, "The exit transcript must keep the first native tool row");
-    assert.match(printed, /read second\.txt/, "The exit transcript must keep the second native tool row");
-    assert.doesNotMatch(printed, group, "Preparing the exit transcript must not restart grouping");
-    assert.equal(fullReads, 3, "Only the host may materialize the exit transcript");
-    return { initial, constructed };
+    assert.match(printed, group);
+    assert.ok(printed.includes("SAVED BODY 0") && printed.includes("SAVED BODY 31"));
   } finally {
     try { if (mode.isInitialized) mode.stop(); }
-    finally {
-      const beforeRetirement = fullReads;
-      await owner.dispose();
-      assert.equal(fullReads, beforeRetirement, "Retirement must not materialize the transcript again");
-    }
+    finally { await owner.dispose(); }
   }
 }
 
@@ -211,9 +354,9 @@ export default function fixture(pi: ExtensionAPI): void {
         [...lines, "MARKDOWN DECORATION"] : lines;
     };
     try {
-      const fullscreen = await checkWindowing(join(ctx.cwd, "fullscreen"), "fullscreen");
-      const regular = await checkWindowing(join(ctx.cwd, "regular"), "regular");
-      writeFileSync(output, JSON.stringify({ ok: true, version: VERSION, executed: 0, regular, fullscreen }));
+      await checkWindowing(join(ctx.cwd, "fullscreen"), "fullscreen");
+      await checkWindowing(join(ctx.cwd, "regular"), "regular");
+      writeFileSync(output, JSON.stringify({ ok: true, version: VERSION, executed: 0 }));
     } catch (error) {
       writeFileSync(output, JSON.stringify({ ok: false, version: VERSION, error: String(error),
         stack: error instanceof Error ? error.stack : undefined }));

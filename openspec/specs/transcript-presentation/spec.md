@@ -187,7 +187,7 @@ Transcript UI SHALL leave tools inside opaque entries of the attached transcript
 
 ### Requirement: Keep disclosures independent
 
-Groups and members SHALL have separate expansion states. New groups SHALL start folded unless they inherit an existing expansion. Execution phase SHALL update the summary without opening or closing the group. Closing a group SHALL hide members without losing their choices. The keyboard navigator SHALL traverse visible groups and members, toggle them independently, and restore editor focus on exit. The extension SHALL preserve Pi's native bulk output toggle.
+Groups and members SHALL have separate expansion states, even after native row replacement. New groups SHALL start folded unless they inherit an existing expansion. Execution phase SHALL update the summary without opening or closing the group. Closing a group SHALL hide members without losing their choices. The keyboard navigator SHALL traverse visible groups and members, toggle them independently, and restore editor focus on exit. The extension SHALL preserve Pi's native bulk output toggle.
 
 #### Scenario: A running activity group is folded
 
@@ -203,13 +203,42 @@ Groups and members SHALL have separate expansion states. New groups SHALL start 
 #### Scenario: Use Pi's bulk output toggle
 
 - **WHEN** Pi expands member outputs in bulk
-- **THEN** their groups can open to reveal the outputs
+- **THEN** their groups open to reveal the outputs, even if Pi has replaced the rows since the last draw
 - **AND** bulk collapse closes those outputs without independently folding the group headers
 
 #### Scenario: A new member joins an existing folded group
 
 - **WHEN** an appended member starts with its output expanded because of Pi's current default
 - **THEN** the folded group stays folded and the member's output remains expanded when the group is opened
+
+#### Scenario: Pi-Bolt replaces a selected tool with its compacted copy
+
+- **WHEN** Pi-Bolt replaces a tool while its row is selected in the navigator
+- **THEN** the same tool remains selected and toggling it closes and reopens the mounted output
+- **AND** the configured output spacing is unchanged while the body is compacted and when Pi rebuilds it
+
+#### Scenario: A fullscreen click arrives before the replacement rows are drawn
+
+- **WHEN** Pi-Bolt replaces compacted rows and the user clicks a header before the next draw
+- **THEN** if the transcript is unchanged, the click controls the replacement at that position
+- **AND** if the layout changed, the old coordinates do not toggle a control in the new layout
+
+#### Scenario: A tool or group moves between press and release
+
+- **WHEN** the user presses a tool or group header and Pi-Bolt replaces the tool rows before completing the click
+- **THEN** the click toggles the same visible disclosure once on the mounted rows
+- **AND** a rejected press or a disclosure that is no longer visible cannot toggle another control after a redraw
+
+#### Scenario: A disclosure changes before a click finishes
+
+- **WHEN** a new group has replaced the painted tool header, or the presentation is reattached during a press
+- **THEN** the unfinished click is cancelled and the next click uses the newly drawn controls
+
+#### Scenario: Pi-Bolt replaces members of a folded group
+
+- **WHEN** Pi-Bolt replaces some or all members of a folded group with their compacted copies
+- **THEN** the group stays folded even if every member output is expanded
+- **AND** opening the group reveals the members with their previous expansion states
 
 ### Requirement: Support native Pi disclosure controls
 
@@ -283,26 +312,30 @@ After a tool-row attachment failure, tool rows and dependent Code display SHALL 
 - **WHEN** tool-row attachment fails but the checkpoint projection's own source and attachment are valid
 - **THEN** the tool rows and dependent Code display use Pi's original presentation and the checkpoint remains independently available
 
-### Requirement: Preserve native transcript windowing
+### Requirement: Preserve transcript presentation across display modes
 
-The extension SHALL NOT materialize the whole transcript while the host manages a windowed view. A resident slice SHALL NOT stand in for the whole transcript. Where windowing prevents safe projection, the extension SHALL keep the affected original presentation and controls and report the limitation. Full-document views SHALL remain eligible under their existing contracts.
+On compatible hosts, regular and fullscreen views SHALL provide the same configured transcript presentation and tool navigation. The extension SHALL use the complete transcript order for grouping and navigation, even when this requires the host to load earlier rows. Preserving deferred loading at the expense of these features is a non-goal.
 
 #### Scenario: Opening or redrawing a windowed transcript
 
-- **WHEN** the host supplies a windowed transcript, even if no rows have been deferred yet
-- **THEN** attachment and ordinary interaction do not force deferred rows to be materialized
-- **AND** whole-transcript projections without a compatible boundary leave the original message, tool and checkpoint presentation available
+- **WHEN** the host supplies a windowed transcript
+- **THEN** supported saved and live rows use the configured message, tool, Code, checkpoint and notice presentation
+- **AND** tool groups and their members can be expanded independently
+
+#### Scenario: A group spans a window boundary
+
+- **WHEN** only part of a run of related calls fits in the viewport
+- **THEN** the group includes the entire run and navigation can reach its members in transcript order
 
 #### Scenario: Switching between full-document and windowed views
 
-- **WHEN** a supported native host enables windowing while whole-transcript projections are active
-- **THEN** the affected projections are retired before the host adopts the windowed view
-- **AND** a later full-document view can resume compatible presentation without re-executing tools
+- **WHEN** a supported native host switches modes
+- **THEN** the same transcript controls and presentation remain usable without re-executing tools
 
 #### Scenario: A host prints the transcript while leaving a windowed session
 
 - **WHEN** the host switches to a full-document layout solely to print the transcript during exit
-- **THEN** the extension does not resume suspended projection for that output
+- **THEN** the extension does not start a new attachment for that output
 
 ### Requirement: Keep per-component fallback and cleanup local
 
@@ -403,7 +436,7 @@ Across transcript appearances, a visible thinking block following prose within o
 #### Scenario: Pi renders a reply in a windowed transcript
 
 - **WHEN** a compatible host paints a reply in a windowed view
-- **THEN** prose and following visible thinking are separated without loading deferred history or enabling whole-transcript presentation
+- **THEN** prose and following visible thinking are separated by the same blank row as in a full-document view
 
 ### Requirement: Apply transcript appearances to tool groups
 

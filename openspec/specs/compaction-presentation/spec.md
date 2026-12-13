@@ -8,12 +8,18 @@ Make recorded checkpoints easy to recognize and inspect without changing compact
 
 ### Requirement: Preserve checkpoint details and ordering
 
-A supported checkpoint SHALL have a compact header separated from preceding activity by a blank line. Expansion SHALL preserve the original summary, native billing and recognized linked details. Unknown or unlinked entries SHALL remain visible in place. Recorded pre-compaction context size SHALL NOT be presented as billed tokens, a reduction or an after-count. An unsupported compaction source or host attachment SHALL keep the native checkpoint and its controls.
+A supported checkpoint SHALL have a compact header that follows the configured block spacing. Expansion SHALL preserve the original summary, native billing and recognized linked details. Unknown or unlinked entries SHALL remain visible in place. Recorded pre-compaction context size SHALL NOT be presented as billed tokens, a reduction or an after-count. An unsupported compaction source or host attachment SHALL keep the native checkpoint and its controls.
 
 #### Scenario: Some extension entries are not linked
 
 - **WHEN** a checkpoint appears near a recognized linked entry and an unrelated notice
 - **THEN** opening the checkpoint shows its related detail without removing or moving the notice
+
+#### Scenario: Adjust block spacing before a checkpoint
+
+- **WHEN** a checkpoint follows earlier activity
+- **THEN** Normal spacing adds a blank line before its header and Compact spacing omits that line
+- **AND** the setting does not remove lines inside the expanded checkpoint
 
 ### Requirement: Disclose checkpoints outside tool grouping
 

@@ -84,7 +84,7 @@ export function activityRecords(value: unknown): readonly ActivityRecord[] | und
   return Object.freeze(records);
 }
 
-/** Supplied record order is authoritative; execution IDs are association evidence, not row identity. */
+/** Progress slots may be refined; revised final lists can reorder or replace calls. */
 export class CodemodeFacts {
   private readonly known = new Map<number, ActivityRecord>();
   private readonly invocations = new Map<string, Invocation>();
@@ -93,7 +93,8 @@ export class CodemodeFacts {
   private sealed = false;
   private invalid = false;
   private current: readonly ActivityRecord[] | undefined;
-  private currentNames = new Map<string, string>();
+  private currentById = new Map<string, ActivityRecord>();
+  private readonly disclosureKeys = new WeakMap<ActivityRecord, symbol>();
   private outputValue: ScriptOutput | undefined;
   private outcomeValue: ParentOutcome | undefined;
   private saved: SavedCodeInvocation | undefined;
@@ -101,14 +102,14 @@ export class CodemodeFacts {
 
   constructor(readonly parentId: string) {}
   sealSaved(saved: SavedCodeInvocation, matches: (record: ActivityRecord, invocation: CompleteInvocation) => boolean): void {
-    this.currentNames.clear();
+    this.currentById.clear();
     for (const record of saved.records ?? []) {
       const id = this.realId(record);
       const invocation = id ? this.invocations.get(id) : undefined;
       if (id && invocation && invocation.name === record.name && invocation.terminal &&
-          matches(record, { ...invocation, terminal: invocation.terminal })) this.currentNames.set(id, record.name);
+          matches(record, { ...invocation, terminal: invocation.terminal })) this.currentById.set(id, record);
     }
-    for (const id of this.invocations.keys()) if (!this.currentNames.has(id)) this.invocations.delete(id);
+    for (const id of this.invocations.keys()) if (!this.currentById.has(id)) this.invocations.delete(id);
     this.saved = saved;
     this.current = saved.records;
     this.outputValue = saved.output;
@@ -133,12 +134,22 @@ export class CodemodeFacts {
   }
   get output(): ScriptOutput | undefined { return this.outputValue; }
   get outcome(): ParentOutcome | undefined { return this.outcomeValue; }
+  get hasLiveEvidence(): boolean { return this.invocations.size > 0 || this.outputValue?.partition === "observed"; }
   get available(): boolean { return this.saved !== undefined || this.current !== undefined; }
   get incomplete(): boolean { return this.saved?.incomplete ?? false; }
   get faulted(): boolean { return this.invalid; }
   get final(): boolean { return this.sealed; }
   private realId(record: ActivityRecord): string | undefined {
     return record.id === `${this.parentId}/?` ? undefined : record.id;
+  }
+
+  disclosureKey(record: ActivityRecord): symbol {
+    let key = this.disclosureKeys.get(record);
+    if (!key) {
+      key = Symbol();
+      this.disclosureKeys.set(record, key);
+    }
+    return key;
   }
 
   start(id: string, name: string, request: EvidenceHandle): boolean {
@@ -174,7 +185,7 @@ export class CodemodeFacts {
 
   private fault(): void {
     this.invalid = true; this.captureClosed = true; this.invocations.clear(); this.ambiguous.clear(); this.known.clear();
-    this.current = undefined; this.currentNames.clear(); this.outputValue = undefined; this.outcomeValue = undefined;
+    this.current = undefined; this.currentById.clear(); this.outputValue = undefined; this.outcomeValue = undefined;
     this.revision++;
   }
 
@@ -187,24 +198,27 @@ export class CodemodeFacts {
       else this.revision++;
       return;
     }
-    const ids = new Map<string, string>();
+    const ids = new Map<string, ActivityRecord>();
     for (const record of records) {
       const previous = this.sealed ? undefined : this.known.get(record.ordinal);
       const id = this.realId(record), priorId = previous && this.realId(previous);
       if ((previous && previous.name !== record.name) || (id && priorId && id !== priorId) || (id && ids.has(id))) {
         this.fault(); return;
       }
-      if (id) ids.set(id, record.name);
+      if (id) ids.set(id, record);
+
+      const predecessor = previous ?? (this.sealed && id ? this.currentById.get(id) : undefined);
+      if (predecessor?.name === record.name) this.disclosureKeys.set(record, this.disclosureKey(predecessor));
       if (!this.sealed) this.known.set(record.ordinal, priorId && !id ? previous! : record);
     }
     this.current = records;
-    this.currentNames = ids;
+    this.currentById = ids;
     if (!isPartial) {
       this.closeCapture();
       this.sealed = true;
       this.outputValue = scriptOutput(result, witness, this.outputValue);
       this.outcomeValue = Object.freeze({ isError: isRecord(result) && result.isError === true, durationMs: toolDurationMs(result, false) });
-      for (const [id, invocation] of this.invocations) if (ids.get(id) !== invocation.name) this.invocations.delete(id);
+      for (const [id, invocation] of this.invocations) if (ids.get(id)?.name !== invocation.name) this.invocations.delete(id);
       this.known.clear(); this.ambiguous.clear();
     }
     this.revision++;
@@ -221,7 +235,7 @@ export class CodemodeFacts {
   owns(terminal: MatchedTerminal): boolean {
     const invocation = this.invocations.get(terminal.id);
     return !this.invalid && terminal[terminalBrand] === this && invocation?.name === terminal.name &&
-      this.currentNames.get(terminal.id) === terminal.name &&
+      this.currentById.get(terminal.id)?.name === terminal.name &&
       invocation.request === terminal.request && invocation.terminal === terminal.terminal;
   }
 
@@ -245,7 +259,7 @@ export class CodemodeFacts {
   dispose(): void {
     this.invalid = true; this.captureClosed = true; this.invocations.clear(); this.ambiguous.clear(); this.known.clear();
     this.current = undefined; this.outputValue = undefined; this.outcomeValue = undefined; this.saved = undefined;
-    this.currentNames.clear();
+    this.currentById.clear();
     this.revision++;
   }
 }

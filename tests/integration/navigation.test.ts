@@ -46,6 +46,21 @@ it("navigates the group and each member independently by keyboard", () => {
   } finally { h.attachment(); }
 });
 
+it("follows a selected tool to its replacement rather than a matching caption", () => {
+  const selected = { kind: "item" as const, label: "Read", expanded: false, selectionKey: Symbol(), setExpanded: vi.fn() };
+  const replacement = { ...selected, setExpanded: vi.fn() };
+  const other = { ...selected, selectionKey: Symbol(), setExpanded: vi.fn() };
+  let targets = [selected];
+  const navigation = new ToolNavigation(() => targets);
+  expect(navigation.view().selected).toBe(selected);
+
+  targets = [replacement, other];
+  navigation.act("toggle");
+  expect(replacement.setExpanded).toHaveBeenCalledWith(true);
+  expect(selected.setExpanded).not.toHaveBeenCalled();
+  expect(other.setExpanded).not.toHaveBeenCalled();
+});
+
 it("shares bulk expansion, mouse collapse and removal with keyboard selection", () => {
   const h = fixture();
   try {
@@ -110,6 +125,24 @@ it("routes native fullscreen SGR press/release through the actual viewport", () 
       screen.clickLine(row); expect(member.expanded).toBe(false);
     }
     screen.clickLine(1); expect(group.expanded).toBe(false);
+  } finally { screen.stop(); h.attachment(); }
+});
+
+it.each(["beforePress", "afterPress"] as const)("does not redirect a click when a group forms (%s)", timing => {
+  const h = fixture();
+  h.chat.removeChild(h.members[2]!);
+  h.chat.removeChild(h.members[1]!);
+  const screen = fullscreenInput(h.document);
+  try {
+    const line = h.chat.render(100).findIndex(row => row.includes("first.txt"));
+    expect(line).toBeGreaterThanOrEqual(0);
+    screen.clickLine(line, { [timing]() {
+      h.chat.addChild(h.members[1]!);
+      h.attachment.targets(); // Navigation can reconcile the new group before the next draw.
+    } });
+    expect(h.attachment.targets().map(target => target.kind)).toEqual(["group"]);
+    screen.clickLine(line);
+    expect(h.attachment.targets().map(target => target.expanded)).toEqual([true, false, false]);
   } finally { screen.stop(); h.attachment(); }
 });
 

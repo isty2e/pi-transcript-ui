@@ -38,6 +38,30 @@ describe("native tool body mounting", () => {
     expect(Reflect.get(native, "expanded")).toBe(false);
   });
 
+  it("keeps the inline gap consistent while native lines are cached and the shell is rebuilt", () => {
+    const shell = new Container();
+    shell.addChild(new Spacer(1));
+    shell.addChild(new Text("BODY", 0, 0));
+    let cached: readonly string[] | undefined;
+    const body = inlineNativeToolBody(shell, {
+      get children() { return shell.children; },
+      render: width => cached ?? shell.render(width),
+      invalidate() {},
+    });
+    const before = body.render(80);
+    expect(before).toHaveLength(1);
+
+    cached = shell.render(80);
+    shell.clear();
+    body.onCompact();
+    expect(body.render(80)).toEqual(before);
+
+    cached = undefined;
+    shell.addChild(new Spacer(1));
+    shell.addChild(new Text("BODY", 0, 0));
+    expect(body.render(80)).toEqual(before);
+  });
+
   it("preserves unknown/replaced root chrome and refuses stale input until a new paint", () => {
     const native = host(), body = inlineNativeToolBody(native, native);
     body.render(80);
