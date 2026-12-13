@@ -13,10 +13,10 @@ model {
       description 'Attaches controls, draws tool summaries and owns adjacent group folds. Requests each Code contribution before grouping. Keeps Code cards with live evidence or detail controls mounted. Navigation and completed clicks use visible disclosure targets. Sources: src/wiring.ts, src/transcript/rows.ts, src/transcript/groups.ts and src/navigation.ts.'
     }
     native = component 'Native transcript bindings' {
-      description 'Attaches and restores only owned chat, tool and message hooks. Reports native copies and mounts separately. Checks hit testing against the painted layout after relocation. Pi owns the list, tool bodies and idle compaction. Sources: src/transcript/native-chat.ts, native-tool.ts, messages.ts and hooks.ts, plus src/native-tool-body.ts, src/message-appearance.ts, src/assistant-spacing.ts and src/bolt-message-render.ts.'
+      description 'Attaches and restores owned chat, tool and message hooks. On a compatible Pi-Bolt window, decorates deferred messages before first paint but keeps tools and possible grouping bridges resident. Reports native copies and mounts separately, follows deferred replies through idle compaction and checks hit testing against the painted layout after relocation. Pi owns scrolling, tool bodies and idle compaction. Sources: src/transcript/native-chat.ts, native-tool.ts, messages.ts and hooks.ts, plus src/native-tool-body.ts, src/message-appearance.ts, src/assistant-spacing.ts and src/bolt-message-render.ts.'
     }
     mountedOrder = component 'Mounted transcript order' {
-      description 'Resolves projected slots to native sources in complete chat order. Distinguishes verified appends from rebuilds. Transfers disclosure identity and prior membership only when a mounted copy replaces a published source. Source: src/transcript/order.ts.'
+      description 'Resolves projected slots in complete chat order. Unloaded runs of ordinary messages separate tools. Expanding those runs during paint preserves the painted controls. Distinguishes verified appends from rebuilds and transfers disclosure identity only when a mounted copy replaces a published source. Source: src/transcript/order.ts.'
     }
     grouping = component 'Adjacent tool membership' {
       description 'Resolves rules and fallback keys from normalized tool facts. Computes local runs from keys and boundary roles without owning mounted components, bodies or folds. Source: src/grouping-policy.ts and src/adjacent-runs.ts.'
@@ -109,6 +109,7 @@ model {
 
     compaction -[format]-> pi.session 'Reads checkpoints and optional notice caption facts'
     compaction -[hostSeam]-> pi.tui 'Binds native entries and their witnessed separators; uses native output padding for generated titles'
+    compaction -> native 'Identifies deferred user messages and replies without calls; captures eager additions at the chat tail'
     compaction -> blockBoundaries 'Uses the same outer gap for supported checkpoints, notices and user message separators'
     intent -[publicApi]-> pi.agent 'Adapts supported provider requests and extracts extension-owned purpose'
     intent -[publicApi]-> pi.session 'Appends and restores presentation-only purpose entries'

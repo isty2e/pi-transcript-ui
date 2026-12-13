@@ -1,10 +1,11 @@
 import type { CompactionEntry } from "@earendil-works/pi-coding-agent";
-import { UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import { parseSkillBlock, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, type Component, type MarkdownTheme } from "@earendil-works/pi-tui";
 import { hasBlockGap, isNativeBlockSpacer, type BlockSpacing } from "../block-boundary.js";
 import { isRecord } from "../intent.js";
 import { entryNotice, messageNotice, noticeEnrichment, type Notice } from "../notices/source.js";
 import { OrdinaryNoticeView } from "../notices/pi.js";
+import { addDeferredMessage, chatTail, hasMessageWindow, mutableChat, orderedChat } from "../transcript/native-chat.js";
 import { currentCheckpointReader, type CheckpointSource } from "./source.js";
 import { checkpointRouteMismatch, COMPACTION_DISPLAY_TYPE, readCheckpointNotice, type CheckpointNotice } from "./producer.js";
 import { CompactionView } from "./view.js";
@@ -70,7 +71,7 @@ function noticeSlot(mount: MountedNotice): Component {
 
 function nativeMode(value: unknown): Mode {
   if (!isRecord(value) || !Object.isExtensible(value) || !isRecord(value.chatContainer) ||
-      !Array.isArray(value.chatContainer.children) || !isRecord(value.sessionManager) ||
+      !Array.isArray(mutableChat(value.chatContainer)) || !isRecord(value.sessionManager) ||
       !isRecord(value.ui) || typeof value.ui.requestRender !== "function" ||
       typeof value.getMarkdownThemeWithSettings !== "function") throw new Error("Unsupported native compaction view");
   for (const method of ["getSessionId", "getLeafId", "getEntry"])
@@ -102,7 +103,8 @@ export class CompactionAttachment {
 
   get isActive(): boolean { return this.active; }
 
-  private chat(): Component[] { return this.mode.chatContainer.children; }
+  private chat(): readonly Component[] { return orderedChat(this.mode.chatContainer); }
+  private tail(): Component[] { return chatTail(this.mode.chatContainer); }
   private key(id: string): string { return entryKey(this.mode.sessionManager.getSessionId(), id); }
 
   private prune(): void {
@@ -113,16 +115,26 @@ export class CompactionAttachment {
   }
 
   private capture(original: NativeMethod, args: unknown[]): { result: unknown; nodes: Component[] } {
-    const before = this.chat().slice(), result = Reflect.apply(original, this.mode, args), after = this.chat();
+    const before = this.tail().slice(), result = Reflect.apply(original, this.mode, args), after = this.tail();
     const appended = before.every((node, index) => after[index] === node) && after.length >= before.length;
     return { result, nodes: appended ? after.slice(before.length) : [] };
   }
 
+  private canDefer(message: Record<string, unknown>, options: unknown): boolean {
+    if (!isRecord(options) || options.defer !== true || !hasMessageWindow(this.mode.chatContainer)) return false;
+    if (message.role === "assistant") return Array.isArray(message.content) &&
+      message.content.every(part => isRecord(part) && part.type !== "toolCall");
+    if (message.role !== "user" || typeof this.mode.getUserMessageText !== "function") return false;
+
+    const text: unknown = this.mode.getUserMessageText(message);
+    return typeof text === "string" && !parseSkillBlock(text);
+  }
+
   private addUserMessage(original: NativeMethod, args: unknown[]): unknown {
-    const children = this.chat(), start = children.length, previous = children.at(-1);
+    const children = this.tail(), start = children.length, previous = children.at(-1);
     const result = Reflect.apply(original, this.mode, args);
     try {
-      if (this.chat() !== children || children.length !== start + 2 || children[start - 1] !== previous) return result;
+      if (this.tail() !== children || children.length !== start + 2 || children[start - 1] !== previous) return result;
 
       const [spacer, message] = children.slice(start);
       if (!isNativeBlockSpacer(spacer) || !message || Reflect.getPrototypeOf(message) !== UserMessageComponent.prototype) return result;
@@ -137,11 +149,13 @@ export class CompactionAttachment {
   }
 
   private captureNotice(original: NativeMethod, args: unknown[], notice: Notice): { result: unknown; native?: Component } {
-    const before = new Set(this.chat());
+    // Replay appends notices. A live entry can instead be inserted before a streaming reply.
+    const rows = this.scope && !this.mode.streamingComponent ? () => this.tail() : () => this.chat();
+    const before = new Set(rows());
     const result = Reflect.apply(original, this.mode, args);
     try {
       if (this.active && this.mode.sessionManager.getSessionId() === notice.sessionId) {
-        const matches = this.chat().filter(node => !before.has(node) && isRecord(node) && node[notice.kind] === notice.source);
+        const matches = rows().filter(node => !before.has(node) && isRecord(node) && node[notice.kind] === notice.source);
         if (matches.length === 1) return { result, native: matches[0]! };
       }
     } catch {
@@ -180,7 +194,11 @@ export class CompactionAttachment {
 
   private replace(nodes: Component[], replacement: Component, restoreExpansion?: () => void, knownIndex?: number): Slot | undefined {
     if (!nodes.length) return undefined;
-    const children = this.chat(), index = knownIndex ?? children.indexOf(nodes[0]!);
+    let children = this.tail(), index = knownIndex ?? children.indexOf(nodes[0]!);
+    if (index < 0 && this.chat().includes(nodes[0]!)) {
+      children = mutableChat(this.mode.chatContainer);
+      index = children.indexOf(nodes[0]!);
+    }
     if (index < 0 || !nodes.every((node, offset) => children[index + offset] === node)) return undefined;
     if (nodes.length === 1) {
       if (!Object.getOwnPropertyDescriptor(children, index)?.writable) return undefined;
@@ -198,7 +216,7 @@ export class CompactionAttachment {
   private restore(slot: Slot): void {
     if (this.chat().includes(slot.replacement)) {
       slot.restoreExpansion?.();
-      const children = this.chat(), index = children.indexOf(slot.replacement);
+      const children = mutableChat(this.mode.chatContainer), index = children.indexOf(slot.replacement);
       if (index >= 0) {
         if (slot.originals.length === 1) children[index] = slot.originals[0]!;
         else children.splice(index, 1, ...slot.originals);
@@ -305,6 +323,8 @@ export class CompactionAttachment {
     this.patch("addMessageToChat", (original, args) => {
       this.pending = undefined;
       if (!isRecord(args[0])) return Reflect.apply(original, this.mode, args);
+      if (this.canDefer(args[0], args[1]))
+        return addDeferredMessage(this.mode.chatContainer, () => Reflect.apply(original, this.mode, args));
       if (args[0].role === "user") return this.addUserMessage(original, args);
       if (args[0].role === "custom") {
         const notice = messageNotice(this.mode.sessionManager.getSessionId(), args[0]);

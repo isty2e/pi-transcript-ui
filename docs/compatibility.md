@@ -28,7 +28,7 @@ Test admission follows release capabilities: structured prompt sections from 0.8
 
 Regular and fullscreen modes both support compact tool rows, groups, tool navigation, message styling and checkpoints. Switching modes keeps the same transcript controls.
 
-To group calls and navigate beyond the visible rows, Transcript UI reads the full transcript in order. In fullscreen, this can make Pi-Bolt load older rows immediately and use more memory in long sessions.
+When you reopen a session in fullscreen, Pi-Bolt can wait to load earlier questions and replies until you scroll to them. Transcript UI keeps tool cards in memory so groups and tool navigation include calls outside the visible area. If the host cannot preserve that order while loading messages on demand, Transcript UI reads the full transcript.
 
 When Pi-Bolt compacts the transcript, open outputs stay open, folded groups stay folded, and the navigator keeps the same tool selected. In **Original**, Transcript UI keeps Code cards in memory if needed to preserve child results, Script output details or your choice of open sections.
 

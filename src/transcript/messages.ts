@@ -1,13 +1,13 @@
 import * as Pi from "@earendil-works/pi-coding-agent";
 import { Box, Container, Markdown, type Component } from "@earendil-works/pi-tui";
 import { GROUP_BARRIER, GROUP_BRIDGE } from "../adjacent-runs.js";
-import { hasBlockGap } from "../block-boundary.js";
+import { hasBlockGap, isNativeBlockSpacer } from "../block-boundary.js";
 import type { RowTheme } from "../summary-style.js";
 import type { TranscriptAppearance } from "../transcript-appearance.js";
 import { addMessageGutter, leadingShellZones, messageGutter, omitUserPadding, userMessageBackground, type MessageRole } from "../message-appearance.js";
 import { boltMessageRendering, type BoltLiveLines } from "../bolt-message-render.js";
 import { BoltAssistantSpacing, assistantSpacing, spaceThinking } from "../assistant-spacing.js";
-import type { ChatContainer } from "./native-chat.js";
+import { followWindowCopy, isWindowMessage, type ChatContainer } from "./native-chat.js";
 import { NativeMethods, COMPLETE, attemptCleanup, combineCleanup, restoreDescriptor, restoreIfOwned, type CleanupOutcome } from "./hooks.js";
 
 interface NativeAssistantComponent extends Component {
@@ -258,6 +258,14 @@ export function observeMessages(container: ChatContainer, handoff: AssistantPres
   };
 
   function observe(child: Component): (() => CleanupOutcome) | undefined {
+    if (isWindowMessage(child) && isNativeBlockSpacer(child)) {
+      const methods = new NativeMethods(child, ["render"]);
+      const render = child.render;
+      methods.install("render", function (this: Component, width: number) {
+        return !context.active() || hasBlockGap(context.appearance().layout.blockSpacing) ? render.call(this, width) : [];
+      });
+      return () => methods.release();
+    }
     const prior = pendingAssistantBridges.delete(child) ? GROUP_BRIDGE : GROUP_BARRIER;
     observeMessageAppearance(child);
     if (!isAssistant(child)) return undefined;
@@ -286,6 +294,7 @@ export function observeMessages(container: ChatContainer, handoff: AssistantPres
         if (this === child && observing && context.active() && child.updateContent === update) {
           try {
             if (isAssistant(copy) && bolt.isCompacted.call(copy)) {
+              followWindowCopy(child, copy);
               spacing.followCopy(child, copy);
               if (bolt.isCompacted.call(child) && readAssistantRole(child) === GROUP_BRIDGE) pendingAssistantBridges.add(copy);
             }

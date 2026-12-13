@@ -10,7 +10,7 @@ import { recordMountedParent, type CodemodeParent } from "./codemode/pi.js";
 import { failureEmphasisKey, resolveAppearance, type TranscriptAppearance } from "./transcript-appearance.js";
 import { shellSessionSummary } from "./shell-session-summary.js";
 import { attemptCleanup, combineCleanup, COMPLETE, reportSafely, type CleanupIncomplete, type CleanupOutcome } from "./transcript/hooks.js";
-import { captureChat } from "./transcript/native-chat.js";
+import { captureChat, orderedChat } from "./transcript/native-chat.js";
 import { isTool, matchesToolId, type NativeToolComponent } from "./transcript/native-tool.js";
 import { observeMessages, type AssistantPresentationHandoff } from "./transcript/messages.js";
 import { transcriptOrder } from "./transcript/order.js";
@@ -350,7 +350,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   try {
     releaseMountReader = options.codemode?.runtime.observeCurrentMounts((ids, accepts) => {
       const mounted = new Map<string, NativeToolComponent | null>();
-      if (active) for (const physical of container.children) {
+      if (active) for (const physical of orderedChat(container)) {
         const source = order.sourceOf(physical);
         if (matchesToolId(source, ids) && (!accepts || accepts(source)))
           recordMountedParent(mounted, source);
@@ -359,6 +359,8 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     }, () => reconciling || publishesOnDraw());
     chat.install({
       active: () => active, mounted: didMount, slot: order.slot, removed, clear, project, prepare: order.prepare,
+      materialized: observeSafely,
+      windowMoved: () => order.windowMoved(retireMissing),
       tracksActivity: showsActivity, requestRender: () => options.requestRender(),
     }, wantsActivity());
     project();
