@@ -5,6 +5,7 @@ import { AgentSessionRuntime, AssistantMessageComponent, InteractiveMode, ModelR
   createAgentSessionFromServices, createAgentSessionServices, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Markdown, stripTerminalSequences, type Component, type Terminal } from "@earendil-works/pi-tui";
 import product from "../../../src/index.js";
+import { compareSearchIndex } from "../../fixtures/search-index.js";
 import { defaultSettings, singleProfileSettings } from "../../../src/settings.js";
 
 type TuiMode = "regular" | "fullscreen";
@@ -196,6 +197,43 @@ async function checkReading(mode: ModeFixture, created: () => number, use: (name
   mode.transcriptScrollView.scrollToEnd();
   mode.transcriptScrollView.scrollBy(-distance);
   assert.deepEqual(visibleMessages(), visibleThinking);
+
+  const renderer = screen();
+  Reflect.get(renderer, "toggleSearch").call(renderer);
+  const search = Reflect.get(renderer, "activeSearch");
+  compareSearchIndex(new (Object.getPrototypeOf(search.index).constructor)());
+  const nativeLookup = Object.getPrototypeOf(search.index).search;
+  Reflect.get(renderer, "updateSearchQuery").call(renderer, "Question 19");
+  draw();
+  assert.equal(search.matches.length, 11);
+  assert.notEqual(search.index.search, nativeLookup, "Expected accelerated search after the mode round trip");
+
+  function navigate(direction: number) {
+    Reflect.get(renderer, "navigateSearch").call(renderer, direction);
+    draw();
+    return search.selectedIndex;
+  }
+  const steps = (10 - search.selectedIndex + 11) % 11;
+  for (let i = 0; i < steps; i++) navigate(1);
+  assert.equal(search.selectedIndex, 10);
+  const key = search.selectedKey, hit = search.matches[10];
+  chat.addChild({ render: () => ["Question 19 appended"], invalidate() {} });
+  draw();
+  assert.equal(search.matches.length, 12);
+  assert.equal(search.component.resultCount, 12);
+  assert.equal(search.selectedIndex, 10);
+  assert.equal(search.selectedKey, key);
+  assert.equal(search.matches[10], hit);
+  assert.equal(navigate(1), 11);
+  assert.equal(navigate(-1), 10);
+  assert.equal(search.selectedKey, key);
+  assert.notEqual(search.index.search, nativeLookup);
+
+  Reflect.get(renderer, "updateSearchQuery").call(renderer, "Question 190");
+  assert.ok(draw().some(line => line.includes("Question 190")));
+  assert.equal(search.matches.length, 1);
+  Reflect.get(renderer, "closeSearch").call(renderer);
+  assert.equal(search.index.search, nativeLookup, "Closing search must restore the native operation");
 }
 
 async function checkWindowing(directory: string, scenario: TuiMode | "reading"): Promise<void> {

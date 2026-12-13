@@ -7,6 +7,7 @@ import { piCapabilities } from "./tests/fixtures/pi-capabilities.js";
 const compatibilityCases = [
   "tests/native-tool-body.test.ts",
   "tests/native-mode.test.ts",
+  "tests/transcript-search.test.ts",
   "tests/compaction-source.test.ts",
   "tests/compaction-presentation.test.ts",
   "tests/integration/compaction.test.ts",

@@ -384,6 +384,28 @@ On stock Pi and Pi-Bolt, Transcript UI SHALL preserve the result of each support
 - **WHEN** the reader moves to the previous prompt on a host that lays out the entire transcript
 - **THEN** the native action still reaches the same prompt with the configured message styling and tool controls
 
+### Requirement: Preserve the host’s whole-transcript search
+
+Where the host offers whole-transcript search, Transcript UI SHALL preserve its results for the current rendered transcript, including offscreen rows. Match count, order, selection, highlighting and navigation SHALL agree with the host’s own search on that presentation. If the extension cannot do this for the entire search, it SHALL leave the operation to the host.
+
+#### Scenario: The only match lies outside the initial view
+
+- **WHEN** a reader searches for text that appears only in an earlier displayed message beyond the current viewport
+- **THEN** the host reports the match and can reveal it with the correct cells highlighted
+- **AND** text present only in a hidden tool body does not add a match
+
+#### Scenario: Search results change while reading
+
+- **WHEN** the reader edits the query or the host refreshes a search after wrapping, folding or updating a message
+- **THEN** the count and current result follow the host’s rules for the new display
+- **AND** next and previous visit the same occurrences, including repeated matches on one line
+
+#### Scenario: Only the host can search its live transcript
+
+- **WHEN** the host exposes only a visible frame or keeps its main screen in another process without a compatible search interface
+- **THEN** the reader keeps the host’s own controls and results without an extra search view
+- **AND** independently supported transcript features remain available
+
 ### Requirement: Keep per-component fallback and cleanup local
 
 An individual component whose structure cannot be safely adapted SHALL stay native with a diagnostic without preventing compatible rows from attaching. This is separate from Pi's selection of body renderers. Detection of arbitrary live structure overrides and repair of later foreign replacements are unsupported. Cleanup SHALL restore only changes the extension still owns.

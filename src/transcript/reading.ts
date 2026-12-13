@@ -3,6 +3,7 @@ import { isRecord } from "../intent.js";
 import type { TranscriptAppearance } from "../transcript-appearance.js";
 import { NativeMethods, reportSafely, type CleanupOutcome } from "./hooks.js";
 import { messageWindow } from "./native-chat.js";
+import { observeSearch } from "./native-search.js";
 import { capturePassage, lastPaint, locatePassage, type Passage } from "./passage.js";
 import { observeWindow } from "./window-movement.js";
 import { prepareReturn, projectWindow } from "./window-reflow.js";
@@ -12,6 +13,7 @@ interface Screen {
   readonly terminal: { rows: number; columns: number };
   readonly layoutRoot?: unknown;
   readonly currentLayout?: unknown;
+  readonly stopped?: boolean;
   readonly activeSearch?: unknown;
   readonly selectionPressActive?: boolean;
   readonly mousePressTarget?: unknown;
@@ -48,6 +50,7 @@ export function observeReading(host: unknown, report: (error: unknown) => void) 
   const mode = host, chat = mode.chatContainer, document = mode.documentContainer;
   const methods = new NativeMethods(mode, ["setToolsExpanded", "switchTuiMode"]);
   let viewMethods: NativeMethods | undefined;
+  let releaseSearch: ReturnType<typeof observeSearch>;
   let movement: ReturnType<typeof observeWindow>;
   let view: ScrollView | undefined;
   let alive = true;
@@ -64,13 +67,22 @@ export function observeReading(host: unknown, report: (error: unknown) => void) 
     if (result.kind === "cleanup-incomplete") reportSafely(() => report(result.failures[0]!.error));
   }
 
-  function releaseWindow() {
+  function bindSearch() {
+    const screen = mode.renderer, scroll = mode.transcriptScrollView;
+    if (screen.mode !== "fullscreen" || !scroll) return;
+    // The host can render queued search frames while draining input on shutdown.
+    releaseSearch = observeSearch(screen, () => primaryTranscript(screen, scroll), release, report);
+  }
+
+  function releaseScreen(handover: boolean) {
+    releaseSearch?.(handover);
+    releaseSearch = undefined;
     if (movement) release(movement.release());
     movement = undefined;
   }
 
   function dispose() {
-    releaseWindow();
+    releaseScreen(true);
     alive = false;
     reset();
     view = undefined;
@@ -78,8 +90,12 @@ export function observeReading(host: unknown, report: (error: unknown) => void) 
     release(methods.release());
   }
 
+  function attached() {
+    return alive && mode.chatContainer === chat && mode.documentContainer === document;
+  }
+
   function current() {
-    return alive && !mode.isShuttingDown && mode.chatContainer === chat && mode.documentContainer === document;
+    return attached() && !mode.isShuttingDown;
   }
 
   function bindWindow() {
@@ -95,13 +111,16 @@ export function observeReading(host: unknown, report: (error: unknown) => void) 
     return movement?.start(passage) ?? false;
   }
 
-  function available(screen: Screen, scroll: ScrollView) {
+  function primaryTranscript(screen: Screen, scroll: ScrollView) {
+    if (!attached() || mode.renderer !== screen || screen.mode !== "fullscreen" ||
+        scroll !== mode.transcriptScrollView || Reflect.get(scroll, "child") !== document) return false;
     // Before the first frame commits, Pi still reports the implicit scroll view.
-    const primary = screen.getPrimaryScrollView?.() === scroll ||
+    return screen.getPrimaryScrollView?.() === scroll ||
       !screen.currentLayout && !!screen.layoutRoot && screen.layoutRoot === mode.fullscreenLayoutRoot;
-    return current() && mode.renderer === screen && screen.mode === "fullscreen" &&
-      scroll === mode.transcriptScrollView && Reflect.get(scroll, "child") === document &&
-      primary && !screen.activeSearch && !screen.selectionPressActive &&
+  }
+
+  function available(screen: Screen, scroll: ScrollView) {
+    return !mode.isShuttingDown && primaryTranscript(screen, scroll) && !screen.activeSearch && !screen.selectionPressActive &&
       !screen.getSelectionBounds?.() && !screen.mousePressTarget && !screen.scrollbarDrag && !screen.mouseCapture;
   }
 
@@ -176,6 +195,7 @@ export function observeReading(host: unknown, report: (error: unknown) => void) 
 
   try {
     bindView();
+    observe(bindSearch);
     const bulk = mode.setToolsExpanded;
     methods.install("setToolsExpanded", function (this: Mode, expanded: boolean) {
       if (this !== mode || expanded === this.toolOutputExpanded) return bulk.call(this, expanded);
@@ -188,7 +208,7 @@ export function observeReading(host: unknown, report: (error: unknown) => void) 
       const target = args[0];
       if (this !== mode || target === mode.renderer.mode) return switchMode.apply(this, args);
       if (!current() || args[2] === false) {
-        releaseWindow();
+        releaseScreen(args[2] !== false);
         reset();
         return switchMode.apply(this, args);
       }
@@ -206,11 +226,12 @@ export function observeReading(host: unknown, report: (error: unknown) => void) 
       catch (error) { reset(); throw error; }
       finally { if (window?.release) release(window.release()); }
       if (switched) observe(() => {
-        releaseWindow();
+        releaseScreen(false);
         pending = false;
         if (!current() || mode.renderer.mode !== target) return reset();
         if (target === "regular") return;
         bindView();
+        observe(bindSearch);
         if (!passage || !view || view.isFollowingEnd) return reset();
         if (window) passage = window.resume(startLocal);
         pending = !!passage;

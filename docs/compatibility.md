@@ -14,7 +14,7 @@ pi-transcript-ui presents messages, tool activity and compaction checkpoints in 
 
 Opt-in checks on Pi-Bolt use a memory terminal. Set `PI_TRANSCRIPT_UI_TEST_BOLT` to a Pi-Bolt executable to run them locally; CI runs the stock Pi suites. The checks exercise appearance, reply and tool compaction, disclosure, image rendering, Codemode renderer dispatch, and [display mode changes](#pi-bolt).
 
-The SDK-based suites use matching versions of their Pi runtime dependencies, including core, AI and TUI, plus codemode and MCP where present. Vitest isolates test execution and binds this extension to the selected SDK/TUI. Compatibility hosts share a focused set of grouping, navigation, native fullscreen input and session/prompt checks. Unit, parser, detailed formatting and publication-workflow tests run only on the primary host.
+The SDK-based suites use matching versions of their Pi runtime dependencies, including core, AI and TUI, plus codemode and MCP where present. Vitest isolates test execution and binds this extension to the selected SDK/TUI. Compatibility hosts share a focused set of grouping, navigation, fullscreen input, transcript search and session/prompt checks. Unit, parser, detailed formatting and publication-workflow tests run only on the primary host.
 
 Test admission follows release capabilities: structured prompt sections from 0.86.0, native codemode from 0.99.0, recorded tool duration from 1.1.0 and trigger-object prompt hooks from 1.2.0. Only the representative hosts listed above are exercised. These tests do not establish complete interactive terminal sessions or compatibility with every release in those ranges.
 
@@ -30,6 +30,16 @@ If you scroll up in fullscreen, Transcript UI keeps the first passage it can sti
 
 Regular mode prints the whole transcript. Your terminal controls its scrollback. When you return to fullscreen in the same transcript, Transcript UI uses the place you left in fullscreen. If the text wraps differently, the exact words on that line can change.
 
+## Transcript search
+
+In native fullscreen mode, use Pi’s usual search controls. Search covers the rendered transcript, including rows above and below the screen. Expand a collapsed tool before searching its hidden output. Changing the window width or folding a tool can change the results.
+
+Before accelerating a search, Transcript UI checks how Pi or Pi-Bolt finds, selects and highlights matches on a short sample. If the checks pass, Transcript UI finds all matches in the rendered transcript and calculates highlight positions as Pi needs them. Pi still selects the result and scrolls to it. If the checks fail, Pi handles the entire search.
+
+Opening search or jumping to an earlier question can still require Pi-Bolt to lay out the entire transcript.
+
+In regular mode, use your terminal’s search to find text in its scrollback.
+
 ## Pi-Bolt
 
 Regular and fullscreen modes both support compact tool rows, groups, tool navigation, message styling and checkpoints. Switching modes keeps the same transcript controls.
@@ -38,7 +48,7 @@ When you reopen a session in fullscreen, Pi-Bolt can wait to load earlier questi
 
 In fullscreen, Pi-Bolt can keep earlier messages unloaded when you change tool settings, such as whether to show execution times. Transcript UI can also reuse message heights when you change spacing. If a profile changes how text wraps, it can start with the passage on screen and measure other messages as you scroll. If you jump to the latest message and scroll back up with the same layout, it can reuse those measurements.
 
-The first jump far back in a long session can still take time. Searching loads the whole transcript, as can a layout change when Transcript UI cannot identify the passage or verify the measurements.
+A layout change can still load the whole transcript if Transcript UI cannot identify the passage or verify the measurements.
 
 When Pi-Bolt compacts the transcript, open outputs stay open, folded groups stay folded, and the navigator keeps the same tool selected. In **Original**, Transcript UI keeps Code cards in memory if needed to preserve child results, Script output details or your choice of open sections.
 
@@ -48,7 +58,7 @@ The tests cover opening a saved transcript in fullscreen, changing spacing while
 
 ## PiG
 
-PiG 0.4.1 and 0.5.3 use a Go transcript that this extension's Pi UI connection does not support. Interactive sessions keep PiG's original tool cards and Ctrl+O behavior, with a one-time informational notice. Compact rows, adjacent-call groups and codemode item/output controls are unsupported on these hosts; changing display settings does not enable them.
+PiG 0.4.1 and 0.5.3 draw the transcript in Go, outside the Pi UI that this extension can access. You’ll see a one-time notice and keep PiG’s original tool cards and Ctrl+O behavior. In both regular and fullscreen modes, PiG handles navigation and any search it offers. Changing display settings won’t enable compact rows, adjacent-call groups or codemode item/output controls on these hosts.
 
 See the [native fallback specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/transcript-presentation/spec.md#requirement-keep-unsupported-surfaces-native) for the behavior during failed attachment.
 
