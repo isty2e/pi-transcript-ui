@@ -47,7 +47,68 @@ interface ModeFixture {
 const viewport = { width: 100, height: 30 };
 const checkpoint = "Saved checkpoint summary";
 
-async function checkWindowing(directory: string, initial: TuiMode): Promise<void> {
+async function checkReading(mode: ModeFixture, use: (name: string) => Promise<void>) {
+  const chat = mode.chatContainer;
+  const screen = () => mode.renderer as {
+    start(): void;
+    renderNow(): void;
+    getScreenLines(): string[];
+    scrollBy(rows: number): void;
+  };
+  const draw = () => {
+    screen().renderNow();
+    return screen().getScreenLines().map(line => stripTerminalSequences(line).trim());
+  };
+  const message = /(?:Question|Answer) \d+/;
+  screen().start();
+  draw();
+  screen().scrollBy(-420);
+  const before = draw();
+  const row = before.findIndex(line => message.test(line));
+  assert.ok(row >= 0 && chat.isHoldingBack);
+  const passage = before[row]!.match(message)![0];
+
+  await use("Compact");
+  const compact = draw();
+  assert.ok(compact[row]!.includes(passage));
+  assert.ok(compact.filter(line => message.test(line)).length > before.filter(line => message.test(line)).length);
+  assert.ok(chat.isHoldingBack, "Same-width spacing changes should leave the history windowed");
+
+  screen().scrollBy(90);
+  const later = draw();
+  assert.ok(later.some(line => message.test(line)) && !later.some(line => line.includes(passage)));
+  screen().scrollBy(-90);
+  assert.ok(draw()[row]!.includes(passage), "Scrolling used a stale measured interval");
+
+  const replace = chat.replaceMountedChild;
+  let failed = false;
+  chat.replaceMountedChild = function (i, child) {
+    replace.call(this, i, child);
+    if (!failed) {
+      failed = true;
+      throw new Error("Interrupted after replacing a measured row");
+    }
+  };
+  try { await use("Default"); }
+  finally { chat.replaceMountedChild = replace; }
+  assert.ok(failed);
+  assert.deepEqual(draw().filter(line => message.test(line)), before.filter(line => message.test(line)));
+  assert.ok(!chat.isHoldingBack, "An interrupted projection requires native full preparation");
+
+  assert.ok(mode.switchTuiMode("regular", false, true));
+  screen().renderNow();
+  assert.ok(!chat.isHoldingBack);
+  assert.ok(mode.switchTuiMode("fullscreen", false, true));
+  assert.ok(draw()[row]!.includes(passage));
+  assert.ok(chat.isHoldingBack, "Returning with a permanent scrollbar should not pin the document");
+
+  await use("Marked");
+  assert.ok(draw()[row]!.includes(passage));
+  assert.ok(!chat.isHoldingBack, "A change to the wrap width requires native full preparation");
+}
+
+async function checkWindowing(directory: string, scenario: TuiMode | "reading"): Promise<void> {
+  const initial = scenario === "reading" ? "fullscreen" : scenario;
   mkdirSync(directory, { recursive: true });
   const manager = SessionManager.inMemory(directory);
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
@@ -70,7 +131,8 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<void
   const modelRuntime = await ModelRuntime.create({ authPath: join(directory, "auth.json"), modelsPath: null,
     modelsStorePath: join(directory, "models"), refreshOnCreate: false });
   const services = await createAgentSessionServices({ cwd: directory, agentDir: directory, modelRuntime,
-    settingsManager: SettingsManager.inMemory({ theme: "dark", outputPad: 0, hideThinkingBlock: true }),
+    settingsManager: SettingsManager.inMemory({ theme: "dark", outputPad: 0, hideThinkingBlock: true,
+      ...(scenario === "reading" ? { fullscreenScrollbar: "always" as const } : {}) }),
     resourceLoaderOptions: { noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
       extensionFactories: [product] } });
   const model = { id: "fixture", name: "fixture", model: "fixture", provider: "fixture", api: "openai-completions" as const,
@@ -122,7 +184,17 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<void
   try {
     const settings = defaultSettings();
     settings.display.toolOutputSpacing = initial === "fullscreen" ? "inline" : "native";
-    writeFileSync(process.env.PI_TRANSCRIPT_UI_SETTINGS!, JSON.stringify({ version: 2, ...singleProfileSettings(settings) }));
+    let file = singleProfileSettings(settings);
+    if (scenario === "reading") {
+      const compact = structuredClone(settings);
+      compact.display.blockSpacing = "compact";
+      compact.display.userMessagePadding = "flush";
+      const marked = structuredClone(settings);
+      marked.display.messageAppearance = "codex";
+      file = { ...file, profiles: [...file.profiles,
+        {id: "compact", name: "Compact", settings: compact}, {id: "marked", name: "Marked", settings: marked}] };
+    }
+    writeFileSync(process.env.PI_TRANSCRIPT_UI_SETTINGS!, JSON.stringify({ version: 2, ...file }));
     await mode.bindCurrentSessionExtensions();
 
     const runner = session.extensionRunner!;
@@ -138,12 +210,25 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<void
     };
 
     if (initial === "fullscreen") {
-      for (let i = 0; i < 80; i++) {
+      for (let i = 0; i < (scenario === "reading" ? 200 : 80); i++) {
         manager.appendMessage({role: "user", timestamp: 5, content: "Question " + i});
         manager.appendMessage({...savedReply, content: [{type: "text", text: "Answer " + i}]});
       }
       appendRead(32);
       replay();
+      if (scenario === "reading") {
+        await checkReading(mode, async name => {
+          const select = ctx.ui.select;
+          ctx.ui.select = async (_, options) => {
+            const choice = options.find(option => option.startsWith("Profile:") || option === "Use " + name);
+            assert.ok(choice);
+            return choice;
+          };
+          try { await control.handler("settings", ctx); }
+          finally { ctx.ui.select = select; }
+        });
+        return;
+      }
       const tail = draw().split("\n");
       const header = tail.findIndex(line => line.includes("saved-32.txt"));
       assert.ok(header >= 0, "Offscreen messages must separate the later read from the earlier group");
@@ -422,6 +507,8 @@ export default function fixture(pi: ExtensionAPI): void {
     try {
       await checkWindowing(join(ctx.cwd, "fullscreen"), "fullscreen");
       await checkWindowing(join(ctx.cwd, "regular"), "regular");
+      Markdown.prototype.render = render;
+      await checkWindowing(join(ctx.cwd, "reading"), "reading");
       writeFileSync(output, JSON.stringify({ ok: true, version: VERSION, executed: 0 }));
     } catch (error) {
       writeFileSync(output, JSON.stringify({ ok: false, version: VERSION, error: String(error),

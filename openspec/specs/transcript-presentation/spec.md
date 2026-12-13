@@ -337,6 +337,38 @@ On compatible hosts, regular and fullscreen views SHALL provide the same configu
 - **WHEN** the host switches to a full-document layout solely to print the transcript during exit
 - **THEN** the extension does not start a new attachment for that output
 
+### Requirement: Keep the fullscreen reading position through layout changes
+
+On compatible native hosts, applying a transcript profile, toggling all tool outputs or returning from regular mode SHALL preserve the reader's choice to follow new output or read an earlier passage in the same transcript. Keep the first identifiable surviving passage at its original screen row as far as the layout allows. Exact character alignment after rewrapping and control of terminal scrollback are out of scope.
+
+#### Scenario: Apply the same change in different modes
+
+- **WHEN** a reader changes spacing before, during or after a round trip through regular mode without navigating
+- **THEN** the same surviving content line appears at the same position in the final fullscreen layout
+- **AND** regular mode still outputs the whole transcript
+
+#### Scenario: The passage reaches a scroll limit
+
+- **WHEN** a more compact layout or closing a menu places the reader at the end
+- **THEN** new output does not pull the reader away
+- **AND** reversing the layout change restores the original row when space permits
+
+#### Scenario: Bulk disclosure changes earlier heights
+
+- **WHEN** the reader expands or collapses all outputs and the passage remains visible in its message
+- **THEN** height changes above it do not displace the passage
+
+#### Scenario: The user chooses a different position
+
+- **WHEN** the reader scrolls, uses search or selects text
+- **THEN** restoration yields to the native interaction
+- **AND** using Pi's jump-to-latest action resumes following new output
+
+#### Scenario: The old passage cannot be identified
+
+- **WHEN** the transcript is replaced or no surviving passage can be matched unambiguously
+- **THEN** the extension leaves positioning to Pi rather than guessing from text, call IDs or old coordinates
+
 ### Requirement: Keep per-component fallback and cleanup local
 
 An individual component whose structure cannot be safely adapted SHALL stay native with a diagnostic without preventing compatible rows from attaching. This is separate from Pi's selection of body renderers. Detection of arbitrary live structure overrides and repair of later foreign replacements are unsupported. Cleanup SHALL restore only changes the extension still owns.

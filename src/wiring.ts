@@ -29,6 +29,7 @@ export interface PresentationOptions extends RowOptions {
   showCodeSections?: boolean;
   resolveParameters?(toolName: string): unknown;
   codemode?: CodemodePresentation;
+  onClear?(): void;
   onUnsupported?(toolName: string, error: unknown): void;
   onCleanupIncomplete?(source: CleanupSource, failure: CleanupIncomplete): void;
 }
@@ -323,6 +324,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     catch { /* A failed redraw does not mean restoration failed. */ }
   };
   const clear = (nativeClear: () => void) => {
+    options.onClear?.();
     const cleanup = combineCleanup([attemptCleanup("projected slots", order.unproject), clearDecorations()]);
     try { nativeClear(); }
     finally {

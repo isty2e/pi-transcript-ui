@@ -29,15 +29,19 @@ export function leadingShellZones(line: string): string {
   return LEADING_SHELL_ZONES.exec(line)?.[0] ?? "";
 }
 
+export function hasBlankEdges(lines: readonly string[]): boolean {
+  const first = lines[0], last = lines.at(-1);
+  return lines.length >= 3 && first !== undefined && last !== undefined &&
+    !stripTerminalSequences(first).trim() && !stripTerminalSequences(last).trim();
+}
+
 /** The caller verifies that the mounted card supplies exactly one pad row at each edge. */
 export function omitUserPadding(lines: readonly string[]): string[] | undefined {
-  const first = lines[0], last = lines.at(-1);
-  if (lines.length < 3 || first === undefined || last === undefined ||
-      stripTerminalSequences(first).trim() || stripTerminalSequences(last).trim()) return undefined;
+  if (!hasBlankEdges(lines)) return undefined;
 
   const content = lines.slice(1, -1);
-  content[0] = leadingShellZones(first) + content[0]!;
-  content[content.length - 1] += leadingShellZones(last);
+  content[0] = leadingShellZones(lines[0]!) + content[0]!;
+  content[content.length - 1] += leadingShellZones(lines.at(-1)!);
   return content;
 }
 

@@ -24,17 +24,25 @@ Test admission follows release capabilities: structured prompt sections from 0.8
 
 [Compaction checks](usage.md#compaction) use the product extension with real native-mode construction and session services for tool-free source rendering, reload, new/fork/resume, original records, billing, producer-shaped details and disclosure. They also cover shared Codemode discovery where available and steady rendering without full-history or command-registry queries. These memory-terminal tests do not establish complete terminal startup or compatibility with every compaction extension.
 
+## Reading position
+
+If you scroll up in fullscreen, Transcript UI keeps the first passage it can still identify as close as possible to the same screen row when you switch profiles, change spacing or press **Ctrl+O**. Reaching the bottom because the text now takes up less space doesn't turn on automatic scrolling. Jump to the latest message to follow new output again.
+
+Regular mode prints the whole transcript. Your terminal controls its scrollback. When you return to fullscreen in the same transcript, Transcript UI uses the place you left in fullscreen. If the text wraps differently, the exact words on that line can change.
+
 ## Pi-Bolt
 
 Regular and fullscreen modes both support compact tool rows, groups, tool navigation, message styling and checkpoints. Switching modes keeps the same transcript controls.
 
 When you reopen a session in fullscreen, Pi-Bolt can wait to load earlier questions and replies until you scroll to them. Transcript UI keeps tool cards in memory so groups and tool navigation include calls outside the visible area. If the host cannot preserve that order while loading messages on demand, Transcript UI reads the full transcript.
 
+For spacing changes, Transcript UI can reuse the heights of messages outside the visible area. If the text width changes or those measurements are unavailable, Pi-Bolt may need to load the whole transcript. This can take longer in a large session.
+
 When Pi-Bolt compacts the transcript, open outputs stay open, folded groups stay folded, and the navigator keeps the same tool selected. In **Original**, Transcript UI keeps Code cards in memory if needed to preserve child results, Script output details or your choice of open sections.
 
 A click follows the header you pressed. Transcript UI cancels the click if you switch Code layouts or if a different call or Script output section replaces the one you pressed.
 
-Opening a saved transcript in fullscreen and switching between the two modes are tested on Pi-Bolt 1.4.0 (Pi 1.7.0) and 1.4.1 (Pi 1.9.0), both `darwin-arm64-jit`.
+The tests cover opening a saved transcript in fullscreen, changing spacing while scrolled up and switching modes on Pi-Bolt 1.4.0 (Pi 1.7.0), 1.4.1 (Pi 1.9.0) and 1.4.9 (Pi 1.10.0) on `darwin-arm64-jit`.
 
 ## PiG
 

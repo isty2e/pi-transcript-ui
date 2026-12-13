@@ -51,7 +51,7 @@ views {
 
   dynamic view attachment-lifecycle {
     title 'Attach, reconfigure and detach transcript presentation'
-    description 'One attachment follows the chat across display modes. Native-mode discovery for Code, checkpoints and notices is separate from widget attachment. Overlapping session replacements share one cleanup and wait for an already submitted settings swap. The same TUI receives a single outcome without retaining the retired context or writing to Pi history.'
+    description 'One attachment follows the chat across display modes. Native-mode discovery for reading position, Code, checkpoints and notices is separate from widget attachment. Overlapping session replacements share one cleanup and wait for an already submitted settings swap. The same TUI receives a single outcome without retaining the retired context or writing to Pi history.'
     variant sequence
 
     pi.agent -> transcript.integration 'session_start: scope lifecycle to the current session'
@@ -62,6 +62,8 @@ views {
     pi.tui -> transcript.integration 'Provide the mounted UI through the widget factory'
     transcript.integration -> transcript.rows 'Attach ordinary row decoration and its optional code presentation'
     transcript.rows -> transcript.native 'Install chat and row hooks'
+    pi.tui -> transcript.integration 'Discover the native mode on session replay'
+    transcript.integration -> transcript.reading 'Observe layout, navigation, bulk output and mode changes'
     pi.tui -> transcript.compaction 'Replay a user message or a reply without calls in fullscreen'
     transcript.compaction -> transcript.native 'Allow Pi to defer the message and its separator'
     transcript.mountedOrder -> transcript.native 'Read ordered tools and boundaries, including unloaded messages'
@@ -81,12 +83,19 @@ views {
     transcript.settings -> transcript.compaction 'Preview the draft title colors when Notice or Compaction is focused'
     transcript.settings -> settingsFile 'Check the source and save the edited profile or selected identity'
     transcript.integration <- transcript.settings 'Return the committed settings'
+    transcript.integration -> transcript.reading 'Keep the passage from the last fullscreen layout'
+    transcript.reading -> transcript.native 'Get the offscreen heights at the new spacing when possible'
+    transcript.reading -> pi.tui 'Update measured rows or ask Pi to prepare the whole document'
     transcript.integration -> transcript.rows 'Apply the committed profile’s presentation'
     transcript.integration -> pi.tui 'Request a redraw if the applied title colors changed'
     pi.tui -> transcript.compaction 'Render mounted notice and checkpoint titles with the applied colors'
+    pi.tui -> transcript.reading 'Lay out the updated transcript'
+    transcript.reading -> pi.tui 'Restore the identified passage unless the reader moved'
     pi.agent -> transcript.integration 'session_shutdown: retire this attachment'
     transcript.integration -> transcript.code.sources 'Stop observation and release capture'
+    transcript.integration -> transcript.reading 'Discard the passage'
     transcript.integration -> transcript.rows 'Close navigation, then detach row and disclosure state'
+    transcript.integration -> transcript.reading 'Release owned scroll and mode hooks'
     transcript.integration -> transcript.compaction 'Restore owned checkpoint and notice slots'
     transcript.integration -> pi.tui 'Release native instance discovery'
     transcript.integration -> transcript.code.items 'Dispose Code presentation scopes'

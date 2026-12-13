@@ -12,8 +12,8 @@ export interface ChatContainer extends Component {
   clear(): void;
 }
 
-type Factory = () => Component;
-interface WindowedChat extends ChatContainer {
+export type Factory = () => Component;
+export interface WindowedChat extends ChatContainer {
   readonly prefix: (Component | Factory)[];
   readonly mountedRows: readonly Component[];
   readonly mountedChildren: Component[];
@@ -30,7 +30,7 @@ interface MessageWindow {
 
 const windows = new WeakMap<object, MessageWindow>();
 const messageBoundary = new Spacer(0);
-const windowMessages = new WeakSet<Component>([messageBoundary]);
+const windowMessages = new WeakMap<Component, Factory>();
 
 function supportsWindow(chat: ChatContainer): chat is WindowedChat {
   const host = chat as Partial<WindowedChat>;
@@ -42,10 +42,13 @@ function supportsWindow(chat: ChatContainer): chat is WindowedChat {
     });
 }
 
-export function isWindowMessage(child: Component): boolean { return windowMessages.has(child); }
+export function isWindowMessage(child: Component): boolean { return child === messageBoundary || windowMessages.has(child); }
+
+export function messageFactory(child: Component): Factory | undefined { return windowMessages.get(child); }
 
 export function followWindowCopy(original: Component, copy: Component): void {
-  if (isWindowMessage(original)) windowMessages.add(copy);
+  const factory = messageFactory(original);
+  if (factory) windowMessages.set(copy, factory);
 }
 
 export function addDeferredMessage(chat: object, add: () => unknown): unknown {
@@ -57,6 +60,8 @@ export function addDeferredMessage(chat: object, add: () => unknown): unknown {
 }
 
 export function hasMessageWindow(chat: object): boolean { return windows.has(chat); }
+
+export function messageWindow(chat: Component): WindowedChat | undefined { return windows.get(chat)?.chat; }
 
 // Reading children pins Pi-Bolt's entire document, even when it is still empty.
 export function mutableChat(chat: {children: Component[]}): Component[];
@@ -231,7 +236,7 @@ export function captureChat(root: unknown) {
         methods.install("materialize", function (this: WindowedChat, row: Component | Factory) {
           const child = materialize.call(this, row);
           if (typeof row === "function" && windows.has(this) && view.active()) {
-            windowMessages.add(child);
+            windowMessages.set(child, row);
             // Pi may paint this component before it appears in the mounted array.
             view.materialized(child);
           }

@@ -16,6 +16,7 @@ import { CodemodePresentation } from "./codemode/view.js";
 import { CompactionRuntime } from "./compaction/pi.js";
 import { paintNoticeTitle } from "./notices/title.js";
 import { observeNativeMode, NativeModeCleanupError, type NativeModeObservation } from "./native-mode.js";
+import { observeReading } from "./transcript/reading.js";
 import packageMetadata from "../package.json" with { type: "json" };
 
 export const TRANSCRIPT_UI_VERSION = packageMetadata.version;
@@ -67,6 +68,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   const codemode = new CodemodeRuntime(pi, () => runningProfile.settings.display.codemode);
   const codemodePresentation = new CodemodePresentation(codemode);
   let nativeObservation: NativeModeObservation | undefined;
+  let reading: ReturnType<typeof observeReading>;
   const outputPad = () => {
     const mode = nativeObservation?.mode;
     return isRecord(mode) && typeof mode.outputPad === "number" ? mode.outputPad : undefined;
@@ -108,12 +110,15 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   };
   const stopNative = (): void => {
     const failures: unknown[] = [];
+    reading?.dispose();
+    reading = undefined;
     try { compaction.dispose(); } catch (error) { failures.push(error); }
     try { nativeObservation?.dispose(); nativeObservation = undefined; } catch (error) { failures.push(error); }
     try { pendingDiscoveryCleanup?.(); pendingDiscoveryCleanup = undefined; } catch (error) { failures.push(error); }
     if (failures.length) reportNativeFailure(new AggregateError(failures, "Native transcript cleanup is incomplete"));
   };
   const retireToolPresentation = (): void => {
+    reading?.reset();
     try { closeNavigator?.(); }
     finally {
       const old = detach;
@@ -166,6 +171,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
           const options: PresentationOptions = {
             getTheme: () => ctx.ui.theme, requestRender: () => tui.requestRender(), grouping: groupingPolicy(settings.grouping), displayLimits: settings.display,
             appearance: resolveAppearance(settings.display), outputPad,
+            onClear: () => reading?.reset(),
             codemode: codemodePresentation,
             showCodeSections: settings.display.showCodeSections,
             resolveParameters: name => pi.getAllTools().find(tool => tool.name === name)?.parameters,
@@ -204,7 +210,10 @@ export default function transcriptUi(pi: ExtensionAPI): void {
       return { render: () => [], invalidate: () => {} };
     });
   });
-  pi.on("session_tree", (_event, ctx) => { intents.restore(ctx.sessionManager.getBranch()); });
+  pi.on("session_tree", (_event, ctx) => {
+    reading?.reset();
+    intents.restore(ctx.sessionManager.getBranch());
+  });
   pi.on("session_shutdown", async (event, ctx) => {
     if (retiringSession) return retiringSession;
 
@@ -300,14 +309,19 @@ export default function transcriptUi(pi: ExtensionAPI): void {
             noticeTitleColor, compactionTitleColor, userMessageBackground, userMessagePadding, blockSpacing,
             toolOutputSpacing, ...display}, ...other}: Settings) =>
             ({...other, display});
-          runningProfile = profile;
+          const prior = resolveAppearance(previous.display);
           const appearance = resolveAppearance(updated.display);
-          applyWorkingIndicator(ctx, resolveWorkingIndicator(updated.display), resolveWorkingIndicator(previous.display));
-          if (detach && isDeepStrictEqual(withoutAppearance(previous), withoutAppearance(updated))) {
-            detach.setAppearance(appearance);
-          } else reconfigure?.();
+          const inPlace = !!detach && isDeepStrictEqual(withoutAppearance(previous), withoutAppearance(updated));
+          const apply = () => {
+            runningProfile = profile;
+            applyWorkingIndicator(ctx, resolveWorkingIndicator(updated.display), resolveWorkingIndicator(previous.display));
+            if (detach && inPlace) detach.setAppearance(appearance);
+            else reconfigure?.();
+          };
+          if (reading && detach) reading.apply(prior, appearance, inPlace, apply);
+          else apply();
 
-          const nativeSpacingChanged = !detach && resolveAppearance(previous.display).layout.blockSpacing !== appearance.layout.blockSpacing;
+          const nativeSpacingChanged = !detach && prior.layout.blockSpacing !== appearance.layout.blockSpacing;
           if (nativeSpacingChanged || !isDeepStrictEqual(resolveNoticeTitleColors(previous.display), resolveNoticeTitleColors(updated.display)))
             settingsWindow?.requestRender();
         } else {
@@ -360,6 +374,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     nativeObservation = observeNativeMode(pi, commandHandler, (mode, original, args) => {
       if (hostIsQuitting(mode)) return undefined;
       codemode.captureMode(mode);
+      try { reading = observeReading(mode, reportNativeFailure); } catch (error) { reportNativeFailure(error); }
       let attachment;
       try { attachment = compaction.attach(mode); } catch (error) { reportNativeFailure(error); }
       return attachment ? () => attachment.adoptSourceRender(args, () => Reflect.apply(original, mode, args)) : undefined;
