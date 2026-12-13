@@ -3,7 +3,7 @@ import { toolDurationMs } from "../tool-duration.js";
 import type { ActivityRecord, SavedActivityPreview, SavedCodeInvocation } from "./model.js";
 import type { OutputBlock } from "./output.js";
 
-interface DeliveredChild {
+export interface DeliveredChild {
   readonly args: unknown;
   readonly result: unknown;
 }

@@ -17,7 +17,7 @@ it("does not lend an observed result to a replacement delivery or a reused call 
   capture.finish(source, false);
   capture.publish(source);
 
-  const read = (result: typeof source) => readCodeActivity("code", true, result, capture)?.rows;
+  const read = (result: typeof source) => readCodeActivity("code", true, result, capture)?.publication?.rows;
   expect(read(source)?.[0]?.input?.result.content).toEqual([chunk("old result")]);
   const replaced = {...source, nestedCalls: {...source.nestedCalls}};
   expect(read(replaced)?.[0]?.record.name).toBe("read");
@@ -33,7 +33,8 @@ it("requires known membership and keeps recorded order when only arguments were 
   const source = delivery([call("code/1", "first.txt"), call("code/2", "second.txt")]);
   const incomplete = {...source,
     nestedCalls: {complete: false, calls: [{id: "code/1", name: "read", status: "ok", argumentsBytes: 9000}, source.nestedCalls.calls[1]]}};
-  expect(readCodeActivity("code", true, incomplete, undefined)?.rows.map(row => row.record.id)).toEqual(["code/1", "code/2"]);
+  const activity = readCodeActivity("code", true, incomplete, undefined)?.publication;
+  expect(activity?.rows.map(row => row.record.id)).toEqual(["code/1", "code/2"]);
 
   expect(readCodeActivity("code", true, {...incomplete, nestedCalls: {...incomplete.nestedCalls, calls: incomplete.nestedCalls.calls.slice(0, 1)}},
     undefined)).toBeUndefined();
@@ -42,8 +43,8 @@ it("requires known membership and keeps recorded order when only arguments were 
 
 it("projects the same recorded native call sequence when only the root outcome changes", () => {
   const source = delivery([call("code/1", "first.txt"), call("code/2", "second.txt")]);
-  const success = readCodeActivity("code", true, source, undefined);
-  const failure = readCodeActivity("code", true, {...source, isError: true}, undefined);
+  const success = readCodeActivity("code", true, source, undefined)?.publication;
+  const failure = readCodeActivity("code", true, {...source, isError: true}, undefined)?.publication;
 
   expect(failure?.rows.map(row => row.record.id)).toEqual(["code/1", "code/2"]);
   expect(failure?.rows).toEqual(success?.rows);
@@ -76,12 +77,12 @@ it("keeps deep witnessed activity without exposing output omitted by an enclosin
   capture.finish(source, false);
   capture.publish(source);
 
-  const live = readCodeActivity("code", false, source, capture);
+  const live = readCodeActivity("code", false, source, capture)?.publication;
   expect(live?.rows.map(row => row.record.id)).toEqual([leaf.id]);
   expect(live?.scripts.find(script => script.id === deepCall.id)?.failure).toEqual({output: undefined, error: undefined});
   expect(live?.rows[0]?.preview).toBeUndefined();
 
-  const saved = readCodeActivity("code", false, {...exec("root", middleCall, middle), nestedCalls: source.nestedCalls}, undefined);
+  const saved = readCodeActivity("code", false, {...exec("root", middleCall, middle), nestedCalls: source.nestedCalls}, undefined)?.publication;
   expect(saved?.rows.map(row => row.record.id)).toEqual([leaf.id]);
   expect(saved?.scripts.find(script => script.id === deepCall.id)?.failure?.output?.content).toEqual(deep.content);
   expect(saved?.rows[0]?.preview?.content).toContainEqual(leafResult.content[0]);
@@ -92,7 +93,7 @@ it("does not assume that a saved ordinary call accepting code was an exec cell",
     {...call("code/1", "first.txt"), name: "python", arguments: {path: "first.txt", code: "print(1)"}},
     {...call("code/2", "second.txt"), name: "exec", arguments: {path: "second.txt", code: "text(1)"}},
   ]);
-  expect(readCodeActivity("code", true, source, undefined)?.rows).toMatchObject([
+  expect(readCodeActivity("code", true, source, undefined)?.publication?.rows).toMatchObject([
     {record: {name: "python", status: "ok"}, groupingBoundary: false},
     {record: {name: "exec", status: "running"}, groupingBoundary: false},
   ]);

@@ -937,6 +937,88 @@ describe("retained Codemode request summaries", () => {
     expect(h.targets().some(target => target.label.includes("operation"))).toBe(true);
   });
 
+  it("does not rescan the branch per flat child when a later assistant precedes the result", () => {
+    function branchReads(count: number) {
+      const history = SessionManager.inMemory("/tmp");
+      history.appendMessage({role: "system", content: "", timestamp: 0,
+        toolsAdded: [{name: "operation", description: "", parameters: createReadTool("/tmp").parameters}]});
+      history.appendMessage(assistantCall("p"));
+      history.appendMessage({...assistantCall("later"), stopReason: "stop", content: [{type: "text", text: "later"}]});
+      const calls = Array.from({length: count}, (_, i) => ({
+        id: "p/" + (i + 1), name: "operation", status: "ok" as const, arguments: {path: "/file.ts", limit: 2},
+      }));
+      const message = savedParent(calls.map(child => call(child.id, child.name)), {complete: true, calls});
+      history.appendMessage(message);
+
+      const h = fixture({history, layout: "flat"});
+      h.parent.updateArgs({code: "return 1"});
+      const reads = vi.spyOn(history, "getBranch");
+      h.parent.updateResult(message, false);
+      expect(h.render()).toContain("Script details");
+      expect(h.targets().filter(target => target.label.includes("operation"))).toHaveLength(count);
+      return reads.mock.calls.length;
+    }
+
+    expect(branchReads(4)).toBe(branchReads(1));
+  });
+
+  it("does not revisit earlier history for each checkpoint, content edit or tool change", () => {
+    function prefixReads(rounds: number) {
+      const history = SessionManager.inMemory("/tmp");
+      const operation = {name: "operation", description: "", parameters: createReadTool("/tmp").parameters};
+      history.appendMessage({role: "system", content: "", timestamp: 0, toolsAdded: [operation]});
+      const kept = history.appendMessage({role: "user", content: "before", timestamp: 0});
+      for (let i = 0; i < rounds; i++) {
+        if (i % 3 === 0) history.appendCompaction("summary", kept, 0);
+        if (i % 3 === 1) history.appendContextEdit(kept, {content: "edit " + i});
+        if (i % 3 === 2) history.appendMessage({role: "system", content: "", timestamp: 0, toolsAdded: [operation]});
+        const id = "earlier-" + i;
+        history.appendMessage(assistantCall(id));
+        history.appendMessage(savedParent([], {complete: true, calls: []}, id));
+      }
+
+      history.appendMessage(assistantCall("p"));
+      const message = savedParent([call("p/1", "operation")], {
+        complete: true, calls: [{id: "p/1", name: "operation", arguments: {path: "/last.ts", limit: 2}, status: "ok"}],
+      });
+      history.appendMessage(message);
+
+      const branch = history.getBranch(), first = branch[0]!;
+      const readFirst = vi.fn(() => first);
+      Object.defineProperty(branch, 0, {get: readFirst});
+      vi.spyOn(history, "getBranch").mockReturnValue(branch);
+      const h = fixture({history, layout: "flat"});
+      h.parent.updateResult(message, false); h.render();
+      expect(h.targets().some(target => target.label.includes("Read /last.ts"))).toBe(true);
+      return readFirst.mock.calls.length;
+    }
+
+    expect(prefixReads(12)).toBe(prefixReads(3));
+  });
+
+  it("replaces prior declarations at compaction and excludes only names changed during the call", () => {
+    const history = SessionManager.inMemory("/tmp");
+    const read = createReadTool("/tmp").parameters, write = createWriteTool("/tmp").parameters;
+    const kept = history.appendMessage({role: "system", content: "", timestamp: 0,
+      toolsAdded: [{name: "old", parameters: read, description: ""}]});
+    const checkpoint = history.getEntry(history.appendCompaction("summary", kept, 0));
+    if (checkpoint?.type !== "compaction") throw new Error("Expected a checkpoint");
+    checkpoint.systemMessage = {role: "system", content: "", timestamp: 0,
+      toolsAdded: ["kept", "changed", "removed", "replaced"].map(name => ({name, parameters: read, description: ""}))};
+
+    history.appendMessage({role: "system", content: "", timestamp: 0,
+      toolsRemoved: [{name: "removed"}, {name: "replaced"}],
+      toolsAdded: [{name: "replaced", parameters: write, description: ""}]});
+    history.appendMessage(assistantCall("p"));
+    history.appendMessage({role: "system", content: "", timestamp: 0, toolsRemoved: [{name: "changed"}]});
+    const message = savedParent([], {complete: true, calls: []});
+    history.appendMessage(message);
+
+    const h = fixture({history});
+    const parameters = h.runtime.historicalParameters(h.parent as unknown as NativeToolComponent, message);
+    expect(Object.fromEntries(parameters)).toEqual({kept: read, replaced: write});
+  });
+
   it("does not reinterpret retained parents using a later compaction checkpoint", () => {
     const history = SessionManager.inMemory("/tmp");
     history.appendMessage({role: "system", content: "", timestamp: 0,

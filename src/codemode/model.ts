@@ -30,11 +30,11 @@ export interface MatchedTerminal {
   readonly terminal: EvidenceHandle;
 }
 interface Invocation {
+  readonly parent: string;
   readonly name: string;
   readonly request: EvidenceHandle;
   terminal?: EvidenceHandle;
 }
-type CompleteInvocation = Readonly<Invocation & { terminal: EvidenceHandle }>;
 
 export interface ParentOutcome {
   readonly isError: boolean;
@@ -102,25 +102,32 @@ export class CodemodeFacts {
   revision = 0;
 
   constructor(readonly parentId: string) {}
-  sealSaved(saved: SavedCodeInvocation, matches: (record: ActivityRecord, invocation: CompleteInvocation) => boolean): void {
+  /** A nested exec can verify flat rows without admitting a single list of nested items. */
+  sealSaved(saved: SavedCodeInvocation | undefined, records: Iterable<ActivityRecord>,
+    match: (record: ActivityRecord, invocation: Readonly<Invocation>) => "terminal" | "scope" | undefined): void {
     const ids = new Map<string, ActivityRecord>();
-    for (const record of saved.records ?? []) {
+    for (const record of records) {
       const id = this.realId(record);
       if (!id) continue;
       this.inheritDisclosure(record, this.currentById.get(id));
       ids.set(id, record);
 
       const invocation = this.invocations.get(id);
-      if (invocation && (invocation.name !== record.name || !invocation.terminal ||
-          !matches(record, {...invocation, terminal: invocation.terminal}))) this.invocations.delete(id);
+      if (!invocation) continue;
+      const linked = invocation.parent === this.parentId || (ids.has(invocation.parent) && this.invocations.has(invocation.parent));
+      // A scope with a revoked aggregate can continue to link its children. A pending call cannot.
+      const completed = invocation.terminal || this.currentById.get(id)?.status === record.status;
+      const evidence = linked && completed && invocation.name === record.name ? match(record, invocation) : undefined;
+      if (!evidence) this.invocations.delete(id);
+      else if (evidence === "scope") delete invocation.terminal;
     }
     for (const id of this.invocations.keys()) if (!ids.has(id)) this.invocations.delete(id);
 
     this.currentById = ids;
     this.saved = saved;
-    this.current = saved.records;
-    this.outputValue = reconcileOutput(this.outputValue, saved.output);
-    this.outcomeValue = saved.outcome;
+    this.current = saved?.records;
+    this.outputValue = reconcileOutput(this.outputValue, saved?.output);
+    this.outcomeValue = saved?.outcome;
     this.sealed = this.captureClosed = true;
     this.ambiguous.clear();
     this.revision++;
@@ -163,28 +170,29 @@ export class CodemodeFacts {
     return key;
   }
 
-  start(id: string, name: string, request: EvidenceHandle): boolean {
+  start(id: string, name: string, request: EvidenceHandle, parent = this.parentId): boolean {
     if (this.captureClosed || this.ambiguous.has(id)) return false;
     if (this.invocations.has(id)) {
       this.invocations.delete(id); this.ambiguous.add(id); this.revision++;
       return false;
     }
-    this.invocations.set(id, { name, request });
+    this.invocations.set(id, { parent, name, request });
     return true;
   }
 
-  end(id: string, name: string, terminal: EvidenceHandle): boolean {
+  end(id: string, name: string, terminal: EvidenceHandle, parent = this.parentId): boolean {
     if (this.captureClosed) return false;
     const invocation = this.invocations.get(id);
-    if (!invocation || invocation.name !== name || invocation.terminal) return false;
+    if (!invocation || invocation.parent !== parent || invocation.name !== name || invocation.terminal) return false;
     invocation.terminal = terminal;
     this.revision++;
     return true;
   }
 
-  pendingRequest(id: string, name: string): EvidenceHandle | undefined {
+  pendingRequest(id: string, name?: string): EvidenceHandle | undefined {
     const invocation = this.invocations.get(id);
-    return !this.captureClosed && invocation?.name === name && !invocation.terminal ? invocation.request : undefined;
+    return !this.captureClosed && invocation && (name === undefined || invocation.name === name) && !invocation.terminal
+      ? invocation.request : undefined;
   }
 
   closeCapture(): void { this.captureClosed = true; }
@@ -236,9 +244,16 @@ export class CodemodeFacts {
 
   matched(record: ActivityRecord): MatchedTerminal | undefined {
     if (this.invalid || this.current?.[record.ordinal] !== record) return undefined;
+    return this.matchedChild(record);
+  }
+
+  matchedChild(record: ActivityRecord): MatchedTerminal | undefined {
     const id = this.realId(record);
-    const invocation = id && this.invocations.get(id);
-    if (!id || !invocation || invocation.name !== record.name || !invocation.terminal) return undefined;
+    if (this.invalid || !id) return undefined;
+    const current = this.currentById.get(id);
+    if (current?.name !== record.name || current.status !== record.status) return undefined;
+    const invocation = this.invocations.get(id);
+    if (!invocation || invocation.name !== record.name || !invocation.terminal) return undefined;
     return Object.freeze({ [terminalBrand]: this, id, name: record.name, request: invocation.request, terminal: invocation.terminal });
   }
 
