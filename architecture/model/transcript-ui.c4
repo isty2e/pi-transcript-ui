@@ -15,8 +15,8 @@ model {
     native = component 'Native transcript bindings' {
       description 'Attaches and restores owned chat, tool and message hooks. Reuses the last decoration of an unchanged mounted message after native render. On Pi-Bolt, paint and offscreen measurement use the same layout. Height-only reads skip decoration and input hooks. Tools and possible grouping bridges stay resident. Reports native copies and mounts separately, follows deferred replies through idle compaction and checks hit testing against the painted layout after relocation. Pi owns scrolling, tool bodies and idle compaction. Sources: src/transcript/native-chat.ts, native-tool.ts, messages.ts and hooks.ts, plus src/native-tool-body.ts, src/message-appearance.ts, src/assistant-spacing.ts and src/bolt-message-render.ts.'
     }
-    reading = component 'Fullscreen reading position' {
-      description 'Keeps a passage and its desired screen row across layout changes and regular mode. On Pi-Bolt, measures outwards from the resident passage, translates scroll and selection coordinates, and saves exact heights for repeat visits in the same layout. Pi owns navigation. Sources: src/transcript/reading.ts, passage.ts, window-reflow.ts and window-movement.ts.'
+    reading = component 'Fullscreen reading and search' {
+      description 'Keeps the current passage across layout and mode changes. On Pi-Bolt, measures outwards from the resident passage, translates scroll and selection coordinates and reuses exact heights within one layout. Independently, a compatible native search can delegate matching over complete rendered lines. Each search revision maps ordered hits to cells on demand. Pi owns input, selection, reveal and highlighting. Sources: src/transcript/reading.ts, passage.ts, window-reflow.ts, window-movement.ts, native-search.ts and search-index.ts.'
     }
     mountedOrder = component 'Mounted transcript order' {
       description 'Resolves projected slots in complete chat order. Loading or unloading consecutive messages preserves grouping when the same boundaries still separate the same tools. Distinguishes verified appends from rebuilds and transfers disclosure identity only when a mounted copy replaces a published source. Source: src/transcript/order.ts.'
@@ -77,7 +77,7 @@ model {
 
     integration -> reading 'Scopes reading to the native session and brackets applied profile changes'
     reading -> native 'Reads the active window and message geometry, measures deferred messages and supplies known heights for repeat jumps'
-    reading -[hostSeam]-> pi.tui 'Observes display changes, scroll requests and whole reads; restores the passage in the active viewport'
+    reading -[hostSeam]-> pi.tui 'Observes layout and movement, restores the passage and binds only newly opened searches on a compatible primary transcript'
 
     rows -> native 'Installs per-instance presentation, observes mounts and supplies the current layout'
     native -[hostSeam]-> pi.tui 'Decorates chat, tool and message components; observes copies, replacement and painting'
