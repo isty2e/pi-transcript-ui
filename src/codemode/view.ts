@@ -451,7 +451,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
       this.wasNative = false; this.fault = false;
       for (const row of this.rows.values()) row.retryFailedBody();
     }
-    if (!this.attached || this.fault) return false;
+    if (!this.attached || this.fault || this.binding.historyUnavailable) return false;
     let supported = false;
     try { supported = this.binding.supported(); } catch { /* Refuse only this parent. */ }
     if (this.binding.facts.faulted || (this.admitted && !supported)) {

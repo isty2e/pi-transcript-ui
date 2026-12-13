@@ -171,6 +171,86 @@ const assistantCall = (id: string): Extract<Parameters<SessionManager["appendMes
     cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0}},
 });
 
+function savedExecCards() {
+  const history = SessionManager.inMemory("/tmp");
+  const h = fixture({history});
+  h.chat.removeChild(h.parent);
+  h.definitions.set("exec", {...h.definitions.get("codemode")!, name: "exec"});
+  history.appendMessage({role: "system", content: "", timestamp: 0,
+    toolsAdded: [{name: "read", description: "", parameters: createReadTool("/tmp").parameters}]});
+
+  const mount = (id: string) => {
+    const args = {code: "return 1"};
+    history.appendMessage({...assistantCall(id), content: [{type: "toolCall", id, name: "exec", arguments: args}]});
+    const message = {
+      role: "toolResult" as const, toolName: "exec", toolCallId: id, timestamp: 3, isError: false,
+      content: [{type: "text" as const, text: "OUTPUT " + id}],
+      details: {codeMode: true, status: "result", cellId: "cell" + id, statusPrefix: false},
+    };
+    const card = h.tool("exec", id, args);
+    card.updateResult(message, false);
+    card.setExpanded(true);
+    h.chat.addChild(card);
+    return message;
+  };
+  const a = mount("a");
+  const firstEntry = history.appendMessage(a);
+  const b = mount("b");
+  history.appendMessage(b);
+  h.emit("turn_end", {});
+  expect(h.render().match(/Script output/g)).toHaveLength(2);
+  return {history, h, a, firstEntry, b, mount};
+}
+
+it.each(["unreadable", "replaced"] as const)("keeps a saved sibling open when the first position is %s", failure => {
+  const {history, h, a, firstEntry} = savedExecCards();
+  h.targets().filter(row => row.label.includes("Script output"))[1]!.setExpanded(true);
+  expect(h.render()).toContain("▾ Script output");
+
+  const read = history.getEntry.bind(history);
+  if (failure === "unreadable") {
+    vi.spyOn(history, "getEntry").mockImplementation(id => {
+      if (id === firstEntry) throw new Error("temporarily unavailable");
+      return read(id);
+    });
+  } else {
+    a.toolName = "other";
+  }
+  const visible = h.render();
+  expect(visible).toContain("ORIGINAL-AGGREGATE");
+  expect(visible).toContain("▾ Script output");
+  expect(visible).toContain("OUTPUT b");
+  if (failure === "unreadable") {
+    vi.mocked(history.getEntry).mockRestore();
+    expect(h.render().match(/Script output/g)).toHaveLength(2);
+  }
+});
+
+it("admits a mounted saved card when its result arrives after the last settlement", () => {
+  const {history, h, mount} = savedExecCards();
+  const message = mount("late");
+  h.emit("agent_end", {});
+  expect(h.render().match(/Script output/g)).toHaveLength(2);
+
+  history.appendMessage(message);
+  expect(h.render().match(/Script output/g)).toHaveLength(3);
+});
+
+it("withdraws an earlier saved card when a later result switches to the same ID", () => {
+  const {h, b} = savedExecCards();
+  b.toolCallId = "a";
+  expect(h.render()).not.toContain("Script output");
+});
+
+it("does not request another frame for the same saved declarations on a branch-only host", () => {
+  const {history, h} = savedExecCards();
+  Object.defineProperty(history, "getLeafId", {value: undefined});
+  const previous = h.render();
+  h.requests.mockClear();
+  expect(h.render()).toBe(previous);
+  expect(h.requests).not.toHaveBeenCalled();
+});
+
 it("reattaches a saved live code view and withdraws it while the same Pi invocation has a second mounted row", () => {
   const history = SessionManager.inMemory("/tmp");
   const h = fixture({history, grouping: groupingPolicy({...defaultSettings().grouping, style: "none"})});
@@ -659,6 +739,8 @@ describe("current Codemode parent revisions", () => {
     h.emit("message_end", {message: canonical});
     expect(h.render()).toContain("PROVISIONAL");
     const entryId = history.appendMessage(canonical);
+    h.runtime.historicalParameters(h.parent as unknown as NativeToolComponent, canonical);
+    expect(h.render()).toContain("PROVISIONAL");
     h.emit("turn_end", {});
     expect(h.render()).toContain("SETTLED"); expect(h.render()).not.toContain("PROVISIONAL");
     expect(h.render()).toContain("CHILD-RESULT");
@@ -674,13 +756,20 @@ describe("current Codemode parent revisions", () => {
     expect(visible).toContain("REDACTED"); expect(visible).not.toContain("CHILD-RESULT"); expect(visible).not.toContain("SETTLED");
   });
 
-  it.each(["session_tree", "session_compact"])("withdraws an associated owner when its raw parent becomes ambiguous at %s", event => {
+  it.each(["session_tree", "session_compact", "recovery"])("withdraws an associated owner when its raw parent becomes ambiguous at %s", event => {
     const history = SessionManager.inMemory("/tmp"), h = fixture({expanded: true, history});
     history.appendMessage(assistantCall("p")); h.start(); h.nestedStart("p/1"); h.nestedEnd("p/1");
     h.parent.updateResult(result([call("p/1")]), false); h.render();
     history.appendMessage(savedParent([call("p/1")], {complete: true, calls: []})); h.emit("turn_end", {}); h.render();
     const facts = h.runtime.bind(h.parent as unknown as NativeToolComponent)!.facts, proof = facts.matched(facts.records![0]!)!;
-    history.appendMessage(assistantCall("p")); h.emit(event, {});
+    history.appendMessage(assistantCall("p"));
+    if (event === "recovery") {
+      const read = vi.spyOn(history, "getEntry").mockImplementation(() => { throw new Error("unavailable"); });
+      h.emit("session_tree", {});
+      expect(h.render()).not.toContain("CHILD-RESULT");
+      read.mockRestore();
+      h.render();
+    } else h.emit(event, {});
     expect(h.runtime.input(proof)).toBeUndefined(); expect(h.render()).not.toContain("CHILD-RESULT");
     h.parent.updateResult(result([call("p/1")]), false);
     expect(h.render()).not.toContain("CHILD-RESULT");
@@ -730,6 +819,218 @@ describe("current Codemode parent revisions", () => {
 });
 
 describe("retained Codemode request summaries", () => {
+  it("refreshes a recorded request even when the parent ID was used in another turn", () => {
+    const history = SessionManager.inMemory("/tmp");
+    history.appendMessage(assistantCall("p"));
+    history.appendMessage(savedParent([], {complete: true, calls: []}));
+    history.appendMessage({role: "system", content: "", timestamp: 0,
+      toolsAdded: [{name: "operation", description: "", parameters: createReadTool("/tmp").parameters}]});
+    history.appendMessage(assistantCall("p"));
+    const message = savedParent([call("p/1", "operation")], {complete: true,
+      calls: [{id: "p/1", name: "operation", arguments: {path: "/before.ts"}, status: "ok"}]});
+    history.appendMessage(message);
+    const h = fixture({history});
+    h.parent.updateResult(message, false);
+    expect(h.render()).toContain("Read /before.ts");
+
+    message.nestedCalls.calls[0]!.arguments = {path: "/after.ts"};
+    h.emit("message_end", {message});
+    h.emit("agent_end", {});
+    expect(h.render()).toContain("Read /after.ts");
+    expect(h.render()).not.toContain("/before.ts");
+  });
+
+  it("withholds flat detail on a failed publication and restores the same fold on the next draw", () => {
+    const history = SessionManager.inMemory("/tmp");
+    history.appendMessage(assistantCall("p"));
+    const message = savedParent([call("p/1")], {complete: true,
+      calls: [{id: "p/1", name: "read", arguments: {path: "/sample.ts"}, status: "ok"}]});
+    history.appendMessage(message);
+    const h = fixture({history, layout: "flat"});
+    h.parent.updateArgs({code: "return 1"});
+    h.parent.updateResult(message, false);
+    h.emit("turn_end", {});
+    h.targets().find(row => row.label.includes("Read /sample.ts"))!.setExpanded(false);
+    expect(h.render()).toContain("▸ Read /sample.ts");
+
+    h.emit("turn_end", {});
+    const read = vi.spyOn(history, "getEntry").mockImplementation(() => { throw new Error("unavailable"); });
+    const failed = h.render();
+    expect(failed).toContain("ORIGINAL-AGGREGATE");
+    expect(failed).not.toContain("Read /sample.ts");
+    h.requests.mockClear();
+    h.render();
+    expect(h.requests).not.toHaveBeenCalled();
+
+    read.mockRestore();
+    expect(h.render()).toContain("▸ Read /sample.ts");
+  });
+
+  it.each(["mode", "history"] as const)("retries the initial declaration after missing %s without another turn", missing => {
+    const history = SessionManager.inMemory("/tmp");
+    history.appendMessage({role: "system", content: "", timestamp: 0,
+      toolsAdded: [{name: "operation", description: "", parameters: createReadTool("/tmp").parameters}]});
+    history.appendMessage(assistantCall("p"));
+    const message = savedParent([call("p/1", "operation")], {complete: true,
+      calls: [{id: "p/1", name: "operation", arguments: {path: "/sample.ts"}, status: "ok"}]});
+    history.appendMessage(message);
+
+    const h = fixture({history});
+    const read = vi.spyOn(history, "getEntry");
+    if (missing === "history") read.mockImplementation(() => { throw new Error("unavailable"); });
+    else h.runtime.captureMode(undefined);
+    h.parent.updateResult(message, false);
+    expect(h.render()).not.toContain("Read /sample.ts");
+
+    read.mockRestore();
+    if (missing === "mode") h.runtime.captureMode(h.mode);
+    expect(h.render()).toContain("Read /sample.ts");
+  });
+
+  it.each([
+    ["items", "in place"], ["items", "replacement"], ["flat", "replacement"],
+  ] as const)("refreshes the settled request after a failed recheck: %s, %s", (layout, change) => {
+    const history = SessionManager.inMemory("/tmp");
+    history.appendMessage(assistantCall("p"));
+    const message = savedParent([call("p/1")], {complete: true,
+      calls: [{id: "p/1", name: "read", arguments: {path: "/old.ts"}, status: "ok"}]});
+    const entry = history.getEntry(history.appendMessage(message));
+    if (entry?.type !== "message") throw new Error("Missing saved parent");
+    const h = fixture({history, layout});
+    const parent = h.parent as unknown as NativeToolComponent;
+    h.parent.updateArgs({code: "return 1"});
+    h.parent.updateResult(message, false);
+    h.emit("turn_end", {});
+    expect(h.render()).toContain("Read /old.ts");
+
+    const read = vi.spyOn(history, "getEntry").mockImplementation(() => { throw new Error("unavailable"); });
+    const revised = change === "in place" ? message : {...message, nestedCalls: structuredClone(message.nestedCalls)};
+    revised.nestedCalls.calls[0]!.arguments = {path: "/new.ts"};
+    entry.message = revised;
+    h.emit("session_tree", {});
+    expect(h.render()).not.toContain("Read /old.ts");
+    read.mockRestore();
+    expect(h.render()).toContain("Read /new.ts");
+    expect(parent.result).toBe(message);
+
+    h.emit("agent_end", {});
+    expect(parent.result).toBe(revised);
+  });
+
+  it("falls back on an unreadable branch before the first settlement, then recovers the card", () => {
+    const history = SessionManager.inMemory("/tmp");
+    history.appendMessage(assistantCall("p"));
+    const message = savedParent([call("p/1")], {complete: true, calls: []});
+    history.appendMessage(message);
+    const h = fixture({history, expanded: true});
+    h.parent.updateResult(message, false);
+    expect(h.render()).toContain("Detailed result unavailable");
+
+    const read = vi.spyOn(history, "getEntry").mockImplementation(() => { throw new Error("unavailable"); });
+    h.emit("session_tree", {});
+    expect(h.render()).toContain("ORIGINAL-AGGREGATE");
+    expect(h.render()).not.toContain("Detailed result unavailable");
+    read.mockRestore();
+    h.emit("turn_end", {});
+    expect(h.render()).toContain("Detailed result unavailable");
+  });
+
+  it.each(["flat", "items"] as const)("rechecks the current occurrence before and after settlement in %s", layout => {
+    const history = SessionManager.inMemory("/tmp");
+    const schema = {name: "operation", description: "", parameters: createReadTool("/tmp").parameters};
+    const update = {role: "system" as const, content: "", timestamp: 0, toolsAdded: [schema]};
+    history.appendMessage(update);
+    history.appendMessage(assistantCall("p"));
+    const first = savedParent([call("p/1", "operation")], {complete: true, calls: [
+      {id: "p/1", name: "operation", arguments: {path: "/kept.ts", limit: 2}, status: "ok"},
+    ]});
+    const h = fixture({history, layout});
+    const parent = h.parent as unknown as NativeToolComponent;
+    h.parent.updateArgs({code: "return 1"});
+    h.parent.updateResult(first, false);
+    expect(h.render()).not.toContain("Read /kept.ts");
+    history.appendMessage(first);
+    expect(h.runtime.historicalParameters(parent, first)?.get("operation")).toBe(schema.parameters);
+    h.emit("turn_end", {});
+    expect(h.render()).toContain("Read /kept.ts");
+
+    const read = vi.spyOn(history, "getEntry").mockImplementation(() => { throw new Error("temporarily unreadable"); });
+    h.emit("session_tree", {});
+    expect(h.render()).not.toContain("Read /kept.ts");
+    read.mockRestore();
+    h.emit("agent_end", {});
+    expect(h.render()).toContain("Read /kept.ts");
+
+    update.toolsAdded = [];
+    h.emit("session_compact", {});
+    expect(h.render()).not.toContain("Read /kept.ts");
+    update.toolsAdded = [schema];
+    h.emit("session_tree", {});
+    expect(h.render()).toContain("Read /kept.ts");
+
+    history.appendMessage({...first});
+    expect(h.runtime.historicalParameters(parent, first)?.size).toBe(0);
+    h.emit("agent_end", {});
+    expect(h.render()).not.toContain("Read /kept.ts");
+  });
+
+  it("settles a native owner without a schema reader and drops branch access on shutdown", () => {
+    const history = SessionManager.inMemory("/tmp"), h = fixture({history});
+    history.appendMessage(assistantCall("p"));
+    h.start();
+    h.parent.updateResult(result([], "BEFORE"), false);
+    h.runtime.captureMode(undefined);
+    const stored = savedParent([], {complete: true, calls: []});
+    history.appendMessage(stored);
+    h.emit("turn_end", {});
+    expect((h.parent as unknown as NativeToolComponent).result).toBe(stored);
+    const observed = h.runtime.branch()!;
+    expect(observed.parent("p")?.message).toBe(stored);
+    h.runtime.shutdown();
+    expect(observed.parent("p")).toBeUndefined();
+    expect(h.runtime.branch()).toBeUndefined();
+  });
+
+  it("settles a text turn without revisiting the history behind a mounted Code card", () => {
+    const history = SessionManager.inMemory("/tmp");
+    const prefix = new Set(Array.from({length: 48}, () => history.appendCustomEntry("padding", {})));
+    history.appendMessage(assistantCall("p"));
+    const message = savedParent([call("p/1")], {complete: true,
+      calls: [{id: "p/1", name: "read", arguments: {path: "/kept.ts"}, status: "ok"}]});
+    history.appendMessage(message);
+    const h = fixture({history, layout: "flat"});
+    h.parent.updateArgs({code: "return 1"});
+    h.parent.updateResult(message, false);
+    expect(h.render()).toContain("Read /kept.ts");
+    h.emit("turn_end", {});
+
+    const entries = vi.spyOn(history, "getEntry"), branches = vi.spyOn(history, "getBranch");
+    history.appendMessage({role: "user", content: "hello", timestamp: 1});
+    history.appendMessage({...assistantCall("text"), content: [{type: "text", text: "hi"}]});
+    h.emit("turn_end", {});
+    h.emit("agent_end", {});
+    expect(h.render()).toContain("Read /kept.ts");
+    expect(entries.mock.calls.some(([id]) => prefix.has(id))).toBe(false);
+    expect(branches).not.toHaveBeenCalled();
+  });
+
+  it("rejects the old result even when it is queried before its same-position replacement", () => {
+    const history = SessionManager.inMemory("/tmp"), schema = createReadTool("/tmp").parameters;
+    history.appendMessage({role: "system", content: "", timestamp: 0, toolsAdded: [{name: "operation", description: "", parameters: schema}]});
+    history.appendMessage(assistantCall("p"));
+    const first = savedParent([], {complete: true, calls: []});
+    const entry = history.getEntry(history.appendMessage(first));
+    if (entry?.type !== "message") throw new Error("Expected a saved result");
+    history.appendCustomEntry("later", {});
+    const h = fixture({history});
+    const read = (source: object) => h.runtime.historicalParameters(h.parent as unknown as NativeToolComponent, source)?.get("operation");
+    expect(read(first)).toBe(schema);
+    const replacement = {...first};
+    entry.message = replacement;
+    expect(read(first)).toBeUndefined();
+    expect(read(replacement)).toBe(schema);
+  });
+
   it("uses the file and Bash rules for adjacent Code calls with the same recognized evidence", () => {
     const grouping = groupingPolicy({...defaultSettings().grouping,
       rules: [{matchAny: {operations: ["file-change"]}}, {matchAny: {tools: ["bash"]}, heading: {completed: "Checked"}}]});
@@ -952,14 +1253,14 @@ describe("retained Codemode request summaries", () => {
 
       const h = fixture({history, layout: "flat"});
       h.parent.updateArgs({code: "return 1"});
-      const reads = vi.spyOn(history, "getBranch");
+      const reads = vi.spyOn(history, "getBranch"), visits = vi.spyOn(history, "getEntry");
       h.parent.updateResult(message, false);
       expect(h.render()).toContain("Script details");
       expect(h.targets().filter(target => target.label.includes("operation"))).toHaveLength(count);
-      return reads.mock.calls.length;
+      return {scans: reads.mock.calls.length, visits: visits.mock.calls.length};
     }
 
-    expect(branchReads(4)).toBe(branchReads(1));
+    expect(branchReads(4)).toEqual(branchReads(1));
   });
 
   it("does not revisit earlier history for each checkpoint, content edit or tool change", () => {
@@ -983,14 +1284,12 @@ describe("retained Codemode request summaries", () => {
       });
       history.appendMessage(message);
 
-      const branch = history.getBranch(), first = branch[0]!;
-      const readFirst = vi.fn(() => first);
-      Object.defineProperty(branch, 0, {get: readFirst});
-      vi.spyOn(history, "getBranch").mockReturnValue(branch);
+      const first = history.getBranch()[0]!.id;
+      const visits = vi.spyOn(history, "getEntry"), scans = vi.spyOn(history, "getBranch");
       const h = fixture({history, layout: "flat"});
       h.parent.updateResult(message, false); h.render();
       expect(h.targets().some(target => target.label.includes("Read /last.ts"))).toBe(true);
-      return readFirst.mock.calls.length;
+      return visits.mock.calls.filter(([id]) => id === first).length + scans.mock.calls.length;
     }
 
     expect(prefixReads(12)).toBe(prefixReads(3));
@@ -1016,7 +1315,32 @@ describe("retained Codemode request summaries", () => {
 
     const h = fixture({history});
     const parameters = h.runtime.historicalParameters(h.parent as unknown as NativeToolComponent, message);
-    expect(Object.fromEntries(parameters)).toEqual({kept: read, replaced: write});
+    expect(Object.fromEntries(parameters!)).toEqual({kept: read, replaced: write});
+  });
+
+  it("does not label a saved child from a checkpoint omitted by an imported edit", () => {
+    const history = SessionManager.inMemory("/tmp");
+    const operation = {name: "operation", description: "read", parameters: createReadTool("/tmp").parameters};
+    history.appendMessage({role: "system", content: "", timestamp: 0, toolsAdded: [operation]});
+    const kept = history.appendMessage({role: "user", content: "kept", timestamp: 0});
+    const checkpoint = history.appendCompaction("summary", kept, 0);
+    const edit = history.getEntry(history.appendContextEdit(kept, null));
+    if (edit?.type !== "context_edit") throw new Error("Missing edit");
+    edit.targetId = checkpoint;
+
+    history.appendMessage(assistantCall("p"));
+    const message = savedParent([call("p/1", "operation")], {
+      complete: true, calls: [{id: "p/1", name: "operation", arguments: {path: "/p.ts"}, status: "ok"}],
+    });
+    history.appendMessage(message);
+    const h = fixture({history, layout: "flat"});
+    h.definitions.set("operation", operation);
+    h.parent.updateArgs({code: "return 1"});
+    h.parent.updateResult(message, false);
+    h.emit("turn_end", {});
+    const screen = h.render();
+    expect(screen).toContain("operation");
+    expect(screen).not.toContain("Read /p.ts");
   });
 
   it("does not reinterpret retained parents using a later compaction checkpoint", () => {

@@ -6,6 +6,8 @@ model {
       description '''
         CodemodeParent binds a mounted tool component and its parent call ID to one CodemodeFacts instance.
         Native Codemode consumes snapshots from its component. Compatible exec starts with a code request matched to one parent result on the active Pi branch.
+        A duplicate parent call or result anywhere on that branch prevents a unique link. The binding checks the current result at the indexed position and the mounted card separately.
+        A failed position read suspends that card without erasing its folds. A changed key can affect other cards, so the runtime rechecks the path before applying the links.
         To link a result changed before its first save, CodemodeRuntime ties the mounted terminal result to Pi’s tool-result message before replacement. Both layouts follow the same entry even when Pi replaces its content or details.
         This link selects the delivery. It neither changes the native card nor authorizes a captured child body.
         The source publishes the parent summary independently of the layout. Nested detail requires a compatible host and a usable separate Call component.
@@ -65,6 +67,10 @@ model {
     request = fact 'Historical request evidence' {
       description '''
         Historical request facts come from the same recorded parent and child, or complete values in a native argument preview when retained arguments are absent. A historical tool declaration belongs to that call occurrence.
+        The raw result must match a unique call and result in its assistant turn. Reusing an ID in another turn does not merge their declarations. Display copies cannot supply them.
+        CodeBranchIndex takes the latest checkpoint and subsequent system changes visible to Pi at the call. The last retained context edit can hide or restore each source. Hiding a checkpoint never brings back earlier declarations.
+        A system update between the call and result excludes the changed tool names. Later edits and checkpoints do not reinterpret the call.
+        If the host or declaration is temporarily unreadable, the binding retries on a later observation. It never substitutes the current registry.
         These facts can support a summary or requested diff, but do not attest the child result.
       '''
     }

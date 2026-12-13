@@ -31,7 +31,14 @@ model {
       description 'One presentation boundary for native codemode and compatible JavaScript exec. Source: src/codemode/.'
 
       sources = component 'Code observation and binding' {
-        description 'Binds evidence to a uniquely mounted native card, owns bounded capture and reconciles Pi results against saved branch facts. Observes mounted identity before paint for live binding and saved exec settlement; queued saved-source changes use the verified presentation observation. Source: pi.ts and saved-invocation.ts.'
+        description '''
+          Binds evidence to a uniquely mounted native card, owns bounded capture and checks mounted identity before paint.
+          CodemodeRuntime owns one CodeBranchIndex for the active session path. Parent linkage and historical declarations share the walk, not the matching rule.
+          An append extends the index only when the new path reaches the exact previous tip. Tree and compaction events reset it. Reading the index does not settle a card.
+          The declaration index ignores edits to ordinary messages. It builds a position map for forward omissions across checkpoints and keeps it only if the lookup reaches into an earlier observation.
+          Each mounted binding compares its applied result and declarations with the current entry. An unchanged card needs no new presentation. Explicit rechecks also inspect changes within a result.
+          Sources: pi.ts, branch-index.ts and saved-invocation.ts.
+        '''
       }
       outputObserver = component 'Optional Codemode output observation' {
         description 'Wraps the native Codemode execute method and the process-wide Worker.prototype.on. Calls through to existing execution and subscriptions; capture is limited to the claimed AsyncLocalStorage scope. Releases owned wrappers on disposal. Source: output-observer.ts.'

@@ -534,6 +534,8 @@ it.each([
   {codeLayout: "flat", revision: "replace"},
   {codeLayout: "flat", revision: "withdraw"},
   {codeLayout: "flat", revision: "draw before event"},
+  {codeLayout: "items", revision: "replace message before event"},
+  {codeLayout: "flat", revision: "replace message before event"},
   {codeLayout: "flat", revision: "update card"},
   {codeLayout: "items", revision: "update card"},
 ] as const)("revokes only the changed child result on a saved exec recheck in $codeLayout ($revision)", async ({codeLayout, revision}) => {
@@ -557,14 +559,16 @@ it.each([
 
   if (revision === "withdraw") Reflect.deleteProperty(child, "result");
   else child.result = {content: [text("REVISED CHILD")]};
-  entry.message.details = details;
+  if (revision === "replace message before event") entry.message = {...entry.message, details};
+  else entry.message.details = details;
   if (revision === "update card") {
     const card = h.mode.chatContainer.children.map(slot => Reflect.get(slot, "original") ?? slot)
       .find(tool => tool instanceof ToolExecutionComponent && Reflect.get(tool, "toolCallId") === "call");
     if (!(card instanceof ToolExecutionComponent)) throw new Error("Expected a mounted exec");
     card.updateResult({...entry.message}, false);
   }
-  if (revision !== "draw before event") {
+  const beforeEvent = revision === "draw before event" || revision === "replace message before event";
+  if (!beforeEvent) {
     const cp = h.checkpoint("kept", undefined, entry.parentId);
     if (cp.type !== "compaction") throw new Error("Expected a checkpoint");
     await h.owner.session.extensionRunner.emit({type: "session_compact", compactionEntry: cp,
@@ -578,7 +582,7 @@ it.each([
 
   child.result = original;
   if (revision !== "in place") entry.message.content = structuredClone(entry.message.content);
-  if (revision === "draw before event") entry.message.details = structuredClone(details);
+  if (beforeEvent) entry.message.details = structuredClone(details);
   else {
     const leaf = h.manager.getLeafId();
     await h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
