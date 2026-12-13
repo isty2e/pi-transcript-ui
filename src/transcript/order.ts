@@ -1,6 +1,6 @@
 import type { Component } from "@earendil-works/pi-tui";
 import type { CodemodeScope } from "../codemode/view.js";
-import type { ChatContainer } from "./native-chat.js";
+import { hasMessageWindow, isRun, isWindowMessage, orderedChat, projectChatSlots, type ChatContainer } from "./native-chat.js";
 import { isTool, type NativeToolComponent } from "./native-tool.js";
 import type { ToolCopy, ToolDecoration } from "./rows.js";
 
@@ -14,15 +14,17 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
   const scopes = new Map<Component, CodemodeScope>();
   const sources = new Map<Component, NativeToolComponent>();
   const sourceOf = (child: Component): Component => sources.get(child) ?? child;
-  const sourceChildren = () => container.children.map(sourceOf);
+  const sourceChildren = () => orderedChat(container).map(sourceOf);
   let observedChildren: Component[] = [];
   let structureDirty = true, orderPending = false;
 
-  const replaceScopeSlot = (index: number, expected: Component, replacement: Component): void => {
-    const children = container.children;
-    if (children[index] !== expected) { structureDirty = true; return; }
-    if (expected !== replacement) children[index] = replacement;
-    if (observedChildren[index] === expected) observedChildren[index] = replacement;
+  const projectSlots = (project: (child: Component) => Component): void => {
+    const current = projectChatSlots(container, (child, index) => {
+      const next = project(child);
+      if (observedChildren[index] === child) observedChildren[index] = next;
+      return next;
+    });
+    if (!current) structureDirty = true;
   };
 
   const emptySuffix: Component[] = [];
@@ -46,9 +48,28 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
     return new Set(previous.map(sourceOf));
   };
 
+  // Materialization already observes new cards. A nonempty run of deferred messages
+  // still breaks adjacency regardless of how many physical slots Pi used for it.
+  function acceptWindow(current: readonly Component[], retireMissing: (present: ReadonlySet<Component>) => void) {
+    if (structureDirty || !hasMessageWindow(container)) return false;
+    const barrier = (child: Component) => isWindowMessage(child) || isRun(child);
+    let i = 0, j = 0;
+    while (i < observedChildren.length && j < current.length) {
+      if (barrier(observedChildren[i]!) && barrier(current[j]!)) {
+        while (i < observedChildren.length && barrier(observedChildren[i]!)) i++;
+        while (j < current.length && barrier(current[j]!)) j++;
+      } else if (observedChildren[i++] !== current[j++]) return false;
+    }
+    if (i !== observedChildren.length || j !== current.length) return false;
+    observedChildren = current.slice();
+    retireMissing(publishedSources());
+    structureDirty = false;
+    return true;
+  }
+
   function reconcile(observe: (child: Component) => void, retireMissing: (present: ReadonlySet<Component>) => void,
     withdraw: (parent: NativeToolComponent) => void): OrderChange {
-    const children = container.children, suffix = unpublishedSuffix(children);
+    const children = orderedChat(container), suffix = unpublishedSuffix(children);
     orderPending = false;
     if (suffix) {
       // Keep physical slots in the snapshot, but expose only their sources for grouping.
@@ -61,6 +82,9 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
       }
       return { kind: "append", added: suffix, previous: () => publishedSources(suffix.length) };
     }
+
+    if (acceptWindow(children, retireMissing))
+      return { kind: "append", added: emptySuffix, previous: publishedSources };
 
     const published = publishedSources();
     observedChildren = children.slice();
@@ -85,8 +109,7 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
     for (const scope of scopes.values()) {
       const parent = scope.original;
       if (present.has(parent) && decorations.has(parent)) continue;
-      const index = container.children.indexOf(scope);
-      if (index >= 0) replaceScopeSlot(index, scope, parent);
+      if (children.includes(scope)) projectSlots(child => child === scope ? parent : child);
       scopes.delete(parent); sources.delete(scope);
       withdraw(parent);
     }
@@ -94,16 +117,14 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
   }
 
   const unproject = () => {
-    if (!sources.size) return;
-    const children = container.children;
-    for (let index = 0; index < children.length; index++) {
-      const source = sources.get(children[index]!);
-      if (source) children[index] = source;
-    }
+    if (sources.size) projectSlots(sourceOf);
   };
 
   return {
     reconcile, sourceOf, sourceChildren, publishedSources, unproject,
+    windowMoved(retireMissing: (present: ReadonlySet<Component>) => void) {
+      if (!orderPending && !structureDirty) acceptWindow(orderedChat(container), retireMissing);
+    },
     get pending() { return orderPending || structureDirty; },
     mounted() { orderPending = true; },
     invalidate() { structureDirty = true; },
@@ -116,17 +137,16 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
     },
     slot(child: Component) {
       const scope = scopes.get(child);
-      return scope && container.children.includes(scope) ? scope : child;
+      return scope && orderedChat(container).includes(scope) ? scope : child;
     },
     prepare(width: number) {
       // New metadata can admit an unchanged parent without changing its group.
       if (!scopes.size) return;
-      const children = container.children;
-      for (let index = 0; index < children.length; index++) {
-        const value = children[index]!, source = sourceOf(value);
+      projectSlots(value => {
+        const source = sourceOf(value);
         const scope = scopes.get(source);
-        if (scope) replaceScopeSlot(index, value, scope.prepare(width) ? scope : source);
-      }
+        return scope?.prepare(width) ? scope : source;
+      });
     },
     reset() { observedChildren = []; },
   };

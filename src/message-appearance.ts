@@ -29,15 +29,17 @@ export function leadingShellZones(line: string): string {
   return LEADING_SHELL_ZONES.exec(line)?.[0] ?? "";
 }
 
-/** The caller verifies that the mounted card supplies exactly one pad row at each edge. */
-export function omitUserPadding(lines: readonly string[]): string[] | undefined {
+export function hasBlankEdges(lines: readonly string[]): boolean {
   const first = lines[0], last = lines.at(-1);
-  if (lines.length < 3 || first === undefined || last === undefined ||
-      stripTerminalSequences(first).trim() || stripTerminalSequences(last).trim()) return undefined;
+  return lines.length >= 3 && first !== undefined && last !== undefined &&
+    !stripTerminalSequences(first).trim() && !stripTerminalSequences(last).trim();
+}
 
+/** Layout has verified one blank padding row at each edge of the native user card. */
+export function omitUserPadding(lines: readonly string[]): string[] {
   const content = lines.slice(1, -1);
-  content[0] = leadingShellZones(first) + content[0]!;
-  content[content.length - 1] += leadingShellZones(last);
+  content[0] = leadingShellZones(lines[0]!) + content[0]!;
+  content[content.length - 1] += leadingShellZones(lines.at(-1)!);
   return content;
 }
 
@@ -52,12 +54,16 @@ interface MessageFill {
   readonly color: string;
 }
 
+function containsImage(line: string): boolean {
+  return line.includes("\x1b_G") || line.includes("\x1b]1337;File=");
+}
+
 export function addMessageGutter(lines: readonly string[], gutter?: MessageGutter, fill?: MessageFill): string[] {
   const continuation = " ".repeat(gutter?.columns ?? 0);
   let prefix = gutter?.marker ?? "";
 
   return lines.map(line => {
-    if (line.includes("\x1b_G") || line.includes("\x1b]1337;File=")) return line;
+    if (containsImage(line)) return line;
 
     const start = leadingShellZones(line);
     const end = TRAILING_SHELL_ZONES.exec(line.slice(start.length))?.[0] ?? "";
@@ -75,4 +81,27 @@ export function addMessageGutter(lines: readonly string[], gutter?: MessageGutte
     }
     return start + content + end;
   });
+}
+
+export class MessageDecoration {
+  private last?: {
+    source: readonly string[];
+    output: readonly string[];
+    gutter: MessageGutter | undefined;
+    fill: MessageFill | undefined;
+  };
+
+  render(source: readonly string[], gutter?: MessageGutter, fill?: MessageFill): string[] {
+    const prior = this.last;
+    if (prior && prior.gutter?.marker === gutter?.marker && prior.gutter?.columns === gutter?.columns &&
+        prior.fill?.width === fill?.width && prior.fill?.native === fill?.native && prior.fill?.color === fill?.color &&
+        prior.source.length === source.length && source.every((line, i) => line === prior.source[i]))
+      return prior.output.slice();
+
+    const output = addMessageGutter(source, gutter, fill);
+    // The host can edit its lines in place. Never retain inline image payloads.
+    if (source.some(containsImage)) delete this.last;
+    else this.last = { source: source.slice(), output: output.slice(), gutter, fill };
+    return output;
+  }
 }

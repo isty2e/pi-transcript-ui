@@ -16,6 +16,7 @@ function readBoltMessageRendering() {
 
   const markLive: unknown = Reflect.get(Tui, "markLiveRender");
   const markReports: unknown = Reflect.get(Tui, "markReportsChanges");
+  const reports: unknown = Reflect.get(Tui, "reportsChanges");
   const notify: unknown = Reflect.get(Tui, "reportRenderChange");
   const lines: unknown = Reflect.get(Tui, "LiveLineArray");
   const renderLive: unknown = Reflect.get(assistant, "renderLive");
@@ -27,6 +28,7 @@ function readBoltMessageRendering() {
 
   return {
     markLive: markLive as (paint: Component["render"], live: LivePaint) => void,
+    reports: typeof reports === "function" ? reports as (component: Component) => boolean : undefined,
     markReports: typeof markReports === "function" ? markReports as
       (type: { prototype: Pick<Component, "render"> }) => void : undefined,
     notify: notify as (component: Component) => void,
@@ -39,3 +41,11 @@ function readBoltMessageRendering() {
 
 // These optional SDK hooks are not present in stock Pi.
 export const boltMessageRendering = readBoltMessageRendering();
+
+const inspectChildren: unknown = Reflect.get(Tui.Container.prototype, "childComponents");
+
+export function messageChildren(component: Tui.Container): readonly Component[] {
+  // Reading Pi-Bolt's mutable getter dirties the layout.
+  return boltMessageRendering && typeof inspectChildren === "function" ?
+    Reflect.apply(inspectChildren, component, []) as readonly Component[] : component.children;
+}

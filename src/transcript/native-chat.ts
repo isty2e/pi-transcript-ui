@@ -1,4 +1,5 @@
-import type { Component } from "@earendil-works/pi-tui";
+import { Spacer, type Component } from "@earendil-works/pi-tui";
+import { boltMessageRendering } from "../bolt-message-render.js";
 import { isRecord } from "../intent.js";
 import { consumeMouse } from "../navigation.js";
 import { NativeMethods, propertyDescriptor } from "./hooks.js";
@@ -11,6 +12,147 @@ export interface ChatContainer extends Component {
   clear(): void;
 }
 
+export type Factory = () => Component;
+
+export interface MeasuredRow {
+  readonly create: Factory;
+  readonly height: number;
+}
+
+export interface MeasuredRun extends Spacer {
+  readonly rows: readonly MeasuredRow[];
+  readonly height: number;
+}
+
+export function isRun(child: Component): child is MeasuredRun {
+  return child instanceof Spacer && Array.isArray(Reflect.get(child, "rows"));
+}
+
+export interface WindowedChat extends ChatContainer {
+  readonly prefix: (Component | Factory)[];
+  readonly mountedRows: readonly Component[];
+  readonly mountedChildren: Component[];
+  readonly isHoldingBack: boolean;
+  readonly childCount: number;
+  addDeferredChild(create: Factory): void;
+  materialize(row: Component | Factory): Component;
+}
+
+interface MessageWindow {
+  readonly chat: WindowedChat;
+  readonly measure: (child: Component, width: number) => number;
+  reuse?: ((create: Factory) => MeasuredRun | undefined) | undefined;
+  addingMessage: boolean;
+}
+
+const windows = new WeakMap<object, MessageWindow>();
+const messageBoundary = new Spacer(0);
+const windowMessages = new WeakMap<Component, Factory>();
+
+function supportsWindow(chat: ChatContainer): chat is WindowedChat {
+  const host = chat as Partial<WindowedChat>;
+  return !!boltMessageRendering && Array.isArray(host.prefix) && Array.isArray(host.mountedRows) &&
+    Array.isArray(host.mountedChildren) && typeof host.isHoldingBack === "boolean" && typeof host.childCount === "number" &&
+    ["addDeferredChild", "materialize"].every(key => {
+      const descriptor = propertyDescriptor(chat, key);
+      return descriptor?.writable && typeof descriptor.value === "function" && !Object.hasOwn(chat, key);
+    });
+}
+
+export function isWindowMessage(child: Component): boolean { return child === messageBoundary || windowMessages.has(child); }
+
+export function messageFactory(child: Component): Factory | undefined { return windowMessages.get(child); }
+
+export function followWindowCopy(original: Component, copy: Component): void {
+  const factory = messageFactory(original);
+  if (factory) windowMessages.set(copy, factory);
+}
+
+export function addDeferredMessage(chat: object, add: () => unknown): unknown {
+  const window = windows.get(chat);
+  if (!window) return add();
+  const previous = window.addingMessage;
+  window.addingMessage = true;
+  try { return add(); } finally { window.addingMessage = previous; }
+}
+
+export function hasMessageWindow(chat: object): boolean { return windows.has(chat); }
+
+export function messageWindow(chat: Component): WindowedChat | undefined { return windows.get(chat)?.chat; }
+
+// Only the native prepend phase can take a run in place of a component. The subsequent
+// viewport pass must get real components for the rows it chooses to show.
+export function withMeasuredPrefix(chat: WindowedChat, reuse: (create: Factory) => MeasuredRun | undefined,
+    prepend: () => number): number {
+  const window = windows.get(chat);
+  if (!window) return prepend();
+  const previous = window.reuse;
+  window.reuse = reuse;
+  try { return prepend(); }
+  finally { window.reuse = previous; }
+}
+
+export function measureDeferred(chat: WindowedChat & { readonly width: number }, create: Factory): number {
+  const window = windows.get(chat);
+  if (!window) throw new Error("Transcript window retired");
+  const child = create();
+  windowMessages.set(child, create);
+  return window.measure(child, chat.width);
+}
+
+// Reading children pins Pi-Bolt's entire document, even when it is still empty.
+export function mutableChat(chat: {children: Component[]}): Component[];
+export function mutableChat(chat: object): unknown;
+export function mutableChat(chat: object): unknown {
+  const candidate = chat as ChatContainer;
+  const host = windows.get(chat)?.chat ?? (supportsWindow(candidate) ? candidate : undefined);
+  return host && !host.isHoldingBack ? host.mountedChildren : candidate.children;
+}
+
+export function chatTail(chat: {children: Component[]}): Component[] {
+  return windows.get(chat)?.chat.mountedChildren ?? chat.children;
+}
+
+export function orderedChat(chat: {children: Component[]}): readonly Component[] {
+  const host = windows.get(chat)?.chat;
+  if (!host) return chat.children;
+  if (!host.prefix.length) return host.mountedRows;
+
+  const order: Component[] = [];
+  visitPrefix(host.prefix, child => { order.push(child); });
+  return order.concat(host.mountedRows);
+}
+
+// Only message barriers may be deferred. Measured runs in mountedRows are barriers too.
+function visitPrefix(prefix: (Component | Factory)[],
+    visit: (child: Component, ordinal: number, index: number) => void): number {
+  let ordinal = 0;
+  for (let i = 0; i < prefix.length; i++) {
+    const row = prefix[i]!;
+    if (typeof row !== "function") visit(row, ordinal++, i);
+    else if (!i || typeof prefix[i - 1] !== "function") visit(messageBoundary, ordinal++, i);
+  }
+  return ordinal;
+}
+
+/** Substitute a resident slot in place without moving it across the window boundary. */
+export function projectChatSlots(chat: ChatContainer, project: (child: Component, ordinal: number) => Component): boolean {
+  const host = windows.get(chat)?.chat;
+  let current = true;
+  const update = (slots: (Component | Factory)[], index: number, child: Component, ordinal: number) => {
+    const next = project(child, ordinal);
+    if (slots[index] !== child) current = false;
+    else if (next !== child) slots[index] = next;
+  };
+
+  const start = host ? visitPrefix(host.prefix, (child, ordinal, i) => {
+    if (child !== messageBoundary) update(host.prefix, i, child, ordinal);
+  }) : 0;
+  const tail = chatTail(chat);
+  for (let i = 0; i < tail.length; i++) update(tail, i, tail[i]!, start + i);
+  return current;
+}
+
 export class UnsupportedTranscriptContainerError extends Error {
   constructor() {
     super("Unsupported Pi transcript container; native tools left unchanged");
@@ -21,6 +163,9 @@ export class UnsupportedTranscriptContainerError extends Error {
 interface ChatPresentation {
   active(): boolean;
   mounted(child: Component): void;
+  materialized(child: Component): void;
+  measure(child: Component, width: number): number;
+  windowMoved(): void;
   slot(child: Component): Component;
   removed(child: Component): void;
   clear(nativeClear: () => void): void;
@@ -30,24 +175,28 @@ interface ChatPresentation {
   requestRender(): void;
 }
 
-export function captureChat(root: unknown) {
+export function captureChat(root: unknown, previous?: WindowedChat) {
   const children = isRecord(root) ? root.children : undefined;
   const document = (Array.isArray(children) ? children[0] : undefined) as Partial<ChatContainer> | undefined;
+  // The successor only needs to check the shape. Reading all children here would pin the window.
+  const inspect = (node: object) => node === previous && supportsWindow(previous) ? previous.mountedRows : mutableChat(node);
+
   // Pi 0.85.1 puts header, resource notices and chat inside its document.
   // A directly supplied chat container remains supported by the adapter API.
-  const sections = isRecord(document) ? document.children : undefined;
+  const sections = isRecord(document) ? inspect(document) : undefined;
   if (!Array.isArray(sections)) throw new UnsupportedTranscriptContainerError();
   for (const section of sections) if (!isRecord(section)) throw new UnsupportedTranscriptContainerError();
-  const nested = sections.length === 3 && sections.every((section) =>
-    !isTool(section) && Array.isArray((section as Partial<ChatContainer>).children) &&
+  const nested = document !== previous && sections.length === 3 && sections.every((section) =>
+    !isTool(section) && Array.isArray(inspect(section)) &&
     typeof (section as Partial<ChatContainer>).addChild === "function" &&
     typeof (section as Partial<ChatContainer>).clear === "function");
   const chat = (nested ? sections[2] : document) as Partial<ChatContainer> | undefined;
-  if (!chat || !Array.isArray(chat.children) || typeof chat.addChild !== "function" ||
+  if (!chat || !Array.isArray(inspect(chat)) || typeof chat.addChild !== "function" ||
     typeof chat.removeChild !== "function" || typeof chat.clear !== "function") {
     throw new UnsupportedTranscriptContainerError();
   }
   const container = chat as ChatContainer;
+  const continuing = container === previous;
   const renderDescriptor = propertyDescriptor(container, "render");
   const canWrapDraw = Boolean(Object.isExtensible(container) && renderDescriptor &&
     "value" in renderDescriptor && renderDescriptor.writable && typeof renderDescriptor.value === "function");
@@ -57,7 +206,8 @@ export function captureChat(root: unknown) {
   const originalRender = container.render;
   const originalMouse = container.handleMouse;
   const mouseDescriptor = propertyDescriptor(container, "handleMouse");
-  const methods = new NativeMethods(container, ["addChild", "replaceMountedChild", "removeChild", "clear", "render", "handleMouse"], true);
+  const methods = new NativeMethods(container, ["addChild", "addDeferredChild", "materialize",
+    "replaceMountedChild", "removeChild", "clear", "render", "handleMouse"], true);
   const publishesOnDraw = (): boolean => canWrapDraw && Object.getOwnPropertyDescriptor(container, "render")?.value === render;
 
   let view: ChatPresentation;
@@ -73,7 +223,10 @@ export function captureChat(root: unknown) {
     try {
       if (view.active()) view.prepare(width);
       const frame = activityFrame;
-      return { frame, lines: originalRender.call(this, width) };
+      const host = windows.get(this)?.chat, before = host?.prefix.length;
+      const lines = originalRender.call(this, width);
+      if (host && before !== host.prefix.length && view.active()) view.windowMoved();
+      return { frame, lines };
     } finally {
       drawing = wasDrawing;
     }
@@ -113,6 +266,28 @@ export function captureChat(root: unknown) {
       view = presentation;
       const replace = propertyDescriptor(container, "replaceMountedChild");
       const originalReplace: unknown = replace?.value;
+      const host = canWrapDraw && supportsWindow(container) ? container : undefined;
+      if (host) {
+        const defer = host.addDeferredChild, materialize = host.materialize;
+        methods.install("addDeferredChild", function (this: WindowedChat, create: Factory) {
+          const window = windows.get(this);
+          if (!window || window.addingMessage) return defer.call(this, create);
+          // Tools and possible grouping bridges must remain resident across native scrolls.
+          this.addChild(create());
+        });
+        methods.install("materialize", function (this: WindowedChat, row: Component | Factory) {
+          const cached = typeof row === "function" && windows.get(this)?.reuse?.(row);
+          if (cached) return cached;
+          const child = materialize.call(this, row);
+          if (typeof row === "function" && windows.has(this) && view.active()) {
+            windowMessages.set(child, row);
+            // Pi may paint this component before it appears in the mounted array.
+            view.materialized(child);
+          }
+          return child;
+        });
+        if (continuing || !host.childCount) windows.set(host, {chat: host, addingMessage: false, measure: view.measure});
+      }
       methods.install("addChild", function (this: ChatContainer, child: Component) {
         originalAdd.call(this, child);
         if (view.active()) view.mounted(child);
@@ -124,7 +299,10 @@ export function captureChat(root: unknown) {
       methods.install("clear", function (this: ChatContainer) {
         if (!view.active()) { originalClear.call(this); return; }
         paintedChat = undefined;
-        view.clear(() => originalClear.call(this));
+        view.clear(() => {
+          originalClear.call(this);
+          if (host && !host.childCount) windows.set(host, {chat: host, addingMessage: false, measure: view.measure});
+        });
       });
       if (canWrapDraw) methods.install("render", render);
       if (observesToolCopies && replace?.writable && typeof originalReplace === "function") {
@@ -139,6 +317,7 @@ export function captureChat(root: unknown) {
     },
     release() {
       paintedChat = undefined;
+      windows.delete(container);
       return methods.release();
     },
   };

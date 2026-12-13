@@ -280,6 +280,43 @@ it("does not add rows for a native separator, an invisible label, or a separate 
   expect(attachedRows()).toEqual(chat.render(72));
 });
 
+it("redraws from current native lines and theme, even at identical geometry", () => {
+  initTheme("dark", false);
+  const { root, chat } = nativeTranscript();
+  const user = new UserMessageComponent("Initial", undefined, 0);
+  const lines = ["\x1b]133;A\x07same"];
+  let calls = 0, color = "\x1b[44m";
+  user.children.splice(0, user.children.length, {
+    render() { calls++; return lines; }, invalidate() {},
+  });
+  chat.addChild(user);
+  const appearance = resolveAppearance({ messageAppearance: "codex" });
+  const look = attachTranscriptPresentation(root, {
+    appearance, getTheme: () => ({ ...theme, getBgAnsi: () => color }), requestRender() {},
+  });
+
+  try {
+    const first = user.render(27).slice();
+    const before = calls;
+    const output = user.render(27);
+    expect(output).toEqual(first);
+    expect(calls).toBeGreaterThan(before);
+    const shared = UserMessageComponent.prototype.render.call(user, 25);
+    Reflect.set(shared, 0, shared[0]!.replace("same", "next"));
+
+    lines[0] = "\x1b]133;B\x07next";
+    const changed = user.render(27);
+    expect(changed[0]).toContain("\x1b]133;B\x07");
+    expect(changed[0]).toContain(color + "› next");
+    color = "\x1b[45m";
+    expect(user.render(27)[0]).toContain(color + "› next");
+    expect(visibleWidth(user.render(18)[0]!)).toBe(18);
+
+    look.setAppearance(resolveAppearance({ messageAppearance: "claude" }));
+    expect(user.render(18)[0]).toContain(color + "❯ next");
+  } finally { look(); }
+});
+
 it("keeps foreign and later replaced message renderers native", () => {
   initTheme("dark", false);
   const root = new Container(), chat = new Container();

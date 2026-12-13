@@ -1,11 +1,10 @@
 import { Container, Markdown, MouseRegion, Text, stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
 import { isNativeBlockSpacer } from "./block-boundary.js";
-import { boltMessageRendering, type BoltLiveLines } from "./bolt-message-render.js";
+import { boltMessageRendering, messageChildren, type BoltLiveLines } from "./bolt-message-render.js";
 import { isRecord } from "./intent.js";
 import { leadingShellZones } from "./message-appearance.js";
 
 const containerRender = Container.prototype.render;
-const inspectChildren: unknown = Reflect.get(Container.prototype, "childComponents");
 const regionRender = MouseRegion.prototype.render;
 const textRender = Text.prototype.render;
 interface AssistantSpacing {
@@ -39,12 +38,6 @@ function isThinking(child: Component): boolean {
   return prototype === Markdown.prototype || (prototype === Text.prototype && inner.render === textRender);
 }
 
-function replyChildren(component: Container): readonly Component[] {
-  // On live Pi-Bolt containers, the mutable getter dirties the layout even on a read.
-  return boltMessageRendering && typeof inspectChildren === "function" ?
-    Reflect.apply(inspectChildren, component, []) as readonly Component[] : component.children;
-}
-
 export function assistantSpacing(component: Container, width: number, lines: readonly string[]): AssistantSpacing {
   if (lines.length < 2) return NONE;
 
@@ -53,11 +46,11 @@ export function assistantSpacing(component: Container, width: number, lines: rea
   if (!(content instanceof Container) || Reflect.getPrototypeOf(content) !== Container.prototype ||
       content.render !== containerRender)
     return NONE;
-  const nested = replyChildren(component);
+  const nested = messageChildren(component);
   if (nested.length !== 1 || nested[0] !== content) return NONE;
 
   const blocks = readBlocks(content, width);
-  const children = replyChildren(content);
+  const children = messageChildren(content);
   if (!blocks || blocks.length !== children.length) return NONE;
 
   const first = children[0];

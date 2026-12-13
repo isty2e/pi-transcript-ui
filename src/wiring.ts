@@ -10,7 +10,7 @@ import { recordMountedParent, type CodemodeParent } from "./codemode/pi.js";
 import { failureEmphasisKey, resolveAppearance, type TranscriptAppearance } from "./transcript-appearance.js";
 import { shellSessionSummary } from "./shell-session-summary.js";
 import { attemptCleanup, combineCleanup, COMPLETE, reportSafely, type CleanupIncomplete, type CleanupOutcome } from "./transcript/hooks.js";
-import { captureChat } from "./transcript/native-chat.js";
+import { captureChat, messageWindow, orderedChat, type WindowedChat } from "./transcript/native-chat.js";
 import { isTool, matchesToolId, type NativeToolComponent } from "./transcript/native-tool.js";
 import { observeMessages, type AssistantPresentationHandoff } from "./transcript/messages.js";
 import { transcriptOrder } from "./transcript/order.js";
@@ -29,6 +29,7 @@ export interface PresentationOptions extends RowOptions {
   showCodeSections?: boolean;
   resolveParameters?(toolName: string): unknown;
   codemode?: CodemodePresentation;
+  onClear?(): void;
   onUnsupported?(toolName: string, error: unknown): void;
   onCleanupIncomplete?(source: CleanupSource, failure: CleanupIncomplete): void;
 }
@@ -44,8 +45,13 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
   return bindTranscriptPresentation(root, options);
 }
 
-function bindTranscriptPresentation(root: unknown, options: PresentationOptions, handoff?: AssistantPresentationHandoff): PresentationAttachment {
-  const chat = captureChat(root);
+interface PresentationHandoff {
+  readonly messages: AssistantPresentationHandoff;
+  readonly window: WindowedChat | undefined;
+}
+
+function bindTranscriptPresentation(root: unknown, options: PresentationOptions, handoff?: PresentationHandoff): PresentationAttachment {
+  const chat = captureChat(root, handoff?.window);
   const { container, canWrapDraw, publishesOnDraw } = chat;
   const releases = new Map<Component, () => CleanupOutcome>();
   const declined = new WeakSet<Component>();
@@ -70,7 +76,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     requestRender: options.requestRender,
     disclose: disclosureMouse(targets, options.requestRender),
   };
-  const messages = observeMessages(container, handoff, {
+  const messages = observeMessages(container, handoff?.messages, {
     active: () => active, appearance: () => appearance, getTheme: options.getTheme,
     regroup: () => reconcile(), unsupported: reportUnsupported,
     cleanup: outcome => reportCleanup({ kind: "attachment" }, outcome),
@@ -323,6 +329,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     catch { /* A failed redraw does not mean restoration failed. */ }
   };
   const clear = (nativeClear: () => void) => {
+    options.onClear?.();
     const cleanup = combineCleanup([attemptCleanup("projected slots", order.unproject), clearDecorations()]);
     try { nativeClear(); }
     finally {
@@ -350,7 +357,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   try {
     releaseMountReader = options.codemode?.runtime.observeCurrentMounts((ids, accepts) => {
       const mounted = new Map<string, NativeToolComponent | null>();
-      if (active) for (const physical of container.children) {
+      if (active) for (const physical of orderedChat(container)) {
         const source = order.sourceOf(physical);
         if (matchesToolId(source, ids) && (!accepts || accepts(source)))
           recordMountedParent(mounted, source);
@@ -359,6 +366,21 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     }, () => reconciling || publishesOnDraw());
     chat.install({
       active: () => active, mounted: didMount, slot: order.slot, removed, clear, project, prepare: order.prepare,
+      materialized: observeSafely,
+      measure(child, width) {
+        const height = messages.measure(child, width);
+        if (height !== undefined) return height;
+
+        // Unrecognized factories still need the same binding and render as a mounted row.
+        const release = messages.observe(child);
+        try { return child.render(width).length; }
+        finally {
+          reportCleanup({ kind: "attachment" }, combineCleanup([
+            messages.releaseAppearance(child), attemptCleanup("message measurement", () => release?.()),
+          ]));
+        }
+      },
+      windowMoved: () => order.windowMoved(retireMissing),
       tracksActivity: showsActivity, requestRender: () => options.requestRender(),
     }, wantsActivity());
     project();
@@ -396,7 +418,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   return Object.assign(() => { release(); }, {
     replace(next: PresentationOptions): PresentationAttachment {
       if (!active) throw new Error("Cannot replace a detached transcript presentation");
-      const successor = messages.handoff();
+      const successor = { messages: messages.handoff(), window: messageWindow(container) };
       const cleanup = release();
       return bindTranscriptPresentation(root, next, cleanup.kind === "complete" ? successor : undefined);
     },

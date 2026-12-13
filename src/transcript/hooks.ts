@@ -33,12 +33,12 @@ function sameDescriptor(current: PropertyDescriptor | undefined, expected: Prope
     : current.get === expected.get && current.set === expected.set;
 }
 
-export function restoreDescriptor(target: Component, key: string, descriptor: PropertyDescriptor | undefined): void {
+export function restoreDescriptor(target: object, key: string, descriptor: PropertyDescriptor | undefined): void {
   if (descriptor) Object.defineProperty(target, key, descriptor);
   else if (!Reflect.deleteProperty(target, key)) throw new TypeError(`Cannot remove presentation property: ${key}`);
 }
 
-export function restoreIfOwned(target: Component, key: string, expected: PropertyDescriptor, restore: () => void): CleanupOutcome {
+export function restoreIfOwned(target: object, key: string, expected: PropertyDescriptor, restore: () => void): CleanupOutcome {
   return attemptCleanup(key, () => {
     if (sameDescriptor(Object.getOwnPropertyDescriptor(target, key), expected)) restore();
   });
@@ -59,7 +59,7 @@ export class NativeMethods {
   private readonly originals = new Map<string, PropertyDescriptor | undefined>();
   private readonly installed = new Map<string, PropertyDescriptor>();
 
-  constructor(private readonly component: Component, keys: readonly string[], private readonly enumerable = false) {
+  constructor(private readonly component: object, keys: readonly string[], private readonly enumerable = false) {
     for (const key of keys) this.originals.set(key, Object.getOwnPropertyDescriptor(component, key));
   }
 

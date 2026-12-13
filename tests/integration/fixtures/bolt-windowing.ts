@@ -10,10 +10,13 @@ import { defaultSettings, singleProfileSettings } from "../../../src/settings.js
 type TuiMode = "regular" | "fullscreen";
 interface WindowedChat extends Component {
   readonly mountedRows: readonly Component[];
+  readonly isHoldingBack: boolean;
+  completeNow(): boolean;
   ensureRowsFromEnd(rows: number, viewportHeight: number): void;
   followEnd(): void;
   clear(): void;
   addChild(child: Component): void;
+  addDeferredChild(create: () => Component): void;
   replaceMountedChild(index: number, child: Component): void;
 }
 interface CompactableReply extends AssistantMessageComponent {
@@ -28,6 +31,8 @@ interface CompactableTool extends Component {
 }
 interface ModeFixture {
   readonly renderer: unknown;
+  readonly transcriptScrollView: { scrollToEnd(): void; scrollBy(lines: number): void };
+  toggleThinkingBlockVisibility(): void;
   readonly ui: { getFocusedComponent(): Component | null };
   handleEvent(event: Record<string, unknown>): Promise<void> | undefined;
   readonly documentContainer: Component;
@@ -45,29 +50,180 @@ interface ModeFixture {
 const viewport = { width: 100, height: 30 };
 const checkpoint = "Saved checkpoint summary";
 
-async function checkWindowing(directory: string, initial: TuiMode): Promise<void> {
+async function checkReading(mode: ModeFixture, created: () => number, use: (name: string) => Promise<void>) {
+  const chat = mode.chatContainer;
+  const screen = () => mode.renderer as {
+    readonly isFollowingOutput: boolean;
+    start(): void;
+    renderNow(): void;
+    getScreenLines(): string[];
+    scrollBy(rows: number): void;
+    scrollToBottom(): void;
+  };
+  const draw = () => {
+    screen().renderNow();
+    return screen().getScreenLines().map(line => stripTerminalSequences(line).slice(0, viewport.width - 1).trim());
+  };
+  const message = /(?:Question|Answer) \d+/;
+  const atTop = (lines = draw()) => lines[0]?.match(message)?.[0];
+  const visibleMessages = (lines = draw()) =>
+    lines.flatMap((line, row) => message.test(line) ? [{row, line}] : []);
+  const distance = 720;
+
+  screen().start();
+  draw();
+  const initial = created();
+  for (const profile of ["Untimed", "Default"]) {
+    await use(profile);
+    draw();
+    assert.ok(screen().isFollowingOutput);
+    assert.equal(created(), initial, "Changing tool timing should not construct earlier messages");
+    assert.ok(chat.isHoldingBack);
+  }
+
+  screen().scrollBy(-distance);
+  const first = draw();
+  const cold = created() - initial;
+
+  // Looking at a nearer interval or pressing End twice does not change the layout.
+  screen().scrollToBottom();
+  draw();
+  screen().scrollBy(-60);
+  draw();
+  screen().scrollToBottom();
+  draw();
+  screen().scrollToBottom();
+  draw();
+  const atEnd = created();
+  screen().scrollBy(-distance);
+  assert.deepEqual(visibleMessages(), visibleMessages(first));
+  assert.ok(created() - atEnd < cold, "Revisiting the same interval should construct fewer messages");
+
+  // Start at content, so moving away and back cannot pick a new passage in the former padding.
+  const start = first.findIndex(line => line.includes("Question "));
+  assert.ok(start >= 0 && chat.isHoldingBack);
+  screen().scrollBy(start);
+  const before = draw();
+  const passage = atTop(before);
+  assert.ok(passage);
+  const samePassage = ({line}: {line: string}) => line.match(message)?.[0] === passage;
+
+  const whileReading = created();
+  await use("Untimed");
+  assert.deepEqual(visibleMessages(), visibleMessages(before));
+  assert.equal(created(), whileReading, "Replacing tool bindings should preserve measured history");
+  assert.ok(chat.isHoldingBack);
+
+  await use("Compact");
+  const compact = draw();
+  assert.equal(atTop(compact), passage);
+  assert.ok(visibleMessages(compact).length > visibleMessages(before).length);
+  assert.ok(chat.isHoldingBack, "Same-width spacing changes should leave the history windowed");
+
+  screen().scrollBy(90);
+  const later = visibleMessages();
+  assert.ok(later.length && !later.some(samePassage));
+  screen().scrollBy(-90);
+  assert.equal(atTop(), passage, "Scrolling used a stale measured interval");
+
+  async function interrupt(action: () => void | Promise<void>) {
+    const replace = chat.replaceMountedChild;
+    let failed = false;
+    chat.replaceMountedChild = function (i, child) {
+      replace.call(this, i, child);
+      if (!failed) {
+        failed = true;
+        throw new Error("Interrupted after replacing a measured row");
+      }
+    };
+    try { await action(); }
+    finally { chat.replaceMountedChild = replace; }
+    assert.ok(failed);
+  }
+  await interrupt(() => use("Default"));
+  assert.deepEqual(visibleMessages(), visibleMessages(before));
+  assert.ok(!chat.isHoldingBack, "An interrupted projection requires native full preparation");
+
+  assert.ok(mode.switchTuiMode("regular", false, true));
+  screen().renderNow();
+  assert.ok(!chat.isHoldingBack);
+  assert.ok(mode.switchTuiMode("fullscreen", false, true));
+  assert.equal(atTop(), passage);
+  assert.ok(chat.isHoldingBack, "Returning with a permanent scrollbar should not pin the document");
+
+  await use("Marked");
+  assert.equal(atTop(), passage);
+  assert.ok(chat.isHoldingBack, "Changing the wrap width should keep the reading window");
+
+  screen().scrollBy(140);
+  const scrolled = visibleMessages();
+  assert.ok(scrolled.length > 0 && !scrolled.some(samePassage));
+  screen().scrollBy(-140);
+  assert.equal(atTop(), passage);
+  screen().scrollBy(140);
+  chat.completeNow();
+  assert.deepEqual(visibleMessages(), scrolled);
+  assert.ok(!chat.isHoldingBack);
+
+  screen().scrollBy(-140);
+  draw();
+  assert.ok(mode.switchTuiMode("regular", false, true));
+  await use("Compact");
+  screen().renderNow();
+  assert.ok(mode.switchTuiMode("fullscreen", false, true));
+  draw();
+  await use("Marked");
+  assert.equal(atTop(), passage);
+  await interrupt(() => screen().scrollBy(140));
+  assert.deepEqual(visibleMessages(), scrolled);
+  assert.ok(!chat.isHoldingBack);
+
+  screen().scrollToBottom();
+  draw();
+  screen().scrollBy(-distance);
+  draw();
+  screen().scrollToBottom();
+  draw();
+  mode.toggleThinkingBlockVisibility();
+  draw();
+  screen().scrollBy(-distance);
+  const visibleThinking = visibleMessages();
+  assert.ok(visibleThinking.length);
+
+  // Compare the same distance on the complete, newly laid out document.
+  chat.completeNow();
+  assert.deepEqual(visibleMessages(), visibleThinking);
+  mode.transcriptScrollView.scrollToEnd();
+  mode.transcriptScrollView.scrollBy(-distance);
+  assert.deepEqual(visibleMessages(), visibleThinking);
+}
+
+async function checkWindowing(directory: string, scenario: TuiMode | "reading"): Promise<void> {
+  const initial = scenario === "reading" ? "fullscreen" : scenario;
   mkdirSync(directory, { recursive: true });
   const manager = SessionManager.inMemory(directory);
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
   const user = manager.appendMessage({ role: "user", timestamp: 1, content: [{type: "text", text: "Read the fixture files"}] });
   manager.appendCompaction(checkpoint, user, 42_123);
-  for (let i = 0; i < 32; i++) {
+  const appendRead = (i: number) => {
     const id = "saved-" + i;
     manager.appendMessage({ role: "assistant", timestamp: 2, api: "openai-completions", provider: "fixture", model: "fixture",
       usage, stopReason: "toolUse", content: [{ type: "toolCall", id, name: "read", arguments: { path: id + ".txt" } }] });
     manager.appendMessage({ role: "toolResult", toolCallId: id, toolName: "read", timestamp: 3,
       content: [{ type: "text", text: "SAVED BODY " + i }], isError: false });
-  }
+  };
+  for (let i = 0; i < 32; i++) appendRead(i);
   const savedReply: Parameters<AssistantMessageComponent["updateContent"]>[0] = {
     role: "assistant", timestamp: 4, api: "openai-completions", provider: "fixture", model: "fixture", usage, stopReason: "stop",
     content: [{ type: "text", text: "Saved prose before thinking" }, { type: "thinking", thinking: "Saved reasoning" }],
   };
-  manager.appendMessage(savedReply);
+  const replyId = manager.appendMessage(savedReply);
   const modelRuntime = await ModelRuntime.create({ authPath: join(directory, "auth.json"), modelsPath: null,
     modelsStorePath: join(directory, "models"), refreshOnCreate: false });
   const services = await createAgentSessionServices({ cwd: directory, agentDir: directory, modelRuntime,
-    settingsManager: SettingsManager.inMemory({ theme: "dark", outputPad: 0, hideThinkingBlock: true }),
+    settingsManager: SettingsManager.inMemory({ theme: "dark", outputPad: 0, hideThinkingBlock: true,
+      ...(scenario === "reading" ? { fullscreenScrollbar: "always" as const } : {}) }),
     resourceLoaderOptions: { noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
       extensionFactories: [product] } });
   const model = { id: "fixture", name: "fixture", model: "fixture", provider: "fixture", api: "openai-completions" as const,
@@ -119,22 +275,122 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<void
   try {
     const settings = defaultSettings();
     settings.display.toolOutputSpacing = initial === "fullscreen" ? "inline" : "native";
-    writeFileSync(process.env.PI_TRANSCRIPT_UI_SETTINGS!, JSON.stringify({ version: 2, ...singleProfileSettings(settings) }));
+    let file = singleProfileSettings(settings);
+    if (scenario === "reading") {
+      const compact = structuredClone(settings);
+      compact.display.blockSpacing = "compact";
+      compact.display.userMessagePadding = "flush";
+      const marked = structuredClone(settings);
+      marked.display.messageAppearance = "codex";
+      const untimed = structuredClone(settings);
+      untimed.display.toolDuration = false;
+      file = { ...file, profiles: [...file.profiles,
+        {id: "untimed", name: "Untimed", settings: untimed},
+        {id: "compact", name: "Compact", settings: compact}, {id: "marked", name: "Marked", settings: marked}] };
+    }
+    writeFileSync(process.env.PI_TRANSCRIPT_UI_SETTINGS!, JSON.stringify({ version: 2, ...file }));
     await mode.bindCurrentSessionExtensions();
+
+    const runner = session.extensionRunner!;
+    const ctx = runner.createCommandContext(), control = runner.getCommand("transcript-ui")!;
+    const openTools = async () => {
+      const opened = control.handler("tools", ctx);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      const navigator = mode.ui.getFocusedComponent();
+      assert.ok(navigator?.handleInput);
+      const navigation = () => stripTerminalSequences(navigator.render(viewport.width).join("\n"));
+      assert.match(navigation(), /Tool navigation/);
+      return { opened, navigation, navigator: {handleInput: navigator.handleInput.bind(navigator)} };
+    };
+
+    if (initial === "fullscreen") {
+      for (let i = 0; i < (scenario === "reading" ? 200 : 80); i++) {
+        const question = "Question " + i;
+        manager.appendMessage({role: "user", timestamp: 5,
+          content: scenario === "reading" ? (question + " ").padEnd(99, "x") : question});
+        const answer = {type: "text" as const, text: "Answer " + i};
+        const thinking = {type: "thinking" as const, thinking: "First\n\nSecond\n\nThird\n\nFourth"};
+        const content = scenario !== "reading" ? [answer] : i % 23 === 7 ? []
+          : i % 9 === 0 ? [{type: "text" as const, text: "Before"}, thinking, answer] : [answer];
+        manager.appendMessage({...savedReply, content});
+      }
+      appendRead(32);
+      if (scenario === "reading") {
+        let created = 0;
+        const defer = chat.addDeferredChild;
+        const counted = new WeakMap<() => Component, () => Component>();
+        chat.addDeferredChild = create => {
+          if (!counted.has(create)) counted.set(create, () => { created++; return create(); });
+          defer.call(chat, counted.get(create)!);
+        };
+        try { replay(); }
+        finally { chat.addDeferredChild = defer; }
+        await checkReading(mode, () => created, async name => {
+          const select = ctx.ui.select;
+          ctx.ui.select = async (_, options) => {
+            const choice = options.find(option => option.startsWith("Profile:") || option === "Use " + name);
+            assert.ok(choice);
+            return choice;
+          };
+          try { await control.handler("settings", ctx); }
+          finally { ctx.ui.select = select; }
+        });
+        return;
+      }
+      replay();
+      const tail = draw().split("\n");
+      assert.deepEqual(draw().split("\n"), tail, "Redrawing before a click must preserve the window");
+      const header = tail.findIndex(line => line.includes("saved-32.txt"));
+      assert.ok(header >= 0, "Offscreen messages must separate the later read from the earlier group");
+      assert.ok(chat.isHoldingBack, "The first draw loaded the entire message history");
+      click(tail.length, header);
+      const latest = draw();
+      assert.match(latest, /SAVED BODY 32/, "The first click after loading a window must reach the painted tool");
+      assert.doesNotMatch(latest, /Question 0\b/);
+      assert.ok(chat.isHoldingBack, "The next draw completed the window");
+
+      // Pi can relocate idle replies before a new message pushes them above the window.
+      for (const [index, child] of chat.mountedRows.entries()) {
+        if (!(child instanceof AssistantMessageComponent)) continue;
+        const reply = child as CompactableReply;
+        if (reply.compact()) chat.replaceMountedChild(index, reply.compactedCopy());
+      }
+      await mode.handleEvent({type: "message_start", message: {role: "user", content: "More\n".repeat(10), timestamp: 6}});
+      const shifted = draw().split("\n");
+      const moved = shifted.findIndex(line => line.includes("saved-32.txt"));
+      assert.ok(moved >= 0);
+      click(shifted.length, moved);
+      assert.doesNotMatch(draw(), /SAVED BODY 32/, "The first click after trimming relocated replies must still reach the tool");
+
+      chat.ensureRowsFromEnd(120, viewport.height);
+      const earlier = draw();
+      const questions = (text: string) => text.match(/Question \d+/g) ?? [];
+      const seen = new Set(questions(latest));
+      assert.ok(questions(earlier).some(question => !seen.has(question)), "Scrolling must reveal earlier questions");
+
+      const { opened, navigation, navigator } = await openTools();
+      try {
+        assert.match(navigation(), group);
+        assert.match(navigation(), /saved-32\.txt/);
+      } finally {
+        navigator.handleInput("\x1b");
+        await opened;
+      }
+      assert.ok(chat.isHoldingBack);
+      chat.completeNow();
+      const all = draw();
+      assert.match(all, group);
+      assert.match(all, /Question 0\b/);
+      assert.match(all, /Answer 79/);
+      manager.branch(replyId);
+    }
     replay();
     const first = draw();
     assert.match(first, group, "Saved calls must group even when the run is longer than the viewport");
     assert.match(first, /▸ Compacted from 42,123 tokens/);
     assert.ok(!first.includes("SAVED BODY"));
 
-    const runner = session.extensionRunner!;
-    const ctx = runner.createCommandContext(), control = runner.getCommand("transcript-ui")!;
-    const opened = control.handler("tools", ctx);
-    await new Promise<void>(resolve => setImmediate(resolve));
-    const navigator = mode.ui.getFocusedComponent();
-    assert.ok(navigator?.handleInput);
-    const navigation = () => stripTerminalSequences(navigator.render(viewport.width).join("\n"));
-    assert.match(navigation(), /Tool navigation/);
+    const { opened, navigation, navigator } = await openTools();
     try {
       assert.match(navigation(), /1\/1\b/);
       navigator.handleInput("\r");
@@ -168,6 +424,8 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<void
       assert.equal(draw(), selected);
 
       mode.setToolsExpanded(true);
+      assert.match(draw(), /SAVED BODY 31/);
+      chat.completeNow();
       assert.equal(draw().match(/SAVED BODY \d+/g)?.length, 32);
       navigator.handleInput("\r");
       assert.ok(!draw().includes("saved-0.txt"));
@@ -221,6 +479,9 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<void
       return () => { input!(sgr + "m"); screen.renderNow(); };
     };
 
+    const firstFrame = lines();
+    screen.renderNow();
+    assert.deepEqual(lines(), firstFrame);
     const firstHeader = /saved-0\.txt/;
     const inPlace = chat.mountedRows.find(row => row instanceof ToolExecutionComponent) as unknown as CompactableTool;
     assert.ok(inPlace.compact());
@@ -308,9 +569,10 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<void
       ctx.ui.input = async () => "121";
       await control.handler("settings", ctx);
       assert.deepEqual(choices, []);
-      const configured = draw();
-      assert.match(configured, group);
-      assert.match(configured, liveGroup);
+      assert.match(draw(), liveGroup);
+      // The saved group header can still be above the window after settings are applied.
+      chat.completeNow();
+      assert.match(draw(), group);
     }
 
     assert.ok(mode.switchTuiMode("regular", false, false));
@@ -322,6 +584,9 @@ async function checkWindowing(directory: string, initial: TuiMode): Promise<void
 
     assert.ok(mode.switchTuiMode("fullscreen", false, false));
     replay();
+    assert.match(draw(), /SAVED BODY 31/);
+    // The expanded run extends above the window. Read the entire restored document.
+    chat.completeNow();
     const restored = draw();
     assert.match(restored, group);
     assert.doesNotMatch(restored, liveGroup);
@@ -356,6 +621,8 @@ export default function fixture(pi: ExtensionAPI): void {
     try {
       await checkWindowing(join(ctx.cwd, "fullscreen"), "fullscreen");
       await checkWindowing(join(ctx.cwd, "regular"), "regular");
+      Markdown.prototype.render = render;
+      await checkWindowing(join(ctx.cwd, "reading"), "reading");
       writeFileSync(output, JSON.stringify({ ok: true, version: VERSION, executed: 0 }));
     } catch (error) {
       writeFileSync(output, JSON.stringify({ ok: false, version: VERSION, error: String(error),
