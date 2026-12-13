@@ -1,9 +1,11 @@
 import type { ToolActivity } from "../activity-counts.js";
 import { isDeepStrictEqual } from "node:util";
 import { isRecord } from "../intent.js";
-import { activityRecords, type ActivityRecord, type ParentOutcome, type SavedActivityPreview } from "./model.js";
+import { activityRecords, type ActivityRecord, type MatchedTerminal, type ParentOutcome,
+  type SavedActivityPreview, type SavedCodeInvocation } from "./model.js";
 import { retainJson, RETAINED_CHILD_BYTES } from "./retained-json.js";
-import { codeRequest, hasSavedCodeResult, isExecCodeRequest, readExecDelivery, readRecordedActivity, type RecordedActivity } from "./saved-invocation.js";
+import { codeRequest, hasSavedCodeResult, isExecCodeRequest, readExecDelivery, readRecordedActivity, readSavedCodeInvocation,
+  type DeliveredChild, type RecordedActivity } from "./saved-invocation.js";
 import { summarizeActivity, type CodeInvocationSummary } from "./summary.js";
 import type { CompletedInput } from "./activity-body.js";
 import { scriptOutput, type ScriptOutput } from "./output.js";
@@ -100,7 +102,7 @@ export class CodeActivityCapture {
 
 export interface CodeActivityRow extends RecordedActivity {
   readonly groupingBoundary: boolean;
-  readonly input: CompletedInput | undefined;
+  readonly input: (CompletedInput & {readonly matched?: MatchedTerminal}) | undefined;
   readonly preview: SavedActivityPreview | undefined;
   readonly code: (CodeInvocationSummary & {readonly identified: boolean}) | undefined;
 }
@@ -118,8 +120,14 @@ export interface CodeActivityScript {
 export interface CodeActivity {
   readonly rows: readonly CodeActivityRow[];
   readonly scripts: readonly CodeActivityScript[];
+  readonly disclosures: ActivityDisclosures;
   readonly outcome: ParentOutcome;
   readonly output: ScriptOutput | undefined;
+}
+
+export interface ActivityRevision {
+  readonly disclosures: ActivityDisclosures;
+  readonly publication: CodeActivity | undefined;
 }
 
 interface Node extends RecordedActivity {
@@ -136,7 +144,7 @@ interface ScopeFacts {
 interface Receipt extends ScopeFacts {
   readonly previews: ReadonlyMap<ActivityRecord, SavedActivityPreview> | undefined;
   /** Undefined only for a native scope, whose renderer can use matched live events. */
-  readonly deliveries: ReadonlyMap<ActivityRecord, {readonly args: unknown; readonly result: unknown}> | undefined;
+  readonly deliveries: ReadonlyMap<ActivityRecord, DeliveredChild> | undefined;
   readonly output?: ScriptOutput;
 }
 
@@ -179,20 +187,20 @@ function confirmedScope(proof: ScopeFacts | undefined, direct: readonly Node[]):
 }
 
 function makeInventory(root: string, ordered: readonly RecordedActivity[], witnessed: ReadonlyMap<string, Observation> | undefined) {
-  const byId = new Map<string, Node>(), roots: Node[] = [], nextIndex = new Map<string, number>();
+  const byId = new Map<string, Node>(), roots: Node[] = [];
+  let consecutive = true;
   for (const item of ordered) {
     const {id, ordinal} = item.record;
     const observed = witnessed?.get(id);
     const separator = id.lastIndexOf("/");
     const parent = observed?.parent ?? id.slice(0, separator);
-    if (!observed) {
-      const next = (nextIndex.get(parent) ?? 0) + 1;
-      if (separator < 0 || id !== parent + "/" + next) return undefined;
-      nextIndex.set(parent, next);
-    }
-
     const siblings = parent === root ? roots : byId.get(parent)?.children;
     if (!siblings || id === root) return undefined;
+    if (!observed) {
+      if (separator < 0 || !/^[1-9]\d*$/.test(id.slice(separator + 1))) return undefined;
+      if (id !== parent + "/" + (siblings.length + 1)) consecutive = false;
+    }
+
     const node: Node = {...item, observed, last: ordinal, children: []};
     siblings.push(node);
     byId.set(id, node);
@@ -200,7 +208,66 @@ function makeInventory(root: string, ordered: readonly RecordedActivity[], witne
   for (const node of [...byId.values()].reverse()) {
     for (const child of node.children) node.last = Math.max(node.last, child.last);
   }
-  return roots;
+  return {children: roots, consecutive};
+}
+
+function activityTree(id: string, source: Record<string, unknown>, capture?: CodeActivityCapture) {
+  const inventory = source.nestedCalls;
+  if (!isRecord(inventory) || !Array.isArray(inventory.calls) || inventory.calls.length > MAX_RECORDED_ACTIVITY ||
+      typeof inventory.complete !== "boolean") return undefined;
+  const recorded = readRecordedActivity(inventory.calls);
+  if (!recorded?.length || recorded.some(({record}) => record.status === "running")) return undefined;
+  const live = capture?.witnesses(source, recorded);
+
+  // Below the recorder's count limit, omitted arguments can be the only missing data.
+  const argumentsOmitted = recorded.length < MAX_RECORDED_ACTIVITY && inventory.calls.some(row =>
+    isRecord(row) && row.arguments === undefined && typeof row.argumentsBytes === "number" && row.argumentsBytes > 0);
+  if (!inventory.complete && !live && !argumentsOmitted) return undefined;
+  return makeInventory(id, recorded, live);
+}
+
+interface ScopedChild {
+  readonly parent: string;
+  readonly delivery: DeliveredChild | undefined;
+  readonly scope: boolean;
+}
+
+export interface SavedActivity {
+  readonly snapshot: SavedCodeInvocation | undefined;
+  readonly children: ReadonlyMap<ActivityRecord, ScopedChild>;
+}
+
+/** Pi records all levels in one list, but each exec only vouches for its immediate calls. */
+export function readSavedActivity(id: string, source: Record<string, unknown>, hasLiveEvidence: boolean): SavedActivity | undefined {
+  const direct = readSavedCodeInvocation(source);
+  const linked = new Map<ActivityRecord, ScopedChild>();
+  if (direct) {
+    for (const record of direct.snapshot.records ?? [])
+      linked.set(record, {parent: id, delivery: direct.deliveredChildren.get(record), scope: false});
+    return {snapshot: direct.snapshot, children: linked};
+  }
+
+  // A multi-level delivery can confirm renderer inputs, but cannot supply a nested card's single list.
+  if (!hasLiveEvidence) return undefined;
+  const tree = activityTree(id, source);
+  if (!tree?.consecutive || !tree.children.some(child => child.children.length)) return undefined;
+  const {children} = tree;
+  const root = receipt(false, source, children);
+  if (!root) return undefined;
+
+  function collect(parent: string, nodes: readonly Node[], proof: Receipt): void {
+    for (const {record, children} of nodes) {
+      const delivery = proof.deliveries?.get(record);
+      if (!delivery) continue;
+      const result = delivery.result;
+      const scope = children.length > 0 && record.name !== "codemode" && isRecord(result) && hasSavedCodeResult(result)
+        ? receipt(false, result, children) : undefined;
+      linked.set(record, {parent, delivery, scope: scope !== undefined});
+      if (scope) collect(record.id, children, scope);
+    }
+  }
+  collect(id, children, root);
+  return {snapshot: undefined, children: linked};
 }
 
 function rendererInput(node: Node, proof: Receipt): CompletedInput | undefined {
@@ -223,18 +290,23 @@ interface PlacedRow {readonly row: CodeActivityRow; readonly last: number}
 interface PlacedActivity {readonly rows: PlacedRow[]; readonly scripts: CodeActivityScript[]}
 interface ScopeDelivery {readonly receipt: Receipt; readonly allowRendererInputs: boolean}
 type DescribeChild = (child: RecordedActivity, input: CompletedInput | undefined) => ToolActivity | undefined;
+type SavedChild = (record: ActivityRecord, delivery: DeliveredChild | undefined) =>
+  (CompletedInput & {readonly matched: MatchedTerminal}) | undefined;
 
 function projectScope(outcome: ParentOutcome, children: readonly Node[], delivery: ScopeDelivery | undefined,
-  path: readonly number[], describe?: DescribeChild): PlacedActivity | undefined {
+  path: readonly number[], describe?: DescribeChild, savedChild?: SavedChild): PlacedActivity | undefined {
   if (outcome.cell || children.length === 0) return undefined;
   const rows: PlacedRow[] = [], scripts: CodeActivityScript[] = [];
   for (const [index, node] of children.entries()) {
     const {record, args, observed} = node;
-    const result = observed?.terminal?.result;
-    const input = delivery?.allowRendererInputs ? rendererInput(node, delivery.receipt) : undefined;
+    const delivered = delivery?.receipt.deliveries?.get(record);
+    // A sealed exec owns its direct results. A revoked match must not fall back to the provisional capture.
+    const input = savedChild ? savedChild(record, delivered)
+      : delivery?.allowRendererInputs ? rendererInput(node, delivery.receipt) : undefined;
+    const result = input?.result ?? observed?.terminal?.result;
     const native = record.name === "codemode";
-    const request = args ?? observed?.args;
-    const savedResult = delivery?.receipt.deliveries?.get(record)?.result;
+    const request = args ?? input?.args ?? observed?.args;
+    const savedResult = delivered?.result;
     const deliveredResult = input?.result ?? (isRecord(savedResult) ? {...savedResult, isError: record.status === "error"} : undefined);
     const candidate = deliveredResult && (native || hasSavedCodeResult(deliveredResult))
       ? receipt(native, deliveredResult, node.children) : undefined;
@@ -251,7 +323,8 @@ function projectScope(outcome: ParentOutcome, children: readonly Node[], deliver
     const nestedDelivery = deliveredScope && {receipt: deliveredScope, allowRendererInputs: input !== undefined};
     const preview = delivery?.receipt.previews?.get(record);
     const callPath = [...path, index + 1];
-    const descendants = known && projectScope(known.outcome, node.children, nestedDelivery, callPath, describe);
+    const descendants = known && projectScope(known.outcome, node.children, nestedDelivery, callPath, describe,
+      native ? undefined : savedChild);
     if (known && descendants) {
       rows.push(...descendants.rows);
       scripts.push(...descendants.scripts);
@@ -288,24 +361,53 @@ function projectScope(outcome: ParentOutcome, children: readonly Node[], deliver
   return {rows, scripts};
 }
 
+// Compare adjacent verified inventories, independently of renderer evidence or the last painted rows.
+class ActivityDisclosures {
+  readonly root: symbol;
+  private readonly entries = new Map<string, {name: string; parent: symbol; key: symbol; call: boolean; script?: symbol}>();
+
+  constructor(children: readonly Node[], activity: PlacedActivity, previous?: ActivityDisclosures) {
+    this.root = previous?.root ?? Symbol();
+    const calls = new Set(activity.rows.map(({row}) => row.record.id));
+    const scripts = new Set(activity.scripts.map(script => script.id));
+
+    const visit = (nodes: readonly Node[], parent: symbol) => {
+      for (const {record: {id, name}, children} of nodes) {
+        const candidate = previous?.entries.get(id);
+        const prior = candidate?.parent === parent && candidate.name === name ? candidate : undefined;
+        const call = calls.has(id);
+        const key = prior?.call === call ? prior.key : Symbol();
+
+        // The enclosing scope can survive even if its optional Script details disappear.
+        const script = scripts.has(id) ? prior?.script ?? Symbol() : undefined;
+        this.entries.set(id, {name, parent, key, call, ...(script ? {script} : {})});
+        if (!call) visit(children, key);
+      }
+    };
+    visit(children, this.root);
+  }
+
+  key(id: string): symbol {
+    const entry = this.entries.get(id)!;
+    return entry.script ?? entry.key;
+  }
+}
+
 export function readCodeActivity(id: string, native: boolean, source: Record<string, unknown>,
-  capture: CodeActivityCapture | undefined, describe?: DescribeChild): CodeActivity | undefined {
-  const inventory = source.nestedCalls;
-  if (!isRecord(inventory) || !Array.isArray(inventory.calls) || inventory.calls.length > MAX_RECORDED_ACTIVITY ||
-      typeof inventory.complete !== "boolean") return undefined;
-  const recorded = readRecordedActivity(inventory.calls);
-  if (!recorded?.length || recorded.some(({record}) => record.status === "running")) return undefined;
-  const live = capture?.witnesses(source, recorded);
+  capture: CodeActivityCapture | undefined, describe?: DescribeChild, savedChild?: SavedChild,
+  previous?: ActivityDisclosures): ActivityRevision | undefined {
+  const tree = activityTree(id, source, capture);
+  if (!tree || (!tree.consecutive && !previous)) return undefined;
+  const {children, consecutive} = tree;
+  const proof = receipt(native, source, children);
+  if (!proof) return undefined;
 
-  // Below the recorder's count limit, omitted arguments can be the only missing data.
-  const argumentsOmitted = recorded.length < MAX_RECORDED_ACTIVITY && inventory.calls.some(row =>
-    isRecord(row) && row.arguments === undefined && typeof row.argumentsBytes === "number" && row.argumentsBytes > 0);
-  if (!inventory.complete && !live && !argumentsOmitted) return undefined;
-
-  const children = makeInventory(id, recorded, live);
-  const proof = children && receipt(native, source, children);
-  const activity = proof && projectScope(proof.outcome, children, {receipt: proof, allowRendererInputs: true}, [], describe);
-  if (!proof || !activity) return undefined;
-  return {rows: activity.rows.map(({row}) => row), scripts: activity.scripts,
-    outcome: proof.outcome, output: proof.output};
+  // A gap can leave identifiable siblings, but cannot establish adjacency or supply a renderer.
+  const activity = projectScope(proof.outcome, children, {receipt: proof, allowRendererInputs: consecutive}, [],
+    consecutive ? describe : undefined, consecutive ? savedChild : undefined);
+  if (!activity) return undefined;
+  const disclosures = new ActivityDisclosures(children, activity, previous);
+  const publication = consecutive ? {rows: activity.rows.map(({row}) => row), scripts: activity.scripts,
+    disclosures, outcome: proof.outcome, output: proof.output} : undefined;
+  return {disclosures, publication};
 }

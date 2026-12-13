@@ -1,6 +1,7 @@
 import { isRecord } from "../intent.js";
 import { toolDurationMs } from "../tool-duration.js";
-import { scriptOutput, type OutputBlock, type OutputPart, type OutputWitness, type ScriptOutput } from "./output.js";
+import { reconcileOutput, scriptOutput, type OutputBlock, type OutputDelivery, type OutputPart,
+  type OutputWitness, type ScriptOutput } from "./output.js";
 export { scriptOutput } from "./output.js";
 export type { OutputBlock, ScriptOutput } from "./output.js";
 
@@ -29,11 +30,11 @@ export interface MatchedTerminal {
   readonly terminal: EvidenceHandle;
 }
 interface Invocation {
+  readonly parent: string;
   readonly name: string;
   readonly request: EvidenceHandle;
   terminal?: EvidenceHandle;
 }
-type CompleteInvocation = Readonly<Invocation & { terminal: EvidenceHandle }>;
 
 export interface ParentOutcome {
   readonly isError: boolean;
@@ -95,25 +96,38 @@ export class CodemodeFacts {
   private current: readonly ActivityRecord[] | undefined;
   private currentById = new Map<string, ActivityRecord>();
   private readonly disclosureKeys = new WeakMap<ActivityRecord, symbol>();
-  private outputValue: ScriptOutput | undefined;
+  private outputValue: OutputDelivery | undefined;
   private outcomeValue: ParentOutcome | undefined;
   private saved: SavedCodeInvocation | undefined;
   revision = 0;
 
   constructor(readonly parentId: string) {}
-  sealSaved(saved: SavedCodeInvocation, matches: (record: ActivityRecord, invocation: CompleteInvocation) => boolean): void {
-    this.currentById.clear();
-    for (const record of saved.records ?? []) {
+  /** A nested exec can verify flat rows without admitting a single list of nested items. */
+  sealSaved(saved: SavedCodeInvocation | undefined, records: Iterable<ActivityRecord>,
+    match: (record: ActivityRecord, invocation: Readonly<Invocation>) => "terminal" | "scope" | undefined): void {
+    const ids = new Map<string, ActivityRecord>();
+    for (const record of records) {
       const id = this.realId(record);
-      const invocation = id ? this.invocations.get(id) : undefined;
-      if (id && invocation && invocation.name === record.name && invocation.terminal &&
-          matches(record, { ...invocation, terminal: invocation.terminal })) this.currentById.set(id, record);
+      if (!id) continue;
+      this.inheritDisclosure(record, this.currentById.get(id));
+      ids.set(id, record);
+
+      const invocation = this.invocations.get(id);
+      if (!invocation) continue;
+      const linked = invocation.parent === this.parentId || (ids.has(invocation.parent) && this.invocations.has(invocation.parent));
+      // A scope with a revoked aggregate can continue to link its children. A pending call cannot.
+      const completed = invocation.terminal || this.currentById.get(id)?.status === record.status;
+      const evidence = linked && completed && invocation.name === record.name ? match(record, invocation) : undefined;
+      if (!evidence) this.invocations.delete(id);
+      else if (evidence === "scope") delete invocation.terminal;
     }
-    for (const id of this.invocations.keys()) if (!this.currentById.has(id)) this.invocations.delete(id);
+    for (const id of this.invocations.keys()) if (!ids.has(id)) this.invocations.delete(id);
+
+    this.currentById = ids;
     this.saved = saved;
-    this.current = saved.records;
-    this.outputValue = saved.output;
-    this.outcomeValue = saved.outcome;
+    this.current = saved?.records;
+    this.outputValue = reconcileOutput(this.outputValue, saved?.output);
+    this.outcomeValue = saved?.outcome;
     this.sealed = this.captureClosed = true;
     this.ambiguous.clear();
     this.revision++;
@@ -132,7 +146,7 @@ export class CodemodeFacts {
       return id.startsWith(prefix) && /^[1-9]\d*$/.test(id.slice(prefix.length));
     }) ?? false;
   }
-  get output(): ScriptOutput | undefined { return this.outputValue; }
+  get output(): OutputDelivery | undefined { return this.outputValue; }
   get outcome(): ParentOutcome | undefined { return this.outcomeValue; }
   get hasLiveEvidence(): boolean { return this.invocations.size > 0 || this.outputValue?.partition === "observed"; }
   get available(): boolean { return this.saved !== undefined || this.current !== undefined; }
@@ -141,6 +155,10 @@ export class CodemodeFacts {
   get final(): boolean { return this.sealed; }
   private realId(record: ActivityRecord): string | undefined {
     return record.id === `${this.parentId}/?` ? undefined : record.id;
+  }
+
+  private inheritDisclosure(record: ActivityRecord, predecessor: ActivityRecord | undefined): void {
+    if (predecessor?.name === record.name) this.disclosureKeys.set(record, this.disclosureKey(predecessor));
   }
 
   disclosureKey(record: ActivityRecord): symbol {
@@ -152,28 +170,29 @@ export class CodemodeFacts {
     return key;
   }
 
-  start(id: string, name: string, request: EvidenceHandle): boolean {
+  start(id: string, name: string, request: EvidenceHandle, parent = this.parentId): boolean {
     if (this.captureClosed || this.ambiguous.has(id)) return false;
     if (this.invocations.has(id)) {
       this.invocations.delete(id); this.ambiguous.add(id); this.revision++;
       return false;
     }
-    this.invocations.set(id, { name, request });
+    this.invocations.set(id, { parent, name, request });
     return true;
   }
 
-  end(id: string, name: string, terminal: EvidenceHandle): boolean {
+  end(id: string, name: string, terminal: EvidenceHandle, parent = this.parentId): boolean {
     if (this.captureClosed) return false;
     const invocation = this.invocations.get(id);
-    if (!invocation || invocation.name !== name || invocation.terminal) return false;
+    if (!invocation || invocation.parent !== parent || invocation.name !== name || invocation.terminal) return false;
     invocation.terminal = terminal;
     this.revision++;
     return true;
   }
 
-  pendingRequest(id: string, name: string): EvidenceHandle | undefined {
+  pendingRequest(id: string, name?: string): EvidenceHandle | undefined {
     const invocation = this.invocations.get(id);
-    return !this.captureClosed && invocation?.name === name && !invocation.terminal ? invocation.request : undefined;
+    return !this.captureClosed && invocation && (name === undefined || invocation.name === name) && !invocation.terminal
+      ? invocation.request : undefined;
   }
 
   closeCapture(): void { this.captureClosed = true; }
@@ -207,8 +226,7 @@ export class CodemodeFacts {
       }
       if (id) ids.set(id, record);
 
-      const predecessor = previous ?? (this.sealed && id ? this.currentById.get(id) : undefined);
-      if (predecessor?.name === record.name) this.disclosureKeys.set(record, this.disclosureKey(predecessor));
+      this.inheritDisclosure(record, previous ?? (this.sealed && id ? this.currentById.get(id) : undefined));
       if (!this.sealed) this.known.set(record.ordinal, priorId && !id ? previous! : record);
     }
     this.current = records;
@@ -216,7 +234,7 @@ export class CodemodeFacts {
     if (!isPartial) {
       this.closeCapture();
       this.sealed = true;
-      this.outputValue = scriptOutput(result, witness, this.outputValue);
+      this.outputValue = reconcileOutput(this.outputValue, scriptOutput(result, witness));
       this.outcomeValue = Object.freeze({ isError: isRecord(result) && result.isError === true, durationMs: toolDurationMs(result, false) });
       for (const [id, invocation] of this.invocations) if (ids.get(id)?.name !== invocation.name) this.invocations.delete(id);
       this.known.clear(); this.ambiguous.clear();
@@ -226,9 +244,16 @@ export class CodemodeFacts {
 
   matched(record: ActivityRecord): MatchedTerminal | undefined {
     if (this.invalid || this.current?.[record.ordinal] !== record) return undefined;
+    return this.matchedChild(record);
+  }
+
+  matchedChild(record: ActivityRecord): MatchedTerminal | undefined {
     const id = this.realId(record);
-    const invocation = id && this.invocations.get(id);
-    if (!id || !invocation || invocation.name !== record.name || !invocation.terminal) return undefined;
+    if (this.invalid || !id) return undefined;
+    const current = this.currentById.get(id);
+    if (current?.name !== record.name || current.status !== record.status) return undefined;
+    const invocation = this.invocations.get(id);
+    if (!invocation || invocation.name !== record.name || !invocation.terminal) return undefined;
     return Object.freeze({ [terminalBrand]: this, id, name: record.name, request: invocation.request, terminal: invocation.terminal });
   }
 
@@ -244,7 +269,11 @@ export class CodemodeFacts {
       ("segments" in output && this.outputValue?.parts?.[output.ordinal] === output));
   }
 
-  savedPreview(record: ActivityRecord): SavedActivityPreview | undefined { return this.saved?.previews.get(record); }
+  savedPreview(source: ActivityRecord | MatchedTerminal): SavedActivityPreview | undefined {
+    if (!(terminalBrand in source)) return this.saved?.previews.get(source);
+    const record = this.currentById.get(source.id);
+    return record && this.owns(source) ? this.saved?.previews.get(record) : undefined;
+  }
   ownsPreview(preview: SavedActivityPreview): boolean {
     const record = this.current?.[preview.ordinal];
     return record !== undefined && this.savedPreview(record) === preview;

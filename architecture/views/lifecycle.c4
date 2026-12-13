@@ -13,8 +13,9 @@ views {
     pi.agent -> transcript.code.sources 'message_end on the parent result: mark the bound source dirty'
     pi.agent -> pi.session 'Append the finalized tool result and nested records'
     pi.agent -> transcript.code.sources 'turn_end or agent_end: settle against the saved source'
+    transcript.code.sources -> pi.session 'Check the active tip and index any new entries, even if a prior display read found no result'
     transcript.code.sources -> transcript.rows 'Observe the affected native mount identities in one read'
-    transcript.code.sources -> pi.session 'Read the saved parent result and corroborating child trace'
+    transcript.code.sources -> pi.session 'Check the current result at the indexed position and its child trace'
     transcript.code.sources -> transcript.code.facts 'Publish normalized records; keep only corroborated child handles'
     transcript.code.sources -> transcript.code.items 'Notify the settled Code scope'
     transcript.code.items -> transcript.code.sources 'Request the matched child body while its row can still be folded'
@@ -24,9 +25,10 @@ views {
     transcript.code.bodies -> pi.tui 'Host both call and result components with that definition'
     operator -> transcript.code.items 'Expand the child to reveal its prepared body'
 
-    pi.agent -> transcript.code.sources 'On tree or compaction change, release provisional capture and reconcile the current branch'
-    transcript.code.sources -> transcript.code.facts 'Withdraw evidence whose source is no longer current'
-    transcript.code.sources -> transcript.code.items 'Invalidate retired bodies instead of restoring discarded results'
+    pi.agent -> transcript.code.sources 'On tree or compaction change, release provisional capture and reset the branch index'
+    transcript.code.sources -> pi.session 'Rebuild parent links and historical declarations together for mounted cards'
+    transcript.code.sources -> transcript.code.facts 'Recheck the saved entry and retire unsupported evidence'
+    transcript.code.sources -> transcript.code.items 'Refresh bodies and keep folds for surviving calls and unchanged output'
   }
 
   dynamic view retained-code-display {
@@ -111,11 +113,12 @@ views {
 
     pi.agent -> transcript.code.sources 'Observe nested activity and the result for each current scope'
     transcript.code.sources -> pi.session 'Read the linked record when the invocation is saved'
-    transcript.code.sources -> transcript.code.facts 'Publish current scoped facts; revoke withdrawn evidence'
+    transcript.code.sources -> transcript.code.facts 'Publish current scoped facts; revoke withdrawn evidence and update flat disclosure keys before the next draw'
     operator -> transcript.rows 'Draw or navigate the transcript'
     transcript.rows -> transcript.mountedOrder 'Resolve native sources in complete chat order'
     transcript.rows -> transcript.code.items 'Request each scope’s contribution'
     transcript.code.items -> transcript.code.sources 'Read current activity for this parent and delivery'
+    transcript.code.sources -> transcript.code.facts 'At each saved exec level, match its direct calls against retained evidence and the current delivery'
     transcript.code.items -> transcript.code.sources 'Request a body for a completed call with verified input'
     transcript.code.sources -> transcript.code.bodies 'Supply current input readers and the ownership check'
     transcript.code.items -> transcript.rows 'Return promoted calls with optional script details, or retain the parent'

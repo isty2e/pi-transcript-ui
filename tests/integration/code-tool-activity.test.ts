@@ -482,6 +482,66 @@ it("restores promoted call and script folds independently after Original", async
   expect(starts).toHaveLength(count);
 });
 
+it.each(["direct", "agent_end"])("observes a native card replacement between draws (%s)", async update => {
+  const {host, result, starts} = await runNestedActivity(false, "flat", {onlyRead: true, noGrouping: true});
+  const count = starts.length;
+  expect(click(host, host.lines(), /Read .*?b\.txt/)?.handled).toBe(true);
+  expect(host.render()).toMatch(/▾ Read .*?b\.txt/);
+
+  if (update === "direct") {
+    const card = host.mode.chatContainer.children.map(slot => Reflect.get(slot, "original") ?? slot)
+      .find(tool => tool instanceof ToolExecutionComponent && Reflect.get(tool, "toolCallId") === "code");
+    if (!(card instanceof ToolExecutionComponent)) throw new Error("Expected a mounted Codemode call");
+    const {nestedCalls, details} = result;
+    if (!nestedCalls || !details || typeof details !== "object" || !("calls" in details) || !Array.isArray(details.calls))
+      throw new Error("Expected native call records");
+
+    const recorded = nestedCalls.calls, reported = details.calls;
+    Object.assign(nestedCalls, {calls: []});
+    details.calls = [];
+    card.updateResult(result, false);
+    Object.assign(nestedCalls, {calls: recorded});
+    details.calls = reported;
+    card.updateResult(result, false);
+  } else {
+    const entry = host.manager.getBranch().find(row => row.type === "message" && row.message === result);
+    if (entry?.type !== "message") throw new Error("Expected the saved Codemode result");
+    const settle = () => host.owner.session.extensionRunner.emit({type: "agent_end", messages: []});
+    entry.message = {...result, nestedCalls: {complete: true, calls: []}, details: {calls: []}};
+    await settle();
+    entry.message = result;
+    await settle();
+  }
+
+  expect(host.render()).toMatch(/▸ Read .*?b\.txt/);
+  expect(click(host, host.lines(), /Read .*?b\.txt/)?.handled).toBe(true);
+  expect(host.render()).toMatch(/▾ Read .*?b\.txt/);
+  expect(starts).toHaveLength(count);
+});
+
+it("retires a replaced flat script and its children without resetting their siblings", async () => {
+  const {host, result} = await runNestedActivity(false, "flat", {outerExec: true, noGrouping: true, showCodeSections: true});
+  host.draw();
+  const leaf = host.manager.getLeafId(), runner = host.owner.session.extensionRunner;
+  const recheck = () => runner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
+  const inner = result.nestedCalls!.calls.find(call => call.id === "code/2")!;
+  for (const pattern of [/Read .*?b\.txt/, /Read .*?d\.txt/, /Script details — exec/, /Script details$/])
+    expect(click(host, host.lines(), pattern)?.handled).toBe(true);
+  const before = host.render();
+  for (const label of ["FILE b", "FILE d", "INNER OUTPUT ONLY", "OUTER PRINT ONLY"]) expect(before).toContain(label);
+
+  Object.assign(inner, {name: "other_exec"});
+  await recheck();
+  Object.assign(inner, {name: "exec"});
+  await recheck();
+
+  const after = host.render();
+  expect(after).toContain("FILE b");
+  expect(after).toContain("OUTER PRINT ONLY");
+  expect(after).toContain("▸ Script details — exec");
+  expect(after).not.toMatch(/FILE d|INNER OUTPUT ONLY/);
+});
+
 it("keeps the flat layout a profile choice and switches layouts without changing Pi's invocations", async () => {
   const {host, result} = await runNestedActivity(false, "items", {showCodeSections: true});
   const original = structuredClone(result);

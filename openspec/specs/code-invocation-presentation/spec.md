@@ -251,6 +251,44 @@ Children SHALL retain Pi's selected call and result bodies in place with their c
 - **WHEN** revised Script output places a different section at a previously displayed position, even with the same printed number
 - **THEN** that section does not inherit the former section's open state or pending click
 
+#### Scenario: Recheck Script output before a click finishes
+
+- **WHEN** Pi delivers the same Script output again, whether combined, a single return value or multiple sections
+- **THEN** each section keeps its open or closed state, and a pending click controls the same visible section whether or not Pi has redrawn it
+- **AND** if Pi replaces the output instead, even a single replacement does not inherit the old section's open state or pending click
+
+#### Scenario: Pi rechecks a mounted saved Code invocation
+
+- **WHEN** a branch or compaction event rechecks the same saved exec entry on the same mounted card in Separate (nested)
+- **THEN** Call, surviving child calls and unchanged Script output keep their independent open or closed states
+- **AND** a child whose retained request and result still match the saved delivery keeps its selected renderer and local controls
+- **AND** if that evidence no longer matches, only the current saved request, preview or status can supply the child body
+
+#### Scenario: Promote a verified saved child to a flat row
+
+- **WHEN** Separate (flat) shows a child verified for the same mounted exec, even after a layout change or an equivalent copy of the recorded calls
+- **THEN** the row offers the selected call and result renderers without re-executing the tool
+- **AND** rechecking the same saved entry preserves the visible renderer and its local controls while the request and result still match
+- **AND** a changed or withdrawn result loses its renderer without affecting verified siblings, even if the old value later returns
+
+#### Scenario: Pi replaces the saved result of a mounted exec
+
+- **WHEN** Pi saves or rechecks the same linked entry with a new copy of the content, details or recorded calls
+- **THEN** Separate (flat) uses the current saved values and keeps controls for calls whose evidence still matches
+
+#### Scenario: Recheck a saved exec that calls another exec
+
+- **WHEN** Separate (flat) shows tools from both scripts and one result inside the inner script changes
+- **THEN** the other tools keep their verified bodies and controls, whether the inner or outer script called them
+- **AND** if the inner request no longer matches, its tools lose their verified bodies without affecting the outer script’s other calls
+
+#### Scenario: A flat disclosure disappears between draws
+
+- **WHEN** a card update or session recheck removes or renames a promoted call or script and a later update restores its ID and name
+- **THEN** the replacement inherits neither the old fold nor a pending click, even if Pi never drew the intermediate state or the user was in Original
+- **AND** an independently identified call keeps its fold when only its result changes or a sibling disappears, even if that sibling came first
+- **AND** a pending click on that surviving call still applies if the same header remains on screen
+
 #### Scenario: Return to the same flat activity
 
 - **WHEN** a user switches to Original and back to Separate (flat) for the same invocation, even if Pi rechecks its saved result in between
