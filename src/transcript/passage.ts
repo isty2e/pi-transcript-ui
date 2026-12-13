@@ -1,6 +1,7 @@
 import * as Pi from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
 import { isRecord } from "../intent.js";
+import { NativeMethods } from "./hooks.js";
 import { messagePaint, nativeMessageLine } from "./messages.js";
 
 export interface PassageLine {
@@ -17,14 +18,14 @@ export interface Passage {
   readonly lines: readonly PassageLine[];
 }
 
-interface Paint {
+type Paint = {
   readonly width: number;
   readonly children: readonly Component[];
-  readonly parts: readonly (readonly string[])[];
-  readonly offsets?: readonly number[];
-  readonly heights?: readonly number[];
   readonly total: number;
-}
+} & (
+  | { readonly parts: readonly (readonly string[])[]; readonly offsets?: readonly number[]; readonly heights?: readonly number[] }
+  | { readonly lines: readonly string[]; readonly base: number; readonly offsets: readonly number[]; readonly heights: readonly number[] }
+);
 
 // Read the last layout, never the mutable children getter (which can unwindow the chat).
 export function lastPaint(container: Component): Paint | undefined {
@@ -39,8 +40,25 @@ export function lastPaint(container: Component): Paint | undefined {
   return undefined;
 }
 
+// Older Pi records only the component and height of each child. Index the flat
+// document on demand rather than copying its lines or rendering a child again.
+function flatPaint(frame: unknown, lines: readonly string[], base: number, total: number): Paint | undefined {
+  if (!isRecord(frame) || typeof frame.width !== "number" || !Array.isArray(frame.children)) return;
+  const children: Component[] = [], offsets: number[] = [], heights: number[] = [];
+  let y = 0;
+  for (const entry of frame.children) {
+    if (typeof entry?.component?.render !== "function" || !Number.isSafeInteger(entry.height) || entry.height < 0) return;
+    children.push(entry.component);
+    offsets.push(y);
+    heights.push(entry.height);
+    y += entry.height;
+  }
+  if (y !== total) return;
+  return { width: frame.width, children, heights, offsets, total, lines, base };
+}
+
 function height(paint: Paint, i: number): number {
-  return paint.heights?.[i] ?? paint.parts[i]!.length;
+  return "parts" in paint ? paint.heights?.[i] ?? paint.parts[i]!.length : paint.heights[i]!;
 }
 
 function offset(paint: Paint, i: number): number {
@@ -51,21 +69,59 @@ function offset(paint: Paint, i: number): number {
 }
 
 function firstContent(paint: Paint, i: number, start: number, end: number): number | undefined {
-  const lines = paint.parts[i];
+  const lines = "parts" in paint ? paint.parts[i] : paint.lines;
   if (!lines) return;
+  const base = "parts" in paint ? 0 : paint.base + paint.offsets[i]!;
   for (let j = start; j < end; j++) {
-    const line = lines[j];
+    const line = lines[base + j];
     if (typeof line === "string" && stripTerminalSequences(line).trim()) return j;
   }
   return undefined;
 }
 
-function layout(document: Component, chat: Component) {
-  const parent = lastPaint(document), paint = lastPaint(chat);
-  if (!parent || !paint || paint.width !== parent.width) return;
-  const at = parent.children.indexOf(chat);
-  if (at < 0 || parent.children.lastIndexOf(chat) !== at) return;
-  return { paint, start: offset(parent, at) };
+interface Layout {
+  readonly paint: Paint;
+  readonly start: number;
+  readonly documentHeight: number;
+}
+
+export function observePassageLayout(document: Component, chat: Component) {
+  const methods = new NativeMethods(document, ["render"]);
+  let active = true;
+  let flat: { parent: unknown; inner: unknown; lines: readonly string[] } | undefined;
+  if ("mouseLayout" in document && "mouseLayout" in chat && !("rendered" in document || "childLines" in document)
+      && Object.isExtensible(document) && !Object.hasOwn(document, "render")) {
+    // During updateLayout the screen still points at the previous document.
+    const render = document.render;
+    methods.install("render", function (this: Component, width: number) {
+      const lines = render.call(this, width);
+      if (active && this === document) flat = { parent: document.mouseLayout, inner: chat.mouseLayout, lines };
+      return lines;
+    });
+  }
+
+  function current(): Layout | undefined {
+    if (flat && (flat.parent !== Reflect.get(document, "mouseLayout") || flat.inner !== Reflect.get(chat, "mouseLayout"))) return;
+    const parent = flat ? flatPaint(flat.parent, flat.lines, 0, flat.lines.length) : lastPaint(document);
+    if (!parent) return;
+    const at = parent.children.indexOf(chat);
+    if (at < 0 || parent.children.lastIndexOf(chat) !== at) return;
+
+    const start = offset(parent, at);
+    const paint = flat ? flatPaint(flat.inner, flat.lines, start, height(parent, at)) : lastPaint(chat);
+    if (!paint || paint.width !== parent.width) return;
+    return { paint, start, documentHeight: parent.total };
+  }
+
+  return {
+    current,
+    reset() { flat = undefined; },
+    release() {
+      active = false;
+      flat = undefined;
+      return methods.release();
+    },
+  };
 }
 
 function readable(child: Component): boolean {
@@ -89,8 +145,7 @@ export function* uniquePassageLines(paint: Paint, lines: readonly PassageLine[])
   }
 }
 
-export function capturePassage(document: Component, chat: Component, top: number, rows: number): Passage | undefined {
-  const frame = layout(document, chat);
+export function capturePassage(frame: Layout | undefined, top: number, rows: number): Passage | undefined {
   if (!frame) return;
   const { paint, start } = frame;
   const lines: PassageLine[] = [];
@@ -123,8 +178,7 @@ export function capturePassage(document: Component, chat: Component, top: number
   return unique.length ? { width: paint.width, lines: unique } : undefined;
 }
 
-export function locatePassage(document: Component, chat: Component, passage: Passage, rows: number): number | undefined {
-  const frame = layout(document, chat);
+export function locatePassage(frame: Layout | undefined, passage: Passage, rows: number): number | undefined {
   if (!frame || frame.paint.width !== passage.width) return;
   const { paint, start } = frame;
   for (const {line: saved, index: i} of uniquePassageLines(paint, passage.lines)) {

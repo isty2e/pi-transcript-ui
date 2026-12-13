@@ -4,7 +4,7 @@ import type { TranscriptAppearance } from "../transcript-appearance.js";
 import { NativeMethods, reportSafely, type CleanupOutcome } from "./hooks.js";
 import { messageWindow } from "./native-chat.js";
 import { observeSearch } from "./native-search.js";
-import { capturePassage, lastPaint, locatePassage, type Passage } from "./passage.js";
+import { capturePassage, locatePassage, observePassageLayout, type Passage } from "./passage.js";
 import { observeWindow } from "./window-movement.js";
 import { prepareReturn, projectWindow } from "./window-reflow.js";
 
@@ -49,6 +49,7 @@ export function observeReading(host: unknown, report: (error: unknown) => void) 
   if (!supported(host)) return;
   const mode = host, chat = mode.chatContainer, document = mode.documentContainer;
   const methods = new NativeMethods(mode, ["setToolsExpanded", "switchTuiMode"]);
+  const layout = observePassageLayout(document, chat);
   let viewMethods: NativeMethods | undefined;
   let releaseSearch: ReturnType<typeof observeSearch>;
   let movement: ReturnType<typeof observeWindow>;
@@ -87,6 +88,7 @@ export function observeReading(host: unknown, report: (error: unknown) => void) 
     reset();
     view = undefined;
     if (viewMethods) release(viewMethods.release());
+    release(layout.release());
     release(methods.release());
   }
 
@@ -132,7 +134,7 @@ export function observeReading(host: unknown, report: (error: unknown) => void) 
   function capture() {
     const screen = mode.renderer;
     if (!view || !available(screen, view) || view.isFollowingEnd) return reset();
-    passage ??= capturePassage(document, chat, view.scrollTop, screen.terminal.rows);
+    passage ??= capturePassage(layout.current(), view.scrollTop, screen.terminal.rows);
   }
 
   function change(action: () => void) {
@@ -176,8 +178,10 @@ export function observeReading(host: unknown, report: (error: unknown) => void) 
         if (!passage || !available(screen, this) || following && !changing) return reset();
         if (pending) {
           // Pi-Bolt also reports estimated heights while shifting the resident window.
-          if (changing && (Reflect.get(chat, "isHoldingBack") || lastPaint(document)?.total !== args[0])) return;
-          const top = locatePassage(document, chat, passage, screen.terminal.rows);
+          if (changing && Reflect.get(chat, "isHoldingBack")) return;
+          const frame = layout.current();
+          if (changing && frame?.documentHeight !== args[0]) return;
+          const top = locatePassage(frame, passage, screen.terminal.rows);
           if (!changing) pending = false;
           if (top === undefined) {
             if (!changing) reset();
@@ -245,7 +249,7 @@ export function observeReading(host: unknown, report: (error: unknown) => void) 
   }
 
   return {
-    reset() { reset(); movement?.reset(); },
+    reset() { reset(); layout.reset(); movement?.reset(); },
     dispose,
     apply(previous: TranscriptAppearance, next: TranscriptAppearance, apply: () => void) {
       if (!current() || mode.renderer.mode !== "fullscreen") return apply();

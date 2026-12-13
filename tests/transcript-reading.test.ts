@@ -28,9 +28,9 @@ function reader() {
     },
     switchTuiMode(target: string) { this.renderer = { ...renderer, mode: target }; return true; },
   };
+  const reading = observeReading(mode, error => { throw error; })!;
   draw();
   view.scrollTo(10);
-  const reading = observeReading(mode, error => { throw error; })!;
   const apply = (n: number) => reading.apply(resolveAppearance(), resolveAppearance(), () => resize(n));
   return { mode, chat, view, apply, draw, reading, passage };
 }
@@ -50,6 +50,23 @@ it("keeps the desired row through clamping, menu closure and output arriving bel
   apply(10);
   draw();
   expect(view.scrollTop).toBe(10);
+});
+
+it("keeps the first nonblank row without repainting children to find it", () => {
+  const { view, chat, passage, apply, draw } = reader();
+  let padding = 1, paints = 0;
+  passage.render = () => {
+    paints++;
+    return [...Array<string>(padding).fill("  "), "same"];
+  };
+  chat.addChild(new Spacer(20));
+  draw();
+  view.scrollTo(12);
+  apply(18);
+  padding = 0;
+  draw();
+  expect(view.scrollTop).toBe(19);
+  expect(paints).toBe(2);
 });
 
 it("corrects a synchronous bulk paint and yields to navigation before the next layout", () => {
@@ -80,7 +97,7 @@ it.each(["before", "during", "after"])("keeps the original passage when applying
 });
 
 it("leaves native positioning alone after replacement, ambiguity, search or retirement", () => {
-  for (const reason of ["replace", "duplicateBefore", "duplicateAfter", "search", "retire"]) {
+  for (const reason of ["replace", "duplicateBefore", "duplicateAfter", "search", "reset", "retire"]) {
     const { mode, chat, view, apply, draw, reading, passage } = reader();
     if (reason === "duplicateBefore") {
       chat.children[0] = passage;
@@ -91,11 +108,15 @@ it("leaves native positioning alone after replacement, ambiguity, search or reti
     if (reason === "duplicateBefore") chat.children[0] = { ...passage };
     if (reason === "duplicateAfter") chat.addChild(passage);
     if (reason === "search") mode.renderer.activeSearch = true;
+    if (reason === "reset") reading.reset();
     if (reason === "retire") {
       const later = () => view.scrollTo(1);
+      const render = mode.documentContainer.render.bind(mode.documentContainer);
       view.scrollToEnd = later;
+      mode.documentContainer.render = width => [...render(width), "later extension"];
       reading.dispose();
       expect(view.scrollToEnd).toBe(later);
+      expect(mode.documentContainer.render(80).at(-1)).toBe("later extension");
     }
     draw();
     expect(view.scrollTop, reason).toBe(10);

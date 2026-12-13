@@ -1,23 +1,42 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 let dir: string;
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), "transcript-index-")); vi.stubEnv("PI_TRANSCRIPT_UI_SETTINGS", join(dir, "settings.json")); });
 afterEach(async () => { vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); });
 import { Container, type Component } from "@earendil-works/pi-tui";
-import { initTheme, ToolExecutionComponent, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { DefaultResourceLoader, initTheme, SettingsManager, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import transcriptUi from "../src/index.js";
 import packageMetadata from "../package.json" with { type: "json" };
 
-it("reports the package version in command help", async () => {
-  const registerCommand = vi.fn<ExtensionAPI["registerCommand"]>();
-  transcriptUi({ on: vi.fn(), registerCommand, registerShortcut: vi.fn() } as never);
-  const command = registerCommand.mock.calls.find(([name]) => name === "transcript-ui")?.[1];
-  if (!command) throw new Error("Transcript UI command was not registered");
-  const notify = vi.fn();
-  await command.handler("help", { hasUI: true, ui: { notify } } as never);
-  expect(notify).toHaveBeenCalledWith(expect.stringContaining(`pi-transcript-ui ${packageMetadata.version}\n`), "info");
+it("updates command help when Pi reloads a package replaced at the same path", async () => {
+  const installation = join(dir, "package");
+  await cp(new URL("../src/", import.meta.url), join(installation, "src"), { recursive: true });
+  const install = (version: string) =>
+    writeFile(join(installation, "package.json"), JSON.stringify({ ...packageMetadata, version }));
+  const loader = new DefaultResourceLoader({
+    cwd: dir, agentDir: dir, settingsManager: SettingsManager.inMemory(), additionalExtensionPaths: [installation],
+    noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
+  });
+
+  async function checkHelp(args: string, version: string) {
+    const { extensions, errors } = loader.getExtensions();
+    expect(errors).toEqual([]);
+    const command = extensions[0]?.commands.get("transcript-ui");
+    if (!command) throw new Error("Transcript UI command was not registered");
+    const notify = vi.fn();
+    await command.handler(args, { hasUI: true, ui: { notify } } as never);
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining(`pi-transcript-ui ${version}\n`), "info");
+  }
+
+  await install("0.0.1");
+  await loader.reload();
+  await install(packageMetadata.version);
+  await checkHelp("", "0.0.1");
+  await loader.reload();
+  await checkHelp("", packageMetadata.version);
+  await checkHelp("help", packageMetadata.version);
 });
 
 it("attaches through the widget without registering/replacing tools, schemas, editor or footer", async () => {

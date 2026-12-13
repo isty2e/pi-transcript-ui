@@ -12,7 +12,11 @@ pi-transcript-ui presents messages, tool activity and compaction checkpoints in 
 | 1.1.0 | Shared UI, session and compaction tests, structured prompts and native codemode execution |
 | 0.85.1 | Shared UI, session and compaction tests and legacy string prompts; no native codemode |
 
-Opt-in checks on Pi-Bolt use a memory terminal. Set `PI_TRANSCRIPT_UI_TEST_BOLT` to a Pi-Bolt executable to run them locally; CI runs the stock Pi suites. The checks exercise appearance, reply and tool compaction, disclosure, image rendering, Codemode renderer dispatch, and [display mode changes](#pi-bolt).
+All three Pi suites test reading position when you change profiles, toggle tool output or switch display modes.
+
+Before publishing to npm, CI runs the stock Pi suites and checks Pi-Bolt 1.4.9 in a memory terminal. The saved-session test loads the extension from the npm tarball and checks grouping, checkpoints, tool navigation and expanded output in regular and fullscreen modes.
+
+To run the Pi-Bolt tests locally, set `PI_TRANSCRIPT_UI_TEST_BOLT` to the absolute path of the Pi-Bolt executable and run `npm test`. The tests also cover appearance, reply and tool compaction, image rendering, Codemode renderer dispatch and [display mode changes](#pi-bolt).
 
 The SDK-based suites use matching versions of their Pi runtime dependencies, including core, AI and TUI, plus codemode and MCP where present. Vitest isolates test execution and binds this extension to the selected SDK/TUI. Compatibility hosts share a focused set of grouping, navigation, fullscreen input, transcript search and session/prompt checks. Unit, parser, detailed formatting and publication-workflow tests run only on the primary host.
 

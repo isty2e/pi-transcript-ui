@@ -369,6 +369,12 @@ On compatible native hosts, applying a transcript profile, toggling all tool out
 - **WHEN** the transcript is replaced or no surviving passage can be matched unambiguously
 - **THEN** the extension leaves positioning to Pi rather than guessing from text, call IDs or old coordinates
 
+#### Scenario: Read an earlier message on an older native Pi release
+
+- **WHEN** a reader has scrolled up in fullscreen on Pi 0.85.1 or 1.1.0 and changes profiles, toggles all tool outputs or returns from regular mode
+- **THEN** the first identifiable surviving passage stays as close as possible to its previous screen row
+- **AND** the reader does not start following new output just because the transcript got shorter
+
 ### Requirement: Preserve native movement through transcript history
 
 On stock Pi and Pi-Bolt, Transcript UI SHALL preserve the result of each supported movement on the same configured transcript. Preparing less history SHALL NOT change the destination, visible content, selection, scrollbar or whether the reader follows new output. Regular mode SHALL continue to leave scrollback to the terminal.
@@ -584,3 +590,8 @@ The interactive extension SHALL expose /transcript-ui help, /transcript-ui setti
 
 - **WHEN** a user enters /transcript-ui without an argument
 - **THEN** the version and available subcommands are shown
+
+#### Scenario: Reload after an in-place update
+
+- **WHEN** a user updates the package at the same path and successfully runs /reload in the same Pi process
+- **THEN** /transcript-ui and /transcript-ui help show the newly loaded version

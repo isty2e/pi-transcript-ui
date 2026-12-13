@@ -68,6 +68,21 @@ jobs:
           assert(pack.files.every(file => /^(src\/|docs\/|README\.md$|LICENSE$|package\.json$)/.test(file.path)));
           appendFileSync(process.env.GITHUB_OUTPUT, `version=${pack.version}\nintegrity=${pack.integrity}\n`);
           JS
+      - name: Test the packed extension on Pi-Bolt
+        env:
+          PACKAGE_VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          host="$RUNNER_TEMP/pi-bolt-linux-x64-jit"
+          curl -fsSL --retry 3 -o "$host.tar.gz" \
+            https://github.com/opensec-git/Pi-Bolt/releases/download/bolt-v1.4.9/pi-bolt-linux-x64-jit.tar.gz
+          echo "a654285019604b266677ba4d8ceda3cd8907b97b17591c3c56899947a8b3772d  $host.tar.gz" | sha256sum --check
+          tar -xzf "$host.tar.gz" -C "$RUNNER_TEMP"
+          tar -xzf "$RUNNER_TEMP/npm-package/pi-transcript-ui-$PACKAGE_VERSION.tgz" -C "$RUNNER_TEMP"
+
+          export PI_TRANSCRIPT_UI_TEST_BOLT="$host/pi"
+          export PI_TRANSCRIPT_UI_TEST_PACKAGE="$RUNNER_TEMP/package"
+          node_modules/.bin/vitest run --project current tests/integration/bolt-children.test.ts tests/integration/bolt-codemode.test.ts
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: npm-package

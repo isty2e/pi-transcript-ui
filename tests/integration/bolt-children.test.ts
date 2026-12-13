@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const binary = process.env.PI_TRANSCRIPT_UI_TEST_BOLT;
+const candidate = process.env.PI_TRANSCRIPT_UI_TEST_PACKAGE;
+if (candidate && !binary) throw new Error("Testing a packed extension requires PI_TRANSCRIPT_UI_TEST_BOLT");
+
 it.skipIf(!binary).each([
   { fixture: "bolt-children.ts", label: "preserves Pi-Bolt tool rendering, appearance switches and native reply compaction" },
   { fixture: "bolt-thinking-spacing.ts", label: "preserves prose-to-thinking spacing through Pi-Bolt compaction and disclosure" },
@@ -20,6 +23,7 @@ it.skipIf(!binary).each([
       "--no-extensions", "--no-skills", "--no-themes", "--no-prompt-templates", "--no-context-files", "-e", extension], {
       cwd: directory, timeout: 90_000, maxBuffer: 1024 * 1024,
       env: { ...process.env, PI_CODING_AGENT_DIR: directory, PI_OFFLINE: "1",
+        PI_TRANSCRIPT_UI_TEST_PACKAGE: candidate ?? fileURLToPath(new URL("../../", import.meta.url)),
         PI_TRANSCRIPT_UI_SETTINGS: join(directory, "transcript-settings.json"), PI_TRANSCRIPT_UI_RUNTIME_REPORT: report },
     });
     run.child.stdin?.end();

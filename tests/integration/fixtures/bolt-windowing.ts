@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { AgentSessionRuntime, AssistantMessageComponent, InteractiveMode, ModelRuntime, SessionManager, SettingsManager, ToolExecutionComponent, VERSION,
   createAgentSessionFromServices, createAgentSessionServices, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Markdown, stripTerminalSequences, type Component, type Terminal } from "@earendil-works/pi-tui";
-import product from "../../../src/index.js";
 import { compareSearchIndex } from "../../fixtures/search-index.js";
 import { defaultSettings, singleProfileSettings } from "../../../src/settings.js";
 
@@ -237,6 +236,8 @@ async function checkReading(mode: ModeFixture, created: () => number, use: (name
 }
 
 async function checkWindowing(directory: string, scenario: TuiMode | "reading"): Promise<void> {
+  const installation = process.env.PI_TRANSCRIPT_UI_TEST_PACKAGE;
+  assert.ok(installation, "Missing transcript package to load");
   const initial = scenario === "reading" ? "fullscreen" : scenario;
   mkdirSync(directory, { recursive: true });
   const manager = SessionManager.inMemory(directory);
@@ -263,7 +264,7 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
     settingsManager: SettingsManager.inMemory({ theme: "dark", outputPad: 0, hideThinkingBlock: true,
       ...(scenario === "reading" ? { fullscreenScrollbar: "always" as const } : {}) }),
     resourceLoaderOptions: { noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
-      extensionFactories: [product] } });
+      additionalExtensionPaths: [installation] } });
   const model = { id: "fixture", name: "fixture", model: "fixture", provider: "fixture", api: "openai-completions" as const,
     baseUrl: "http://127.0.0.1:1", reasoning: false, input: ["text" as const], contextWindow: 10_000, maxTokens: 100,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
@@ -330,12 +331,13 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
     await mode.bindCurrentSessionExtensions();
 
     const runner = session.extensionRunner!;
-    const ctx = runner.createCommandContext(), control = runner.getCommand("transcript-ui")!;
+    const ctx = runner.createCommandContext(), control = runner.getCommand("transcript-ui");
+    assert.ok(control, "The loaded package must register /transcript-ui");
     const openTools = async () => {
       const opened = control.handler("tools", ctx);
       await new Promise<void>(resolve => setImmediate(resolve));
       const navigator = mode.ui.getFocusedComponent();
-      assert.ok(navigator?.handleInput);
+      assert.ok(navigator?.handleInput, "Tool navigation must open on the saved " + initial + " transcript");
       const navigation = () => stripTerminalSequences(navigator.render(viewport.width).join("\n"));
       assert.match(navigation(), /Tool navigation/);
       return { opened, navigation, navigator: {handleInput: navigator.handleInput.bind(navigator)} };
