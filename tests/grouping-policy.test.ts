@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { adjacentRuns, GROUP_BARRIER } from "../src/adjacent-runs.js";
 import type { KnownToolOperation } from "../src/classify.js";
-import { groupingPolicy } from "../src/grouping-policy.js";
+import { groupingPolicy, retainedCodeRole } from "../src/grouping-policy.js";
 import { defaultSettings, parseSettings } from "../src/settings.js";
 
 it("uses the first name or operation match and keeps different rules separate", () => {
@@ -61,7 +61,14 @@ it("groups verified launches together only under the related default, with the u
 
   const same = groupingPolicy({...grouping, style: "same-operation"});
   expect(same.select("bash", "run")).not.toBe(same.select("codemode", "script"));
+  expect(retainedCodeRole(related.select("codemode", "script"), false)).toBe(GROUP_BARRIER);
+  expect(retainedCodeRole(same.select("codemode", "script"), false)).toBe(GROUP_BARRIER);
+
   const named = [{matchAny: {tools: ["codemode", "bash"]}}];
+  const explicit = groupingPolicy({...grouping, rules: named});
+  const code = explicit.select("codemode", "script");
+  expect(retainedCodeRole(code, false)).toBe(explicit.select("bash", "run"));
+  expect(retainedCodeRole(code, true)).toBe(GROUP_BARRIER);
   const excluded = groupingPolicy({...grouping, standalone: ["codemode"], rules: named});
   expect(excluded.select("codemode", "script")).toBe(GROUP_BARRIER);
   expect(excluded.select("bash", "run")).not.toBe(related.select("bash", "run"));

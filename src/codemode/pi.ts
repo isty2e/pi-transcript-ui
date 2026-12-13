@@ -1,43 +1,34 @@
 import * as Pi from "@earendil-works/pi-coding-agent";
-import type { ExtensionAPI, ExtensionContext, ToolRenderers } from "@earendil-works/pi-coding-agent";
-import { Box, Text, type Component } from "@earendil-works/pi-tui";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { Component } from "@earendil-works/pi-tui";
 import { isDeepStrictEqual } from "node:util";
 import { isRecord } from "../intent.js";
 import type { CodeLayout } from "../settings.js";
-import type { NativeToolComponent } from "../wiring.js";
+import { nativeCall, type NativeToolAppearance as Appearance, type NativeToolComponent } from "../transcript/native-tool.js";
 import { CodemodeFacts, evidenceHandle, type ActivityRecord, type EvidenceHandle, type MatchedTerminal,
-  type RetainedChildRequest, type SavedActivityPreview, type ScriptOutput } from "./model.js";
+  type SavedActivityPreview, type ScriptOutput } from "./model.js";
 import { argumentPreview } from "./argument-preview.js";
 import { recordedToolActivity, type SummaryRequest } from "../tool-summary.js";
 import type { ToolActivity } from "../activity-counts.js";
 import { CodemodeOutputObserver } from "./output-observer.js";
 import { formattedOutput } from "./output-format.js";
 import { outputPartContent, scriptOutput, type OutputBlock, type OutputPart, type OutputWitness } from "./output.js";
-import { recoverActivityBody, type ActivityBodyMount, type BodyAttempt, type CompletedInput } from "./activity-body.js";
-import { inlineNativeToolBody } from "../native-tool-body.js";
-import type { Appearance, CompletedBody, MountedBody } from "./native-body.js";
+import type { CompletedBody, CompletedInput } from "./activity-body.js";
+import { NativeCodeBodies, type RendererRegistry, type BodyControls, type ToolBodyControls } from "./native-body.js";
 import { codeRequest, hasSavedCodeResult, isExecCodeRequest, readSavedCodeInvocation, type SavedInvocationRead } from "./saved-invocation.js";
 import { summarizeActivity, type CodeInvocationSummary } from "./summary.js";
 import type { ToolPhase } from "../tool-phase.js";
 import { RETAINED_CHILD_BYTES, retainJson, type RetentionBudget } from "./retained-json.js";
 import { CodeActivityCapture, MAX_RECORDED_ACTIVITY, readCodeActivity, type CodeActivity, type CodeActivityRow, type CodeActivityScript } from "./activity.js";
 
-interface Host extends NativeToolComponent {
-  setOutputPad(value: number): void;
-  setShowImages(value: boolean): void;
-  setImageWidthCells(value: number): void;
-}
-interface Mode {
+interface Mode extends RendererRegistry {
   ui: { requestRender(): void };
   sessionManager: ExtensionContext["sessionManager"];
   session: { getToolDefinition(name: string): unknown };
   settingsManager: { getShowImages(): boolean; getImageWidthCells(): number };
   outputPad: number;
   toolOutputExpanded: boolean;
-  getRegisteredToolDefinition(name: string): ToolRenderers | undefined;
 }
-type BodyConstructor = new (name: string, id: string, args: unknown, options: Appearance, definition: ToolRenderers | undefined,
-  ui: { requestRender(): void }, cwd?: string) => Host;
 type Payload = { kind: "request"; args: unknown; cwd: string | undefined } | { kind: "terminal"; result: unknown; isError: boolean; durationMs: number | undefined };
 type CardResult = NonNullable<NativeToolComponent["result"]>;
 type TerminalDelivery = Readonly<{content: unknown; details: unknown; isError: boolean}>;
@@ -61,43 +52,6 @@ export interface CodeActivityPublication extends CodeActivity {
   readonly entryId: string;
 }
 type TextBodyEvidence = ScriptOutput | OutputPart | SavedActivityPreview;
-type NativeBodySource =
-  | { readonly kind: "tool"; readonly input: CompletedInput; readonly definition: ToolRenderers | undefined; inlineOutput(): boolean }
-  | { readonly kind: "retained-request"; readonly request: RetainedChildRequest; readonly definition: ToolRenderers;
-      readonly result: CardResult; inlineOutput(): boolean }
-  | { readonly kind: "text"; readonly result: CardResult; renderRequest?(): Component | undefined };
-interface BodyControls {
-  setExpanded(value: boolean): void;
-  invalidate(): void;
-}
-interface ToolBodyControls extends BodyControls {
-  inlineOutput(): boolean;
-  status(): Component | undefined;
-  savedRequestFallback?(): Component | undefined;
-}
-interface BodyMountOptions extends BodyControls {
-  readonly expanded: boolean;
-  readonly appearance: Appearance;
-  active(): boolean;
-  fail?(): void;
-}
-
-function watchRenderer<Args extends unknown[], Result>(render: (...args: Args) => Result, attempt: BodyAttempt) {
-  return (...args: Args): Result => {
-    if (!attempt.active()) throw new Error("Child renderer no longer active");
-    try { return render(...args); }
-    catch (error) { attempt.fail(); throw error; }
-  };
-}
-
-function observedRenderers(definition: ToolRenderers, attempt: BodyAttempt): ToolRenderers {
-  const {renderShell, renderCall, renderResult} = definition;
-  return {
-    ...(renderShell === undefined ? {} : {renderShell}),
-    ...(renderCall ? {renderCall: watchRenderer(renderCall, attempt)} : {}),
-    ...(renderResult ? {renderResult: watchRenderer(renderResult, attempt)} : {}),
-  };
-}
 export interface ActivitySummarySource {
   readonly request: SummaryRequest | undefined;
   readonly parameters?: unknown;
@@ -158,10 +112,6 @@ function recordedRequest(args: unknown): SummaryRequest | undefined {
     for (const [key, field] of Object.entries(descriptors)) Object.defineProperty(copy, key, {value: field.value, enumerable: true});
     return {args: Object.freeze(copy), complete: true, source: "recorded"};
   } catch { return undefined; }
-}
-
-function renderable(value: unknown): value is Component {
-  return isRecord(value) && typeof value.render === "function" && typeof value.invalidate === "function";
 }
 
 export class CodemodeRuntime {
@@ -801,7 +751,9 @@ export class CodemodeParent {
     publication: CodeActivityPublication | undefined; members: ReadonlySet<CodeActivityRow | CodeActivityScript>};
   private summaryValue: { readonly phase: ToolPhase; readonly revision: number; readonly value: CodeInvocationSummary } | undefined;
   readonly native: boolean;
+  private readonly bodies: NativeCodeBodies;
   constructor(readonly runtime: CodemodeRuntime, readonly parent: NativeToolComponent, public facts: CodemodeFacts) {
+    this.bodies = new NativeCodeBodies(parent, () => runtime.appearance(), preview => this.textBodyResult(preview));
     this.native = parent.toolName === "codemode";
     const parameters = this.native ? runtime.parameters(parent.toolName) : undefined;
     this.codeSchema = isRecord(parameters) && isRecord(parameters.properties) &&
@@ -876,10 +828,8 @@ export class CodemodeParent {
     try { this.parent.updateResult(source.message, false); }
     catch { this.facts.dispose(); this.runtime.prune(this.facts); this.changed(); }
   }
-  source(): Component | undefined {
-    const value: unknown = Reflect.get(this.parent, "callRendererComponent");
-    return renderable(value) ? value : undefined;
-  }
+  get hasLiveEvidence(): boolean { return this.facts.hasLiveEvidence; }
+  source(): Component | undefined { return nativeCall(this.parent); }
   summary(phase: ToolPhase): CodeInvocationSummary | undefined {
     const facts = this.facts;
     if (this.native) {
@@ -1013,17 +963,17 @@ export class CodemodeParent {
     if ("request" in input || ("kind" in input && input.kind === "saved-preview")) {
       const matched = "request" in input ? input : undefined;
       const preview = "request" in input ? controls.preview : input;
-      return this.recoverBody(mode, () => matched && this.runtime.input(matched), () => preview && owns(preview) ? preview : undefined,
+      return this.bodies.child(mode, () => matched && this.runtime.input(matched), () => preview && owns(preview) ? preview : undefined,
         owned, expanded, controls);
     }
 
-    return this.createTextBody(this.textBodyResult(input), owned, expanded, controls);
+    return this.bodies.text(this.textBodyResult(input), owned, expanded, controls);
   }
 
   createActivityBody(row: CodeActivityRow | CodeActivityScript, expanded: boolean, controls: ToolBodyControls): CompletedBody {
     const mode = this.runtime.mode(), owned = () => this.ownsActivity(row);
     if (!mode || !owned()) throw new Error("Code activity no longer available");
-    return this.recoverBody(mode, () => row.input, () => row.preview, owned, expanded, controls);
+    return this.bodies.child(mode, () => row.input, () => row.preview, owned, expanded, controls);
   }
 
   createActivityOutput(publication: CodeActivityPublication, controls: BodyControls,
@@ -1037,131 +987,9 @@ export class CodemodeParent {
     const visible = content?.length ? content : error ? [{type: "text", text: error}] : undefined;
     if (!visible) return undefined;
     const path = output?.fullOutputPath;
-    return this.createTextBody({content: visible, details: path === undefined ? {} : {fullOutputPath: path},
+    return this.bodies.text({content: visible, details: path === undefined ? {} : {fullOutputPath: path},
       isError: script ? script.failure !== undefined : publication.outcome.isError},
       owned, true, controls);
-  }
-
-  private createTextBody(result: CardResult, owned: () => boolean, expanded: boolean, controls: BodyControls): CompletedBody {
-    let active = true, suspended = false;
-    const body = this.mountBody({kind: "text", result}, {...controls,
-      active: () => active && !suspended && owned(), expanded, appearance: this.runtime.appearance(),
-    });
-    return Object.assign(body, {
-      suspend(value: boolean) { suspended = value; },
-      dispose() { active = false; suspended = true; },
-    });
-  }
-
-  private recoverBody(mode: Mode, input: () => CompletedInput | undefined, preview: () => SavedActivityPreview | undefined,
-    owned: () => boolean, expanded: boolean, controls: ToolBodyControls): CompletedBody {
-    const mounts: ActivityBodyMount[] = [];
-    const tool = input();
-    const saved = preview();
-    const request = controls.savedRequestFallback ? saved?.retainedRequest : undefined;
-    const name = tool?.name ?? request?.name;
-    let selected: ToolRenderers | undefined, selectionFailed = false;
-    if (name) {
-      try { selected = mode.getRegisteredToolDefinition(name); }
-      catch { selectionFailed = true; }
-    }
-
-    if (tool) {
-      const mountTool = (attempt: BodyAttempt, definition: ToolRenderers | undefined) => {
-        const current = input();
-        if (current) return this.mountBody({kind: "tool", input: current, definition, inlineOutput: controls.inlineOutput},
-          {...attempt, setExpanded: controls.setExpanded});
-        return undefined;
-      };
-      if (selected) {
-        const definition = selected;
-        mounts.push(attempt => mountTool(attempt, observedRenderers(definition, attempt)));
-      }
-      mounts.push(attempt => mountTool(attempt, undefined));
-    }
-
-    if (saved) {
-      const mountSaved = (attempt: BodyAttempt, source: NativeBodySource) => preview() === saved
-        ? this.mountBody(source, {...attempt, active: () => attempt.active() && preview() === saved,
-          setExpanded: controls.setExpanded})
-        : undefined;
-      const renderCall = selected?.renderCall, renderShell = selected?.renderShell;
-      if (request && renderCall) mounts.push(attempt => {
-        const args = retainJson(request.args, {bytes: RETAINED_CHILD_BYTES});
-        if (!isRecord(args)) return undefined;
-
-        // The call renderer gets the recorded arguments. Pi displays the saved reply
-        // as text/media; it is not passed to the tool's result renderer.
-        const result = {...this.textBodyResult(saved), isError: request.isError, durationMs: request.durationMs};
-        return mountSaved(attempt, {kind: "retained-request", request: {...request, args}, result,
-          definition: {renderCall: watchRenderer(renderCall, attempt), ...(renderShell === undefined ? {} : {renderShell})},
-          inlineOutput: controls.inlineOutput});
-      });
-      mounts.push(attempt => {
-        const fallback = controls.savedRequestFallback?.();
-        if (!saved.content.length && !fallback) return undefined;
-        return mountSaved(attempt, {kind: "text", result: this.textBodyResult(saved),
-          ...(fallback ? {renderRequest: () => fallback} : {})});
-      });
-    }
-
-    return recoverActivityBody({mounts, owned, expanded, appearance: this.runtime.appearance(), selectionFailed,
-      status: controls.status, invalidate: controls.invalidate});
-  }
-
-  private mountBody(source: NativeBodySource, options: BodyMountOptions): MountedBody {
-    const tool = source.kind === "tool" ? source.input : source.kind === "retained-request" ? source.request : undefined;
-    const outputName = "pi-transcript-ui:codemode-output";
-    const definition = source.kind === "text" ? { renderCall: () => source.renderRequest?.() ?? new Text("", 0, 0) }
-      : source.definition;
-    const Constructor = this.parent.constructor as unknown as BodyConstructor;
-    const notify = () => { if (options.active()) options.invalidate(); };
-    const host = new Constructor(tool?.name ?? outputName, tool?.id ?? this.parent.toolCallId, tool ? tool.args : {},
-      options.appearance, definition, { requestRender: notify }, this.parent.cwd);
-    if (source.kind === "text") {
-      const nativeFrame = host.children[1] as Box | undefined;
-      if (!nativeFrame || !Array.isArray(nativeFrame.children) || typeof nativeFrame.setPaddingX !== "function")
-        throw new Error("Native output frame unavailable");
-
-      const displayFrame = new Box(0, 0), updateDisplay = host.updateDisplay.bind(host);
-      host.children[1] = displayFrame;
-      host.updateDisplay = () => {
-        updateDisplay();
-        const outputPad: unknown = Reflect.get(host, "outputPad");
-        if (typeof outputPad !== "number") throw new Error("Native output padding unavailable");
-
-        displayFrame.children = nativeFrame.children;
-        displayFrame.setPaddingX(outputPad);
-      };
-    }
-    const nativeInvalidate = host.invalidate.bind(host), nativeExpanded = host.setExpanded.bind(host);
-    host.invalidate = () => {
-      if (!options.active()) return;
-      try { nativeInvalidate(); }
-      catch (error) {
-        if (!options.fail) throw error;
-        options.fail(); return;
-      }
-      notify();
-    };
-    const result = source.kind === "tool" ? source.input.result : source.result;
-    if (options.active()) host.updateResult(result, false);
-    if (options.active()) nativeExpanded(options.expanded);
-    host.setExpanded = value => { if (options.active()) options.setExpanded(value); };
-    const body = inlineNativeToolBody(host, {
-      get children() { return host.children; }, render: width => host.render(width),
-      handleMouse: event => host.handleMouse?.(event), invalidate: () => host.invalidate(),
-    }, source.kind === "text" ? undefined : source.inlineOutput);
-    return {
-      get children() { return options.active() ? body.children : []; }, render: width => options.active() ? body.render(width) : [],
-      handleMouse: event => options.active() ? body.handleMouse?.(event) : { handled: true },
-      invalidate: () => body.invalidate(), setExpanded: value => { if (options.active()) nativeExpanded(value); },
-      appearance(value) {
-        if (options.active() && Reflect.get(host, "showImages") !== value.showImages) host.setShowImages(value.showImages);
-        if (options.active() && Reflect.get(host, "imageWidthCells") !== value.imageWidthCells) host.setImageWidthCells(value.imageWidthCells);
-        if (options.active() && Reflect.get(host, "outputPad") !== value.outputPad) host.setOutputPad(value.outputPad);
-      },
-    };
   }
 
   private textBodyResult(input: TextBodyEvidence): CardResult {

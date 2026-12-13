@@ -10,7 +10,13 @@ model {
       description 'Registers Pi hooks, commands and shortcut; discovers the native interactive instance and owns attachment, reconfiguration and teardown. Gives the same TUI the outcome of a settings write interrupted by session replacement. Source: src/index.ts and src/native-mode.ts.'
     }
     rows = component 'Transcript rows and disclosure' {
-      description 'Presents compact tool rows and groups. Binds controls on append or replacement and reconciles the complete chat order on draw, navigation or disclosure. Verified appends keep existing groups. Pi owns the list, theme, tool bodies and idle compaction. The attachment keeps Code cards with live evidence or independent detail controls mounted, carries folds and selection across verified copies, and checks clicks against the painted layout and the pressed disclosure. Card fill and spacing follow native layout. Source: src/wiring.ts, src/navigation.ts, src/native-tool-body.ts, src/message-appearance.ts, src/assistant-spacing.ts, src/display.ts and src/bolt-message-render.ts.'
+      description 'Attaches controls, draws tool summaries and owns adjacent group folds. Requests each Code contribution before grouping. Keeps Code cards with live evidence or detail controls mounted. Navigation and completed clicks use visible disclosure targets. Sources: src/wiring.ts, src/transcript/rows.ts, src/transcript/groups.ts and src/navigation.ts.'
+    }
+    native = component 'Native transcript bindings' {
+      description 'Attaches and restores only owned chat, tool and message hooks. Reports native copies and mounts separately. Checks hit testing against the painted layout after relocation. Pi owns the list, tool bodies and idle compaction. Sources: src/transcript/native-chat.ts, native-tool.ts, messages.ts and hooks.ts, plus src/native-tool-body.ts, src/message-appearance.ts, src/assistant-spacing.ts and src/bolt-message-render.ts.'
+    }
+    mountedOrder = component 'Mounted transcript order' {
+      description 'Resolves projected slots to native sources in complete chat order. Distinguishes verified appends from rebuilds. Transfers disclosure identity and prior membership only when a mounted copy replaces a published source. Source: src/transcript/order.ts.'
     }
     grouping = component 'Adjacent tool membership' {
       description 'Resolves rules and fallback keys from normalized tool facts. Computes local runs from keys and boundary roles without owning mounted components, bodies or folds. Source: src/grouping-policy.ts and src/adjacent-runs.ts.'
@@ -37,7 +43,7 @@ model {
         description 'Composes Call, activity and Script output rows and owns their disclosure, including groups of siblings inside this invocation. Reuses the existing parent renderer for Call or Original. On a settled notification, prepares matched child renderers even when rows are still folded; other admitted bodies can be lazy. Source: view.ts.'
       }
       bodies = component 'Child and output body adapter' {
-        description 'Uses Pi\'s selected renderer for a verified child or for the request of a recorded exec child. Saved replies and Script output remain native text and media. Source: CodemodeParent in pi.ts and native-body.ts.'
+        description 'NativeCodeBodies selects and mounts Pi renderers under the current binding. A saved request can use a call renderer; saved replies and Script output stay text and media. Recovery retires a failed attempt before trying a fallback. Sources: native-body.ts and activity-body.ts.'
       }
     }
     compaction = component 'Native entry presentation' {
@@ -59,19 +65,24 @@ model {
     integration -> settings 'Loads the startup selection and opens a draft for the applied profile'
     integration -> intent 'Routes prompt, provider, message and session hooks'
 
-    rows -[hostSeam]-> pi.tui 'Decorates mounted chat and tool components and observes native row copies and assistant block layout'
+    rows -> native 'Installs per-instance presentation, observes mounts and supplies the current layout'
+    native -[hostSeam]-> pi.tui 'Decorates chat, tool and message components; observes copies, replacement and painting'
+    rows -> mountedOrder 'Reconciles before drawing, navigation or disclosure and supplies observed copy provenance'
+    mountedOrder -> native 'Reads native chat slots and distinguishes tool cards from other entries'
+    mountedOrder -> code.items 'Prepares a Code scope and substitutes its slot only while it can present the card'
     rows -[publicApi]-> pi.tui 'Uses native text, theme and Bash syntax highlighting'
-    rows -> grouping 'Supplies normalized call facts and complete chat order with boundary roles'
+    rows -> grouping 'Resolves tool roles and retained Code boundaries, then steps through adjacent runs'
     rows -> blockBoundaries 'Declares direct block starts and group continuations'
     rows -> summaries 'Supplies tool evidence, display policy and columns inside the shared transcript inset'
-    rows -> code.items 'Attaches Code scopes and supplies the row and grouping toolkit'
-    rows -> code.sources 'Reports published mount changes and supplies a native observation callback'
-    code.items -> code.sources 'Binds the mounted parent and reads the same selected child evidence as the parent caption'
+    rows -> code.items 'Attaches scopes, supplies the row toolkit and requests promoted calls or a retained parent'
+    rows -> code.sources 'Binds mounted parents, reports mount changes and supplies a native observation callback'
+    code.items -> code.sources 'Requests current activity and bodies from the binding that supplies the parent summary'
+    code.items -> native 'Applies parent padding and image layout'
     code.items -> code.facts 'Reads recorded activity, output and admitted evidence'
     code.items -> grouping 'Partitions ordered siblings with the same adjacency rule'
     code.items -> blockBoundaries 'Declares block starts for promoted activity'
     code.items -> summaries 'Uses common summary interpretation through the row toolkit'
-    code.items -> code.bodies 'Opens a child body, saved preview or Script output'
+    code.items -> code.bodies 'Displays, suspends and disposes the body returned through the binding'
     code.items -> rows 'Calls the injected row toolkit for summaries and requested patch bodies'
     code.sources -[observation]-> pi.agent 'Subscribes to nested tool events and post-recording boundaries'
     code.sources -[format]-> pi.session 'Reads native records, branch-local declarations and compatible exec deliveries'
@@ -83,8 +94,10 @@ model {
     code.outputObserver -[hostSeam]-> workerSubscriptions 'Intercepts worker subscription registration; observes only the claimed scope'
     code.sources -> code.facts 'Normalizes and reconciles activity and output for the parent'
     code.sources -> summaries 'Uses common request interpretation for admitted children in retained Code captions'
-    code.bodies -> code.sources 'Obtains retained evidence matching the current invocation'
-    code.bodies -[hostSeam]-> pi.registry 'Asks the interactive host for the selected definition of a verified child'
+    code.sources -> native 'Locates the native Call component'
+    code.sources -> code.bodies 'Supplies current evidence readers, eligibility checks and display settings'
+    code.bodies -> code.sources 'Rechecks ownership before using retained input or accepting callbacks'
+    code.bodies -[hostSeam]-> pi.registry 'Requests a definition for a verified child or a retained request'
     code.bodies -[hostSeam]-> pi.tui 'Reuses the parent component class; display-only output uses a local definition'
 
     compaction -[format]-> pi.session 'Reads checkpoints and optional notice caption facts'
@@ -100,5 +113,4 @@ model {
   }
 
   operator -> transcript 'Reads summaries, discloses entries and edits settings in Pi'
-  transcript.rows -> transcript.code.facts 'Reads admitted activity and outcome before grouping'
 }

@@ -7,12 +7,12 @@ import type { GroupingKey, ToolGroupingRole } from "../grouping-policy.js";
 import type { GroupMemberSummary } from "../group-summary.js";
 import { failureEmphasisKey, type TranscriptAppearance } from "../transcript-appearance.js";
 import type { LineParts } from "../display.js";
-import type { NativeToolComponent } from "../wiring.js";
+import { setNativeOutputPad, syncNativeAppearance, type NativeToolComponent } from "../transcript/native-tool.js";
 import type { RowTheme } from "../summary-style.js";
 import type { PatchRequest } from "../patch-request.js";
 import type { ActivityRecord, MatchedTerminal, SavedActivityPreview, ScriptOutput } from "./model.js";
 import { outputPartPreview, type OutputPart } from "./output.js";
-import type { CompletedBody } from "./native-body.js";
+import type { CompletedBody } from "./activity-body.js";
 import type { CodemodeParent, CodemodeRuntime, ActivitySummarySource, CodeActivityPublication } from "./pi.js";
 import type { CodeActivityRow, CodeActivityScript } from "./activity.js";
 
@@ -733,11 +733,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
     try {
       this.sync();
       this.binding.runtime.admit(this.binding.facts);
-      const appearance = this.binding.runtime.appearance();
-      const parent = this.original as NativeToolComponent & { setOutputPad(value: number): void; setShowImages(value: boolean): void; setImageWidthCells(value: number): void };
-      if (Reflect.get(parent, "outputPad") !== appearance.outputPad) parent.setOutputPad(appearance.outputPad);
-      if (Reflect.get(parent, "showImages") !== appearance.showImages) parent.setShowImages(appearance.showImages);
-      if (Reflect.get(parent, "imageWidthCells") !== appearance.imageWidthCells) parent.setImageWidthCells(appearance.imageWidthCells);
+      syncNativeAppearance(this.original, this.binding.runtime.appearance());
       this.parentFrame = undefined; this.parentNodes = undefined; this.sourceBodyLines = undefined; this.sourceSlot = undefined;
       this.paint(width, [this.original, ...this.detailChildren()]);
       if (!this.items) { this.frame = undefined; return false; }
@@ -789,8 +785,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
   }
   setOutputPad(value: number): void {
     if (!this.attached) return;
-    const parent = this.original as NativeToolComponent & { setOutputPad(value: number): void };
-    parent.setOutputPad(value);
+    setNativeOutputPad(this.original, value);
     for (const row of this.rows.values()) row.setOutputPad(value);
     for (const row of this.promoted) row.setOutputPad(value);
     this.outputRow?.setOutputPad(value);
