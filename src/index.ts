@@ -1,6 +1,6 @@
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { attachTranscriptPresentation, UnsupportedTranscriptContainerError, type PresentationAttachment, type PresentationOptions } from "./wiring.js";
@@ -17,9 +17,13 @@ import { CompactionRuntime } from "./compaction/pi.js";
 import { paintNoticeTitle } from "./notices/title.js";
 import { observeNativeMode, NativeModeCleanupError, type NativeModeObservation } from "./native-mode.js";
 import { observeReading } from "./transcript/reading.js";
-import packageMetadata from "../package.json" with { type: "json" };
 
+// Pi reloads the entry point but can reuse a JSON import from the previous installation.
+const packageMetadata: unknown = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+if (!isRecord(packageMetadata) || typeof packageMetadata.version !== "string" || !packageMetadata.version)
+  throw new Error("Missing pi-transcript-ui package version");
 export const TRANSCRIPT_UI_VERSION = packageMetadata.version;
+
 const WIDGET_KEY = "pi-transcript-ui-attachment";
 const INTENT_PROMPT_SECTION = "pi_transcript_ui_intent";
 const NATIVE_HOST_NOTICE = "Transcript UI cannot attach to this host's transcript; original tool display is unchanged.";
