@@ -1,6 +1,6 @@
 import type { Component } from "@earendil-works/pi-tui";
 import type { CodemodeScope } from "../codemode/view.js";
-import { isWindowMessage, orderedChat, projectChatSlots, type ChatContainer } from "./native-chat.js";
+import { hasMessageWindow, isRun, isWindowMessage, orderedChat, projectChatSlots, type ChatContainer } from "./native-chat.js";
 import { isTool, type NativeToolComponent } from "./native-tool.js";
 import type { ToolCopy, ToolDecoration } from "./rows.js";
 
@@ -48,6 +48,25 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
     return new Set(previous.map(sourceOf));
   };
 
+  // Materialization already observes new cards. A nonempty run of deferred messages
+  // still breaks adjacency regardless of how many physical slots Pi used for it.
+  function acceptWindow(current: readonly Component[], retireMissing: (present: ReadonlySet<Component>) => void) {
+    if (structureDirty || !hasMessageWindow(container)) return false;
+    const barrier = (child: Component) => isWindowMessage(child) || isRun(child);
+    let i = 0, j = 0;
+    while (i < observedChildren.length && j < current.length) {
+      if (barrier(observedChildren[i]!) && barrier(current[j]!)) {
+        while (i < observedChildren.length && barrier(observedChildren[i]!)) i++;
+        while (j < current.length && barrier(current[j]!)) j++;
+      } else if (observedChildren[i++] !== current[j++]) return false;
+    }
+    if (i !== observedChildren.length || j !== current.length) return false;
+    observedChildren = current.slice();
+    retireMissing(publishedSources());
+    structureDirty = false;
+    return true;
+  }
+
   function reconcile(observe: (child: Component) => void, retireMissing: (present: ReadonlySet<Component>) => void,
     withdraw: (parent: NativeToolComponent) => void): OrderChange {
     const children = orderedChat(container), suffix = unpublishedSuffix(children);
@@ -63,6 +82,9 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
       }
       return { kind: "append", added: suffix, previous: () => publishedSources(suffix.length) };
     }
+
+    if (acceptWindow(children, retireMissing))
+      return { kind: "append", added: emptySuffix, previous: publishedSources };
 
     const published = publishedSources();
     observedChildren = children.slice();
@@ -101,21 +123,7 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
   return {
     reconcile, sourceOf, sourceChildren, publishedSources, unproject,
     windowMoved(retireMissing: (present: ReadonlySet<Component>) => void) {
-      if (orderPending || structureDirty) return;
-      // Pi expanded or trimmed runs of message barriers during this paint. Keep the
-      // painted controls current without acknowledging any unrelated slot changes.
-      const current = orderedChat(container);
-      let i = 0, j = 0;
-      while (i < observedChildren.length && j < current.length) {
-        if (isWindowMessage(observedChildren[i]!) && isWindowMessage(current[j]!)) {
-          while (i < observedChildren.length && isWindowMessage(observedChildren[i]!)) i++;
-          while (j < current.length && isWindowMessage(current[j]!)) j++;
-        } else if (observedChildren[i++] !== current[j++]) return;
-      }
-      if (i !== observedChildren.length || j !== current.length) return;
-      observedChildren = current.slice();
-      retireMissing(publishedSources());
-      structureDirty = false;
+      if (!orderPending && !structureDirty) acceptWindow(orderedChat(container), retireMissing);
     },
     get pending() { return orderPending || structureDirty; },
     mounted() { orderPending = true; },

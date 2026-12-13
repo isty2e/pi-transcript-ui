@@ -362,6 +362,16 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     chat.install({
       active: () => active, mounted: didMount, slot: order.slot, removed, clear, project, prepare: order.prepare,
       materialized: observeSafely,
+      measure(child, width) {
+        // A probe is never mounted. Release it even when no order change follows the scroll.
+        const release = messages.observe(child);
+        try { return child.render(width).length; }
+        finally {
+          reportCleanup({ kind: "attachment" }, combineCleanup([
+            messages.releaseAppearance(child), attemptCleanup("message measurement", () => release?.()),
+          ]));
+        }
+      },
       windowMoved: () => order.windowMoved(retireMissing),
       tracksActivity: showsActivity, requestRender: () => options.requestRender(),
     }, wantsActivity());

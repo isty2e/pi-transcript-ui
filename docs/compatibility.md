@@ -36,7 +36,9 @@ Regular and fullscreen modes both support compact tool rows, groups, tool naviga
 
 When you reopen a session in fullscreen, Pi-Bolt can wait to load earlier questions and replies until you scroll to them. Transcript UI keeps tool cards in memory so groups and tool navigation include calls outside the visible area. If the host cannot preserve that order while loading messages on demand, Transcript UI reads the full transcript.
 
-For spacing changes, Transcript UI can reuse the heights of messages outside the visible area. If the text width changes or those measurements are unavailable, Pi-Bolt may need to load the whole transcript. This can take longer in a large session.
+In fullscreen, Transcript UI can reuse message heights when you change spacing. If a profile changes how text wraps, it can start with the passage on screen and measure other messages as you scroll. If you jump to the latest message and scroll back up with the same layout, it can reuse those measurements.
+
+The first jump far back in a long session can still take time. Searching loads the whole transcript, as can a layout change when Transcript UI cannot identify the passage or verify the measurements.
 
 When Pi-Bolt compacts the transcript, open outputs stay open, folded groups stay folded, and the navigator keeps the same tool selected. In **Original**, Transcript UI keeps Code cards in memory if needed to preserve child results, Script output details or your choice of open sections.
 

@@ -16,10 +16,10 @@ model {
       description 'Attaches and restores owned chat, tool and message hooks. On a compatible Pi-Bolt window, decorates deferred messages before first paint, records their heights and keeps tools and possible grouping bridges resident. Reports native copies and mounts separately, follows deferred replies through idle compaction and checks hit testing against the painted layout after relocation. Pi owns scrolling, tool bodies and idle compaction. Sources: src/transcript/native-chat.ts, native-tool.ts, messages.ts and hooks.ts, plus src/native-tool-body.ts, src/message-appearance.ts, src/assistant-spacing.ts and src/bolt-message-render.ts.'
     }
     reading = component 'Fullscreen reading position' {
-      description 'Remembers a passage and its desired screen row across layout changes and regular mode. Prepares the window around that passage, restores it only in the same document and yields to native navigation. Sources: src/transcript/reading.ts, passage.ts and window-reflow.ts.'
+      description 'Keeps a passage and its desired screen row across layout changes and regular mode. On Pi-Bolt, measures outwards from the resident passage, translates scroll and selection coordinates, and saves exact heights for repeat visits in the same layout. Pi owns navigation. Sources: src/transcript/reading.ts, passage.ts, window-reflow.ts and window-movement.ts.'
     }
     mountedOrder = component 'Mounted transcript order' {
-      description 'Resolves projected slots in complete chat order. Unloaded runs of ordinary messages separate tools. Expanding those runs during paint preserves the painted controls. Distinguishes verified appends from rebuilds and transfers disclosure identity only when a mounted copy replaces a published source. Source: src/transcript/order.ts.'
+      description 'Resolves projected slots in complete chat order. Loading or unloading consecutive messages preserves grouping when the same boundaries still separate the same tools. Distinguishes verified appends from rebuilds and transfers disclosure identity only when a mounted copy replaces a published source. Source: src/transcript/order.ts.'
     }
     grouping = component 'Adjacent tool membership' {
       description 'Resolves rules and fallback keys from normalized tool facts. Computes local runs from keys and boundary roles without owning mounted components, bodies or folds. Source: src/grouping-policy.ts and src/adjacent-runs.ts.'
@@ -76,8 +76,8 @@ model {
     integration -> intent 'Routes prompt, provider, message and session hooks'
 
     integration -> reading 'Scopes reading to the native session and brackets applied profile changes'
-    reading -> native 'Reads the active chat window, painted geometry and height projections'
-    reading -[hostSeam]-> pi.tui 'Observes mode changes, bulk output and scroll layout; restores the passage in the active viewport'
+    reading -> native 'Reads the active window and message geometry, measures deferred messages and supplies known heights for repeat jumps'
+    reading -[hostSeam]-> pi.tui 'Observes display changes, scroll requests and whole reads; restores the passage in the active viewport'
 
     rows -> native 'Installs per-instance presentation, observes mounts and supplies the current layout'
     native -[hostSeam]-> pi.tui 'Decorates chat, tool and message components; observes copies, replacement and painting'

@@ -16,6 +16,7 @@ interface WindowedChat extends Component {
   followEnd(): void;
   clear(): void;
   addChild(child: Component): void;
+  addDeferredChild(create: () => Component): void;
   replaceMountedChild(index: number, child: Component): void;
 }
 interface CompactableReply extends AssistantMessageComponent {
@@ -30,6 +31,8 @@ interface CompactableTool extends Component {
 }
 interface ModeFixture {
   readonly renderer: unknown;
+  readonly transcriptScrollView: { scrollToEnd(): void; scrollBy(lines: number): void };
+  toggleThinkingBlockVisibility(): void;
   readonly ui: { getFocusedComponent(): Component | null };
   handleEvent(event: Record<string, unknown>): Promise<void> | undefined;
   readonly documentContainer: Component;
@@ -47,64 +50,137 @@ interface ModeFixture {
 const viewport = { width: 100, height: 30 };
 const checkpoint = "Saved checkpoint summary";
 
-async function checkReading(mode: ModeFixture, use: (name: string) => Promise<void>) {
+async function checkReading(mode: ModeFixture, created: () => number, use: (name: string) => Promise<void>) {
   const chat = mode.chatContainer;
   const screen = () => mode.renderer as {
     start(): void;
     renderNow(): void;
     getScreenLines(): string[];
     scrollBy(rows: number): void;
+    scrollToBottom(): void;
   };
   const draw = () => {
     screen().renderNow();
-    return screen().getScreenLines().map(line => stripTerminalSequences(line).trim());
+    return screen().getScreenLines().map(line => stripTerminalSequences(line).slice(0, viewport.width - 1).trim());
   };
   const message = /(?:Question|Answer) \d+/;
+  const atTop = (lines = draw()) => lines[0]?.match(message)?.[0];
+  const visibleMessages = (lines = draw()) =>
+    lines.flatMap((line, row) => message.test(line) ? [{row, line}] : []);
+  const distance = 720;
+
   screen().start();
   draw();
-  screen().scrollBy(-420);
+  const initial = created();
+  screen().scrollBy(-distance);
+  const first = draw();
+  const cold = created() - initial;
+
+  // Looking at a nearer interval or pressing End twice does not change the layout.
+  screen().scrollToBottom();
+  draw();
+  screen().scrollBy(-60);
+  draw();
+  screen().scrollToBottom();
+  draw();
+  screen().scrollToBottom();
+  draw();
+  const atEnd = created();
+  screen().scrollBy(-distance);
+  assert.deepEqual(visibleMessages(), visibleMessages(first));
+  assert.ok(created() - atEnd < cold, "Revisiting the same interval should construct fewer messages");
+
+  // Start at content, so moving away and back cannot pick a new passage in the former padding.
+  const start = first.findIndex(line => line.includes("Question "));
+  assert.ok(start >= 0 && chat.isHoldingBack);
+  screen().scrollBy(start);
   const before = draw();
-  const row = before.findIndex(line => message.test(line));
-  assert.ok(row >= 0 && chat.isHoldingBack);
-  const passage = before[row]!.match(message)![0];
+  const passage = atTop(before);
+  assert.ok(passage);
+  const samePassage = ({line}: {line: string}) => line.match(message)?.[0] === passage;
 
   await use("Compact");
   const compact = draw();
-  assert.ok(compact[row]!.includes(passage));
-  assert.ok(compact.filter(line => message.test(line)).length > before.filter(line => message.test(line)).length);
+  assert.equal(atTop(compact), passage);
+  assert.ok(visibleMessages(compact).length > visibleMessages(before).length);
   assert.ok(chat.isHoldingBack, "Same-width spacing changes should leave the history windowed");
 
   screen().scrollBy(90);
-  const later = draw();
-  assert.ok(later.some(line => message.test(line)) && !later.some(line => line.includes(passage)));
+  const later = visibleMessages();
+  assert.ok(later.length && !later.some(samePassage));
   screen().scrollBy(-90);
-  assert.ok(draw()[row]!.includes(passage), "Scrolling used a stale measured interval");
+  assert.equal(atTop(), passage, "Scrolling used a stale measured interval");
 
-  const replace = chat.replaceMountedChild;
-  let failed = false;
-  chat.replaceMountedChild = function (i, child) {
-    replace.call(this, i, child);
-    if (!failed) {
-      failed = true;
-      throw new Error("Interrupted after replacing a measured row");
-    }
-  };
-  try { await use("Default"); }
-  finally { chat.replaceMountedChild = replace; }
-  assert.ok(failed);
-  assert.deepEqual(draw().filter(line => message.test(line)), before.filter(line => message.test(line)));
+  async function interrupt(action: () => void | Promise<void>) {
+    const replace = chat.replaceMountedChild;
+    let failed = false;
+    chat.replaceMountedChild = function (i, child) {
+      replace.call(this, i, child);
+      if (!failed) {
+        failed = true;
+        throw new Error("Interrupted after replacing a measured row");
+      }
+    };
+    try { await action(); }
+    finally { chat.replaceMountedChild = replace; }
+    assert.ok(failed);
+  }
+  await interrupt(() => use("Default"));
+  assert.deepEqual(visibleMessages(), visibleMessages(before));
   assert.ok(!chat.isHoldingBack, "An interrupted projection requires native full preparation");
 
   assert.ok(mode.switchTuiMode("regular", false, true));
   screen().renderNow();
   assert.ok(!chat.isHoldingBack);
   assert.ok(mode.switchTuiMode("fullscreen", false, true));
-  assert.ok(draw()[row]!.includes(passage));
+  assert.equal(atTop(), passage);
   assert.ok(chat.isHoldingBack, "Returning with a permanent scrollbar should not pin the document");
 
   await use("Marked");
-  assert.ok(draw()[row]!.includes(passage));
-  assert.ok(!chat.isHoldingBack, "A change to the wrap width requires native full preparation");
+  assert.equal(atTop(), passage);
+  assert.ok(chat.isHoldingBack, "Changing the wrap width should keep the reading window");
+
+  screen().scrollBy(140);
+  const scrolled = visibleMessages();
+  assert.ok(scrolled.length > 0 && !scrolled.some(samePassage));
+  screen().scrollBy(-140);
+  assert.equal(atTop(), passage);
+  screen().scrollBy(140);
+  chat.completeNow();
+  assert.deepEqual(visibleMessages(), scrolled);
+  assert.ok(!chat.isHoldingBack);
+
+  screen().scrollBy(-140);
+  draw();
+  assert.ok(mode.switchTuiMode("regular", false, true));
+  await use("Compact");
+  screen().renderNow();
+  assert.ok(mode.switchTuiMode("fullscreen", false, true));
+  draw();
+  await use("Marked");
+  assert.equal(atTop(), passage);
+  await interrupt(() => screen().scrollBy(140));
+  assert.deepEqual(visibleMessages(), scrolled);
+  assert.ok(!chat.isHoldingBack);
+
+  screen().scrollToBottom();
+  draw();
+  screen().scrollBy(-distance);
+  draw();
+  screen().scrollToBottom();
+  draw();
+  mode.toggleThinkingBlockVisibility();
+  draw();
+  screen().scrollBy(-distance);
+  const visibleThinking = visibleMessages();
+  assert.ok(visibleThinking.length);
+
+  // Compare the same distance on the complete, newly laid out document.
+  chat.completeNow();
+  assert.deepEqual(visibleMessages(), visibleThinking);
+  mode.transcriptScrollView.scrollToEnd();
+  mode.transcriptScrollView.scrollBy(-distance);
+  assert.deepEqual(visibleMessages(), visibleThinking);
 }
 
 async function checkWindowing(directory: string, scenario: TuiMode | "reading"): Promise<void> {
@@ -211,13 +287,25 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
 
     if (initial === "fullscreen") {
       for (let i = 0; i < (scenario === "reading" ? 200 : 80); i++) {
-        manager.appendMessage({role: "user", timestamp: 5, content: "Question " + i});
-        manager.appendMessage({...savedReply, content: [{type: "text", text: "Answer " + i}]});
+        const question = "Question " + i;
+        manager.appendMessage({role: "user", timestamp: 5,
+          content: scenario === "reading" ? (question + " ").padEnd(99, "x") : question});
+        const answer = {type: "text" as const, text: "Answer " + i};
+        manager.appendMessage({...savedReply, content: scenario === "reading" && i % 9 === 0 ?
+          [{type: "thinking", thinking: "First\n\nSecond\n\nThird\n\nFourth"}, answer] : [answer]});
       }
       appendRead(32);
-      replay();
       if (scenario === "reading") {
-        await checkReading(mode, async name => {
+        let created = 0;
+        const defer = chat.addDeferredChild;
+        const counted = new WeakMap<() => Component, () => Component>();
+        chat.addDeferredChild = create => {
+          if (!counted.has(create)) counted.set(create, () => { created++; return create(); });
+          defer.call(chat, counted.get(create)!);
+        };
+        try { replay(); }
+        finally { chat.addDeferredChild = defer; }
+        await checkReading(mode, () => created, async name => {
           const select = ctx.ui.select;
           ctx.ui.select = async (_, options) => {
             const choice = options.find(option => option.startsWith("Profile:") || option === "Use " + name);
@@ -229,6 +317,7 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
         });
         return;
       }
+      replay();
       const tail = draw().split("\n");
       const header = tail.findIndex(line => line.includes("saved-32.txt"));
       assert.ok(header >= 0, "Offscreen messages must separate the later read from the earlier group");

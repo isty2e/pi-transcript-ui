@@ -13,6 +13,21 @@ export interface ChatContainer extends Component {
 }
 
 export type Factory = () => Component;
+
+export interface MeasuredRow {
+  readonly create: Factory;
+  readonly height: number;
+}
+
+export interface MeasuredRun extends Spacer {
+  readonly rows: readonly MeasuredRow[];
+  readonly height: number;
+}
+
+export function isRun(child: Component): child is MeasuredRun {
+  return child instanceof Spacer && Array.isArray(Reflect.get(child, "rows"));
+}
+
 export interface WindowedChat extends ChatContainer {
   readonly prefix: (Component | Factory)[];
   readonly mountedRows: readonly Component[];
@@ -25,6 +40,8 @@ export interface WindowedChat extends ChatContainer {
 
 interface MessageWindow {
   readonly chat: WindowedChat;
+  readonly measure: (child: Component, width: number) => number;
+  reuse?: ((create: Factory) => MeasuredRun | undefined) | undefined;
   addingMessage: boolean;
 }
 
@@ -62,6 +79,26 @@ export function addDeferredMessage(chat: object, add: () => unknown): unknown {
 export function hasMessageWindow(chat: object): boolean { return windows.has(chat); }
 
 export function messageWindow(chat: Component): WindowedChat | undefined { return windows.get(chat)?.chat; }
+
+// Only the native prepend phase can take a run in place of a component. The subsequent
+// viewport pass must get real components for the rows it chooses to show.
+export function withMeasuredPrefix(chat: WindowedChat, reuse: (create: Factory) => MeasuredRun | undefined,
+    prepend: () => number): number {
+  const window = windows.get(chat);
+  if (!window) return prepend();
+  const previous = window.reuse;
+  window.reuse = reuse;
+  try { return prepend(); }
+  finally { window.reuse = previous; }
+}
+
+export function measureDeferred(chat: WindowedChat & { readonly width: number }, create: Factory): number {
+  const window = windows.get(chat);
+  if (!window) throw new Error("Transcript window retired");
+  const child = create();
+  windowMessages.set(child, create);
+  return window.measure(child, chat.width);
+}
 
 // Reading children pins Pi-Bolt's entire document, even when it is still empty.
 export function mutableChat(chat: {children: Component[]}): Component[];
@@ -127,6 +164,7 @@ interface ChatPresentation {
   active(): boolean;
   mounted(child: Component): void;
   materialized(child: Component): void;
+  measure(child: Component, width: number): number;
   windowMoved(): void;
   slot(child: Component): Component;
   removed(child: Component): void;
@@ -234,6 +272,8 @@ export function captureChat(root: unknown) {
           this.addChild(create());
         });
         methods.install("materialize", function (this: WindowedChat, row: Component | Factory) {
+          const cached = typeof row === "function" && windows.get(this)?.reuse?.(row);
+          if (cached) return cached;
           const child = materialize.call(this, row);
           if (typeof row === "function" && windows.has(this) && view.active()) {
             windowMessages.set(child, row);
@@ -242,7 +282,7 @@ export function captureChat(root: unknown) {
           }
           return child;
         });
-        if (!host.childCount) windows.set(host, {chat: host, addingMessage: false});
+        if (!host.childCount) windows.set(host, {chat: host, addingMessage: false, measure: view.measure});
       }
       methods.install("addChild", function (this: ChatContainer, child: Component) {
         originalAdd.call(this, child);
@@ -257,7 +297,7 @@ export function captureChat(root: unknown) {
         paintedChat = undefined;
         view.clear(() => {
           originalClear.call(this);
-          if (host && !host.childCount) windows.set(host, {chat: host, addingMessage: false});
+          if (host && !host.childCount) windows.set(host, {chat: host, addingMessage: false, measure: view.measure});
         });
       });
       if (canWrapDraw) methods.install("render", render);
