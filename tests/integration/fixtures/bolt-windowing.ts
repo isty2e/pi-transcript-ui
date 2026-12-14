@@ -286,6 +286,8 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
   mode.mountInteractiveTui(mode.renderer, [mode.documentContainer]);
   mode.isInitialized = true;
   const chat = mode.chatContainer;
+  const nativeDefer = chat.addDeferredChild;
+  const peerDefer = (create: () => Component) => nativeDefer.call(chat, create);
   const draw = () => stripTerminalSequences(chat.render(viewport.width).join("\n"));
   const checkGap = (frame: string, prose: string, after: string) => {
     const lines = frame.split("\n").map(line => line.trim());
@@ -653,6 +655,19 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
     assert.ok(restored.includes(checkpoint));
     checkGap(restored, "Saved prose before thinking", "Thinking...");
 
+    await session.reload({ beforeSessionStart() {
+      replay();
+      // Pi can paint the restored chat while session_start handlers are waiting on I/O.
+      assert.match(draw(), /SAVED BODY 31/);
+      assert.ok(chat.isHoldingBack, "Reload prepared the full document before attachment");
+      if (initial === "regular") chat.addDeferredChild = peerDefer;
+    } });
+    assert.match(draw(), /SAVED BODY 31/);
+    if (initial === "fullscreen") assert.ok(chat.isHoldingBack, "Attachment pinned the restored window");
+    else assert.equal(chat.addDeferredChild, peerDefer, "Attachment replaced a newer host hook");
+    chat.completeNow();
+    assert.equal(draw(), restored);
+
     // Interactive quit prints through the host before it emits session_shutdown.
     mode.isShuttingDown = true;
     writes = [];
@@ -664,6 +679,7 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
     try { if (mode.isInitialized) mode.stop(); }
     finally { await owner.dispose(); }
   }
+  assert.equal(chat.addDeferredChild, initial === "regular" ? peerDefer : nativeDefer);
 }
 
 export default function fixture(pi: ExtensionAPI): void {

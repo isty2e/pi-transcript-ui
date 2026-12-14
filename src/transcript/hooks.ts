@@ -75,6 +75,11 @@ export class NativeMethods {
 
   has(key: string): boolean { return this.installed.has(key); }
 
+  owns(key: string): boolean {
+    const expected = this.installed.get(key);
+    return !!expected && sameDescriptor(Object.getOwnPropertyDescriptor(this.component, key), expected);
+  }
+
   restoreCopy(copy: Component): void {
     // Pi-Bolt copies enumerable own methods, including any wrapper over a pre-existing one.
     for (const [key, hook] of this.installed) {

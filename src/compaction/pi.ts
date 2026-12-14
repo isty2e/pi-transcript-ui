@@ -5,7 +5,8 @@ import { hasBlockGap, isNativeBlockSpacer, type BlockSpacing } from "../block-bo
 import { isRecord } from "../intent.ts";
 import { entryNotice, messageNotice, noticeEnrichment, type Notice } from "../notices/source.ts";
 import { OrdinaryNoticeView } from "../notices/pi.ts";
-import { addDeferredMessage, chatMembership, chatTail, hasMessageWindow, mutableChat, orderedChat } from "../transcript/native-chat.ts";
+import { addDeferredMessage, chatMembership, chatTail, hasMessageWindow, mutableChat, orderedChat, prepareChatReplay }
+  from "../transcript/native-chat.ts";
 import { currentCheckpointReader, type CheckpointSource } from "./source.ts";
 import { checkpointRouteMismatch, COMPACTION_DISPLAY_TYPE, readCheckpointNotice } from "./producer.ts";
 import { CompactionView } from "./view.ts";
@@ -114,6 +115,7 @@ export class CompactionAttachment {
   private readonly notices = new Map<string, MountedNotice>();
   private readonly slots: Slot[] = [];
   private readonly patches: Patch[] = [];
+  private replay: ReturnType<typeof prepareChatReplay>;
   private current: () => CompactionEntry | undefined;
 
   constructor(private readonly mode: Mode, private readonly paintTitle: PaintEntryTitle, private readonly blockSpacing: () => BlockSpacing) {
@@ -414,6 +416,9 @@ export class CompactionAttachment {
       if (row && this.mounted(row)) this.rebuild(row);
       return result;
     });
+
+    this.replay = prepareChatReplay(this.mode.chatContainer);
+    this.replay?.install();
   }
 
   dispose(): void {
@@ -422,6 +427,7 @@ export class CompactionAttachment {
     const errors: unknown[] = [];
     for (let i = this.slots.length - 1; i >= 0; i--) try { this.restore(this.slots[i]!); } catch (error) { errors.push(error); }
     this.rows.clear(); this.notices.clear(); this.folds.clear();
+    try { this.replay?.release(); } catch (error) { errors.push(error); }
     for (let i = this.patches.length - 1; i >= 0; i--) {
       const patch = this.patches[i]!;
       try {
