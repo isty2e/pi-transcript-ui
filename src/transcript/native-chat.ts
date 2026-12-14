@@ -123,6 +123,37 @@ export function orderedChat(chat: {children: Component[]}): readonly Component[]
   return order.concat(host.mountedRows);
 }
 
+// Use within one callback-free pass. Only resident components keep their identity
+// across the projection of deferred messages to barriers.
+export function chatMembership(chat: {children: Component[]}): (slot: Component) => boolean {
+  const host = windows.get(chat)?.chat;
+  const prefix = host?.prefix, tail = host?.mountedRows ?? chat.children;
+  const split = prefix?.length ?? 0;
+  let cursor = 0;
+  let members: Set<Component> | undefined;
+
+  return slot => {
+    if (members) return members.has(slot);
+    if (slot === messageBoundary || typeof slot === "function") return orderedChat(chat).includes(slot);
+
+    if (prefix && cursor < split) {
+      const index = prefix.indexOf(slot, cursor);
+      if (index >= 0) { cursor = index + 1; return true; }
+    }
+    const index = tail.indexOf(slot, Math.max(0, cursor - split));
+    if (index >= 0) { cursor = split + index + 1; return true; }
+    if (cursor === 0) {
+      // The first probe already covered both segments. Index only if another follows.
+      cursor = split + tail.length;
+      return false;
+    }
+
+    // A remounted slot can precede the cursor. Only a full lookup proves absence.
+    members = new Set(orderedChat(chat));
+    return members.has(slot);
+  };
+}
+
 // Only message barriers may be deferred. Measured runs in mountedRows are barriers too.
 function visitPrefix(prefix: (Component | Factory)[],
     visit: (child: Component, ordinal: number, index: number) => void): number {
