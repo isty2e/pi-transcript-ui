@@ -1,5 +1,5 @@
-import { isRecord } from "../intent.js";
-import type { EntryNotice } from "../notices/source.js";
+import { isRecord } from "../intent.ts";
+import type { EntryNotice } from "../notices/source.ts";
 
 export const COMPACTION_DISPLAY_TYPE = "codex-native-compaction-display";
 const NATIVE_STRATEGIES = new Set(["openai-native-compact-v1", "openai-responses-compaction-v2"]);

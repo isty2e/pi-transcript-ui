@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { APPEARANCE_LABELS, editAppearance } from "./appearance-settings-ui.js";
-import { editGroupingRules, GROUPING_STYLES } from "./grouping-settings-ui.js";
-import type { GroupingStyle } from "./grouping-policy.js";
+import { APPEARANCE_LABELS, editAppearance } from "./appearance-settings-ui.ts";
+import { editGroupingRules, GROUPING_STYLES } from "./grouping-settings-ui.ts";
+import type { GroupingStyle } from "./grouping-policy.ts";
 import { defaultSettings, parseProfileName, parseSettings, selectedProfile,
-  type Settings, type SettingsDocument, type SettingsProfile } from "./settings.js";
-import { APPEARANCE_PRESETS } from "./transcript-appearance.js";
+  type Settings, type SettingsDocument, type SettingsProfile } from "./settings.ts";
+import { APPEARANCE_PRESETS } from "./transcript-appearance.ts";
 
 type SettingsUI = Pick<ExtensionContext["ui"], "select" | "editor" | "input" | "notify" | "custom">;
 const CATEGORIES = ["Tools & groups", "Summary details", "Tool purpose"] as const;

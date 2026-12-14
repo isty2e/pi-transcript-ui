@@ -1,9 +1,9 @@
-import { isRecord } from "../intent.js";
-import { toolDurationMs } from "../tool-duration.js";
+import { isRecord } from "../intent.ts";
+import { toolDurationMs } from "../tool-duration.ts";
 import { reconcileOutput, scriptOutput, type OutputBlock, type OutputDelivery, type OutputPart,
-  type OutputWitness, type ScriptOutput } from "./output.js";
-export { scriptOutput } from "./output.js";
-export type { OutputBlock, ScriptOutput } from "./output.js";
+  type OutputWitness, type ScriptOutput } from "./output.ts";
+export { scriptOutput } from "./output.ts";
+export type { OutputBlock, ScriptOutput } from "./output.ts";
 
 export type ActivityStatus = "running" | "ok" | "error" | "cancelled";
 export interface ActivityRecord {

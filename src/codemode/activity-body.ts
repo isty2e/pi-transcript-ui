@@ -1,6 +1,6 @@
 import type { Component } from "@earendil-works/pi-tui";
-import type { NativeToolAppearance as Appearance } from "../transcript/native-tool.js";
-import type { NativeToolBody } from "../native-tool-body.js";
+import type { NativeToolAppearance as Appearance } from "../transcript/native-tool.ts";
+import type { NativeToolBody } from "../native-tool-body.ts";
 
 export interface MountedBody extends NativeToolBody {
   setExpanded(value: boolean): void;

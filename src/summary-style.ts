@@ -1,7 +1,7 @@
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { changeText, failureText, joinLine, type CommandSpan, type LineParts } from "./display.js";
-import { groupView } from "./group-summary.js";
+import { changeText, failureText, joinLine, type CommandSpan, type LineParts } from "./display.ts";
+import { groupView } from "./group-summary.ts";
 
 export interface RowTheme {
   getFgAnsi?: Theme["getFgAnsi"];

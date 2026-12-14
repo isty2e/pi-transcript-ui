@@ -1,4 +1,4 @@
-import type { ToolDisplay } from "./display.js";
+import type { ToolDisplay } from "./display.ts";
 
 export type ToolActivity = Exclude<ToolDisplay["action"], "Use shell session">;
 export type CaptionActivity = Exclude<ToolActivity, "Patch">;

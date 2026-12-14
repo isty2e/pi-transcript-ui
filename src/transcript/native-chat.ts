@@ -1,9 +1,9 @@
 import { Spacer, type Component } from "@earendil-works/pi-tui";
-import { boltMessageRendering } from "../bolt-message-render.js";
-import { isRecord } from "../intent.js";
-import { consumeMouse } from "../navigation.js";
-import { NativeMethods, propertyDescriptor } from "./hooks.js";
-import { isTool, observesToolCopies } from "./native-tool.js";
+import { boltMessageRendering } from "../bolt-message-render.ts";
+import { isRecord } from "../intent.ts";
+import { consumeMouse } from "../navigation.ts";
+import { NativeMethods, propertyDescriptor } from "./hooks.ts";
+import { isTool, observesToolCopies } from "./native-tool.ts";
 
 export interface ChatContainer extends Component {
   children: Component[];
@@ -46,6 +46,7 @@ interface MessageWindow {
 }
 
 const windows = new WeakMap<object, MessageWindow>();
+const replays = new WeakMap<object, { readonly chat: WindowedChat; readonly methods: NativeMethods; release(): void }>();
 const messageBoundary = new Spacer(0);
 const windowMessages = new WeakMap<Component, Factory>();
 
@@ -57,6 +58,48 @@ function supportsWindow(chat: ChatContainer): chat is WindowedChat {
       const descriptor = propertyDescriptor(chat, key);
       return descriptor?.writable && typeof descriptor.value === "function" && !Object.hasOwn(chat, key);
     });
+}
+
+function canWrapRender(container: ChatContainer): boolean {
+  const render = propertyDescriptor(container, "render");
+  return Boolean(Object.isExtensible(container) && render && "value" in render && render.writable && typeof render.value === "function");
+}
+
+// Pi can replay a cleared document before session_start attaches the presentation.
+// Keep every component resident until then: only the presentation can defer known messages.
+export function prepareChatReplay(container: {children: Component[]}): { install(): void; release(): void } | undefined {
+  const chat = container as ChatContainer;
+  if (windows.has(chat) || replays.has(chat) || !supportsWindow(chat) || chat.childCount !== 0 ||
+    !canWrapRender(chat) || typeof chat.addChild !== "function") return undefined;
+
+  const methods = new NativeMethods(chat, ["addDeferredChild"], true);
+  const defer = chat.addDeferredChild;
+  const replay = {
+    chat, methods,
+    install() {
+      replays.set(chat, replay);
+      methods.install("addDeferredChild", function (this: WindowedChat, create: Factory) {
+        if (replays.get(this) !== replay || !methods.owns("addDeferredChild")) return defer.call(this, create);
+        this.addChild(create());
+      });
+    },
+    release() {
+      if (replays.get(chat) !== replay) return;
+      const result = methods.release();
+      if (result.kind === "cleanup-incomplete") throw result.failures[0]!.error;
+      replays.delete(chat);
+    },
+  };
+  return replay;
+}
+
+function replayWindow(chat: object): WindowedChat | undefined {
+  const replay = replays.get(chat);
+  return replay?.methods.owns("addDeferredChild") ? replay.chat : undefined;
+}
+
+function residentWindow(chat: object): WindowedChat | undefined {
+  return windows.get(chat)?.chat ?? replayWindow(chat);
 }
 
 export function isWindowMessage(child: Component): boolean { return child === messageBoundary || windowMessages.has(child); }
@@ -105,22 +148,53 @@ export function mutableChat(chat: {children: Component[]}): Component[];
 export function mutableChat(chat: object): unknown;
 export function mutableChat(chat: object): unknown {
   const candidate = chat as ChatContainer;
-  const host = windows.get(chat)?.chat ?? (supportsWindow(candidate) ? candidate : undefined);
+  const host = residentWindow(chat) ?? (supportsWindow(candidate) ? candidate : undefined);
   return host && !host.isHoldingBack ? host.mountedChildren : candidate.children;
 }
 
 export function chatTail(chat: {children: Component[]}): Component[] {
-  return windows.get(chat)?.chat.mountedChildren ?? chat.children;
+  return residentWindow(chat)?.mountedChildren ?? chat.children;
 }
 
 export function orderedChat(chat: {children: Component[]}): readonly Component[] {
-  const host = windows.get(chat)?.chat;
+  const host = residentWindow(chat);
   if (!host) return chat.children;
   if (!host.prefix.length) return host.mountedRows;
 
   const order: Component[] = [];
   visitPrefix(host.prefix, child => { order.push(child); });
   return order.concat(host.mountedRows);
+}
+
+// Use within one callback-free pass. Only resident components keep their identity
+// across the projection of deferred messages to barriers.
+export function chatMembership(chat: {children: Component[]}): (slot: Component) => boolean {
+  const host = residentWindow(chat);
+  const prefix = host?.prefix, tail = host?.mountedRows ?? chat.children;
+  const split = prefix?.length ?? 0;
+  let cursor = 0;
+  let members: Set<Component> | undefined;
+
+  return slot => {
+    if (members) return members.has(slot);
+    if (slot === messageBoundary || typeof slot === "function") return orderedChat(chat).includes(slot);
+
+    if (prefix && cursor < split) {
+      const index = prefix.indexOf(slot, cursor);
+      if (index >= 0) { cursor = index + 1; return true; }
+    }
+    const index = tail.indexOf(slot, Math.max(0, cursor - split));
+    if (index >= 0) { cursor = split + index + 1; return true; }
+    if (cursor === 0) {
+      // The first probe already covered both segments. Index only if another follows.
+      cursor = split + tail.length;
+      return false;
+    }
+
+    // A remounted slot can precede the cursor. Only a full lookup proves absence.
+    members = new Set(orderedChat(chat));
+    return members.has(slot);
+  };
 }
 
 // Only message barriers may be deferred. Measured runs in mountedRows are barriers too.
@@ -179,14 +253,16 @@ export function captureChat(root: unknown, previous?: WindowedChat) {
   const children = isRecord(root) ? root.children : undefined;
   const document = (Array.isArray(children) ? children[0] : undefined) as Partial<ChatContainer> | undefined;
   // The successor only needs to check the shape. Reading all children here would pin the window.
-  const inspect = (node: object) => node === previous && supportsWindow(previous) ? previous.mountedRows : mutableChat(node);
+  const predecessor = (node: object) => node === previous && supportsWindow(previous) ? previous : replayWindow(node);
+  const inspect = (node: object) => predecessor(node)?.mountedRows ?? mutableChat(node);
 
   // Pi 0.85.1 puts header, resource notices and chat inside its document.
   // A directly supplied chat container remains supported by the adapter API.
-  const sections = isRecord(document) ? inspect(document) : undefined;
+  if (!isRecord(document)) throw new UnsupportedTranscriptContainerError();
+  const sections = inspect(document);
   if (!Array.isArray(sections)) throw new UnsupportedTranscriptContainerError();
   for (const section of sections) if (!isRecord(section)) throw new UnsupportedTranscriptContainerError();
-  const nested = document !== previous && sections.length === 3 && sections.every((section) =>
+  const nested = document !== previous && !replays.has(document) && sections.length === 3 && sections.every((section) =>
     !isTool(section) && Array.isArray(inspect(section)) &&
     typeof (section as Partial<ChatContainer>).addChild === "function" &&
     typeof (section as Partial<ChatContainer>).clear === "function");
@@ -196,10 +272,12 @@ export function captureChat(root: unknown, previous?: WindowedChat) {
     throw new UnsupportedTranscriptContainerError();
   }
   const container = chat as ChatContainer;
-  const continuing = container === previous;
-  const renderDescriptor = propertyDescriptor(container, "render");
-  const canWrapDraw = Boolean(Object.isExtensible(container) && renderDescriptor &&
-    "value" in renderDescriptor && renderDescriptor.writable && typeof renderDescriptor.value === "function");
+  // A factory queued through another hook could be a tool, not a message barrier.
+  const replay = replayWindow(container);
+  const continuing = container === previous || !!replay && replay.prefix.every(row => typeof row !== "function");
+  replays.get(container)?.release();
+
+  const canWrapDraw = canWrapRender(container);
   const originalAdd = container.addChild;
   const originalRemove = container.removeChild;
   const originalClear = container.clear;

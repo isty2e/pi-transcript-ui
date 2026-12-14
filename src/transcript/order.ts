@@ -1,8 +1,8 @@
 import type { Component } from "@earendil-works/pi-tui";
-import type { CodemodeScope } from "../codemode/view.js";
-import { hasMessageWindow, isRun, isWindowMessage, orderedChat, projectChatSlots, type ChatContainer } from "./native-chat.js";
-import { isTool, type NativeToolComponent } from "./native-tool.js";
-import type { ToolCopy, ToolDecoration } from "./rows.js";
+import type { CodemodeScope } from "../codemode/view.ts";
+import { hasMessageWindow, isRun, isWindowMessage, orderedChat, projectChatSlots, type ChatContainer } from "./native-chat.ts";
+import { isTool, type NativeToolComponent } from "./native-tool.ts";
+import type { ToolCopy, ToolDecoration } from "./rows.ts";
 
 type OrderChange =
   | { kind: "append"; added: readonly Component[]; previous(): ReadonlySet<Component> }

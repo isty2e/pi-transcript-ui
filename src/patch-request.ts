@@ -1,6 +1,6 @@
-import { isRecord } from "./intent.js";
-import { supportedDirectSchema } from "./schema-capability.js";
-import type { EditDelta } from "./edit-delta.js";
+import { isRecord } from "./intent.ts";
+import { supportedDirectSchema } from "./schema-capability.ts";
+import type { EditDelta } from "./edit-delta.ts";
 
 export type PatchTarget = Readonly<{ path: string } & (
   { kind: "delete" } | { kind: "add"; lines: readonly string[] } |

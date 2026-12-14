@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import * as Tui from "@earendil-works/pi-tui";
-import { isRecord } from "../intent.js";
-import { NativeMethods, reportSafely, type CleanupOutcome } from "./hooks.js";
-import { TranscriptSearchIndex, type SearchResult } from "./search-index.js";
+import { isRecord } from "../intent.ts";
+import { NativeMethods, reportSafely, type CleanupOutcome } from "./hooks.ts";
+import { TranscriptSearchIndex, type SearchResult } from "./search-index.ts";
 
 type Search = (lines: readonly string[], query: string) => SearchResult;
 

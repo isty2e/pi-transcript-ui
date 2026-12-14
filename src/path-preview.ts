@@ -1,5 +1,5 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { captionText, truncateCaption } from "./caption-text.js";
+import { captionText, truncateCaption } from "./caption-text.ts";
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 

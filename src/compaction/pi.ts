@@ -1,14 +1,15 @@
 import type { CompactionEntry } from "@earendil-works/pi-coding-agent";
 import { parseSkillBlock, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, type Component, type MarkdownTheme } from "@earendil-works/pi-tui";
-import { hasBlockGap, isNativeBlockSpacer, type BlockSpacing } from "../block-boundary.js";
-import { isRecord } from "../intent.js";
-import { entryNotice, messageNotice, noticeEnrichment, type Notice } from "../notices/source.js";
-import { OrdinaryNoticeView } from "../notices/pi.js";
-import { addDeferredMessage, chatTail, hasMessageWindow, mutableChat, orderedChat } from "../transcript/native-chat.js";
-import { currentCheckpointReader, type CheckpointSource } from "./source.js";
-import { checkpointRouteMismatch, COMPACTION_DISPLAY_TYPE, readCheckpointNotice, type CheckpointNotice } from "./producer.js";
-import { CompactionView } from "./view.js";
+import { hasBlockGap, isNativeBlockSpacer, type BlockSpacing } from "../block-boundary.ts";
+import { isRecord } from "../intent.ts";
+import { entryNotice, messageNotice, noticeEnrichment, type Notice } from "../notices/source.ts";
+import { OrdinaryNoticeView } from "../notices/pi.ts";
+import { addDeferredMessage, chatMembership, chatTail, hasMessageWindow, mutableChat, orderedChat, prepareChatReplay }
+  from "../transcript/native-chat.ts";
+import { currentCheckpointReader, type CheckpointSource } from "./source.ts";
+import { checkpointRouteMismatch, COMPACTION_DISPLAY_TYPE, readCheckpointNotice } from "./producer.ts";
+import { CompactionView } from "./view.ts";
 
 const OWNER = Symbol.for("pi-transcript-ui.compaction-presentation.v1");
 const METHODS = ["renderSessionEntries", "addMessageToChat", "addCompactionCostNotice", "addCustomEntryToChat"] as const;
@@ -44,7 +45,7 @@ interface Slot {
 }
 interface PlacedNotice { readonly slot: Slot; readonly body: Component; readonly row: Row }
 interface MountedNotice {
-  readonly source: CheckpointNotice;
+  readonly checkpointKey: string;
   readonly original: Component;
   readonly renderExpanded: (theme: unknown) => unknown;
   placement: "pending" | "native" | PlacedNotice;
@@ -64,6 +65,25 @@ function checkpoint(value: unknown): CompactionEntry | undefined {
 }
 
 const entryKey = (sessionId: string, entryId: string) => JSON.stringify([sessionId, entryId]);
+
+function preservesPrefix(before: readonly Component[], after: readonly Component[]): boolean {
+  if (after.length < before.length) return false;
+  for (let i = 0; i < before.length; i++) if (after[i] !== before[i]) return false;
+  return true;
+}
+
+function newNoticeComponent(before: readonly Component[], after: readonly Component[], notice: Notice): Component | undefined {
+  const matches = (node: Component) => isRecord(node) && node[notice.kind] === notice.source;
+  if (after.length <= before.length + 1 && preservesPrefix(before, after)) {
+    const added = after[before.length];
+    return added && !before.includes(added) && matches(added) ? added : undefined;
+  }
+
+  // A streaming reply or a nested addition can put the new card anywhere.
+  const previous = new Set(before);
+  const candidates = after.filter(node => !previous.has(node) && matches(node));
+  return candidates.length === 1 ? candidates[0] : undefined;
+}
 
 function noticeSlot(mount: MountedNotice): Component {
   return typeof mount.placement === "object" ? mount.placement.slot.replacement : mount.original;
@@ -95,6 +115,7 @@ export class CompactionAttachment {
   private readonly notices = new Map<string, MountedNotice>();
   private readonly slots: Slot[] = [];
   private readonly patches: Patch[] = [];
+  private replay: ReturnType<typeof prepareChatReplay>;
   private current: () => CompactionEntry | undefined;
 
   constructor(private readonly mode: Mode, private readonly paintTitle: PaintEntryTitle, private readonly blockSpacing: () => BlockSpacing) {
@@ -104,6 +125,7 @@ export class CompactionAttachment {
   get isActive(): boolean { return this.active; }
 
   private chat(): readonly Component[] { return orderedChat(this.mode.chatContainer); }
+  private has(slot: Component): boolean { return chatMembership(this.mode.chatContainer)(slot); }
   private tail(): Component[] { return chatTail(this.mode.chatContainer); }
   private key(id: string): string { return entryKey(this.mode.sessionManager.getSessionId(), id); }
 
@@ -116,8 +138,7 @@ export class CompactionAttachment {
 
   private capture(original: NativeMethod, args: unknown[]): { result: unknown; nodes: Component[] } {
     const before = this.tail().slice(), result = Reflect.apply(original, this.mode, args), after = this.tail();
-    const appended = before.every((node, index) => after[index] === node) && after.length >= before.length;
-    return { result, nodes: appended ? after.slice(before.length) : [] };
+    return { result, nodes: preservesPrefix(before, after) ? after.slice(before.length) : [] };
   }
 
   private canDefer(message: Record<string, unknown>, options: unknown): boolean {
@@ -151,12 +172,12 @@ export class CompactionAttachment {
   private captureNotice(original: NativeMethod, args: unknown[], notice: Notice): { result: unknown; native?: Component } {
     // Replay appends notices. A live entry can instead be inserted before a streaming reply.
     const rows = this.scope && !this.mode.streamingComponent ? () => this.tail() : () => this.chat();
-    const before = new Set(rows());
+    const before = rows().slice();
     const result = Reflect.apply(original, this.mode, args);
     try {
       if (this.active && this.mode.sessionManager.getSessionId() === notice.sessionId) {
-        const matches = rows().filter(node => !before.has(node) && isRecord(node) && node[notice.kind] === notice.source);
-        if (matches.length === 1) return { result, native: matches[0]! };
+        const native = newNoticeComponent(before, rows(), notice);
+        if (native) return { result, native };
       }
     } catch {
       // A host component that cannot attest its source stays native.
@@ -179,7 +200,7 @@ export class CompactionAttachment {
     try { heading = noticeEnrichment(notice); } catch { /* The mounted card can supply its own caption. */ }
     try {
       const view = OrdinaryNoticeView.forNative(native, heading, {
-        isMounted: row => this.active && this.mode.sessionManager.getSessionId() === notice.sessionId && this.chat().includes(row),
+        isMounted: row => this.active && this.mode.sessionManager.getSessionId() === notice.sessionId && this.has(row),
         blockSpacing: this.blockSpacing,
         outputPad: () => this.mode.outputPad,
         requestRender: () => this.mode.ui.requestRender(),
@@ -195,7 +216,7 @@ export class CompactionAttachment {
   private replace(nodes: Component[], replacement: Component, restoreExpansion?: () => void, knownIndex?: number): Slot | undefined {
     if (!nodes.length) return undefined;
     let children = this.tail(), index = knownIndex ?? children.indexOf(nodes[0]!);
-    if (index < 0 && this.chat().includes(nodes[0]!)) {
+    if (index < 0 && this.has(nodes[0]!)) {
       children = mutableChat(this.mode.chatContainer);
       index = children.indexOf(nodes[0]!);
     }
@@ -214,7 +235,7 @@ export class CompactionAttachment {
   }
 
   private restore(slot: Slot): void {
-    if (this.chat().includes(slot.replacement)) {
+    if (this.has(slot.replacement)) {
       slot.restoreExpansion?.();
       const children = mutableChat(this.mode.chatContainer), index = children.indexOf(slot.replacement);
       if (index >= 0) {
@@ -227,12 +248,11 @@ export class CompactionAttachment {
   }
 
   private mounted(row: Row): boolean {
-    return this.active && this.rows.get(row.key) === row && row.key === this.key(row.entry.id) &&
-      this.chat().includes(row.component);
+    return this.active && this.rows.get(row.key) === row && row.key === this.key(row.entry.id) && this.has(row.component);
   }
 
   private incorporate(row: Row, key: string, notice: MountedNotice): void {
-    if (notice.placement !== "pending" || !this.mounted(row) || !this.chat().includes(notice.original)) return;
+    if (!this.mounted(row) || !this.has(notice.original)) return;
     // A renderer can re-enter native addition; this occurrence gets only one attempt.
     notice.placement = "native";
     try {
@@ -248,18 +268,26 @@ export class CompactionAttachment {
     }
   }
 
-  private rebuild(row: Row): boolean {
-    for (const [key, notice] of this.notices) {
-      const { source } = notice;
-      if (entryKey(source.notice.sessionId, source.checkpointEntryId) === row.key) this.incorporate(row, key, notice);
-    }
-    if (!this.mounted(row)) return false;
+  private mountedDetails(row: Row): Component[] {
+    const details: Component[] = [];
+    const has = chatMembership(this.mode.chatContainer);
 
-    const children = new Set(this.chat()), details: Component[] = [];
     for (const { placement } of this.notices.values()) {
-      if (typeof placement === "object" && placement.row === row && children.has(placement.slot.replacement))
+      if (typeof placement === "object" && placement.row === row && has(placement.slot.replacement))
         details.push(placement.body);
     }
+    return details;
+  }
+
+  private rebuild(row: Row): boolean {
+    for (const [key, notice] of this.notices) {
+      if (notice.placement === "pending" && notice.checkpointKey === row.key) this.incorporate(row, key, notice);
+    }
+
+    // Rendering a later notice can remove or replace an earlier slot.
+    if (!this.mounted(row)) return false;
+    const details = this.mountedDetails(row);
+
     const currentView = (view: CompactionView) => row.component.view === view && this.mounted(row);
     const view = new CompactionView({
       tokensBefore: row.entry.tokensBefore,
@@ -272,7 +300,7 @@ export class CompactionAttachment {
       hasRouteMismatch: () => {
         if (!this.active || row.key !== this.key(row.entry.id)) return false;
         const active = this.current();
-        return active?.id === row.entry.id && this.chat().includes(row.component) && checkpointRouteMismatch(active, this.mode.session?.model);
+        return active?.id === row.entry.id && this.has(row.component) && checkpointRouteMismatch(active, this.mode.session?.model);
       },
       canInteract: currentView,
       onChange: (view, expanded) => {
@@ -338,7 +366,7 @@ export class CompactionAttachment {
       const id = this.key(source.id);
       const body = new Markdown(source.summary, 0, 0, this.mode.getMarkdownThemeWithSettings());
       let row = this.rows.get(id);
-      if (!row || !this.chat().includes(row.component)) {
+      if (!row || !this.has(row.component)) {
         const component = new CheckpointRow();
         row = { key: id, entry: source, body, billing: [], component };
         const restoreExpansion = () => {
@@ -359,10 +387,10 @@ export class CompactionAttachment {
     });
     this.patch("addCompactionCostNotice", (original, args) => {
       const source = this.pending; this.pending = undefined;
-      if (!isRecord(args[0]) || args[0].kind !== "compaction" || !source || !this.chat().includes(source.row.component) ||
+      if (!isRecord(args[0]) || args[0].kind !== "compaction" || !source || !this.has(source.row.component) ||
           args[0].usage !== source.row.entry.usage) return Reflect.apply(original, this.mode, args);
       const captured = this.capture(original, args);
-      if (!this.chat().includes(source.row.component)) return captured.result;
+      if (!this.has(source.row.component)) return captured.result;
       source.row.billing = captured.nodes.filter(node => !(node instanceof Spacer));
       if (this.rebuild(source.row)) this.hide(captured.nodes);
       return captured.result;
@@ -379,13 +407,18 @@ export class CompactionAttachment {
       if (!isRecord(native) || typeof native.renderer !== "function") return result;
 
       const key = this.key(source.notice.entryId), existing = this.notices.get(key), renderer = native.renderer;
-      if (existing && this.chat().includes(noticeSlot(existing))) return result;
-      this.notices.set(key, { source, original: native, placement: "pending",
+      if (existing && this.has(noticeSlot(existing))) return result;
+
+      const checkpointKey = entryKey(notice.sessionId, source.checkpointEntryId);
+      this.notices.set(key, { checkpointKey, original: native, placement: "pending",
         renderExpanded: theme => Reflect.apply(renderer, native, [notice.source, { expanded: true }, theme]) });
-      const row = this.rows.get(this.key(source.checkpointEntryId));
+      const row = this.rows.get(checkpointKey);
       if (row && this.mounted(row)) this.rebuild(row);
       return result;
     });
+
+    this.replay = prepareChatReplay(this.mode.chatContainer);
+    this.replay?.install();
   }
 
   dispose(): void {
@@ -394,6 +427,7 @@ export class CompactionAttachment {
     const errors: unknown[] = [];
     for (let i = this.slots.length - 1; i >= 0; i--) try { this.restore(this.slots[i]!); } catch (error) { errors.push(error); }
     this.rows.clear(); this.notices.clear(); this.folds.clear();
+    try { this.replay?.release(); } catch (error) { errors.push(error); }
     for (let i = this.patches.length - 1; i >= 0; i--) {
       const patch = this.patches[i]!;
       try {

@@ -1,6 +1,6 @@
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import type { RowTheme } from "./summary-style.js";
-import type { AppearanceLayout, AppearancePreset } from "./transcript-appearance.js";
+import type { RowTheme } from "./summary-style.ts";
+import type { AppearanceLayout, AppearancePreset } from "./transcript-appearance.ts";
 
 export type MessageRole = "user" | "assistant";
 

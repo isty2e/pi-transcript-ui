@@ -2,26 +2,26 @@ import * as Pi from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
 import { isDeepStrictEqual } from "node:util";
-import { isRecord } from "../intent.js";
-import type { CodeLayout } from "../settings.js";
-import { nativeCall, type NativeToolAppearance as Appearance, type NativeToolComponent } from "../transcript/native-tool.js";
+import { isRecord } from "../intent.ts";
+import type { CodeLayout } from "../settings.ts";
+import { nativeCall, type NativeToolAppearance as Appearance, type NativeToolComponent } from "../transcript/native-tool.ts";
 import { CodemodeFacts, evidenceHandle, type ActivityRecord, type EvidenceHandle, type MatchedTerminal,
-  type SavedActivityPreview, type ScriptOutput } from "./model.js";
-import { CodeBranchIndex, NO_DECLARATIONS, type CodeBranch, sameDeclarations, type ParentSource } from "./branch-index.js";
-import { argumentPreview } from "./argument-preview.js";
-import { recordedToolActivity, type SummaryRequest } from "../tool-summary.js";
-import type { ToolActivity } from "../activity-counts.js";
-import { CodemodeOutputObserver } from "./output-observer.js";
-import { formattedOutput } from "./output-format.js";
-import { outputPartContent, scriptOutput, type OutputBlock, type OutputPart, type OutputWitness } from "./output.js";
-import type { CompletedBody, CompletedInput } from "./activity-body.js";
-import { NativeCodeBodies, type RendererRegistry, type BodyControls, type ToolBodyControls } from "./native-body.js";
-import { codeRequest, hasSavedCodeResult, isExecCodeRequest, type DeliveredChild } from "./saved-invocation.js";
-import { summarizeActivity, type CodeInvocationSummary } from "./summary.js";
-import type { ToolPhase } from "../tool-phase.js";
-import { ChildRetention, inspectChildResult, RETAINED_CHILD_BYTES, retainJson, type RetentionBudget } from "./retained-json.js";
+  type SavedActivityPreview, type ScriptOutput } from "./model.ts";
+import { CodeBranchIndex, NO_DECLARATIONS, type CodeBranch, sameDeclarations, type ParentSource } from "./branch-index.ts";
+import { argumentPreview } from "./argument-preview.ts";
+import { recordedToolActivity, type SummaryRequest } from "../tool-summary.ts";
+import type { ToolActivity } from "../activity-counts.ts";
+import { CodemodeOutputObserver } from "./output-observer.ts";
+import { formattedOutput } from "./output-format.ts";
+import { outputPartContent, scriptOutput, type OutputBlock, type OutputPart, type OutputWitness } from "./output.ts";
+import type { CompletedBody, CompletedInput } from "./activity-body.ts";
+import { NativeCodeBodies, type RendererRegistry, type BodyControls, type ToolBodyControls } from "./native-body.ts";
+import { codeRequest, hasSavedCodeResult, isExecCodeRequest, type DeliveredChild } from "./saved-invocation.ts";
+import { summarizeActivity, type CodeInvocationSummary } from "./summary.ts";
+import type { ToolPhase } from "../tool-phase.ts";
+import { ChildRetention, inspectChildResult, RETAINED_CHILD_BYTES, retainJson, type RetentionBudget } from "./retained-json.ts";
 import { CodeActivityCapture, MAX_RECORDED_ACTIVITY, readCodeActivity, readSavedActivity,
-  type ActivityRevision, type CodeActivity, type CodeActivityRow, type CodeActivityScript, type SavedActivity } from "./activity.js";
+  type ActivityRevision, type CodeActivity, type CodeActivityRow, type CodeActivityScript, type SavedActivity } from "./activity.ts";
 
 const supportsDeclarations = typeof Pi.buildSessionProjection === "function";
 

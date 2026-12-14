@@ -1,7 +1,7 @@
 import { getSelectListTheme, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, SelectList, truncateToWidth } from "@earendil-works/pi-tui";
-import { isOperationSelector, type GroupingRule, type GroupingStyle, type OperationSelector, type RuleHeading } from "./grouping-policy.js";
-import { parseGroupingRule, parseHeadingText, RULE_HEADING_MAX_LENGTH, validSettingsToolName } from "./settings.js";
+import { isOperationSelector, type GroupingRule, type GroupingStyle, type OperationSelector, type RuleHeading } from "./grouping-policy.ts";
+import { parseGroupingRule, parseHeadingText, RULE_HEADING_MAX_LENGTH, validSettingsToolName } from "./settings.ts";
 
 type RulesUI = Pick<ExtensionContext["ui"], "select" | "input" | "custom" | "notify">;
 

@@ -1,9 +1,9 @@
-import { isRecord } from "../intent.js";
-import { countActivities, type ActivityCounts, type ToolActivity } from "../activity-counts.js";
-import { recordedToolActivity } from "../tool-summary.js";
-import type { ToolPhase } from "../tool-phase.js";
-import { argumentPreview } from "./argument-preview.js";
-import { activityRecords, type ActivityRecord, type ParentOutcome } from "./model.js";
+import { isRecord } from "../intent.ts";
+import { countActivities, type ActivityCounts, type ToolActivity } from "../activity-counts.ts";
+import { recordedToolActivity } from "../tool-summary.ts";
+import type { ToolPhase } from "../tool-phase.ts";
+import { argumentPreview } from "./argument-preview.ts";
+import { activityRecords, type ActivityRecord, type ParentOutcome } from "./model.ts";
 
 export interface CodemodeSummary {
   readonly phase: ToolPhase;

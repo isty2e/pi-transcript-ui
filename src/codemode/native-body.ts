@@ -1,12 +1,12 @@
 import type { ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { Box, Text, type Component } from "@earendil-works/pi-tui";
-import { isRecord } from "../intent.js";
-import { inlineNativeToolBody } from "../native-tool-body.js";
-import type { NativeToolComponent, NativeToolAppearance as Appearance, DisplayTool } from "../transcript/native-tool.js";
-import type { RetainedChildRequest, SavedActivityPreview } from "./model.js";
-import { RETAINED_CHILD_BYTES, retainJson } from "./retained-json.js";
+import { isRecord } from "../intent.ts";
+import { inlineNativeToolBody } from "../native-tool-body.ts";
+import type { NativeToolComponent, NativeToolAppearance as Appearance, DisplayTool } from "../transcript/native-tool.ts";
+import type { RetainedChildRequest, SavedActivityPreview } from "./model.ts";
+import { RETAINED_CHILD_BYTES, retainJson } from "./retained-json.ts";
 import { recoverActivityBody, type ActivityBodyMount, type BodyAttempt, type CompletedInput,
-  type CompletedBody, type MountedBody } from "./activity-body.js";
+  type CompletedBody, type MountedBody } from "./activity-body.ts";
 
 export interface RendererRegistry {
   getRegisteredToolDefinition(name: string): ToolRenderers | undefined;

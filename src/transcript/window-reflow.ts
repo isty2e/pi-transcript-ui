@@ -1,9 +1,9 @@
 import { Spacer, type Component } from "@earendil-works/pi-tui";
-import type { TranscriptAppearance } from "../transcript-appearance.js";
-import { NativeMethods, type CleanupOutcome } from "./hooks.js";
-import { heightProjection } from "./messages.js";
-import { isRun, messageWindow, type Factory, type MeasuredRow, type MeasuredRun, type WindowedChat } from "./native-chat.js";
-import { lastPaint, uniquePassageLines, type Passage } from "./passage.js";
+import type { TranscriptAppearance } from "../transcript-appearance.ts";
+import { NativeMethods, type CleanupOutcome } from "./hooks.ts";
+import { heightProjection } from "./messages.ts";
+import { isRun, messageWindow, type Factory, type MeasuredRow, type MeasuredRun, type WindowedChat } from "./native-chat.ts";
+import { lastPaint, uniquePassageLines, type Passage } from "./passage.ts";
 
 export interface ReflowChat extends WindowedChat {
   readonly width: number;

@@ -1,8 +1,8 @@
 import * as Pi from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
-import { isRecord } from "../intent.js";
-import { NativeMethods } from "./hooks.js";
-import { messagePaint, nativeMessageLine } from "./messages.js";
+import { isRecord } from "../intent.ts";
+import { NativeMethods } from "./hooks.ts";
+import { messagePaint, nativeMessageLine } from "./messages.ts";
 
 export interface PassageLine {
   readonly child: Component;

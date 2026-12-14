@@ -1,20 +1,20 @@
 import { Container, Text, stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
-import { adjacentRuns, GROUP_BARRIER } from "../adjacent-runs.js";
-import { BlockBoundary } from "../block-boundary.js";
-import { captionIndent, captionText } from "../caption-text.js";
-import { consumeMouse, type DisclosureControls, type DisclosureTarget } from "../navigation.js";
-import type { GroupingKey, ToolGroupingRole } from "../grouping-policy.js";
-import type { GroupMemberSummary } from "../group-summary.js";
-import { failureEmphasisKey, type TranscriptAppearance } from "../transcript-appearance.js";
-import type { LineParts } from "../display.js";
-import { setNativeOutputPad, syncNativeAppearance, type NativeToolComponent } from "../transcript/native-tool.js";
-import type { RowTheme } from "../summary-style.js";
-import type { PatchRequest } from "../patch-request.js";
-import type { ActivityRecord, MatchedTerminal, SavedActivityPreview, ScriptOutput } from "./model.js";
-import { outputPartPreview, type OutputPart } from "./output.js";
-import type { CompletedBody } from "./activity-body.js";
-import type { CodemodeParent, CodemodeRuntime, ActivitySummarySource } from "./pi.js";
-import type { CodeActivity, CodeActivityRow, CodeActivityScript } from "./activity.js";
+import { adjacentRuns, GROUP_BARRIER } from "../adjacent-runs.ts";
+import { BlockBoundary } from "../block-boundary.ts";
+import { captionIndent, captionText } from "../caption-text.ts";
+import { consumeMouse, type DisclosureControls, type DisclosureTarget } from "../navigation.ts";
+import type { GroupingKey, ToolGroupingRole } from "../grouping-policy.ts";
+import type { GroupMemberSummary } from "../group-summary.ts";
+import { failureEmphasisKey, type TranscriptAppearance } from "../transcript-appearance.ts";
+import type { LineParts } from "../display.ts";
+import { setNativeOutputPad, syncNativeAppearance, type NativeToolComponent } from "../transcript/native-tool.ts";
+import type { RowTheme } from "../summary-style.ts";
+import type { PatchRequest } from "../patch-request.ts";
+import type { ActivityRecord, MatchedTerminal, SavedActivityPreview, ScriptOutput } from "./model.ts";
+import { outputPartPreview, type OutputPart } from "./output.ts";
+import type { CompletedBody } from "./activity-body.ts";
+import type { CodemodeParent, CodemodeRuntime, ActivitySummarySource } from "./pi.ts";
+import type { CodeActivity, CodeActivityRow, CodeActivityScript } from "./activity.ts";
 
 export interface ItemDescription {
   readonly groupingRole: ToolGroupingRole;

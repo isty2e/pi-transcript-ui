@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentSessionRuntime, AssistantMessageComponent, InteractiveMode, ModelRuntime, SessionManager, SettingsManager, ToolExecutionComponent, VERSION,
   createAgentSessionFromServices, createAgentSessionServices, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Markdown, stripTerminalSequences, type Component, type Terminal } from "@earendil-works/pi-tui";
+import { Markdown, Text, stripTerminalSequences, type Component, type Terminal } from "@earendil-works/pi-tui";
 import { compareSearchIndex } from "../../fixtures/search-index.js";
 import { defaultSettings, singleProfileSettings } from "../../../src/settings.js";
 
@@ -244,7 +244,9 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
   const user = manager.appendMessage({ role: "user", timestamp: 1, content: [{type: "text", text: "Read the fixture files"}] });
-  manager.appendCompaction(checkpoint, user, 42_123);
+  const compactionEntryId = manager.appendCompaction(checkpoint, user, 42_123);
+  const displayType = "codex-native-compaction-display";
+  const detail = (content: string) => manager.appendCustomEntry(displayType, { compactionEntryId, content });
   const appendRead = (i: number) => {
     const id = "saved-" + i;
     manager.appendMessage({ role: "assistant", timestamp: 2, api: "openai-completions", provider: "fixture", model: "fixture",
@@ -264,6 +266,10 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
     settingsManager: SettingsManager.inMemory({ theme: "dark", outputPad: 0, hideThinkingBlock: true,
       ...(scenario === "reading" ? { fullscreenScrollbar: "always" as const } : {}) }),
     resourceLoaderOptions: { noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
+      extensionFactories: [(api: ExtensionAPI) => {
+        api.registerEntryRenderer<{content: string}>(displayType, (entry, {expanded}) =>
+          new Text(expanded ? entry.data!.content : "Standalone detail", 0, 0));
+      }],
       additionalExtensionPaths: [installation] } });
   const model = { id: "fixture", name: "fixture", model: "fixture", provider: "fixture", api: "openai-completions" as const,
     baseUrl: "http://127.0.0.1:1", reasoning: false, input: ["text" as const], contextWindow: 10_000, maxTokens: 100,
@@ -280,6 +286,8 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
   mode.mountInteractiveTui(mode.renderer, [mode.documentContainer]);
   mode.isInitialized = true;
   const chat = mode.chatContainer;
+  const nativeDefer = chat.addDeferredChild;
+  const peerDefer = (create: () => Component) => nativeDefer.call(chat, create);
   const draw = () => stripTerminalSequences(chat.render(viewport.width).join("\n"));
   const checkGap = (frame: string, prose: string, after: string) => {
     const lines = frame.split("\n").map(line => line.trim());
@@ -344,6 +352,7 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
     };
 
     if (initial === "fullscreen") {
+      if (scenario === "fullscreen") detail("Saved detail");
       for (let i = 0; i < (scenario === "reading" ? 200 : 80); i++) {
         const question = "Question " + i;
         manager.appendMessage({role: "user", timestamp: 5,
@@ -417,11 +426,23 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
         await opened;
       }
       assert.ok(chat.isHoldingBack);
+      await mode.handleEvent({type: "entry_appended", entry: manager.getEntry(detail("Late detail"))});
+      assert.ok(chat.isHoldingBack, "Linking to an earlier checkpoint must not load the whole transcript");
       chat.completeNow();
       const all = draw();
       assert.match(all, group);
       assert.match(all, /Question 0\b/);
       assert.match(all, /Answer 79/);
+      const detailLabels = /(?:Standalone|Saved|Late) detail/g;
+      assert.equal(all.match(detailLabels), null);
+
+      const lines = all.split("\n");
+      const heading = lines.findIndex(line => line.includes("Compacted from 42,123 tokens"));
+      assert.ok(heading >= 0);
+      click(lines.length, heading);
+      const expanded = draw();
+      assert.deepEqual(expanded.match(detailLabels), ["Saved detail", "Late detail"]);
+      click(expanded.split("\n").length, heading);
       manager.branch(replyId);
     }
     replay();
@@ -634,6 +655,19 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
     assert.ok(restored.includes(checkpoint));
     checkGap(restored, "Saved prose before thinking", "Thinking...");
 
+    await session.reload({ beforeSessionStart() {
+      replay();
+      // Pi can paint the restored chat while session_start handlers are waiting on I/O.
+      assert.match(draw(), /SAVED BODY 31/);
+      assert.ok(chat.isHoldingBack, "Reload prepared the full document before attachment");
+      if (initial === "regular") chat.addDeferredChild = peerDefer;
+    } });
+    assert.match(draw(), /SAVED BODY 31/);
+    if (initial === "fullscreen") assert.ok(chat.isHoldingBack, "Attachment pinned the restored window");
+    else assert.equal(chat.addDeferredChild, peerDefer, "Attachment replaced a newer host hook");
+    chat.completeNow();
+    assert.equal(draw(), restored);
+
     // Interactive quit prints through the host before it emits session_shutdown.
     mode.isShuttingDown = true;
     writes = [];
@@ -645,6 +679,7 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
     try { if (mode.isInitialized) mode.stop(); }
     finally { await owner.dispose(); }
   }
+  assert.equal(chat.addDeferredChild, initial === "regular" ? peerDefer : nativeDefer);
 }
 
 export default function fixture(pi: ExtensionAPI): void {

@@ -1,7 +1,7 @@
 import { Container, MouseRegion, type Component } from "@earendil-works/pi-tui";
-import { BlockBoundary, type BlockSpacing } from "../block-boundary.js";
-import { paintCaption } from "../caption-text.js";
-import { fitNoticeTitle, type PaintNoticeTitle } from "../notices/title.js";
+import { BlockBoundary, type BlockSpacing } from "../block-boundary.ts";
+import { paintCaption } from "../caption-text.ts";
+import { fitNoticeTitle, type PaintNoticeTitle } from "../notices/title.ts";
 
 export interface CompactionViewInput {
   readonly tokensBefore: number;

@@ -1,14 +1,14 @@
-import type { ToolActivity } from "../activity-counts.js";
+import type { ToolActivity } from "../activity-counts.ts";
 import { isDeepStrictEqual } from "node:util";
-import { isRecord } from "../intent.js";
+import { isRecord } from "../intent.ts";
 import { activityRecords, type ActivityRecord, type MatchedTerminal, type ParentOutcome,
-  type SavedActivityPreview, type SavedCodeInvocation } from "./model.js";
-import { ChildRetention, inspectChildResult } from "./retained-json.js";
+  type SavedActivityPreview, type SavedCodeInvocation } from "./model.ts";
+import { ChildRetention, inspectChildResult } from "./retained-json.ts";
 import { codeRequest, hasSavedCodeResult, isExecCodeRequest, readExecDelivery, readRecordedActivity, readSavedCodeInvocation,
-  type DeliveredChild, type RecordedActivity } from "./saved-invocation.js";
-import { summarizeActivity, type CodeInvocationSummary } from "./summary.js";
-import type { CompletedInput } from "./activity-body.js";
-import { scriptOutput, type ScriptOutput } from "./output.js";
+  type DeliveredChild, type RecordedActivity } from "./saved-invocation.ts";
+import { summarizeActivity, type CodeInvocationSummary } from "./summary.ts";
+import type { CompletedInput } from "./activity-body.ts";
+import { scriptOutput, type ScriptOutput } from "./output.ts";
 
 // Pi's nested-call recorder drops entries beyond this limit.
 export const MAX_RECORDED_ACTIVITY = 256;

@@ -3,19 +3,19 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
 
 import { captionRoom, captionText, captionWidth, compactCaption, CAPTION_PREVIEW_WIDTH, DEFAULT_CAPTION_LIMIT, fitCaptionStatus,
-  truncateCaption as clip, type CaptionWidth } from "./caption-text.js";
-import type { FileRead } from "./read-body.js";
-import type { SummaryMetrics } from "./tool-metrics.js";
-import type { EditDelta } from "./edit-delta.js";
-import { fileMutationTarget, type FileMutation } from "./file-mutation.js";
-import { commandPreview, type CommandPreviewMode } from "./command-preview.js";
-import { pathPreview } from "./path-preview.js";
-import { summarizePatchRequest, type PatchRequest, type RequestedPatchSummary } from "./patch-request.js";
-import type { CodemodeSummary } from "./codemode/summary.js";
-import type { ShellSessionSummary } from "./shell-session-summary.js";
-import type { ToolPhase } from "./tool-phase.js";
-import { failureHighlightParts, type ToolRowAppearance } from "./transcript-appearance.js";
-import { activityBreakdown, quantity } from "./activity-counts.js";
+  truncateCaption as clip, type CaptionWidth } from "./caption-text.ts";
+import type { FileRead } from "./read-body.ts";
+import type { SummaryMetrics } from "./tool-metrics.ts";
+import type { EditDelta } from "./edit-delta.ts";
+import { fileMutationTarget, type FileMutation } from "./file-mutation.ts";
+import { commandPreview, type CommandPreviewMode } from "./command-preview.ts";
+import { pathPreview } from "./path-preview.ts";
+import { summarizePatchRequest, type PatchRequest, type RequestedPatchSummary } from "./patch-request.ts";
+import type { CodemodeSummary } from "./codemode/summary.ts";
+import type { ShellSessionSummary } from "./shell-session-summary.ts";
+import type { ToolPhase } from "./tool-phase.ts";
+import { failureHighlightParts, type ToolRowAppearance } from "./transcript-appearance.ts";
+import { activityBreakdown, quantity } from "./activity-counts.ts";
 
 const editVerbs = { pending: "Edit", running: "Editing", settled: "Edited" } as const;
 

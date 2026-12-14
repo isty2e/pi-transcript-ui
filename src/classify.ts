@@ -1,7 +1,7 @@
-import { GROUP_BARRIER } from "./adjacent-runs.js";
-import type { FileMutation } from "./file-mutation.js";
-import type { PatchRequest } from "./patch-request.js";
-import type { FileRead } from "./read-body.js";
+import { GROUP_BARRIER } from "./adjacent-runs.ts";
+import type { FileMutation } from "./file-mutation.ts";
+import type { PatchRequest } from "./patch-request.ts";
+import type { FileRead } from "./read-body.ts";
 
 export type OperationKind = "read" | "search" | "list" | "mutate" | "execute" | "unknown";
 export type KnownToolOperation = "read" | "content-search" | "path-search" | "list" | "write" | "edit" | "patch" | "run" | "script";

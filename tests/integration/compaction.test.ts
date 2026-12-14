@@ -135,6 +135,59 @@ it("places both notices without route metadata and preserves the renderer-owned 
   expect(JSON.stringify(f.manager.getEntries())).toBe(entries);
 });
 
+it("leaves both native cards in place when two additions refer to the same notice", async () => {
+  let added = false;
+  const f = await compactionFixture({ renderer(entry, _theme, expanded) {
+    if (!expanded && !added) {
+      added = true;
+      const renderer = () => new Text("SECONDARY CARD", 0, 0);
+      f.mode.chatContainer.addChild(Object.assign(renderer(), { entry, renderer }));
+    }
+    return new Text("PRIMARY CARD", 0, 0);
+  } });
+  const cp = f.checkpoint();
+  f.display(cp.id);
+  f.draw();
+
+  expect(f.render().match(/SECONDARY CARD|PRIMARY CARD/g)).toEqual(["SECONDARY CARD", "PRIMARY CARD"]);
+});
+
+it("checks earlier placements after the last linked renderer has run", async () => {
+  let removeEarlier: (() => void) | undefined;
+  const f = await compactionFixture({ renderer(entry, _theme, expanded) {
+    const { content } = entry.data as { content: string };
+    if (expanded && content === "LATER DETAIL") removeEarlier?.();
+    return new Text(content, 0, 0);
+  } });
+  const cp = f.checkpoint();
+  f.display(cp.id, "EARLIER DETAIL");
+  f.draw();
+
+  const chat = f.mode.chatContainer, earlier = chat.children.at(-1)!;
+  removeEarlier = () => chat.removeChild(earlier);
+  const later = f.manager.getEntry(f.display(cp.id, "LATER DETAIL", "usage"))!;
+  f.mode.renderSessionEntries([later]);
+  f.mode.setToolsExpanded(true);
+  expect(f.render().match(/EARLIER DETAIL|LATER DETAIL/g)).toEqual(["LATER DETAIL"]);
+});
+
+it("keeps linked detail order when Pi remounts the first notice after the second", async () => {
+  const f = await compactionFixture(), cp = f.checkpoint();
+  const first = f.manager.getEntry(f.display(cp.id, "FIRST DETAIL"));
+  if (first?.type !== "custom") throw new Error("Missing fixture notice");
+  f.draw();
+  const chat = f.mode.chatContainer, firstSlot = chat.children.at(-1)!;
+
+  const second = f.manager.getEntry(f.display(cp.id, "SECOND DETAIL", "usage"))!;
+  f.mode.renderSessionEntries([second]);
+  chat.removeChild(firstSlot);
+  await f.mode.handleEvent({ type: "entry_appended", entry: first });
+
+  expect(f.render()).not.toMatch(/FIRST DETAIL|SECOND DETAIL/);
+  f.mode.setToolsExpanded(true);
+  expect(f.render().match(/FIRST DETAIL|SECOND DETAIL/g)).toEqual(["FIRST DETAIL", "SECOND DETAIL"]);
+});
+
 it("binds live notice events before a stream without changing the checkpoint fold", async () => {
   const f = await compactionFixture(), cp = f.checkpoint();
   f.draw();

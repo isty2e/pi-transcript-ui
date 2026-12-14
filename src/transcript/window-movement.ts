@@ -1,10 +1,10 @@
 import type { Component, ScrollView } from "@earendil-works/pi-tui";
-import { isRecord } from "../intent.js";
-import { combineCleanup, NativeMethods, reportSafely } from "./hooks.js";
-import { isRun, measureDeferred, messageWindow, withMeasuredPrefix, type Factory, type MeasuredRow } from "./native-chat.js";
-import { lastPaint, type Passage } from "./passage.js";
+import { isRecord } from "../intent.ts";
+import { combineCleanup, NativeMethods, reportSafely } from "./hooks.ts";
+import { isRun, measureDeferred, messageWindow, withMeasuredPrefix, type Factory, type MeasuredRow } from "./native-chat.ts";
+import { lastPaint, type Passage } from "./passage.ts";
 import { inspectRuns, publishRuns, reflowChat, type ReflowChat,
-  type RunChange, type RunConstructor } from "./window-reflow.js";
+  type RunChange, type RunConstructor } from "./window-reflow.ts";
 
 interface WindowChat extends ReflowChat {
   readonly pinned: boolean;

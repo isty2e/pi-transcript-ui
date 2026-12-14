@@ -1,10 +1,10 @@
 import { Box, Container, MouseRegion, TruncatedText, stripTerminalSequences, visibleWidth,
   type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { BlockBoundary, isNativeBlockSpacer, type BlockSpacing } from "../block-boundary.js";
-import { captionText, paintCaption } from "../caption-text.js";
-import { isRecord } from "../intent.js";
-import type { NoticeHeading } from "./source.js";
-import { fitNoticeTitle, type PaintNoticeTitle } from "./title.js";
+import { BlockBoundary, isNativeBlockSpacer, type BlockSpacing } from "../block-boundary.ts";
+import { captionText, paintCaption } from "../caption-text.ts";
+import { isRecord } from "../intent.ts";
+import type { NoticeHeading } from "./source.ts";
+import { fitNoticeTitle, type PaintNoticeTitle } from "./title.ts";
 
 interface NativeNoticeBody extends Component {
   readonly customComponent?: unknown;

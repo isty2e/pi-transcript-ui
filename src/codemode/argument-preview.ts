@@ -1,4 +1,4 @@
-import type { SummaryRequest } from "../tool-summary.js";
+import type { SummaryRequest } from "../tool-summary.ts";
 
 type ObjectFrame = {
   kind: "object";

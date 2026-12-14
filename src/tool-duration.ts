@@ -1,4 +1,4 @@
-import { isRecord } from "./intent.js";
+import { isRecord } from "./intent.ts";
 
 export function toolDurationMs(result: unknown, isPartial: boolean): number | undefined {
   if (isPartial) return undefined;

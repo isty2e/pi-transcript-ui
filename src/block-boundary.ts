@@ -1,5 +1,5 @@
 import { Spacer, type Component } from "@earendil-works/pi-tui";
-import type { AppearanceLayout } from "./transcript-appearance.js";
+import type { AppearanceLayout } from "./transcript-appearance.ts";
 
 export type BlockSpacing = AppearanceLayout["blockSpacing"];
 type BlockPosition = "start" | "continuation";

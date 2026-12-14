@@ -1,7 +1,7 @@
 import { highlightCode, type Theme, type ThemeColor } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
-import { COMMAND_SOURCE_LIMIT, commandPreviewPlan, type CommandPreviewPlan } from "./command-preview.js";
-import type { CommandSpan } from "./display.js";
+import { COMMAND_SOURCE_LIMIT, commandPreviewPlan, type CommandPreviewPlan } from "./command-preview.ts";
+import type { CommandSpan } from "./display.ts";
 
 type Palette = { getFgAnsi?: Theme["getFgAnsi"] };
 interface ColorRun { start: number; end: number; color: string }

@@ -1,11 +1,11 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { activityBreakdown, captionActivity, countActivities, quantity, type CaptionActivity } from "./activity-counts.js";
-import { captionRoom, captionText, captionWidth, compactCaption, fitCaptionStatus, truncateCaption } from "./caption-text.js";
+import { activityBreakdown, captionActivity, countActivities, quantity, type CaptionActivity } from "./activity-counts.ts";
+import { captionRoom, captionText, captionWidth, compactCaption, fitCaptionStatus, truncateCaption } from "./caption-text.ts";
 import { activityVerb, changeText, failureText, foldedMemberLine, joinLine, pluralLines, requestedPatchText, targetText,
-  type CountedChange, type DisplayLimits, type DisplayTarget, type LineParts } from "./display.js";
-import type { ToolSummary } from "./tool-summary.js";
-import type { RuleHeading } from "./grouping-policy.js";
-import { resolveAppearance, type AppearancePreset, type ToolCaptionFormat, type ToolRowAppearance } from "./transcript-appearance.js";
+  type CountedChange, type DisplayLimits, type DisplayTarget, type LineParts } from "./display.ts";
+import type { ToolSummary } from "./tool-summary.ts";
+import type { RuleHeading } from "./grouping-policy.ts";
+import { resolveAppearance, type AppearancePreset, type ToolCaptionFormat, type ToolRowAppearance } from "./transcript-appearance.ts";
 
 export type GroupMemberSummary = Pick<ToolSummary, "toolName" | "display" | "activity" | "phase" | "status" |
   "reportedSuccess" | "filePath" | "metrics" | "requestedPatch" | "shell">;

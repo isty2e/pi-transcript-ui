@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { outputPartContent, type OutputBlock, type OutputPart, type ScriptOutput } from "./output.js";
+import { outputPartContent, type OutputBlock, type OutputPart, type ScriptOutput } from "./output.ts";
 
 const maxBytes = 50 * 1024, maxLines = 2000;
 type Selection = ScriptOutput | OutputPart;

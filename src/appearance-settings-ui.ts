@@ -1,19 +1,19 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { hasBlockGap } from "./block-boundary.js";
-import { captionWidth } from "./caption-text.js";
-import { addMessageGutter, messageGutter, userMessageBackground } from "./message-appearance.js";
-import { fitNoticeTitle, paintNoticeTitle } from "./notices/title.js";
-import type { TranscriptDisplaySettings } from "./settings.js";
-import { createCommandColorizer } from "./shell-colors.js";
-import { styleGroup, styleLine, type RowTheme } from "./summary-style.js";
-import { interpretToolSummary, toolSummaryLine } from "./tool-summary.js";
+import { hasBlockGap } from "./block-boundary.ts";
+import { captionWidth } from "./caption-text.ts";
+import { addMessageGutter, messageGutter, userMessageBackground } from "./message-appearance.ts";
+import { fitNoticeTitle, paintNoticeTitle } from "./notices/title.ts";
+import type { TranscriptDisplaySettings } from "./settings.ts";
+import { createCommandColorizer } from "./shell-colors.ts";
+import { styleGroup, styleLine, type RowTheme } from "./summary-style.ts";
+import { interpretToolSummary, toolSummaryLine } from "./tool-summary.ts";
 import {
   APPEARANCE_LAYOUT_CHOICES, APPEARANCE_PRESETS, DEFAULT_NOTICE_TITLE_COLOR, FAILURE_HIGHLIGHT_PARTS, NOTICE_TITLE_COLORS,
   failureHighlightParts, resolveAppearance, resolveNoticeTitleColors,
   resolveWorkingIndicator, TOOL_CAPTION_FORMATS, WORKING_INDICATOR_OVERRIDES, WORKING_INDICATORS,
   type AppearanceLayout, type AppearancePreset, type FailureHighlightPart, type LegacyFailureEmphasis, type NoticeTitleColor,
-} from "./transcript-appearance.js";
+} from "./transcript-appearance.ts";
 
 export const APPEARANCE_LABELS = {
   pi: "Classic",

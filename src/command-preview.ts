@@ -1,5 +1,5 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { captionText, truncateCaption } from "./caption-text.js";
+import { captionText, truncateCaption } from "./caption-text.ts";
 
 export type CommandPreviewMode = "compact" | "raw";
 export const COMMAND_SOURCE_LIMIT = 16384;

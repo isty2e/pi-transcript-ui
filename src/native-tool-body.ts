@@ -1,5 +1,5 @@
 import type { Component } from "@earendil-works/pi-tui";
-import { isNativeBlockSpacer } from "./block-boundary.js";
+import { isNativeBlockSpacer } from "./block-boundary.ts";
 
 export type NativeToolBody = Component & { readonly children: Component[] };
 
