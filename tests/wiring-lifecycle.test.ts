@@ -101,6 +101,20 @@ describe("native children and cleanup boundaries", () => {
     expect(setter).toHaveBeenCalledWith(replacement);
   });
 
+  it("restores an own undefined mouse handler instead of exposing the prototype on detach", () => {
+    const { root, chat } = transcript();
+    const native = tool();
+    const original = { value: undefined, writable: true, configurable: true, enumerable: true };
+    Object.defineProperty(native, "handleMouse", original);
+    chat.addChild(native);
+
+    const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender() {} });
+    expect(Reflect.get(native, "handleMouse")).toBeTypeOf("function");
+    dispose();
+
+    expect(Object.getOwnPropertyDescriptor(native, "handleMouse")).toEqual(original);
+  });
+
   it("leaves a foreign method getter untouched without invoking it during detach", () => {
     const { root, chat } = transcript();
     const native = tool(); chat.addChild(native);

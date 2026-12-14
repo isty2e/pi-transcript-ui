@@ -56,15 +56,19 @@ export function propertyDescriptor(target: Component, key: string): PropertyDesc
 
 /** Snapshot before the first patch. A host or another extension can take over any slot later. */
 export class NativeMethods {
-  private readonly originals = new Map<string, PropertyDescriptor | undefined>();
+  private readonly originals?: Map<string, PropertyDescriptor>;
   private readonly installed = new Map<string, PropertyDescriptor>();
 
   constructor(private readonly component: object, keys: readonly string[], private readonly enumerable = false) {
-    for (const key of keys) this.originals.set(key, Object.getOwnPropertyDescriptor(component, key));
+    for (const key of keys) {
+      const own = Object.getOwnPropertyDescriptor(component, key);
+      if (own) (this.originals ??= new Map()).set(key, own);
+    }
   }
 
   install(key: string, value: unknown, enumerable = this.enumerable): void {
-    const expected = { ...(this.originals.get(key) ?? { configurable: true, enumerable, writable: true }), value };
+    const original = this.originals?.get(key);
+    const expected = original ? { ...original, value } : { configurable: true, enumerable, writable: true, value };
     this.installed.set(key, expected);
     Object.defineProperty(this.component, key, expected);
   }
@@ -75,7 +79,7 @@ export class NativeMethods {
     // Pi-Bolt copies enumerable own methods, including any wrapper over a pre-existing one.
     for (const [key, hook] of this.installed) {
       if (hook.enumerable && Object.getOwnPropertyDescriptor(copy, key)?.value === hook.value)
-        restoreDescriptor(copy, key, this.originals.get(key));
+        restoreDescriptor(copy, key, this.originals?.get(key));
     }
   }
 
@@ -83,7 +87,7 @@ export class NativeMethods {
     const outcomes: CleanupOutcome[] = [];
     for (const [key, expected] of this.installed) {
       outcomes.push(restoreIfOwned(this.component, key, expected,
-        () => restoreDescriptor(this.component, key, this.originals.get(key))));
+        () => restoreDescriptor(this.component, key, this.originals?.get(key))));
     }
     return combineCleanup(outcomes);
   }
