@@ -211,6 +211,24 @@ Children SHALL retain Pi's selected call and result bodies in place with their c
 - **WHEN** a verified child is opened and Pi's selected renderer, such as Tool Views for apply_patch, supplies a diff in the call body
 - **THEN** the diff stays in that child's call body alongside its native result, separate from the parent Code Call section
 
+#### Scenario: A large reply competes with a smaller child call
+
+- **WHEN** a sibling’s large result leaves too little room for a smaller request and reply that would fit in its place
+- **THEN** the smaller call can still use its selected renderer when the delivery confirms it, even if Pi omitted the arguments from the recording
+- **AND** a sibling without other verified evidence falls back to its recorded request, preview or status without reconstructing a result from the trace
+
+#### Scenario: Expand a native tool result beside a large request
+
+- **WHEN** a mounted native Codemode invocation has verified direct tool results and Separate (flat) promotes the calls from that same delivery
+- **THEN** expanding the calls keeps their available bodies together, including image occurrences and request details, even when copying all the results would exceed the capture limit
+- **AND** a replacement delivery cannot borrow the original flat observation by reusing call IDs
+
+#### Scenario: An inner exec result does not fit
+
+- **WHEN** the observed inner exec result cannot be retained initially or is displaced later, but the current delivery still confirms the scope, request and outcome
+- **THEN** separately verified children keep their renderers and controls in the flat layout
+- **AND** that scope link alone cannot supply the script body or replace missing child evidence
+
 #### Scenario: The original body evidence could not be retained
 
 - **WHEN** the parent could not be bound, a retention limit was reached, or the original child evidence is otherwise unavailable
@@ -319,6 +337,24 @@ Without a verified body, the row SHALL use recorded status, retained previews or
 
 - **WHEN** delivery links retained content to a recorded child without a verified renderer body
 - **THEN** it can open as Saved preview independently of any retained request display; an image already shown in Script output is referenced instead of duplicated
+
+#### Scenario: The child image is linked to hidden script output
+
+- **WHEN** Call & script output is Hide and the current delivery explicitly links an image in a saved child preview to an image in the script output
+- **THEN** opening the child presents that occurrence through Pi's media display without revealing other script output
+- **AND** closing and reopening the child or reloading the delivery does not lose or duplicate the image
+
+#### Scenario: Make script sections available again
+
+- **WHEN** Call & script output changes from Hide to Show on a card with linked images
+- **THEN** the child references those images instead of displaying them, even if the script section is folded
+- **AND** images retained directly in the child's preview stay there
+
+#### Scenario: Only reported multiline input remains
+
+- **WHEN** a saved trace reports multiline text such as a patch but the child request was not retained
+- **THEN** the preview identifies it as reported input and displays the lines with any supplied omission markers
+- **AND** it does not present that text as a verified request or an applied change
 
 ### Requirement: Preserve final Script output independently of tool bodies
 

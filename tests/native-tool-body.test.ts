@@ -1,13 +1,13 @@
 import {afterEach, describe, expect, it, vi} from "vitest";
 import {initTheme, ToolExecutionComponent, type ToolRenderers} from "@earendil-works/pi-coding-agent";
 import {Container, Spacer, Text, getCapabilities, setCapabilities, stripTerminalSequences, type Component} from "@earendil-works/pi-tui";
+import {png} from "./fixtures/png.js";
 import {inlineNativeToolBody} from "../src/native-tool-body.js";
 
 initTheme();
 const originalCapabilities = getCapabilities();
 afterEach(() => setCapabilities(originalCapabilities));
-const image = {type: "image" as const, mimeType: "image/png",
-  data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jB9kAAAAASUVORK5CYII="};
+const image = png();
 
 function host(definition?: ToolRenderers) {
   return new ToolExecutionComponent("fixture", "actual", {}, {outputPad: 0}, definition,

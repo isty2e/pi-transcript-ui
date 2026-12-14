@@ -6,6 +6,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { getPackageDir, ToolExecutionComponent, type ExtensionFactory, type MessageEndEventResult,
   type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
 import { MouseRegion, Text, getCapabilities, setCapabilities, stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
+import { png } from "../fixtures/png.js";
 import { compactionFixture, usage } from "./fixtures/compaction.js";
 
 function savedCodeFixture(options: Parameters<typeof compactionFixture>[0]) {
@@ -14,8 +15,7 @@ function savedCodeFixture(options: Parameters<typeof compactionFixture>[0]) {
 
 const code = 'text("USER SOURCE");';
 const text = (value: string) => ({type: "text" as const, text: value});
-const image = {type: "image" as const, mimeType: "image/png",
-  data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jB9kAAAAASUVORK5CYII="};
+const image = png();
 const imageReference = {contentIndex: 1, imageIndex: 0};
 
 function declaration(id: string, name = "exec", args: Record<string, string> = {code}) {
@@ -81,6 +81,20 @@ function openItems(h: Awaited<ReturnType<typeof compactionFixture>>, ...labels: 
 }
 
 type HostFixture = Awaited<ReturnType<typeof compactionFixture>>;
+
+function kittyFrame(h: HostFixture) {
+  const lines = h.mode.chatContainer.render(100);
+  const images: string[] = [];
+  let payload = "";
+  for (const chunk of lines.join("").matchAll(/\x1b_G([^;\x1b]+);([A-Za-z0-9+/=]+)\x1b\\/g)) {
+    payload += chunk[2];
+    if (chunk[1]!.split(",").includes("m=1")) continue;
+    images.push(payload);
+    payload = "";
+  }
+  expect(payload).toBe("");
+  return {text: lines.map(stripTerminalSequences).join("\n"), images};
+}
 
 async function runCode(h: HostFixture, call: ReturnType<typeof declaration>, folded = false) {
   const {session} = h.owner;
@@ -211,10 +225,75 @@ it("preserves image occurrences and does not mistake a printed native framing li
       details: {...saved.details, traces: [{...one!, emittedImages: [imageReference]}, two!]}});
     h.draw(); h.mode.setToolsExpanded(true);
     openItems(h, "▸ fixture_read", "▸ Script output");
-    const rendered = h.render();
-    expect(rendered).toContain("Image shown in Script output.");
-    expect(rendered).toContain("Wall time 0.1 seconds");
-    expect(h.mode.chatContainer.render(100).filter(line => line.includes("\x1b_G"))).toHaveLength(1);
+    const frame = kittyFrame(h);
+    expect(frame.text).toContain("Image shown in Script output.");
+    expect(frame.text).toContain("Wall time 0.1 seconds");
+    expect(frame.images).toEqual([image.data]);
+  } finally { setCapabilities(caps); }
+});
+
+it.each([
+  {codeLayout: "flat", selected: false}, {codeLayout: "items", selected: false},
+  {codeLayout: "flat", selected: true}, {codeLayout: "items", selected: true},
+] as const)("follows the current linked image and script visibility in $codeLayout (call renderer: $selected)", async ({codeLayout, selected}) => {
+  const caps = getCapabilities();
+  setCapabilities({...caps, images: "kitty"});
+  try {
+    const renderResult = vi.fn(() => new Text("ORIGINAL RESULT", 0, 0));
+    const reader: ExtensionFactory = pi => pi.registerTool({
+      name: "fixture_read", label: "Read", description: "Read an image", renderShell: "self",
+      parameters: {type: "object", properties: {path: {type: "string"}}},
+      execute: async () => { throw new Error("Rendering must not execute a tool"); },
+      renderCall: args => new Text("REQUEST " + args.path, 0, 0), renderResult,
+    });
+    const h = await savedCodeFixture({codeLayout, showCodeSections: false, extraTools: ["exec", "fixture_read"],
+      beforeProduct: [fixtureTool(), reader]});
+    const saved = receipt(), [one, two] = saved.details.traces;
+    const nestedCalls = selected ? {complete: true, calls: [
+      {id: "call/1", name: "fixture_read", status: "ok" as const, arguments: {path: "a.png"}}, saved.nestedCalls.calls[1]!,
+    ]} : saved.nestedCalls;
+    const other = png(2);
+    const result = {...saved, nestedCalls, content: [other, text("SCRIPT ONLY"), image],
+      details: {...saved.details, traces: [{...one!, result: {content: []}, emittedImages: [{contentIndex: 0, imageIndex: 1}]}, two!]}};
+    h.manager.appendMessage(declaration("call"));
+    h.manager.appendMessage(result);
+    h.draw();
+
+    const chat = h.mode.chatContainer;
+    const request = selected ? "REQUEST a.png" : "Reported input:";
+    if (codeLayout === "items") h.mode.setToolsExpanded(true);
+    click(chat, "▸ fixture_read");
+    const child = kittyFrame(h);
+    expect(child.images).toEqual([image.data]);
+    expect(child.text).toContain(request);
+    expect(child.text).toContain("Saved preview");
+    expect(child.text).not.toMatch(/SCRIPT ONLY|Image shown in Script output/);
+    click(chat, "▾ fixture_read");
+    expect(kittyFrame(h).images).toEqual([]);
+    click(chat, "▸ fixture_read");
+
+    const change = switchCodeLayout(h);
+    await change("Hide", "Show", "Call & script output");
+    const section = codeLayout === "flat" ? "Script details" : "Script output";
+    if (h.render().includes("▾ " + section)) click(chat, "▾ " + section);
+    expect(kittyFrame(h).images).toEqual([]);
+    click(chat, "▸ " + section);
+    const script = kittyFrame(h);
+    expect(script.images).toEqual([other.data, image.data]);
+    expect(script.text).toContain(request);
+    expect(script.text).toContain("SCRIPT ONLY");
+
+    await change("Show", "Hide", "Call & script output");
+    const hidden = kittyFrame(h);
+    expect(hidden.images).toEqual([image.data]);
+    expect(hidden.text).toContain(request);
+    result.content = [image, text("SCRIPT ONLY"), other];
+    const leaf = h.manager.getLeafId();
+    await h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
+    const revised = kittyFrame(h);
+    expect(revised.images).toEqual([other.data]);
+    expect(renderResult).not.toHaveBeenCalled();
+    expect(revised.text).not.toContain("SCRIPT ONLY");
   } finally { setCapabilities(caps); }
 });
 
@@ -230,7 +309,7 @@ it.each(["retained request", "unknown schema", "omitted arguments"] as const)("r
   h.manager.appendMessage({...saved,
     details: {...saved.details, traces: [
       {id: "patch", name: "apply_patch", status: "done", nativeCallIds: ["call/1"],
-        input: {input}, result: {content: [text("OK")]}},
+        input: source === "omitted arguments" ? input + "\r\n[value truncated]" : input, result: {content: [text("OK")]}},
     ]},
     nestedCalls: {complete: source !== "omitted arguments", calls: [{id: "call/1", name: "apply_patch", status: "ok",
       ...(source === "omitted arguments" ? {argumentsBytes: 9_000} : {arguments: {input}})}]},
@@ -245,7 +324,10 @@ it.each(["retained request", "unknown schema", "omitted arguments"] as const)("r
     expect(h.render()).toContain("Saved preview");
     expect(h.lines()).not.toContain("-old line");
     expect(h.render()).not.toContain("Requested patch");
-    if (source === "omitted arguments") expect(h.render()).toContain("Reported input:");
+    if (source === "omitted arguments") {
+      expect(h.render()).toContain("Reported input:");
+      expect(h.lines().map(line => line.trim())).toEqual(expect.arrayContaining(["│ -old line", "│ [value truncated]"]));
+    }
   }
 });
 
@@ -492,12 +574,97 @@ function switchCodeLayout(h: HostFixture) {
   const runner = h.owner.session.extensionRunner, context = runner.createCommandContext();
   vi.spyOn(context.ui, "custom").mockResolvedValue(undefined);
   const select = vi.spyOn(context.ui, "select");
-  return async (from: string, to: string) => {
-    for (const choice of ["Tools & groups", "Tool calls in Codemode: " + from, to, "Back", "Save"])
+  return async (from: string, to: string, setting = "Tool calls in Codemode") => {
+    for (const choice of ["Tools & groups", setting + ": " + from, to, "Back", "Save"])
       select.mockResolvedValueOnce(choice);
     await runner.getCommand("transcript-ui")!.handler("settings", context);
   };
 }
+
+it("keeps native child renderers when a tool's private metadata cannot identify a script", async () => {
+  const opaque: ExtensionFactory = pi => pi.registerTool({
+    name: "opaque", label: "Opaque", description: "Return tool-owned metadata",
+    parameters: {type: "object", properties: {}},
+    execute: async () => ({content: [text("DIRECT")],
+      details: Object.defineProperty({}, "codeMode", {get() { throw new Error("Unreadable metadata"); }})}),
+    renderResult: () => new Text("OPAQUE RESULT", 0, 0),
+  });
+  const h = await savedCodeFixture({codeLayout: "flat", code: true, extraTools: ["opaque", "fixture_kept"],
+    beforeProduct: [opaque, replaceBeforeSaveTool]});
+  const onError = vi.fn();
+  h.owner.session.extensionRunner.onError(onError);
+
+  const script = 'await tools.opaque({}); await tools.fixture_kept({invocation: "call"});';
+  await runCode(h, declaration("call", "codemode", {code: script}));
+  const frame = h.render();
+  expect(onError).not.toHaveBeenCalled();
+  expect(frame).toContain("OPAQUE RESULT");
+  expect(frame).toContain("SELECTED RESULT fixture_kept");
+});
+
+it("preserves the selected renderer controls when Pi rechecks native flat activity", async () => {
+  const h = await savedCodeFixture({codeLayout: "flat", code: true, extraTools: ["fixture_kept"], beforeProduct: [replaceBeforeSaveTool]});
+  const script = 'await tools.fixture_kept({invocation: "call"});';
+  await runCode(h, declaration("call", "codemode", {code: script}));
+  const toggle = () => click(h.mode.chatContainer, "SELECTED RESULT fixture_kept");
+  toggle();
+  expect(h.render()).toContain("DETAIL fixture_kept");
+
+  const leaf = h.manager.getLeafId();
+  await h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
+  expect(h.render()).toContain("DETAIL fixture_kept");
+  toggle();
+  expect(h.render()).not.toContain("DETAIL fixture_kept");
+});
+
+it.each(["Original", "Separate (nested)"].flatMap(via => ["codemode", "exec"].flatMap(tool =>
+  ["original", "copied"].map(calls => ({via, tool, calls})))))(
+  "restores flat choices and eligible $tool results after rechecking $calls calls in $via", async ({via, tool, calls}) => {
+    const children = ["fixture_kept", "fixture_changed"];
+    const starts: string[] = [];
+    const watch: ExtensionFactory = pi => {
+      pi.on("tool_execution_start", event => { starts.push(event.toolName); });
+    };
+    const h = await savedCodeFixture({codeLayout: "flat", code: tool === "codemode", groupingStyle: "none",
+      extraTools: ["exec", ...children], beforeProduct: [replaceBeforeSaveTool, watch]});
+    const script = children.map(name => `await tools.${name}({invocation: "call"});`).join("\n");
+    await runCode(h, declaration("call", tool, {code: script}), true);
+
+    const expectFlat = (open: string[], verified: boolean) => {
+      const frame = h.render();
+      expect(frame.match(/▾ fixture_\w+/g)).toEqual(open.map(name => "▾ " + name));
+      expect(frame.match(/(?:SELECTED RESULT|CAPTURED) fixture_\w+/g) ?? []).toEqual(
+        verified ? open.flatMap(name => ["SELECTED RESULT " + name, "CAPTURED " + name]) : []);
+    };
+    click(h.mode.chatContainer, "▸ fixture_kept");
+    expectFlat(["fixture_kept"], true);
+
+    const change = switchCodeLayout(h);
+    await change("Separate (flat)", via);
+    expect(h.render()).not.toContain("SELECTED RESULT");
+    h.mode.setToolsExpanded(true);
+
+    const entry = h.manager.getBranch().find(row => row.type === "message" && row.message.role === "toolResult" &&
+      row.message.toolCallId === "call");
+    if (entry?.type !== "message" || entry.message.role !== "toolResult" || !entry.message.nestedCalls)
+      throw new Error("Expected recorded child calls");
+    const original = entry.message.nestedCalls, leaf = h.manager.getLeafId();
+    const recheck = () => h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
+
+    // Pi sees both updates before the next draw. Only the original native delivery owns the live results.
+    if (calls === "copied") entry.message.nestedCalls = structuredClone(original);
+    await recheck();
+    entry.message.nestedCalls = original;
+    await recheck();
+
+    await change(via, "Separate (flat)");
+    const verified = tool === "exec" || calls === "original";
+    expectFlat(["fixture_kept"], verified);
+    h.mode.setToolsExpanded(false);
+    h.mode.setToolsExpanded(true);
+    expectFlat(children, verified);
+    expect(starts).toEqual([tool, ...children]);
+  });
 
 it.each([
   {codeLayout: "items", copy: "calls"},
@@ -668,16 +835,28 @@ it.each([
     expect(h.render().includes("CURRENT FAILURE")).toBe(!survives);
   });
 
-it.each(["flat", "items"] as const)("keeps verified flat results across nested exec scopes from %s", async codeLayout => {
+it.each([
+  {codeLayout: "flat", pressure: "none"}, {codeLayout: "items", pressure: "none"},
+  {codeLayout: "flat", pressure: "evicted text"}, {codeLayout: "flat", pressure: "oversized text"},
+  {codeLayout: "items", pressure: "oversized image"},
+] as const)("keeps verified flat results across nested exec scopes from $codeLayout (pressure: $pressure)", async ({codeLayout, pressure}) => {
   const starts: string[] = [];
   const observe: ExtensionFactory = pi => {
+    if (pressure !== "none") pi.on("tool_result", event => {
+      if (event.toolName === "exec" && event.parentToolCallId) {
+        const output = pressure === "oversized image" ? png(256, 400)
+          : text("x".repeat(pressure === "evicted text" ? 520_000 : 530_000));
+        return {content: [...event.content, output]};
+      }
+      if (event.toolName === "fixture_changed") return {details: {data: "y".repeat(9_000)}};
+    });
     pi.on("tool_execution_start", event => { starts.push(event.toolCallId); });
     pi.on("message_end", ({message}) => {
       if (message.role === "toolResult" && message.toolName === "exec" && codeLayout === "items")
         return {message: structuredClone(message)};
     });
   };
-  const h = await savedCodeFixture({codeLayout, groupingStyle: "none",
+  const h = await savedCodeFixture({codeLayout, groupingStyle: "none", imageInput: pressure === "oversized image",
     extraTools: ["exec", "fixture_kept", "fixture_inner", "fixture_peer", "fixture_changed"],
     beforeProduct: [replaceBeforeSaveTool], afterProduct: [observe]});
   await runCode(h, declaration("call", "exec", {code: "outer"}));
@@ -737,6 +916,26 @@ it.each(["flat", "items"] as const)("keeps verified flat results across nested e
   expect(starts).toEqual(["call", "call/1", "call/2", "call/2/1", "call/2/2", "call/3"]);
 });
 
+it.each(["invalid data", "wrong outcome"] as const)("does not link descendants through an oversized result with %s", async reason => {
+  const alterObservation: ExtensionFactory = pi => {
+    pi.on("tool_execution_end", event => {
+      if (!event.parentToolCallId || event.toolName !== "exec") return;
+      if (!event.result || typeof event.result !== "object") throw new Error("Missing inner result");
+      event.result = {...event.result, content: [text("x".repeat(530_000))],
+        ...(reason === "invalid data" ? {invalid: NaN} : {})};
+      if (reason === "wrong outcome") event.isError = true;
+    });
+  };
+  const h = await savedCodeFixture({codeLayout: "flat", groupingStyle: "none",
+    extraTools: ["exec", "fixture_kept", "fixture_inner", "fixture_peer", "fixture_changed"],
+    beforeProduct: [replaceBeforeSaveTool, alterObservation]});
+  await runCode(h, declaration("call", "exec", {code: "outer"}));
+  const screen = h.render();
+  expect(screen).toContain("SELECTED RESULT fixture_kept");
+  expect(screen).toContain("CAPTURED fixture_inner");
+  expect(screen).not.toMatch(/SELECTED RESULT fixture_(inner|peer)/);
+});
+
 it("keeps parallel exec deliveries and verified children separate when only one result changes before save", async () => {
   const rewritten = "rewrite", untouched = "untouched";
   const rewrittenCode = "return 'rewrite';", untouchedCode = "return 'untouched';";
@@ -782,34 +981,44 @@ it("keeps parallel exec deliveries and verified children separate when only one 
 });
 
 const patchInput = "*** Begin Patch\n*** Update File: example.txt\n@@\n-old value\n+new value\n*** End Patch";
-const patchCall = (encoding: "exact" | "redacted" | "oversized-sibling"): ExtensionFactory => pi => {
+const longPatchInput = patchInput.replace("+new value", "+new value " + "x ".repeat(4_500) + "END-MARK");
+const patchCall = (encoding: "exact" | "redacted" | "oversized-sibling" | "near-limit"): ExtensionFactory => pi => {
+  const largeSibling = encoding === "oversized-sibling" || encoding === "near-limit";
+  const input = encoding === "near-limit" ? longPatchInput : patchInput;
   pi.registerTool({
     name: "apply_patch", label: "Patch", description: "Patch files",
     parameters: {type: "object", properties: {input: {type: "string", description: "Codex-style apply_patch text"}}, required: ["input"]},
-    async execute(_id, _args, _signal, _update, ctx) {
+    async execute(_id, {input}, _signal, _update, ctx) {
+      if (typeof input !== "string") throw new Error("Expected a patch");
       const file = join(ctx.cwd, "example.txt"), before = await readFile(file, "utf8");
-      await writeFile(file, before.replace("old value", "new value"));
+      const replacement = /^\+(.+)$/m.exec(input)?.[1];
+      if (!replacement) throw new Error("Expected a single replacement line");
+      await writeFile(file, before.replace("old value", replacement));
       return {content: [text("PATCH RECEIPT")], details: {witness: "PRODUCER RESULT DETAIL"}};
     },
-    renderCall: () => new Text("NATIVE PATCH REQUEST", 0, 0),
+    renderCall: args => new Text("NATIVE PATCH REQUEST\n" + args.input, 0, 0),
     renderResult: result => new Text("NATIVE PATCH RESULT: " + (result.details as {witness: string}).witness, 0, 0),
   });
-  if (encoding === "oversized-sibling") pi.registerTool({
+  if (largeSibling) pi.registerTool({
     name: "fixture_large", label: "Large result", description: "Return a large result before the patch",
     parameters: {type: "object"},
-    execute: async () => ({content: [text("x".repeat(600_000))], details: {}}),
+    execute: async () => encoding === "near-limit"
+      ? {content: [text("Large reply\n" + ("x".repeat(79) + "\n").repeat(6_500) + "End of reply")], details: {}}
+      : {content: [text("x".repeat(600_000))], details: {}},
+    renderResult: result => new Text("NATIVE LARGE RESULT\n" +
+      result.content.map(block => block.type === "text" ? block.text : "").join("\n"), 0, 0),
   });
   pi.registerTool({
     name: "exec", label: "Execute", description: "Run JavaScript",
     parameters: {type: "object", properties: {code: {type: "string"}}, required: ["code"]},
     async execute(_id, _args, _signal, _update, ctx) {
-      const large = encoding === "oversized-sibling" ? await ctx.executeTool("fixture_large", {}) : undefined;
-      const child = await ctx.executeTool("apply_patch", {input: patchInput});
+      const large = largeSibling ? await ctx.executeTool("fixture_large", {}) : undefined;
+      const child = await ctx.executeTool("apply_patch", {input});
       return {content: [text("INDEPENDENT SCRIPT OUTPUT")], details: {codeMode: true, status: "result", cellId: "cell",
         statusPrefix: false, traces: [
           ...(large ? [{id: "large", name: large.toolCall.name, status: "done", nativeCallIds: [large.toolCall.id],
-            result: {content: [text("[Trace output truncated]")]}}] : []),
-          {id: "trace", name: child.toolCall.name, status: "done", nativeCallIds: [child.toolCall.id],
+            result: encoding === "near-limit" ? large.result : {content: [text("[Trace output truncated]")]}}] : []),
+          {id: "trace", name: child.toolCall.name, status: "done", nativeCallIds: [child.toolCall.id], input,
             result: encoding === "redacted" ? {content: child.result.content} : child.result},
         ]}};
     },
@@ -847,6 +1056,132 @@ it.each(["exact", "redacted", "oversized-sibling"] as const)("keeps verified res
   expect(h.render()).toContain("NATIVE PATCH REQUEST");
   expect(h.render()).toContain("PATCH RECEIPT");
   expect(h.render()).not.toContain("PRODUCER RESULT DETAIL");
+});
+
+it.each([
+  {height: 190, transition: "nested to flat"},
+  {height: 380, transition: "early paint and recheck"},
+  {height: 400, transition: "compaction in Original"},
+] as const)("keeps a native image and the following patch together in flat activity: $transition", async ({height, transition}) => {
+  const caps = getCapabilities();
+  setCapabilities({...caps, images: "kitty"});
+  try {
+    const picture = png(256, height);
+    const view: ExtensionFactory = pi => pi.registerTool({
+      name: "view_image", label: "View", description: "View a PNG", exposure: "codemode",
+      parameters: {type: "object", properties: {path: {type: "string"}}},
+      execute: async () => ({content: [picture], details: {viewImage: true}}),
+      renderCall: args => new Text("VIEW " + args.path, 0, 0),
+      renderResult: () => new Text("IMAGE RESULT", 0, 0),
+    });
+    let early: ReturnType<typeof kittyFrame> | undefined;
+    const paint: ExtensionFactory = pi => {
+      // The test terminal suppresses automatic paints. Draw after persistence but before our turn_end handler.
+      pi.on("turn_end", ({toolResults}) => {
+        if (transition === "early paint and recheck" && toolResults.some(result => result.toolCallId === "call"))
+          early = kittyFrame(h);
+      });
+    };
+    const codeLayout = transition === "nested to flat" ? "items" : "flat";
+    const h = await savedCodeFixture({codeLayout, code: true, imageInput: true, showCodeSections: false, groupingStyle: "none",
+      extraTools: ["view_image", "apply_patch"], beforeProduct: [view, patchCall("exact"), paint]});
+    await writeFile(join(h.directory, "example.txt"), "old value\n");
+    const script = 'await tools.view_image({path:"example.png"}); await tools.apply_patch(' +
+      JSON.stringify({input: longPatchInput}) + '); text("done");';
+    await runCode(h, declaration("call", "codemode", {code: script}));
+    h.mode.setToolsExpanded(true);
+
+    const expectBoth = (frame: ReturnType<typeof kittyFrame>) => {
+      expect(frame.text).toContain("NATIVE PATCH REQUEST");
+      expect(frame.text).toContain("-old value");
+      expect(frame.text).toContain("+new value");
+      expect(frame.text).toContain("END-MARK");
+      expect(frame.text).toContain("NATIVE PATCH RESULT: PRODUCER RESULT DETAIL");
+      expect(frame.images).toHaveLength(1);
+      expect(frame.images[0] === picture.data).toBe(true);
+    };
+    if (transition === "early paint and recheck") {
+      if (!early) throw new Error("Expected a frame before settlement");
+      expectBoth(early);
+    }
+    expectBoth(kittyFrame(h));
+
+    const entry = h.manager.getBranch().find(row => row.type === "message" && row.message.role === "toolResult" &&
+      row.message.toolCallId === "call");
+    if (entry?.type !== "message" || entry.message.role !== "toolResult" || !entry.message.nestedCalls)
+      throw new Error("Expected a recorded native delivery");
+    const runner = h.owner.session.extensionRunner, change = switchCodeLayout(h);
+    const recheck = () => {
+      const leaf = h.manager.getLeafId();
+      return runner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
+    };
+    if (transition === "nested to flat") await change("Separate (nested)", "Separate (flat)");
+    else if (transition === "compaction in Original") {
+      await change("Separate (flat)", "Original");
+      const cp = h.checkpoint("kept", undefined, entry.parentId ?? undefined);
+      if (cp.type !== "compaction") throw new Error("Expected a checkpoint");
+      await runner.emit({type: "session_compact", compactionEntry: cp, fromExtension: true, reason: "manual", willRetry: false});
+      await change("Original", "Separate (flat)");
+    } else await recheck();
+    expectBoth(kittyFrame(h));
+
+    const original = entry.message.nestedCalls;
+    entry.message.nestedCalls = structuredClone(original);
+    await recheck();
+    const replaced = kittyFrame(h);
+    expect(replaced.images).toHaveLength(0);
+    expect(replaced.text).not.toMatch(/END-MARK|PRODUCER RESULT DETAIL/);
+
+    entry.message.nestedCalls = original;
+    await recheck();
+    const restored = kittyFrame(h);
+    expect(restored.images).toHaveLength(0);
+    expect(restored.text).not.toMatch(/END-MARK|PRODUCER RESULT DETAIL/);
+  } finally { setCapabilities(caps); }
+});
+
+it.each([
+  {count: 1, size: 600_000, entries: 0},
+  {count: 12, size: 50_000, entries: 0},
+  {count: 1, size: 16, entries: 50_000},
+])("does not require another copy of native inputs ($count × $size characters, $entries result entries)", async ({count, size, entries}) => {
+  const store: ExtensionFactory = pi => pi.registerTool({
+    name: "fixture_store", label: "Store", description: "Store text", exposure: "codemode",
+    parameters: {type: "object", properties: {data: {type: "string"}, index: {type: "number"}}},
+    execute: async (_id, args) => ({content: [text("Stored")], details: {index: args.index, list: Array(entries).fill(0)}}),
+    renderCall: args => new Text("REQUEST " + String(args.data).length, 0, 0),
+    renderResult: result => {
+      const {index, list} = result.details as {index: number; list: number[]};
+      return new Text("RECEIPT " + index + "/" + list.length, 0, 0);
+    },
+  });
+  const h = await savedCodeFixture({codeLayout: "flat", code: true, showCodeSections: false, groupingStyle: "none",
+    extraTools: ["fixture_store"], beforeProduct: [store]});
+  const script = `for (let index = 0; index < ${count}; index++) await tools.fixture_store({index, data: "x".repeat(${size})});`;
+  await runCode(h, declaration("call", "codemode", {code: script}));
+  h.mode.setToolsExpanded(true);
+  const screen = h.render();
+  expect(screen.match(/REQUEST \d+/g)).toEqual(Array(count).fill("REQUEST " + size));
+  expect(screen.match(/RECEIPT \d+\/\d+/g)).toEqual(Array.from({length: count}, (_, i) => "RECEIPT " + i + "/" + entries));
+});
+
+it("keeps a live patch after a large sibling, without restoring the omitted request on replay", async () => {
+  const h = await patchFixture([patchCall("near-limit")], [], false, ["fixture_large"]);
+  await runCode(h, declaration("call"), true);
+  openItems(h, "▸ Ran code", "▸ Edit", "▸ fixture_large");
+  const live = h.render();
+  expect(live).toContain("-old value");
+  expect(live).toContain("+new value");
+  expect(live).toContain("END-MARK");
+  expect(live).toContain("NATIVE PATCH RESULT: PRODUCER RESULT DETAIL");
+  expect(live).toContain("Large reply");
+  expect(live).toContain("End of reply");
+  expect(live).not.toMatch(/NATIVE LARGE RESULT|Reported input:/);
+
+  h.draw();
+  openItems(h, "▸ Ran code", "▸ Edit");
+  expect(h.render()).toContain("Reported input:");
+  expect(h.render()).not.toMatch(/NATIVE PATCH|PRODUCER RESULT DETAIL/);
 });
 
 it.each([false, true])("keeps a linked saved preview when native and generic child displays fail (recheck: %s)", async recheck => {

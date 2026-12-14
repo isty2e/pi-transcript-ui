@@ -19,7 +19,7 @@ import { NativeCodeBodies, type RendererRegistry, type BodyControls, type ToolBo
 import { codeRequest, hasSavedCodeResult, isExecCodeRequest, type DeliveredChild } from "./saved-invocation.js";
 import { summarizeActivity, type CodeInvocationSummary } from "./summary.js";
 import type { ToolPhase } from "../tool-phase.js";
-import { RETAINED_CHILD_BYTES, retainJson, type RetentionBudget } from "./retained-json.js";
+import { ChildRetention, inspectChildResult, RETAINED_CHILD_BYTES, retainJson, type RetentionBudget } from "./retained-json.js";
 import { CodeActivityCapture, MAX_RECORDED_ACTIVITY, readCodeActivity, readSavedActivity,
   type ActivityRevision, type CodeActivity, type CodeActivityRow, type CodeActivityScript, type SavedActivity } from "./activity.js";
 
@@ -33,13 +33,16 @@ interface Mode extends RendererRegistry {
   outputPad: number;
   toolOutputExpanded: boolean;
 }
-type Payload = { kind: "request"; args: unknown; cwd: string | undefined } | { kind: "terminal"; result: unknown; isError: boolean; durationMs: number | undefined };
+type Payload =
+  | { kind: "request"; args: unknown; cwd: string | undefined }
+  | { kind: "terminal"; result: unknown; isError: boolean; durationMs: number | undefined }
+  | { kind: "scope"; isError: boolean };
 type CardResult = NonNullable<NativeToolComponent["result"]>;
 type TerminalDelivery = Readonly<{content: unknown; details: unknown; isError: boolean}>;
 interface SavedExecution {
   readonly name: string;
   readonly code: string;
-  readonly budget: RetentionBudget;
+  readonly retention: ChildRetention<EvidenceHandle>;
   seen: number;
   finished?: TerminalDelivery;
   publication?: Readonly<{message: object; cardResult: CardResult}>;
@@ -163,7 +166,7 @@ export class CodemodeRuntime {
         }
         const handle = evidenceHandle();
         if (execution.facts.start(event.toolCallId, event.toolName, handle, event.parentToolCallId)) {
-          const args = execution.saved ? retainJson(event.args, execution.saved.budget) : event.args;
+          const args = execution.saved ? execution.saved.retention.request(event.args) : event.args;
           if (!execution.saved || isRecord(args))
             this.payloads.set(handle, { owner: execution.facts, payload: { kind: "request", args, cwd: context.cwd } });
         }
@@ -180,10 +183,18 @@ export class CodemodeRuntime {
       if (!native && code === undefined) return;
       const execution: Execution = { facts: new CodemodeFacts(event.toolCallId), closed: false, admitted: false,
         eligible: this.indexed && !this.completed.has(event.toolCallId),
-        ...(!native && code !== undefined ? {saved: {name: event.toolName, code, seen: 0, budget: {bytes: RETAINED_CHILD_BYTES}}} : {}) };
+        ...(!native && code !== undefined ? {saved: {name: event.toolName, code, seen: 0,
+          retention: new ChildRetention<EvidenceHandle>(handle => this.releaseSavedResult(handle))}} : {}) };
       this.executions.set(event.toolCallId, execution);
-      if (execution.eligible && this.requested() === "flat") {
-        this.claimActivityCall(event.toolCallId, new CodeActivityCapture(event.toolCallId), execution.facts);
+      const layout = this.requested();
+      if (execution.eligible && (layout === "flat" || (native && layout === "items"))) {
+        const {facts} = execution;
+        const nativeChild = (record: ActivityRecord) => {
+          const matched = facts.matchedChild(record);
+          const input = matched && this.input(matched);
+          return input && {...input, matched};
+        };
+        this.claimActivityCall(event.toolCallId, new CodeActivityCapture(event.toolCallId, native ? nativeChild : undefined), facts);
       }
       this.bindMountedExecution(event.toolCallId, execution);
     });
@@ -203,10 +214,13 @@ export class CodemodeRuntime {
         }
         const handle = evidenceHandle();
         if (execution.facts.end(event.toolCallId, event.toolName, handle, event.parentToolCallId)) {
-          const result = execution.saved ? retainJson(event.result, execution.saved.budget) : event.result;
-          if (!execution.saved || isRecord(result))
+          const result = execution.saved ? execution.saved.retention.result(handle, event.result) : event.result;
+          if (!execution.saved || isRecord(result)) {
             this.payloads.set(handle, { owner: execution.facts, payload: { kind: "terminal", result,
               isError: event.isError, durationMs: event.durationMs } });
+          } else if (hasSavedCodeResult(inspectChildResult(event.result))) {
+            this.payloads.set(handle, { owner: execution.facts, payload: { kind: "scope", isError: event.isError } });
+          }
           this.changed(execution.facts);
         }
         return;
@@ -306,6 +320,10 @@ export class CodemodeRuntime {
     for (const [id, activity] of this.activityCalls) if (activity === capture) this.activityCalls.delete(id);
   }
 
+  hasNativePublication(facts: CodemodeFacts): boolean {
+    return this.activityCaptures.get(facts)?.publishedNative === true;
+  }
+
   revokeActivity(facts: CodemodeFacts): void {
     if (this.awaitingActivity.get(facts.parentId)?.facts === facts) this.awaitingActivity.delete(facts.parentId);
     const capture = this.activityCaptures.get(facts);
@@ -344,16 +362,19 @@ export class CodemodeRuntime {
     };
 
     const historical = this.declarations(source.parameters);
+    let revision: ActivityRevision | undefined;
     try {
-      return readCodeActivity(binding.parent.toolCallId, binding.native, source.message, capture, (child, input) => {
+      revision = readCodeActivity(binding.parent.toolCallId, binding.native, source.message, capture, (child, input) => {
         const {name} = child.record;
         if (input) return activityKind(name, binding.liveSummarySource(input));
 
         const request = recordedRequest(child.args);
         return activityKind(name, {request, parameters: historical?.get(name)});
       }, !binding.native && facts.final ? savedChild : undefined, previous);
+      return revision;
+    } finally {
+      if (!revision?.witnessed || !capture?.publishedNative) this.revokeActivity(facts);
     }
-    finally { this.revokeActivity(facts); }
   }
 
   observeCurrentMounts(read: ReadMountedCodeParents, deferToPublication: () => boolean): () => void {
@@ -524,7 +545,7 @@ export class CodemodeRuntime {
     const settled: CodemodeParent[] = [];
     for (const {binding, entry, parameters, forced} of changes) {
       const {parent} = binding, id = parent.toolCallId;
-      if (event?.reobserve) this.revokeActivity(binding.facts);
+      if (event?.reobserve && !this.hasNativePublication(binding.facts)) this.revokeActivity(binding.facts);
       if (entry === undefined) {
         if (event?.dirty.has(id)) this.dirtyParents.add(id);
         binding.suspendHistory();
@@ -701,6 +722,13 @@ export class CodemodeRuntime {
     return facts;
   }
 
+  private releaseSavedResult(handle: EvidenceHandle): void {
+    const entry = this.payloads.get(handle);
+    if (entry?.payload.kind !== "terminal") return;
+    if (hasSavedCodeResult(entry.payload.result)) entry.payload = {kind: "scope", isError: entry.payload.isError};
+    else this.payloads.delete(handle);
+  }
+
   private savedEvidence(facts: CodemodeFacts, record: ActivityRecord, invocation: {request: EvidenceHandle; terminal?: EvidenceHandle},
     delivery: DeliveredChild | undefined, budget: RetentionBudget): "scope" | "terminal" | undefined {
     const start = this.payloads.get(invocation.request);
@@ -711,8 +739,9 @@ export class CodemodeRuntime {
     // A changed inner result can still link its independently verified children, never its old body.
     if (!invocation.terminal) return "scope";
     const end = this.payloads.get(invocation.terminal);
-    if (end?.owner !== facts || end.payload.kind !== "terminal" || !isRecord(end.payload.result) ||
-        end.payload.isError !== (record.status === "error")) return undefined;
+    if (end?.owner !== facts || end.payload.kind === "request" || end.payload.isError !== (record.status === "error")) return undefined;
+    if (end.payload.kind === "scope") return "scope";
+    if (!isRecord(end.payload.result)) return undefined;
     const result = retainJson(delivery.result, attempt), observed = end.payload.result;
     const rendererResult = {content: observed.content, ...(observed.details === undefined ? {} : {details: observed.details})};
     if (!isDeepStrictEqual(result, rendererResult)) return hasSavedCodeResult(observed) ? "scope" : undefined;
@@ -1061,9 +1090,9 @@ export class CodemodeParent {
   // An in-place update can both remove and restore a call between draws, even from an empty projection.
   followActivity(mounted?: MountedCodeParents, checked?: ParentSource | null): void {
     delete this.activityView;
-    if (!this.continuity) return;
+    if (!this.continuity && !this.runtime.hasNativePublication(this.facts)) return;
     try { this.readActivity(this.runtime.linkedActivity(this, mounted, checked)); }
-    catch { this.continuity = undefined; }
+    catch { this.continuity = undefined; this.runtime.revokeActivity(this.facts); }
   }
 
   activityPublication(): CodeActivity | undefined {
@@ -1082,7 +1111,10 @@ export class CodemodeParent {
     const prior = this.continuity;
     this.continuity = undefined;
     delete this.activityView;
-    if (!source || this.facts.faulted) return undefined;
+    if (!source || this.facts.faulted) {
+      if (this.runtime.hasNativePublication(this.facts)) this.runtime.revokeActivity(this.facts);
+      return undefined;
+    }
 
     const {id, code} = source;
     const previous = prior?.id === id && prior.code === code ? prior.disclosures : undefined;

@@ -55,6 +55,7 @@ export interface SavedActivityPreview {
   readonly kind: "saved-preview";
   readonly ordinal: number;
   readonly content: readonly OutputBlock[];
+  readonly withEmittedImages?: readonly OutputBlock[];
   readonly retainedRequest?: RetainedChildRequest;
 }
 

@@ -8,6 +8,7 @@ import { groupingPolicy, relatedGroupingPolicy } from "../src/grouping-policy.js
 import { attachTranscriptPresentation, type NativeToolComponent } from "../src/wiring.js";
 import { defaultSettings } from "../src/settings.js";
 import { withAccessorChildren } from "./fixtures/native-children.js";
+import { png } from "./fixtures/png.js";
 
 initTheme();
 const theme = { bold: (s: string) => s, fg: (_style: string, s: string) => s };
@@ -157,7 +158,7 @@ describe.each(["data", "accessor"] as const)("%s children: actual ToolExecutionC
       const caps = getCapabilities(); setCapabilities({ ...caps, images: "kitty" });
       try {
         const h = setup(definition(shell));
-        h.decorated.updateResult({ content: [{ type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=" }], isError: false });
+        h.decorated.updateResult({ content: [png()], isError: false });
         h.decorated.setExpanded(true);
         const decorated = h.decorated.render(80);
         expect(decorated.some((line) => line.includes("\x1b_G"))).toBe(true);
@@ -173,7 +174,7 @@ describe.each(["data", "accessor"] as const)("%s children: actual ToolExecutionC
     setCapabilities({ ...caps, images: "iterm2" });
     try {
       const h = setup(definition("self"));
-      const image = { type: "image" as const, mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=" };
+      const image = png();
       h.each((c) => c.updateResult({ ...output, content: [...output.content, image] }));
       expect(h.decorated.render(80)).toHaveLength(2);
       h.each((c) => c.setExpanded(true)); h.compare();
