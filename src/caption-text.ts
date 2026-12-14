@@ -62,24 +62,38 @@ export function truncateCaption(text: string, width: number, ellipsis = "…"): 
   return fitted === text ? text : stripTerminalSequences(fitted);
 }
 
-// Pi's ANSI truncation segments each color run separately, but a grapheme can cross runs.
+// Pi truncates and composites each color run separately. Keep theme changes between graphemes.
 export function fitStyledCaption(line: string, width: number): string {
   if (width <= 0) return "";
   const style = /\x1b\[[0-9;:]*m/g;
   const plain = line.replace(style, "");
   const ellipsis = "...";
   const fitted = truncateToWidth(plain, width, ellipsis);
-  if (fitted === plain) return line;
-  if (line === plain || width <= ellipsis.length) return fitted;
+  const clipped = fitted !== plain;
+  if (line === plain || (clipped && width <= ellipsis.length)) return fitted;
 
-  // Map the retained UTF-16 prefix back through our styles and keep Pi's reset and ellipsis.
-  const kept = stripTerminalSequences(fitted).length - ellipsis.length;
-  let end = kept;
+  // Printable ASCII and the usual caption markers cannot combine with one another.
+  if (!clipped && !/[^\x20-\x7e▸▾⏺•…↵—]/.test(plain)) return line;
+
+  const kept = clipped ? stripTerminalSequences(fitted).length - ellipsis.length : plain.length;
+  let clusters: Intl.Segments | undefined;
+  let painted = "", cursor = 0, styleLength = 0;
   for (const code of line.matchAll(style)) {
-    if (code.index >= end) break;
-    end += code[0].length;
+    const at = code.index - styleLength;
+    if (clipped && at >= kept) break;
+    styleLength += code[0].length;
+
+    // Finish the cluster in its starting style, then apply pending changes in order.
+    let end = Math.max(cursor, at);
+    if (at > cursor && at < kept && (plain.charCodeAt(at - 1) >= 128 || plain.charCodeAt(at) >= 128)) {
+      clusters ??= graphemes.segment(plain.slice(0, kept));
+      const left = clusters.containing(at - 1)!;
+      end = left.index + left.segment.length;
+    }
+    painted += plain.slice(cursor, end) + code[0];
+    cursor = end;
   }
-  return line.slice(0, end) + fitted.slice(kept);
+  return painted + fitted.slice(cursor);
 }
 
 /** Keep a prefix of complete, prioritized status phrases, without a dangling separator. */

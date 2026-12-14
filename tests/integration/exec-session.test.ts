@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { Container, Text, stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Container, Text, compositeTuiLine, stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { initTheme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { theme } from "../fixtures/pi-theme.js";
 import { relatedGroupingPolicy } from "../../src/grouping-policy.js";
@@ -63,8 +63,12 @@ it.each([
   try {
     const row = (width: number) => tool.render(width).join("");
     const wide = row(120);
+    const end = visibleWidth(wide);
     expect(stripTerminalSequences(wide)).toContain(`pwd ↵ ${mark}x (exit 7)`);
-    expect(row(visibleWidth(wide))).toBe(wide);
+    expect(row(end)).toBe(wide);
+
+    const adjacent = compositeTuiLine(wide, "|", end, 1, end + 1);
+    expect(stripTerminalSequences(adjacent)).toBe(stripTerminalSequences(wide) + "|");
 
     const selected = navigation.render(120)[1]!;
     const width = visibleWidth(selected);

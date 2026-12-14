@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { fitStyledCaption } from "../src/caption-text.js";
 import { displayFor, joinLine, runningLine, settledLine, targetText } from "../src/display.js";
 import { interpretToolSummary, toolSummaryLine } from "../src/tool-summary.js";
 import { defaultSettings, parseSettings, SettingsFile } from "../src/settings.js";
@@ -70,6 +71,12 @@ it("clips CJK, combining characters and emoji at grapheme boundaries", () => {
   }
   const colored = targetText(displayFor("bash", {command: "\x1b[31m한글 명령어\x1b[0m"})!.target, { commandMaxWidth: 5, intentMaxWidth: 48 });
   expect(visibleWidth(colored)).toBeLessThanOrEqual(5);
+});
+
+it("keeps a joined emoji in its starting color and applies pending styles to the next character", () => {
+  const red = "\x1b[31m", reset = "\x1b[0m", blue = "\x1b[34m";
+  const line = red + "👩" + reset + "\u200d" + blue + "💻x" + reset;
+  expect(fitStyledCaption(line, visibleWidth(line))).toBe(red + "👩‍💻" + reset + blue + "x" + reset);
 });
 
 it.each(["activity", "call"] as const)("counts leading marks with the %s delimiter without clipping the running status", captionFormat => {
