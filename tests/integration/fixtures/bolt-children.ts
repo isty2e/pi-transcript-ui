@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { initTheme, ToolExecutionComponent, VERSION, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Container, Text, getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
+import { png } from "../../fixtures/png.js";
 import { relatedGroupingPolicy } from "../../../src/grouping-policy.js";
 import { attachTranscriptPresentation } from "../../../src/wiring.js";
 import { checkBoltMessageAppearance } from "./bolt-message-appearance.js";
@@ -70,8 +71,7 @@ export default function nativeChildrenFixture(pi: ExtensionAPI) {
         const capabilities = getCapabilities();
         setCapabilities({ ...capabilities, images: "kitty" });
         try {
-          native.updateResult({ content: [{ type: "image", mimeType: "image/png",
-            data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=" }], isError: false });
+          native.updateResult({ content: [png()], isError: false });
           native.setExpanded(true);
           const before = native.render(80);
           assert.ok(before.some(line => line.includes("\x1b_G")), "Native image baseline must render Kitty data");

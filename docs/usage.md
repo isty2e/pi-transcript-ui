@@ -188,6 +188,10 @@ Open **Call** to see the renderer's complete call component, which can include s
 
 When you reopen a session, Pi's selected call renderer can still show a recorded exec child's request. For example, Tool Views can draw the **requested** diff even when no reply was saved. If a reply was retained, it appears separately as a **Saved preview**.
 
+If Pi omitted the arguments and the script saved its own account of the input, look under **Reported input**. A patch there keeps its line breaks and any truncation markers. It doesn’t tell you which changes were applied.
+
+If an `exec` script sends a child's image to its own output, expand the child to see the linked image with **Call & script output: Hide**. With **Show**, open **Script output** in the Code card or **Script details** in the flat layout. The child points to the image instead of showing a second copy.
+
 **Script output** shows what the invocation supplied, separately from its child renderers. Native Codemode can show verified output items, sections from complete printed numbering, or combined output. Only the recognized native header at the start of the result can be omitted as framing. Compatible saved `exec` calls display their delivered text and images together, including status and informational blocks. To inspect output that Pi spilled to a file, use the path in its notice.
 
 If another extension changes a compatible `exec` result before Pi saves it, **Separate (nested)** shows the saved output once the record is matched to that call.

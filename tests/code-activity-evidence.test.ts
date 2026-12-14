@@ -29,6 +29,29 @@ it("does not lend an observed result to a replacement delivery or a reused call 
   expect(reused?.[0]?.input).toBeUndefined();
 });
 
+it.each([
+  {scenario: "a smaller reply displaces the large one",
+    details: [{}, {data: "x".repeat(520_000)}, {data: "y".repeat(9_000)}], kept: ["first", undefined, "last"]},
+  {scenario: "larger and unreadable replies cannot displace a usable one",
+    details: [{data: "x".repeat(350_000)}, {data: "y".repeat(400_000)}, {data: "z".repeat(200_000), invalid: NaN}],
+    kept: ["first", undefined, undefined]},
+])("keeps flat activity in order under pressure: $scenario", ({details, kept}) => {
+  const calls = ["first", "middle", "last"].map((path, i) => call("code/" + (i + 1), path));
+  const source = delivery(calls);
+  const capture = new CodeActivityCapture("code");
+  for (const child of calls) capture.start("code", child.id, child.name, child.arguments, "/fixture");
+  for (const [i, child] of calls.entries()) {
+    const result = {content: [chunk(child.arguments.path)], details: details[i]};
+    capture.end("code", child.id, child.name, result, false);
+  }
+  capture.finish(source, false);
+  capture.publish(source);
+
+  const rows = readCodeActivity("code", true, source, capture)?.publication?.rows;
+  expect(rows?.map(row => row.record.id)).toEqual(calls.map(child => child.id));
+  expect(rows?.map(row => row.input?.result.content)).toEqual(kept.map(label => label && [chunk(label)]));
+});
+
 it("requires known membership and keeps recorded order when only arguments were omitted", () => {
   const source = delivery([call("code/1", "first.txt"), call("code/2", "second.txt")]);
   const incomplete = {...source,

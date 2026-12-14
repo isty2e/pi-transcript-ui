@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { isRecord } from "../intent.js";
 import { activityRecords, type ActivityRecord, type MatchedTerminal, type ParentOutcome,
   type SavedActivityPreview, type SavedCodeInvocation } from "./model.js";
-import { retainJson, RETAINED_CHILD_BYTES } from "./retained-json.js";
+import { ChildRetention, inspectChildResult } from "./retained-json.js";
 import { codeRequest, hasSavedCodeResult, isExecCodeRequest, readExecDelivery, readRecordedActivity, readSavedCodeInvocation,
   type DeliveredChild, type RecordedActivity } from "./saved-invocation.js";
 import { summarizeActivity, type CodeInvocationSummary } from "./summary.js";
@@ -13,32 +13,46 @@ import { scriptOutput, type ScriptOutput } from "./output.js";
 // Pi's nested-call recorder drops entries beyond this limit.
 export const MAX_RECORDED_ACTIVITY = 256;
 
+type NativeInput = CompletedInput & {readonly matched: MatchedTerminal};
+type NativeChild = (record: ActivityRecord) => NativeInput | undefined;
+
 interface Observation {
   readonly parent: string;
   readonly name: string;
-  readonly args: unknown;
+  args: unknown;
   readonly cwd: string;
   readonly children: RecordedActivity[];
-  terminal?: {readonly isError: boolean; readonly result: Record<string, unknown> | undefined};
+  terminal?: {readonly isError: boolean; readonly result?: Record<string, unknown>};
   scope?: {readonly proof: ScopeFacts | undefined};
 }
 
-/** Mutable only while one model-issued call owns the nested events. */
+interface Witness extends Observation {
+  readonly nativeInput?: NativeInput;
+}
+
+/** One execution in start order. A published native delivery can outlive its first projection. */
 export class CodeActivityCapture {
   private readonly calls = new Map<string, Observation>();
-  private readonly budget = {bytes: RETAINED_CHILD_BYTES};
+  private readonly retention = new ChildRetention<string>(id => {
+    const call = this.calls.get(id);
+    if (call?.terminal) call.terminal = {isError: call.terminal.isError};
+  });
   private delivery?: {content: unknown; details: unknown; isError: boolean};
   private publication?: {message: Record<string, unknown>; nested: unknown};
   private closed = false;
   private valid = true;
 
-  constructor(readonly id: string) {}
+  constructor(readonly id: string, private readonly nativeChild?: NativeChild) {}
+
+  get publishedNative(): boolean { return !!this.nativeChild && !!this.publication; }
 
   start(parent: string, id: string, name: string, args: unknown, cwd: string): boolean {
     if (!this.valid || this.closed || this.calls.size >= MAX_RECORDED_ACTIVITY || id === this.id || this.calls.has(id)) {
       this.revoke(); return false;
     }
-    this.calls.set(id, {parent, name, args: retainJson(args, this.budget), cwd, children: []});
+    // Borrow a direct request until its result tells us whether it opens another script scope.
+    const request = parent === this.id && this.nativeChild ? args : this.retention.request(args);
+    this.calls.set(id, {parent, name, args: request, cwd, children: []});
     return true;
   }
 
@@ -46,16 +60,24 @@ export class CodeActivityCapture {
     if (!this.valid || this.closed) return;
     const call = this.calls.get(id);
     if (!call || call.parent !== parent || call.name !== name || call.terminal) { this.revoke(); return; }
-    try {
-      if (isRecord(result) && (name === "codemode" || hasSavedCodeResult(result))) {
-        const native = name === "codemode";
-        const proof = receipt(native, {...result, isError}, call.children);
-        // Keep the terminal scope proof even when its renderer input exceeds the payload budget.
-        call.scope = {proof: proof && {outcome: proof.outcome, records: proof.records}};
-      }
-    } catch { /* Unreadable scope evidence must not affect the tool. */ }
-    const retained = retainJson(result, this.budget);
-    call.terminal = {isError, result: isRecord(retained) ? retained : undefined};
+
+    const native = name === "codemode";
+    const direct = parent === this.id && this.nativeChild;
+    if (direct && !native && !hasSavedCodeResult(result)) {
+      call.args = undefined;
+      call.terminal = {isError};
+      return;
+    }
+
+    // Nested scripts and their descendants still need independent, bounded evidence.
+    if (direct) call.args = this.retention.request(call.args);
+    const retained = call.args !== undefined ? this.retention.result(id, result) : undefined;
+    const observed = retained ?? inspectChildResult(result);
+    if (direct || native || hasSavedCodeResult(observed)) {
+      call.scope = {proof: observed && observedScope(native, {...observed, isError}, call.children)};
+    }
+    call.terminal = retained ? {isError, result: retained} : {isError};
+
     const siblings = this.calls.get(parent)?.children;
     if (siblings) siblings.push({record: {ordinal: siblings.length, id, name, status: isError ? "error" : "ok",
       preview: undefined, error: undefined, cost: undefined, durationMs: undefined}, args: undefined});
@@ -63,6 +85,10 @@ export class CodeActivityCapture {
 
   finish(result: unknown, isError: boolean): void {
     this.closed = true;
+    for (const call of this.calls.values()) {
+      if (!call.terminal) { this.revoke(); return; }
+      call.children.length = 0;
+    }
     if (this.valid && isRecord(result)) this.delivery = {content: result.content, details: result.details, isError};
   }
 
@@ -82,21 +108,28 @@ export class CodeActivityCapture {
     delete this.publication;
   }
 
-  witnesses(source: Record<string, unknown>, ordered: readonly RecordedActivity[]): ReadonlyMap<string, Observation> | undefined {
+  witnesses(source: Record<string, unknown>, ordered: readonly RecordedActivity[]): ReadonlyMap<string, Witness> | undefined {
     if (!this.valid || this.publication?.message !== source || this.publication.nested !== source.nestedCalls ||
         !this.delivery || this.delivery.content !== source.content || this.delivery.details !== source.details ||
         this.delivery.isError !== (source.isError === true) || this.calls.size !== ordered.length) return undefined;
 
+    const witnesses = new Map<string, Witness>();
     const sequence = this.calls.entries();
     for (const {record, args} of ordered) {
       const seen = sequence.next().value;
       if (!seen) return undefined;
       const [id, call] = seen;
       if (id !== record.id || call.name !== record.name || !call.terminal ||
-          (call.terminal.isError ? "error" : "ok") !== record.status ||
-          (args && call.args !== undefined && !isDeepStrictEqual(args, call.args))) return undefined;
+          (call.terminal.isError ? "error" : "ok") !== record.status) return undefined;
+
+      // The same mounted delivery can be read repeatedly. Only direct tools can borrow its current handles.
+      const input = call.parent === this.id && !call.scope ? this.nativeChild?.(record) : undefined;
+      if (input && hasSavedCodeResult(input.result)) return undefined;
+      const request = input ? input.args : call.args;
+      if (args && request !== undefined && !isDeepStrictEqual(args, request)) return undefined;
+      witnesses.set(id, input ? {...call, nativeInput: input} : call);
     }
-    return this.calls;
+    return witnesses;
   }
 }
 
@@ -126,13 +159,14 @@ export interface CodeActivity {
 }
 
 export interface ActivityRevision {
+  readonly witnessed: boolean;
   readonly disclosures: ActivityDisclosures;
   readonly publication: CodeActivity | undefined;
 }
 
 interface Node extends RecordedActivity {
   readonly children: Node[];
-  readonly observed: Observation | undefined;
+  readonly observed: Witness | undefined;
   last: number;
 }
 
@@ -177,6 +211,13 @@ function receipt(native: boolean, source: Record<string, unknown>, direct: reado
     records: direct.map(node => node.record), previews: undefined, deliveries: undefined};
 }
 
+function observedScope(native: boolean, result: Record<string, unknown>, children: readonly RecordedActivity[]): ScopeFacts | undefined {
+  try {
+    const proof = receipt(native, result, children);
+    return proof && {outcome: proof.outcome, records: proof.records};
+  } catch { return undefined; }
+}
+
 function confirmedScope(proof: ScopeFacts | undefined, direct: readonly Node[]): ScopeFacts | undefined {
   if (!proof || proof.records.length !== direct.length) return undefined;
   const expected = new Map(proof.records.map(record => [record.id, record]));
@@ -186,7 +227,7 @@ function confirmedScope(proof: ScopeFacts | undefined, direct: readonly Node[]):
   }) ? proof : undefined;
 }
 
-function makeInventory(root: string, ordered: readonly RecordedActivity[], witnessed: ReadonlyMap<string, Observation> | undefined) {
+function makeInventory(root: string, ordered: readonly RecordedActivity[], witnessed: ReadonlyMap<string, Witness> | undefined) {
   const byId = new Map<string, Node>(), roots: Node[] = [];
   let consecutive = true;
   for (const item of ordered) {
@@ -208,7 +249,7 @@ function makeInventory(root: string, ordered: readonly RecordedActivity[], witne
   for (const node of [...byId.values()].reverse()) {
     for (const child of node.children) node.last = Math.max(node.last, child.last);
   }
-  return {children: roots, consecutive};
+  return {children: roots, consecutive, witnessed: witnessed !== undefined};
 }
 
 function activityTree(id: string, source: Record<string, unknown>, capture?: CodeActivityCapture) {
@@ -270,11 +311,18 @@ export function readSavedActivity(id: string, source: Record<string, unknown>, h
   return {snapshot: undefined, children: linked};
 }
 
-function rendererInput(node: Node, proof: Receipt): CompletedInput | undefined {
+function rendererInput(node: Node, proof: Receipt): CodeActivityRow["input"] {
   const {observed, record} = node;
-  const terminal = observed?.terminal, result = terminal?.result;
-  if (!observed || !isRecord(observed.args) || !terminal || !result) return undefined;
+  const terminal = observed?.terminal;
+  if (!observed || !terminal) return undefined;
   const deliveries = proof.deliveries;
+  if (observed.nativeInput) {
+    const input = observed.nativeInput;
+    return !deliveries && isRecord(input.args) && input.result.isError === terminal.isError ? input : undefined;
+  }
+
+  const result = terminal.result;
+  if (!result || !isRecord(observed.args)) return undefined;
   if (deliveries) {
     const delivery = deliveries.get(record);
     if (!delivery || (delivery.args !== undefined && !isDeepStrictEqual(delivery.args, observed.args))) return undefined;
@@ -409,5 +457,5 @@ export function readCodeActivity(id: string, native: boolean, source: Record<str
   const disclosures = new ActivityDisclosures(children, activity, previous);
   const publication = consecutive ? {rows: activity.rows.map(({row}) => row), scripts: activity.scripts,
     disclosures, outcome: proof.outcome, output: proof.output} : undefined;
-  return {disclosures, publication};
+  return {disclosures, publication, witnessed: tree.witnessed};
 }

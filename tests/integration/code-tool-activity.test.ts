@@ -482,11 +482,29 @@ it("restores promoted call and script folds independently after Original", async
   expect(starts).toHaveLength(count);
 });
 
+it("does not revive a native request changed before the first flat draw", async () => {
+  const {host, result} = await runNestedActivity(false, "items", {onlyRead: true, noGrouping: true});
+  const child = result.nestedCalls?.calls[0];
+  if (!child?.arguments) throw new Error("Expected a recorded read request");
+  const leaf = host.manager.getLeafId();
+  const recheck = () => host.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
+  const original = child.arguments;
+  Object.assign(child, {arguments: {path: "other.txt"}});
+  await recheck();
+  Object.assign(child, {arguments: original});
+  await recheck();
+
+  await codeSettings(host)("Separate (nested)", "Separate (flat)");
+  expect(click(host, host.lines(), /Read .*?b\.txt/)?.handled).toBe(true);
+  expect(host.render()).not.toContain("FILE b");
+});
+
 it.each(["direct", "agent_end"])("observes a native card replacement between draws (%s)", async update => {
   const {host, result, starts} = await runNestedActivity(false, "flat", {onlyRead: true, noGrouping: true});
   const count = starts.length;
   expect(click(host, host.lines(), /Read .*?b\.txt/)?.handled).toBe(true);
   expect(host.render()).toMatch(/▾ Read .*?b\.txt/);
+  expect(host.render()).toContain("FILE b");
 
   if (update === "direct") {
     const card = host.mode.chatContainer.children.map(slot => Reflect.get(slot, "original") ?? slot)
@@ -516,6 +534,7 @@ it.each(["direct", "agent_end"])("observes a native card replacement between dra
   expect(host.render()).toMatch(/▸ Read .*?b\.txt/);
   expect(click(host, host.lines(), /Read .*?b\.txt/)?.handled).toBe(true);
   expect(host.render()).toMatch(/▾ Read .*?b\.txt/);
+  expect(host.render()).not.toContain("FILE b");
   expect(starts).toHaveLength(count);
 });
 
@@ -565,7 +584,10 @@ it("keeps the flat layout a profile choice and switches layouts without changing
   const savedJson = async () => JSON.parse(await readFile(settings, "utf8")) as unknown;
   const readProfile = async () => selectedProfile(parseSettingsDocument(await savedJson()));
   expect(await savedJson()).toMatchObject({version: 1, display: {codemode: "flat", showCodeSections: false}});
-  expect(host.render()).not.toContain("Read 5 files"); // Rich live observation was not enabled by the old profile.
+  expect(host.render()).toContain("Read 5 files");
+  host.mode.setToolsExpanded(true);
+  expect(host.render().match(/FILE [a-e]/g)).toEqual(["FILE a", "FILE b", "FILE c", "FILE d", "FILE e"]);
+  host.mode.setToolsExpanded(false);
 
   await edit("Tools & groups", "Tool calls in Codemode: Separate (flat)", "Original", "Back", "Save as new profile…");
   expect(await savedJson()).toMatchObject({version: 2});

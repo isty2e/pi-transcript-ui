@@ -46,7 +46,9 @@ model {
     capture = fact 'Provisional execution capture' {
       description '''
         Execution is keyed by top-level call ID in CodemodeRuntime; it tracks eligibility, closure and admission separately from the mounted parent and its current CodemodeFacts.
-        Saved exec capture also retains the initiating code request, bounded child observations, the bound owner and the provisional terminal delivery. Duplicate execution evidence, over-budget capture or ambiguous mounting can invalidate it.
+        Saved exec capture also retains the initiating code request, bounded child observations, the bound owner and the provisional terminal delivery. Duplicate execution evidence, exceeding the call count limit or ambiguous mounting can invalidate it.
+        ChildRetention bounds copies for saved exec and nested script scopes. A smaller observation can displace a large reply without dropping its request.
+        A readable exec result that never fits or is later displaced can still link independently verified children. Inspection bounds the structure separately from text size. The link carries the outcome, not the body.
         Execution end closes capture. Settling consumes or releases saved capture; branch/compaction changes and parent retirement cannot lend it to another source.
       '''
     }
@@ -60,6 +62,8 @@ model {
       description '''
         MatchedTerminal carries the parent-facts owner, actual child ID/name and the request/terminal handles. It records a current association, not permission to execute.
         Nested and promoted rows share these handles. Each saved exec confirms its own direct calls, even when Pi records several levels in one list.
+        Both Separate layouts keep the ordered observations for the original mounted native delivery. A draw, settlement or unchanged recheck does not consume them.
+        Flat activity resolves direct tools from the live handles without copying their requests or results. Recorded arguments and outcomes must agree. Replacement, withdrawal or retirement ends the link. Nested scripts need their own delivery.
         A revised inner result can still confirm unchanged children. A mismatched inner request breaks the link to its descendants. The inventory alone cannot restore revoked evidence.
         CodemodeParent checks ownership against current facts. The body adapter uses that check throughout renderer selection and recovery. A previously constructed body cannot establish current evidence.
       '''

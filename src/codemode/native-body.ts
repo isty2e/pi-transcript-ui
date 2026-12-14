@@ -24,6 +24,7 @@ export interface BodyControls {
   invalidate(): void;
 }
 export interface ToolBodyControls extends BodyControls {
+  readonly showScriptSections: boolean;
   inlineOutput(): boolean;
   status(): Component | undefined;
   savedRequestFallback?(): Component | undefined;
@@ -94,6 +95,10 @@ export class NativeCodeBodies {
     }
 
     if (preview()) {
+      const visiblePreview = (saved: SavedActivityPreview) => {
+        const result = this.previewResult(saved);
+        return !controls.showScriptSections && saved.withEmittedImages ? {...result, content: saved.withEmittedImages} : result;
+      };
       const mountSaved = (attempt: BodyAttempt, saved: SavedActivityPreview, source: NativeBodySource) => preview() === saved
         ? this.mountBody(source, {...attempt, active: () => attempt.active() && preview() === saved,
           setExpanded: controls.setExpanded})
@@ -107,7 +112,7 @@ export class NativeCodeBodies {
 
         // The call renderer gets the recorded arguments. Pi displays the saved reply
         // as text/media; it is not passed to the tool's result renderer.
-        const result = {...this.previewResult(saved), isError: request.isError, durationMs: request.durationMs};
+        const result = {...visiblePreview(saved), isError: request.isError, durationMs: request.durationMs};
         return mountSaved(attempt, saved, {kind: "retained-request", request: {...request, args}, result,
           definition: {renderCall: watchRenderer(renderCall, attempt), ...(renderShell === undefined ? {} : {renderShell})},
           inlineOutput: controls.inlineOutput});
@@ -117,7 +122,7 @@ export class NativeCodeBodies {
         if (!saved) return undefined;
         const fallback = controls.savedRequestFallback?.();
         if (!saved.content.length && !fallback) return undefined;
-        return mountSaved(attempt, saved, {kind: "text", result: this.previewResult(saved),
+        return mountSaved(attempt, saved, {kind: "text", result: visiblePreview(saved),
           ...(fallback ? {renderRequest: () => fallback} : {})});
       });
     }

@@ -8,6 +8,7 @@ import * as readBody from "../../src/read-body.js";
 import { groupingPolicy, relatedGroupingPolicy } from "../../src/grouping-policy.js";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
 import { defaultSettings } from "../../src/settings.js";
+import { png } from "../fixtures/png.js";
 
 const { fileReadFor, readBodyCount } = readBody;
 const footer = "[9 more lines in file. Use offset=5 to continue.]";
@@ -65,7 +66,7 @@ it("keeps native image/error results unknown, including offset beyond EOF", asyn
   try {
     const def = createReadToolDefinition(dir, { autoResizeImages: false });
     const path = join(dir, "pixel.png");
-    await writeFile(path, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64"));
+    await writeFile(path, Buffer.from(png().data, "base64"));
     const image = await def.execute("image", { path }, undefined, undefined, {} as never);
     expect(image.content.some((block) => block.type === "image")).toBe(true);
     expect(readBodyCount(fileReadFor(def.parameters), { path }, image)).toBeUndefined();

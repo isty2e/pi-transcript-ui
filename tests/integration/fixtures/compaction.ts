@@ -50,7 +50,7 @@ afterEach(async () => {
   if (failures.length) throw new AggregateError(failures, "Compaction fixture cleanup failed");
 });
 
-export async function compactionFixture(options: { product?: boolean; code?: boolean;
+export async function compactionFixture(options: { product?: boolean; code?: boolean; imageInput?: boolean;
   renderer?: (entry: { data?: unknown }, theme: Theme, expanded: boolean) => Component | undefined;
   beforeProduct?: ExtensionFactory[]; afterProduct?: ExtensionFactory[]; extraTools?: string[];
   codeLayout?: CodeLayout; groupingStyle?: GroupingStyle; showCodeSections?: boolean;
@@ -72,7 +72,8 @@ export async function compactionFixture(options: { product?: boolean; code?: boo
   const modelRuntime = await ModelRuntime.create({ authPath: join(directory, "auth.json"), modelsPath: null,
     modelsStorePath: join(directory, "models"), refreshOnCreate: false });
   const model = { id: "fixture", name: "fixture", provider: checkpointDetails.provider, api: "openai-codex-responses" as const,
-    baseUrl: checkpointDetails.baseUrl, reasoning: false, input: ["text" as const], contextWindow: 100000, maxTokens: 100,
+    baseUrl: checkpointDetails.baseUrl, reasoning: false, contextWindow: 100000, maxTokens: 100,
+    input: options.imageInput ? ["text" as const, "image" as const] : ["text" as const],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
 
   // Pi 1.7 split compaction costs from the older cache notice setting.

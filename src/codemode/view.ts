@@ -127,7 +127,8 @@ class SectionRow implements Component, DisclosureTarget {
     const controls = {setExpanded: (expanded: boolean) => this.setExpanded(expanded), invalidate: () => this.scope.changed()};
     const script = flat.script;
     this.body ??= script && (script.input || script.preview?.content.length)
-      ? binding.createActivityBody(() => script, true, {...controls, inlineOutput: this.scope.inlineToolOutput, status: () => this.unavailable()})
+      ? binding.createActivityBody(() => script, true, {...controls, showScriptSections: true,
+        inlineOutput: this.scope.inlineToolOutput, status: () => this.unavailable()})
       : binding.createActivityOutput(flat.publication, controls, script);
     this.body?.appearance(binding.runtime.appearance());
     if (script) return [this.body ?? this.unavailable()];
@@ -211,7 +212,12 @@ class ItemRow implements PromotedToolRow {
     });
   }
   get header(): Component & { readonly text: string } { return this.headerValue; }
-  reconfigure(): void { this.headerValue.dispose(); this.headerValue = this.makeHeader(); }
+  reconfigure(sectionVisibilityChanged = false): void {
+    this.headerValue.dispose(); this.headerValue = this.makeHeader();
+    if (sectionVisibilityChanged && this.saved?.withEmittedImages) {
+      this.body?.dispose(); this.body = undefined; this.published = undefined;
+    }
+  }
   get label(): string { return this.header.text; }
   get parent(): DisclosureTarget | undefined { return this.group ?? (this.activity ? undefined : this.section ?? this.scope.parentTarget); }
   get groupingRole(): ToolGroupingRole { return this.activity?.groupingBoundary ? GROUP_BARRIER : this.description!.groupingRole; }
@@ -291,6 +297,7 @@ class ItemRow implements PromotedToolRow {
   };
   private ensureBody(evidence: MatchedTerminal | SavedActivityPreview | ScriptOutput | OutputPart): CompletedBody {
     return this.body ??= this.scope.binding.createBody(evidence, this.expanded, {
+      showScriptSections: this.scope.toolkit.showScriptSections,
       setExpanded: value => this.setExpanded(value), invalidate: () => this.scope.changed(),
       inlineOutput: this.scope.inlineToolOutput, status: () => this.metadata,
       savedRequestFallback: this.savedRequestFallback,
@@ -304,6 +311,7 @@ class ItemRow implements PromotedToolRow {
     const activity = this.activity;
     if (!activity?.input && !activity?.preview) return undefined;
     return this.body ??= this.scope.binding.createActivityBody(() => this.activity, this.expanded, {
+      showScriptSections: this.scope.toolkit.showScriptSections,
       setExpanded: value => this.setExpanded(value), invalidate: () => this.scope.changed(),
       inlineOutput: this.scope.inlineToolOutput, status: () => this.metadata,
       savedRequestFallback: this.savedRequestFallback,
@@ -465,8 +473,8 @@ export class CodemodeScope implements Component, CodemodeProjection {
     const sectionVisibilityChanged = this.toolkit.showScriptSections !== toolkit.showScriptSections;
     this.parentTarget = target; this.toolkit = toolkit; this.parentVisible = visible; this.attached = true;
     if (this.binding.runtime.requested() === "native") this.wasNative = true;
-    for (const row of this.rows.values()) { row.suspend(false); row.reconfigure(); }
-    for (const row of this.promoted) { row.suspend(false); row.reconfigure(); }
+    for (const row of this.rows.values()) { row.suspend(false); row.reconfigure(sectionVisibilityChanged); }
+    for (const row of this.promoted) { row.suspend(false); row.reconfigure(sectionVisibilityChanged); }
     if (this.activitySource && sectionVisibilityChanged && this.binding.runtime.requested() === "flat")
       this.addScriptSections(this.activitySource);
     for (const sections of this.scriptSections.values()) for (const section of sections) section.reconfigure();

@@ -16,6 +16,7 @@ import type { DisplayLimits } from "../../src/display.js";
 import type { ToolGroupingRules } from "../../src/classify.js";
 import { ToolNavigation } from "../../src/navigation.js";
 import { fullscreenInput } from "../fixtures/native-fullscreen.js";
+import { png } from "../fixtures/png.js";
 import { theme } from "../fixtures/pi-theme.js";
 initTheme("dark", false);
 const cleanups: (() => void)[] = [];
@@ -551,8 +552,7 @@ describe("inline native body framing", () => {
     vi.spyOn(Image.prototype, "render").mockReturnValue(["NATIVE IMAGE"]);
     try {
       const h = fixture({expanded: true});
-      const image = {type: "image" as const, mimeType: "image/png",
-        data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jB9kAAAAASUVORK5CYII="};
+      const image = png();
       h.parent.updateResult({...result([], text ? "TEXT" : undefined),
         content: [header, ...(text ? [{type: "text" as const, text: "TEXT"}] : []), image]}, false);
       h.render();
@@ -748,12 +748,18 @@ describe("current Codemode parent revisions", () => {
     h.emit("agent_end", {}); h.render(); expect(renderer).toHaveBeenCalledTimes(callbacks);
 
     const leaf = history.getLeafId();
+    canonical.content = [header, {type: "text", text: "REVISED"}];
+    h.emit("message_end", {message: canonical}); h.emit("turn_end", {});
+    const revised = h.render();
+    expect(revised).toContain("REVISED"); expect(revised).toContain("CHILD-RESULT");
+    expect(revised).not.toContain("SETTLED");
+
     canonical.details.calls = []; canonical.content = [header, {type: "text", text: "REDACTED"}];
     h.emit("message_end", {message: canonical});
     h.emit("agent_end", {});
     expect(history.getLeafId()).toBe(leaf); expect(history.getEntry(entryId)?.type).toBe("message");
     const visible = h.render();
-    expect(visible).toContain("REDACTED"); expect(visible).not.toContain("CHILD-RESULT"); expect(visible).not.toContain("SETTLED");
+    expect(visible).toContain("REDACTED"); expect(visible).not.toContain("CHILD-RESULT"); expect(visible).not.toContain("REVISED");
   });
 
   it.each(["session_tree", "session_compact", "recovery"])("withdraws an associated owner when its raw parent becomes ambiguous at %s", event => {
@@ -2533,7 +2539,7 @@ describe("independent native codemode items", () => {
     const before = getCapabilities(); setCapabilities({ ...before, images: "kitty" });
     try {
       const h = fixture({ expanded: true }); h.start();
-      const image = { type: "image" as const, mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jB9kAAAAASUVORK5CYII=" };
+      const image = png();
       const native = { content: [header, {type: "text", text: '{"image":true}'}, image], details: { calls: [] }, isError: false };
       const beforeContent = structuredClone(native.content);
       h.parent.updateResult(native);
@@ -2560,7 +2566,16 @@ it.skipIf(!toolViewsSource).each([true, false])("reconciles actual Tool Views ch
   try {
     const assistant = assistantCall("p");
     h.emit("message_start", {message: assistant}); history.appendMessage(assistant); h.emit("message_end", {message: assistant});
-    h.start(); h.nestedStart("p/1", "read", {path: "src/pair.ts"}); h.nestedEnd("p/1", "read", "const pair = 1;");
+    const args = {path: "src/pair.ts"}, body = "const pair = 1;";
+    h.start(); h.nestedStart("p/1", "read", args); h.nestedEnd("p/1", "read", body);
+
+    // The selected renderer decides whether a parent revision withdraws its result.
+    const direct = h.tool("read", "p/1", args);
+    direct.updateResult({content: [{type: "text", text: body}], isError: false, durationMs: 3});
+    direct.setExpanded(true);
+    const directLines = () => direct.render(100).map(stripTerminalSequences).map(line => line.trim()).filter(Boolean);
+    expect(directLines().join("\n")).toContain("1 const pair = 1;");
+
     h.parent.updateResult(result([call("p/1")], '{"pair":true}'), false);
     expect(h.render()).toContain("Read src/pair.ts"); expect(h.render()).toContain("1 const pair = 1;");
     h.emit("tool_execution_end", {toolCallId: "p", toolName: "codemode", isError: false, result: result([call("p/1")])});
@@ -2575,7 +2590,10 @@ it.skipIf(!toolViewsSource).each([true, false])("reconciles actual Tool Views ch
     h.emit("message_end", {message}); h.emit("turn_end", {});
     const refreshed = h.render();
     expect(history.getLeafId()).toBe(leaf); expect(refreshed).toContain("CURRENT-PARENT");
-    expect(refreshed).toContain("1 const pair = 1;");
+    const expected = directLines();
+    expect(expected.join("\n")).toContain("Read src/pair.ts");
+    expect(refreshed.split("\n").map(line => line.trim())).toEqual(expect.arrayContaining(expected));
+    expect(refreshed.includes(body)).toBe(expected.some(line => line.includes(body)));
     expect(refreshed).not.toContain('"pair": true');
 
     message.details.calls = []; message.nestedCalls.calls = []; message.content = [header, {type: "text", text: "WITHDRAWN"}];

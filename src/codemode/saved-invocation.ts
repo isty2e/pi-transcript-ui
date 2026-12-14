@@ -25,7 +25,11 @@ export function isExecCodeRequest(name: string, args: unknown): boolean {
 }
 
 export function hasSavedCodeResult(result: unknown): boolean {
-  return isRecord(result) && isRecord(result.details) && result.details.codeMode === true;
+  // Pi also delivers ordinary tools' live results here. Their metadata can be opaque.
+  try {
+    const details = isRecord(result) ? result.details : undefined;
+    return isRecord(details) && details.codeMode === true;
+  } catch { return false; }
 }
 
 function deliveredBlocks(value: unknown): readonly OutputBlock[] | undefined {
@@ -68,19 +72,41 @@ function leadingInformation(details: Record<string, unknown>, blocks: readonly O
   return statusPrefix ? (nestedFailureSummary ? 2 : 1) : (nestedFailureSummary ? 1 : 0);
 }
 
-function imageReferences(value: unknown, savedCount: number, outputImageCount: number, claimed: Set<number>): number | undefined {
-  if (value === undefined) return 0;
+function inlinePreview(value: unknown, saved: readonly OutputBlock[], images: readonly OutputBlock[],
+  claimed: Set<number>): readonly OutputBlock[] | undefined {
+  if (value === undefined) return saved;
   if (!Array.isArray(value)) return undefined;
-  let prior = -1;
-  for (const entry of value) {
+  if (!value.length) return saved;
+
+  // Child positions count all blocks; parent ordinals count only image occurrences.
+  const blocks: OutputBlock[] = [];
+  let next = 0;
+  for (const [inserted, entry] of value.entries()) {
     if (!isRecord(entry) || typeof entry.contentIndex !== "number" || !Number.isSafeInteger(entry.contentIndex) ||
-        entry.contentIndex <= prior || entry.contentIndex >= savedCount + value.length ||
+        entry.contentIndex < blocks.length || entry.contentIndex > saved.length + inserted ||
         typeof entry.imageIndex !== "number" || !Number.isSafeInteger(entry.imageIndex) ||
-        entry.imageIndex < 0 || entry.imageIndex >= outputImageCount || claimed.has(entry.imageIndex)) return undefined;
-    prior = entry.contentIndex;
+        entry.imageIndex < 0 || entry.imageIndex >= images.length || claimed.has(entry.imageIndex)) return undefined;
+    while (blocks.length < entry.contentIndex) blocks.push(saved[next++]!);
+    blocks.push(images[entry.imageIndex]!);
     claimed.add(entry.imageIndex);
   }
-  return value.length;
+  return blocks.concat(saved.slice(next));
+}
+
+function formatReportedInput(serialized: string): string {
+  const compact = "Reported input: " + serialized;
+  if (!serialized.includes("\\n")) return compact;
+
+  // Work from the bounded snapshot, not a second read of the producer's input.
+  const input: unknown = JSON.parse(serialized);
+  const multiline = (value: unknown): value is string => typeof value === "string" && value.includes("\n");
+  const lines = (value: string) => "│ " + value.replace(/\r?\n/g, "\n│ ");
+
+  if (multiline(input)) return "Reported input:\n" + lines(input);
+  if (!isRecord(input) || !Object.values(input).some(multiline)) return compact;
+
+  return "Reported input:\n" + Object.entries(input).map(([name, value]) =>
+    JSON.stringify(name) + (multiline(value) ? ":\n" + lines(value) : ": " + JSON.stringify(value))).join("\n");
 }
 
 export function readRecordedActivity(rows: readonly unknown[]): readonly RecordedActivity[] | undefined {
@@ -130,7 +156,7 @@ export function readExecDelivery(source: Record<string, unknown>, direct: readon
   const traces: unknown = details.traces;
   if (traces !== undefined && (!Array.isArray(traces) || traces.length > limit)) return undefined;
   const seenTraceIds = new Set<string>(), claimedImages = new Set<number>();
-  const outputImageCount = content.filter(block => block.type === "image").length;
+  const outputImages = content.filter(block => block.type === "image");
   for (const trace of traces ?? []) {
     if (!isRecord(trace) || typeof trace.id !== "string" || !trace.id || seenTraceIds.has(trace.id) ||
         typeof trace.name !== "string" || !trace.name || !Array.isArray(trace.nativeCallIds) ||
@@ -145,24 +171,32 @@ export function readExecDelivery(source: Record<string, unknown>, direct: readon
     const delivered = trace.result === undefined ? [] : isRecord(trace.result) ? deliveredBlocks(trace.result.content) : undefined;
     if (!delivered || (trace.error !== undefined && typeof trace.error !== "string") ||
         (trace.result === undefined && trace.emittedImages !== undefined)) return undefined;
-    const referenceCount = imageReferences(trace.emittedImages, delivered.length, outputImageCount, claimedImages);
-    if (referenceCount === undefined) return undefined;
+    const inline = inlinePreview(trace.emittedImages, delivered, outputImages, claimedImages);
+    if (!inline) return undefined;
+    const referenceCount = inline.length - delivered.length;
+
     const preview: OutputBlock[] = [];
     if (trace.name !== record.name) preview.push({type: "text", text: "Reported as: " + trace.name});
     if (args === undefined && trace.input !== undefined) {
       const serialized = JSON.stringify(trace.input);
       if (serialized === undefined || serialized.length > 128 * 1024) return undefined;
-      preview.push({type: "text", text: "Reported input: " + serialized});
+      const text = formatReportedInput(serialized).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/g,
+        c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+      preview.push({type: "text", text});
     }
     const error = trace.error ?? record.error;
     if (error !== undefined) preview.push({type: "text", text: error});
+    if (preview.length || inline.length) preview.unshift({type: "text", text: "Saved preview"});
+
+    const withEmittedImages = referenceCount ? Object.freeze(preview.concat(inline)) : undefined;
     preview.push(...delivered);
     if (referenceCount > 0) preview.push({type: "text", text: referenceCount === 1
       ? "Image shown in Script output." : referenceCount + " images shown in Script output."});
-    if (preview.length) preview.unshift({type: "text", text: "Saved preview"});
+
     const retainedRequest = args && Object.freeze({id: record.id, name: record.name, args,
       isError: record.status === "error", durationMs: record.durationMs});
     previews.set(record, Object.freeze({kind: "saved-preview", ordinal: record.ordinal,
+      ...(withEmittedImages ? {withEmittedImages} : {}),
       content: Object.freeze(preview.map(block => Object.freeze(block))), ...(retainedRequest ? {retainedRequest} : {})}));
     // The renderer must not widen delivery or replace text that exists only in the saved preview.
     if (trace.result !== undefined && referenceCount === 0 &&
