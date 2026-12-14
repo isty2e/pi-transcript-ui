@@ -1,12 +1,12 @@
 import type { Component, ScrollView } from "@earendil-works/pi-tui";
-import { isRecord } from "../intent.js";
-import type { TranscriptAppearance } from "../transcript-appearance.js";
-import { NativeMethods, reportSafely, type CleanupOutcome } from "./hooks.js";
-import { messageWindow } from "./native-chat.js";
-import { observeSearch } from "./native-search.js";
-import { capturePassage, locatePassage, observePassageLayout, type Passage } from "./passage.js";
-import { observeWindow } from "./window-movement.js";
-import { prepareReturn, projectWindow } from "./window-reflow.js";
+import { isRecord } from "../intent.ts";
+import type { TranscriptAppearance } from "../transcript-appearance.ts";
+import { NativeMethods, reportSafely, type CleanupOutcome } from "./hooks.ts";
+import { messageWindow } from "./native-chat.ts";
+import { observeSearch } from "./native-search.ts";
+import { capturePassage, locatePassage, observePassageLayout, type Passage } from "./passage.ts";
+import { observeWindow } from "./window-movement.ts";
+import { prepareReturn, projectWindow } from "./window-reflow.ts";
 
 interface Screen {
   readonly mode: "fullscreen" | "regular";

@@ -1,7 +1,7 @@
-import { isRecord } from "../intent.js";
-import { toolDurationMs } from "../tool-duration.js";
-import type { ActivityRecord, SavedActivityPreview, SavedCodeInvocation } from "./model.js";
-import type { OutputBlock } from "./output.js";
+import { isRecord } from "../intent.ts";
+import { toolDurationMs } from "../tool-duration.ts";
+import type { ActivityRecord, SavedActivityPreview, SavedCodeInvocation } from "./model.ts";
+import type { OutputBlock } from "./output.ts";
 
 export interface DeliveredChild {
   readonly args: unknown;

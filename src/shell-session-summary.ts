@@ -1,5 +1,5 @@
-import { INTENT_FIELD, isRecord } from "./intent.js";
-import { supportedDirectSchema } from "./schema-capability.js";
+import { INTENT_FIELD, isRecord } from "./intent.ts";
+import { supportedDirectSchema } from "./schema-capability.ts";
 
 export type ShellSessionSummary = (
   | Readonly<{ action: "Run"; command: string; commandSyntax?: "bash" | "zsh"; continuing?: true }>

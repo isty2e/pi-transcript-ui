@@ -1,9 +1,9 @@
 import { Spacer, type Component } from "@earendil-works/pi-tui";
-import { boltMessageRendering } from "../bolt-message-render.js";
-import { isRecord } from "../intent.js";
-import { consumeMouse } from "../navigation.js";
-import { NativeMethods, propertyDescriptor } from "./hooks.js";
-import { isTool, observesToolCopies } from "./native-tool.js";
+import { boltMessageRendering } from "../bolt-message-render.ts";
+import { isRecord } from "../intent.ts";
+import { consumeMouse } from "../navigation.ts";
+import { NativeMethods, propertyDescriptor } from "./hooks.ts";
+import { isTool, observesToolCopies } from "./native-tool.ts";
 
 export interface ChatContainer extends Component {
   children: Component[];

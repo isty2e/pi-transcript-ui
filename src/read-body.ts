@@ -1,5 +1,5 @@
-import { isRecord } from "./intent.js";
-import { supportedDirectSchema } from "./schema-capability.js";
+import { isRecord } from "./intent.ts";
+import { supportedDirectSchema } from "./schema-capability.ts";
 
 export type FileRead = Readonly<{ kind: "native-compatible-read" }>;
 export type ReadBodyCount = Readonly<{ lines: number; source: "truncation" | "body" | "limited-body" }>;

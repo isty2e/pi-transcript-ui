@@ -1,5 +1,5 @@
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
-import { isRecord } from "../intent.js";
+import { isRecord } from "../intent.ts";
 
 interface NoticeSource {
   readonly sessionId: string;

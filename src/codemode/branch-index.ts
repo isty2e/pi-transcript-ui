@@ -1,6 +1,6 @@
 import type { ExtensionContext, SessionEntry, SessionMessageEntry } from "@earendil-works/pi-coding-agent";
-import { isRecord } from "../intent.js";
-import { codeRequest, hasSavedCodeResult } from "./saved-invocation.js";
+import { isRecord } from "../intent.ts";
+import { codeRequest, hasSavedCodeResult } from "./saved-invocation.ts";
 
 type Manager = ExtensionContext["sessionManager"];
 type Declarations = ReadonlyMap<string, unknown>;

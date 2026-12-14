@@ -1,14 +1,14 @@
 import * as Pi from "@earendil-works/pi-coding-agent";
 import { Box, Container, Markdown, type Component } from "@earendil-works/pi-tui";
-import { GROUP_BARRIER, GROUP_BRIDGE } from "../adjacent-runs.js";
-import { hasBlockGap, isNativeBlockSpacer } from "../block-boundary.js";
-import type { RowTheme } from "../summary-style.js";
-import type { TranscriptAppearance } from "../transcript-appearance.js";
-import { addMessageGutter, MessageDecoration, hasBlankEdges, leadingShellZones, messageGutter, omitUserPadding, userMessageBackground, type MessageRole } from "../message-appearance.js";
-import { boltMessageRendering, messageChildren, type BoltLiveLines } from "../bolt-message-render.js";
-import { BoltAssistantSpacing, assistantSpacing, spaceThinking } from "../assistant-spacing.js";
-import { followWindowCopy, isWindowMessage, messageFactory, orderedChat, type ChatContainer, type Factory } from "./native-chat.js";
-import { NativeMethods, COMPLETE, attemptCleanup, combineCleanup, restoreDescriptor, restoreIfOwned, type CleanupOutcome } from "./hooks.js";
+import { GROUP_BARRIER, GROUP_BRIDGE } from "../adjacent-runs.ts";
+import { hasBlockGap, isNativeBlockSpacer } from "../block-boundary.ts";
+import type { RowTheme } from "../summary-style.ts";
+import type { TranscriptAppearance } from "../transcript-appearance.ts";
+import { addMessageGutter, MessageDecoration, hasBlankEdges, leadingShellZones, messageGutter, omitUserPadding, userMessageBackground, type MessageRole } from "../message-appearance.ts";
+import { boltMessageRendering, messageChildren, type BoltLiveLines } from "../bolt-message-render.ts";
+import { BoltAssistantSpacing, assistantSpacing, spaceThinking } from "../assistant-spacing.ts";
+import { followWindowCopy, isWindowMessage, messageFactory, orderedChat, type ChatContainer, type Factory } from "./native-chat.ts";
+import { NativeMethods, COMPLETE, attemptCleanup, combineCleanup, restoreDescriptor, restoreIfOwned, type CleanupOutcome } from "./hooks.ts";
 
 interface NativeAssistantComponent extends Component {
   updateContent(...args: unknown[]): unknown;

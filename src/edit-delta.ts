@@ -1,5 +1,5 @@
-import { isRecord } from "./intent.js";
-import type { FileMutation } from "./file-mutation.js";
+import { isRecord } from "./intent.ts";
+import type { FileMutation } from "./file-mutation.ts";
 
 export interface EditDelta { readonly added: number; readonly removed: number }
 const cache = new WeakMap<object, { patch: string; delta: EditDelta | undefined }>();

@@ -1,4 +1,4 @@
-import { INTENT_FIELD, INTENT_LENGTH_LIMIT, addIntentSchema, hasIntentParameter, intentFromArgs, isRecord, isRestorableIntentText, normalizeIntent, type IntentPolicy, type IntentRecord } from "./intent.js";
+import { INTENT_FIELD, INTENT_LENGTH_LIMIT, addIntentSchema, hasIntentParameter, intentFromArgs, isRecord, isRestorableIntentText, normalizeIntent, type IntentPolicy, type IntentRecord } from "./intent.ts";
 
 export const INTENT_ENTRY = "pi-transcript-ui.intent.v1";
 export interface ToolMetadata { name: string; parameters: unknown }

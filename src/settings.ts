@@ -1,12 +1,12 @@
 import { mkdir, open, rename, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
-import { INTENT_MAX_LENGTH, clampIntentLength, isRecord, type IntentPolicy } from "./intent.js";
-import { isOperationSelector, type GroupingRule, type GroupingSettings, type RuleHeading } from "./grouping-policy.js";
-import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits } from "./display.js";
+import { INTENT_MAX_LENGTH, clampIntentLength, isRecord, type IntentPolicy } from "./intent.ts";
+import { isOperationSelector, type GroupingRule, type GroupingSettings, type RuleHeading } from "./grouping-policy.ts";
+import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits } from "./display.ts";
 import { APPEARANCE_LAYOUT_CHOICES, APPEARANCE_PRESETS, FAILURE_HIGHLIGHT_PARTS, NOTICE_TITLE_COLORS,
   TOOL_CAPTION_FORMATS, TOOL_FAILURE_EMPHASES, WORKING_INDICATOR_OVERRIDES,
-  type AppearancePreset, type AppearanceSettings } from "./transcript-appearance.js";
+  type AppearancePreset, type AppearanceSettings } from "./transcript-appearance.ts";
 
 export type CodeLayout = "items" | "flat" | "native";
 export type TranscriptDisplaySettings = DisplayLimits & AppearanceSettings & {

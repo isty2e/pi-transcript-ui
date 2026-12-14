@@ -1,6 +1,6 @@
-import { GROUP_BARRIER } from "./adjacent-runs.js";
+import { GROUP_BARRIER } from "./adjacent-runs.ts";
 import { relatedGroupingRole, validGroupingName,
-  type KnownToolOperation, type ToolFamily, type ToolGroupingRules } from "./classify.js";
+  type KnownToolOperation, type ToolFamily, type ToolGroupingRules } from "./classify.ts";
 
 const selectorOperations = {
   read: ["read"],

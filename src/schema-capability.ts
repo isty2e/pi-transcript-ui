@@ -1,4 +1,4 @@
-import { isRecord } from "./intent.js";
+import { isRecord } from "./intent.ts";
 
 const keywords = new Set(["type", "properties", "required", "items", "additionalProperties", "description", "title", "$schema", "$id", "default", "examples", "deprecated", "readOnly", "writeOnly", "minLength", "maxLength", "pattern", "format", "minItems", "maxItems", "uniqueItems", "enum", "const"]);
 

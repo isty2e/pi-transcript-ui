@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { isRecord } from "../intent.js";
+import { isRecord } from "../intent.ts";
 
 export type ObservedOutputItem =
   | { readonly type: "text"; readonly text: string; readonly console?: true }

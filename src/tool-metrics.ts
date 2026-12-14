@@ -1,8 +1,8 @@
-import type { FileCapabilities, OperationKind } from "./classify.js";
-import { isRecord } from "./intent.js";
-import { editDeltaFor, type EditDelta } from "./edit-delta.js";
-import { writtenLineCount } from "./file-mutation.js";
-import { measureReadBody, observeReadBody, type ReadBodyCount, type ReadBodyEvidence } from "./read-body.js";
+import type { FileCapabilities, OperationKind } from "./classify.ts";
+import { isRecord } from "./intent.ts";
+import { editDeltaFor, type EditDelta } from "./edit-delta.ts";
+import { writtenLineCount } from "./file-mutation.ts";
+import { measureReadBody, observeReadBody, type ReadBodyCount, type ReadBodyEvidence } from "./read-body.ts";
 
 export type Measurement<T> =
   | Readonly<{ kind: "not-applicable" }>

@@ -1,5 +1,5 @@
 import { types } from "node:util";
-import { isRecord } from "../intent.js";
+import { isRecord } from "../intent.ts";
 
 type RetainedJson = string | number | boolean | null | RetainedJson[] | { [key: string]: RetainedJson };
 export const RETAINED_CHILD_BYTES = 1024 * 1024;

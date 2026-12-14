@@ -1,8 +1,8 @@
 import { Container, Markdown, MouseRegion, Text, stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
-import { isNativeBlockSpacer } from "./block-boundary.js";
-import { boltMessageRendering, messageChildren, type BoltLiveLines } from "./bolt-message-render.js";
-import { isRecord } from "./intent.js";
-import { leadingShellZones } from "./message-appearance.js";
+import { isNativeBlockSpacer } from "./block-boundary.ts";
+import { boltMessageRendering, messageChildren, type BoltLiveLines } from "./bolt-message-render.ts";
+import { isRecord } from "./intent.ts";
+import { leadingShellZones } from "./message-appearance.ts";
 
 const containerRender = Container.prototype.render;
 const regionRender = MouseRegion.prototype.render;

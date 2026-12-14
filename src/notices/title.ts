@@ -1,6 +1,6 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
-import type { NoticeTitleColor } from "../transcript-appearance.js";
+import type { NoticeTitleColor } from "../transcript-appearance.ts";
 
 export type PaintNoticeTitle = (text: string) => string;
 

@@ -1,5 +1,5 @@
-import { isRecord } from "./intent.js";
-import { supportedDirectSchema } from "./schema-capability.js";
+import { isRecord } from "./intent.ts";
+import { supportedDirectSchema } from "./schema-capability.ts";
 
 export type FileMutation = Readonly<{ pathKey: "path" | "file_path" } & (
   { action: "Write"; shape: "content" } |

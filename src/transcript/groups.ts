@@ -1,14 +1,14 @@
 import type { Component } from "@earendil-works/pi-tui";
-import { GROUP_BARRIER, stepAdjacentRun, type GroupingRole } from "../adjacent-runs.js";
-import { captionIndent } from "../caption-text.js";
-import type { CodemodeScope, PromotedToolRow } from "../codemode/view.js";
-import type { GroupMemberSummary } from "../group-summary.js";
-import { retainedCodeRole, type GroupingPolicy, type GroupingKey, type ToolGroupingRole } from "../grouping-policy.js";
-import type { DisclosureControls } from "../navigation.js";
-import { styleGroup } from "../summary-style.js";
-import type { TranscriptAppearance } from "../transcript-appearance.js";
-import { isTool, type NativeToolComponent } from "./native-tool.js";
-import { ToolGroup, type GroupMember, type ToolDecoration, type RowOptions } from "./rows.js";
+import { GROUP_BARRIER, stepAdjacentRun, type GroupingRole } from "../adjacent-runs.ts";
+import { captionIndent } from "../caption-text.ts";
+import type { CodemodeScope, PromotedToolRow } from "../codemode/view.ts";
+import type { GroupMemberSummary } from "../group-summary.ts";
+import { retainedCodeRole, type GroupingPolicy, type GroupingKey, type ToolGroupingRole } from "../grouping-policy.ts";
+import type { DisclosureControls } from "../navigation.ts";
+import { styleGroup } from "../summary-style.ts";
+import type { TranscriptAppearance } from "../transcript-appearance.ts";
+import { isTool, type NativeToolComponent } from "./native-tool.ts";
+import { ToolGroup, type GroupMember, type ToolDecoration, type RowOptions } from "./rows.ts";
 
 interface GroupContext {
   options: RowOptions;

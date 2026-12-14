@@ -1,21 +1,21 @@
 import { isAbsolute, normalize, resolve } from "node:path";
-import { INTENT_FIELD, isRecord } from "./intent.js";
-import { supportedDirectSchema } from "./schema-capability.js";
+import { INTENT_FIELD, isRecord } from "./intent.ts";
+import { supportedDirectSchema } from "./schema-capability.ts";
 import { builtInToolOperation, operationKind, recognizedToolOperation,
-  type FileCapabilities, type KnownToolOperation, type OperationKind } from "./classify.js";
+  type FileCapabilities, type KnownToolOperation, type OperationKind } from "./classify.ts";
 import { codemodeLine, displayFor, recordedActivityLine, requestOnlyLine, runningLine, settledLine, shellSessionDisplay,
-  type LineParts, type ToolDisplay, type RowLayout } from "./display.js";
+  type LineParts, type ToolDisplay, type RowLayout } from "./display.ts";
 import { countTextLines, returnedOutput, summaryMetrics, UNAVAILABLE_OUTPUT,
-  type ReturnedOutput, type SummaryMetrics } from "./tool-metrics.js";
-import { fileMutationFor, fileMutationPath, requestedWrittenLineCount } from "./file-mutation.js";
-import { isShellSessionTool, shellSessionSummary, type ShellSessionSummary } from "./shell-session-summary.js";
-import { fileReadFor, observeReadBody, type ReadBodyEvidence } from "./read-body.js";
-import { createPatchRequestParser, type RequestedPatchSummary } from "./patch-request.js";
-import type { ToolActivity } from "./activity-counts.js";
-import type { CodeInvocationSummary, CodemodeSummary } from "./codemode/summary.js";
-import { toolDurationMs } from "./tool-duration.js";
-import type { ToolPhase } from "./tool-phase.js";
-import { usesSuccessMarker } from "./transcript-appearance.js";
+  type ReturnedOutput, type SummaryMetrics } from "./tool-metrics.ts";
+import { fileMutationFor, fileMutationPath, requestedWrittenLineCount } from "./file-mutation.ts";
+import { isShellSessionTool, shellSessionSummary, type ShellSessionSummary } from "./shell-session-summary.ts";
+import { fileReadFor, observeReadBody, type ReadBodyEvidence } from "./read-body.ts";
+import { createPatchRequestParser, type RequestedPatchSummary } from "./patch-request.ts";
+import type { ToolActivity } from "./activity-counts.ts";
+import type { CodeInvocationSummary, CodemodeSummary } from "./codemode/summary.ts";
+import { toolDurationMs } from "./tool-duration.ts";
+import type { ToolPhase } from "./tool-phase.ts";
+import { usesSuccessMarker } from "./transcript-appearance.ts";
 
 export interface SummaryRequest {
   readonly args: unknown;

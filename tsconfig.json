@@ -9,7 +9,8 @@
     "noUncheckedIndexedAccess": true,
     "declaration": true,
     "outDir": "dist",
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "rewriteRelativeImportExtensions": true
   },
   "include": ["src", "tests", "vitest.config.ts"]
 }

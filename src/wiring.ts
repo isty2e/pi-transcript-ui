@@ -1,25 +1,25 @@
 import type { Component } from "@earendil-works/pi-tui";
-import { recognizedToolOperation, type FileCapabilities } from "./classify.js";
-import { relatedGroupingPolicy, type GroupingPolicy } from "./grouping-policy.js";
-import { DEFAULT_DISPLAY_LIMITS } from "./display.js";
-import { describeToolSchema, interpretToolSummary, toolSummaryLine } from "./tool-summary.js";
-import { disclosureMouse, type DisclosureControls, type DisclosureTarget } from "./navigation.js";
-import type { CodemodePresentation, ItemToolkit } from "./codemode/view.js";
-import { codemodeSummary } from "./codemode/summary.js";
-import { recordMountedParent, type CodemodeParent } from "./codemode/pi.js";
-import { failureEmphasisKey, resolveAppearance, type TranscriptAppearance } from "./transcript-appearance.js";
-import { shellSessionSummary } from "./shell-session-summary.js";
-import { attemptCleanup, combineCleanup, COMPLETE, reportSafely, type CleanupIncomplete, type CleanupOutcome } from "./transcript/hooks.js";
-import { captureChat, messageWindow, orderedChat, type WindowedChat } from "./transcript/native-chat.js";
-import { isTool, matchesToolId, type NativeToolComponent } from "./transcript/native-tool.js";
-import { observeMessages, type AssistantPresentationHandoff } from "./transcript/messages.js";
-import { transcriptOrder } from "./transcript/order.js";
-import { transcriptGroups } from "./transcript/groups.js";
+import { recognizedToolOperation, type FileCapabilities } from "./classify.ts";
+import { relatedGroupingPolicy, type GroupingPolicy } from "./grouping-policy.ts";
+import { DEFAULT_DISPLAY_LIMITS } from "./display.ts";
+import { describeToolSchema, interpretToolSummary, toolSummaryLine } from "./tool-summary.ts";
+import { disclosureMouse, type DisclosureControls, type DisclosureTarget } from "./navigation.ts";
+import type { CodemodePresentation, ItemToolkit } from "./codemode/view.ts";
+import { codemodeSummary } from "./codemode/summary.ts";
+import { recordMountedParent, type CodemodeParent } from "./codemode/pi.ts";
+import { failureEmphasisKey, resolveAppearance, type TranscriptAppearance } from "./transcript-appearance.ts";
+import { shellSessionSummary } from "./shell-session-summary.ts";
+import { attemptCleanup, combineCleanup, COMPLETE, reportSafely, type CleanupIncomplete, type CleanupOutcome } from "./transcript/hooks.ts";
+import { captureChat, messageWindow, orderedChat, type WindowedChat } from "./transcript/native-chat.ts";
+import { isTool, matchesToolId, type NativeToolComponent } from "./transcript/native-tool.ts";
+import { observeMessages, type AssistantPresentationHandoff } from "./transcript/messages.ts";
+import { transcriptOrder } from "./transcript/order.ts";
+import { transcriptGroups } from "./transcript/groups.ts";
 import { createSummaryRow, decorateTool, DisclosureGroup, livePathBase,
-  type DecorationAttempt, type RowOptions, type ToolDecoration } from "./transcript/rows.js";
+  type DecorationAttempt, type RowOptions, type ToolDecoration } from "./transcript/rows.ts";
 
-export { UnsupportedTranscriptContainerError } from "./transcript/native-chat.js";
-export type { NativeToolComponent } from "./transcript/native-tool.js";
+export { UnsupportedTranscriptContainerError } from "./transcript/native-chat.ts";
+export type { NativeToolComponent } from "./transcript/native-tool.ts";
 
 type CleanupSource = { readonly kind: "tool"; readonly toolName: string } | { readonly kind: "attachment" };
 

@@ -1,8 +1,8 @@
 import * as Pi from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
-import { isRecord } from "../intent.js";
-import { inlineNativeToolBody } from "../native-tool-body.js";
-import { NativeMethods, combineCleanup, propertyDescriptor, restoreDescriptor, restoreIfOwned, type CleanupOutcome } from "./hooks.js";
+import { isRecord } from "../intent.ts";
+import { inlineNativeToolBody } from "../native-tool-body.ts";
+import { NativeMethods, combineCleanup, propertyDescriptor, restoreDescriptor, restoreIfOwned, type CleanupOutcome } from "./hooks.ts";
 
 /** Structural boundary for the actual Pi instance, not a locally imported class. */
 export interface NativeToolComponent extends Component {

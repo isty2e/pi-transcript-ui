@@ -1,8 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { types } from "node:util";
 import { Worker } from "node:worker_threads";
-import type { ObservedOutputItem, OutputWitness } from "./output.js";
-export type { ObservedOutputItem, OutputWitness } from "./output.js";
+import type { ObservedOutputItem, OutputWitness } from "./output.ts";
+export type { ObservedOutputItem, OutputWitness } from "./output.ts";
 
 type Completion = (witness: OutputWitness | undefined) => void;
 type Claim = (toolCallId: string) => Completion | undefined;
