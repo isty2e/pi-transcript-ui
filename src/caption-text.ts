@@ -62,6 +62,26 @@ export function truncateCaption(text: string, width: number, ellipsis = "…"): 
   return fitted === text ? text : stripTerminalSequences(fitted);
 }
 
+// Pi's ANSI truncation segments each color run separately, but a grapheme can cross runs.
+export function fitStyledCaption(line: string, width: number): string {
+  if (width <= 0) return "";
+  const style = /\x1b\[[0-9;:]*m/g;
+  const plain = line.replace(style, "");
+  const ellipsis = "...";
+  const fitted = truncateToWidth(plain, width, ellipsis);
+  if (fitted === plain) return line;
+  if (line === plain || width <= ellipsis.length) return fitted;
+
+  // Map the retained UTF-16 prefix back through our styles and keep Pi's reset and ellipsis.
+  const kept = stripTerminalSequences(fitted).length - ellipsis.length;
+  let end = kept;
+  for (const code of line.matchAll(style)) {
+    if (code.index >= end) break;
+    end += code[0].length;
+  }
+  return line.slice(0, end) + fitted.slice(kept);
+}
+
 /** Keep a prefix of complete, prioritized status phrases, without a dangling separator. */
 export function fitCaptionStatus(labels: readonly string[], width: number, prefix = " — "): string {
   let status = "";

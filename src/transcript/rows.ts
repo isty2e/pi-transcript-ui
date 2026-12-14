@@ -1,12 +1,12 @@
 import { homedir } from "node:os";
-import { truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import type { Component } from "@earendil-works/pi-tui";
 import { isRecord } from "../intent.ts";
 import { BlockBoundary } from "../block-boundary.ts";
 import type { FileCapabilities } from "../classify.ts";
 import type { GroupingKey } from "../grouping-policy.ts";
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts } from "../display.ts";
 import type { CommandTarget } from "../command-preview.ts";
-import { captionIndent, captionWidth, paintCaption } from "../caption-text.ts";
+import { captionIndent, captionWidth, fitStyledCaption, paintCaption } from "../caption-text.ts";
 import { styleLine, type RowTheme } from "../summary-style.ts";
 import { createNativeSummaryReader, toolSummaryLine, type SummaryPathBase } from "../tool-summary.ts";
 import { consumeMouse, type DisclosureControls, type DisclosureTarget } from "../navigation.ts";
@@ -48,7 +48,7 @@ class SummaryLines implements Component {
     const cached = this.fitted.find(entry => entry.width === width && entry.text.length === text.length &&
       entry.text.every((line, i) => line === text[i]));
     if (cached) return cached.lines;
-    const lines = text.map(line => truncateToWidth(line.replace(/[\r\n\t]/g, " "), width));
+    const lines = text.map(line => fitStyledCaption(line.replace(/[\r\n\t]/g, " "), width));
     this.fitted.unshift({ width, text, lines });
     this.fitted.length = Math.min(this.fitted.length, 2);
     return lines;
