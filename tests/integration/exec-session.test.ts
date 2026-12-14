@@ -212,10 +212,12 @@ it.each(["bash", "zsh"])("rechecks explicit %s preview evidence and Raw selectio
     purpose = undefined; tool.updateDisplay();
 
     args.shell = "/bin/zsh";
-    args.cmd = "npm test\nrepeat 2 do\nprintf HIDDEN\ndone\nprintf AFTER";
+    args.cmd = "npm test\nrepeat 2 printf HIDDEN\nprintf AFTER";
     tool.updateArgs(args);
     expect(header()).toContain("Ran npm test ↵ repeat […]");
     expect(header()).not.toMatch(/HIDDEN|AFTER/);
+    args.shell = "/bin/bash"; tool.updateArgs(args);
+    expect(header()).toContain("printf AFTER");
     args.shell = `/bin/${shell}`;
     args.cmd = "npm test\nprintf x >>| REDIRECTION_TARGET\nprintf AFTER";
     tool.updateArgs(args);

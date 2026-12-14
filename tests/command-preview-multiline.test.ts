@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { COMMAND_SOURCE_LIMIT, commandPreview, commandPreviewPlan } from "../src/command-preview.js";
+import { COMMAND_SOURCE_LIMIT, CommandTarget, commandPreview, commandPreviewPlan } from "../src/command-preview.js";
 import { displayFor, joinLine, settledLine } from "../src/display.js";
 import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
 
@@ -59,6 +59,17 @@ it.each([
   "if true; then\ncat <<'DOC'\nfi\ngit status",
   "if true; then\nhidden_command\n'fi'\ngit status",
   "if true; then\nprintf '%s' value > # no target\nfi\ngit status",
+  "{ hidden_command; echo '}' # }\ngit status",
+  "{ hidden_command; } extra\ngit status",
+  "while ready; do hidden_command; check &&\ndone\ngit status",
+  "until ready; do if check; then hidden_command; done\ngit status",
+  "for item in done do; hidden_command; done\ngit status",
+  "for item in a; do cat <<DOC\ndone\nhidden_command\nDOC\ngit status",
+  "for ((i=0; i<2; i++)); do hidden_command; done\ngit status",
+  "for item in {a, b}; do hidden_command; done\ngit status",
+  "echo {a; hidden_command; echo b}\ngit status",
+  "echo {fd}>out\nhidden_command\ngit status",
+  "echo a}b\nhidden_command\ngit status",
   "echo $(printf x\nhidden_command)\ngit status",
   "echo $(ca\\\nse x in x) echo hidden_command;; esac)\ngit status",
 ])("retains only known outer boundaries before an opaque multiline remainder: %s", (tail) => {
@@ -103,9 +114,49 @@ it.each(["bash", "zsh"] as const)("keeps only the verified outer shape of nested
   }
 });
 
+it.each(["bash", "zsh"] as const)("folds complete groups and loops without losing surrounding operators (%s)", shell => {
+  const cases = [
+    ["for item in done do if 'a b'; do printf '%s' \"$item\"; done", "for […]"],
+    ["for item in {1..3} src/{lib,bin}; do echo {a,b}; done", "for […]"],
+    ["for item; do printf '%s' \"$item\"; done", "for […]"],
+    ["for item\nin a b\ndo printf '%s' \"$item\"\ndone", "for […]"],
+    ["while read line; do { echo done; } >out; done <in", "while […]"],
+    ["until ready; do if check; then break; fi; done", "until […]"],
+    ["if ready; then for item do printf '%s' \"$item\"; done; fi", "if […]"],
+    ["{ for f in *.ts; do cat <<'DOC' # done; }\ndone\n}\nDOC\nprintf '}'; done; } 2>&1", "{ […] }"],
+  ] as const;
+  for (const [block, marker] of cases) {
+    const source = `pwd && ${block} | wc -l\ngit status`;
+    expect(commandPreview(source, 100, shell)).toBe(`pwd && ${marker} | wc -l ↵ git status`);
+    expect(commandPreview(source, 10, shell)).toBe("pwd [+3]");
+  }
+});
+
+it("keeps braces inside arguments distinct from group boundaries and traces the outer copy", () => {
+  const argument = "src/{lib/{a,b},bin}/*.ts";
+  const source = `{ rg needle ${argument}; }\nrg needle ${argument} | wc -l`;
+  const expected = `{ […] } ↵ rg needle ${argument} | wc -l`;
+  const plan = commandPreviewPlan(source, 100);
+  expect(plan.text).toBe(expected);
+  expect(commandPreview(source, 100, "zsh")).toBe(expected);
+
+  const at = expected.indexOf(argument);
+  const span = plan.spans?.find(s => s.start <= at && at < s.end);
+  const origin = typeof span?.origin === "number" ? span.origin + at - span.start : undefined;
+  expect(origin).toBe(source.lastIndexOf(argument));
+});
+
+it("publishes a group only after all nested lists and pending heredocs have closed", () => {
+  const nested = (depth: number) => "pwd\n" + "{ ".repeat(depth) + "echo ok" + "; }".repeat(depth) + "\ngit status";
+  expect(commandPreview(nested(8), 100)).toBe("pwd ↵ { […] } ↵ git status");
+  expect(commandPreview(nested(9), 100)).toBe("pwd ↵ […]");
+  expect(commandPreview("pwd\ncat <<DOC; { echo ok; }\nUNFINISHED\ngit status", 100)).toBe("pwd ↵ cat […]");
+});
+
 it("keeps known prefixes when source, word, or stage budgets are reached", () => {
   const prefix = "set -euo pipefail\nnpm test\n";
-  for (const body of ["x".repeat(COMMAND_SOURCE_LIMIT), "printf " + "arg ".repeat(257), "pwd;\n".repeat(64)]) {
+  for (const body of ["x".repeat(COMMAND_SOURCE_LIMIT), "printf " + "arg ".repeat(257), "pwd;\n".repeat(64),
+    "for item in " + "arg ".repeat(257) + "; do echo ok; done"]) {
     const preview = commandPreview(prefix + body + "\nNOT_SCANNED", 60);
     expect(preview).toContain("↵ npm test");
     expect(preview).toMatch(/\[…\]|\[more\]/);
@@ -145,6 +196,26 @@ it("counts known omitted multiline stages and preserves Unicode width limits", (
   for (const width of [0, 1, 8, 24, 60, 120]) {
     expect(visibleWidth(commandPreview(source, width))).toBeLessThanOrEqual(width);
   }
+});
+
+it("fits a command head with combining marks attached to its separator across resizes", () => {
+  const marks = "\u094c\u0301";
+  for (const source of ["x\n" + marks + "y", "x | " + marks.repeat(3) + "y".repeat(40) + "\npwd"]) {
+    const target = new CommandTarget(source);
+    const full = source.replace("\n", " ↵ ");
+    const exact = visibleWidth(full);
+    for (let width = exact; width >= 0; width--) {
+      expect(visibleWidth(target.fit(width).text)).toBeLessThanOrEqual(width);
+    }
+    expect(target.fit(exact).text).toBe(full);
+  }
+});
+
+it("keeps the independent command limit when a leading modifier takes fewer columns on a delimiter", () => {
+  const target = new CommandTarget("\u{1f3fb}abc\npwd");
+  const text = target.fit(7, "raw", "attached").text;
+  expect(visibleWidth(text)).toBeLessThanOrEqual(7);
+  expect(text).toContain("[…]");
 });
 
 it("distinguishes omitted source from incomplete first-line operators", () => {

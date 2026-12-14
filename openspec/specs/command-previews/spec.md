@@ -46,6 +46,29 @@ Compact MAY shorten arguments, paths, assignments, expansions and opaque blocks 
 - **AND** a verified command after it remains eligible for the preview
 - **AND** a body with an unproved end remains an opaque suffix
 
+#### Scenario: A complete command fits on one line
+
+- **WHEN** a single-line Bash or zsh command fits in the available columns
+- **THEN** Compact may show the normalized line in full, including any block bodies
+
+#### Scenario: A group or loop ends before another command
+
+- **WHEN** Compact abbreviates a Bash or zsh brace group, a word-list or positional `for` loop, or a `while` or `until` loop with a verified end
+- **THEN** the entire group or loop, including any nested blocks, counts as one outer unit
+- **AND** its following operator and command remain eligible for display without exposing commands from the body
+
+#### Scenario: A possible closing word is not a boundary
+
+- **WHEN** a closing word or brace occurs in quoted text, a comment, a loop value, a heredoc body or a nested block
+- **THEN** it does not close the enclosing block
+- **AND** if the enclosing boundary cannot be confirmed, the preview keeps the rest opaque or uses the first-line fallback
+
+#### Scenario: Braces occur inside a word
+
+- **WHEN** a command argument or a `for` value has balanced unquoted braces within one supported shell word, such as `src/{a,b}` or `{1..3}`
+- **THEN** the braces neither open nor close a command group, and the preview does not expand their contents
+- **AND** a possible named descriptor such as `{fd}>out` remains opaque
+
 #### Scenario: A structural budget is reached
 
 - **WHEN** scanning reaches its source, word or stage budget after some outer commands have been verified
@@ -78,3 +101,13 @@ Compact Bash MAY use Pi syntax colors for verified original regions and muted co
 
 - **WHEN** the preview compacts an explicit zsh command
 - **THEN** it does not use Bash syntax colors
+
+### Requirement: Reuse command analysis across resizes
+
+Compact's structural analysis SHALL depend only on the requested command and selected shell syntax. An active row SHALL reuse any analysis it has already performed for that command and syntax when the available width changes. The layout determines which parts fit, and the current theme applies to those parts.
+
+#### Scenario: A command row narrows and widens again
+
+- **WHEN** the same row displays an unchanged command and shell syntax across resizes
+- **THEN** the row can show different portions of the command without rescanning its structure
+- **AND** its text and color regions agree with a fresh preview at the same width and settings

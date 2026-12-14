@@ -50,6 +50,19 @@ it("keeps literal POSIX backslashes inside filenames", () => {
   expect(preview(source, visibleWidth("…/name\\with\\slashes.ts"))).toBe("…/name\\with\\slashes.ts");
 });
 
+it("measures a retained path component against its separator, including a shortened root", () => {
+  const name = "\u094c\u0301notes.txt";
+  for (const [path, shortened] of [
+    ["dir_a/folder_b/" + name, "dir_a/…/" + name],
+    ["C:\\workspace\\folder\\" + name, "C:\\…\\" + name],
+    ["/" + name + "/other/last.ts", "/" + name + "/…/last.ts"],
+  ] as const) {
+    const exact = visibleWidth(shortened);
+    expect(preview(path, exact)).toBe(shortened);
+    for (let width = 1; width < exact; width++) expect(visibleWidth(preview(path, width))).toBeLessThanOrEqual(width);
+  }
+});
+
 it("does not treat a home-prefix sibling as the home directory", () => {
   vi.stubEnv("HOME", "/home/alice");
   expect(displayFor("read", { path: "/home/alice/project/file.ts" })?.target).toEqual({ kind: "path", path: "~/project/file.ts" });
@@ -76,7 +89,7 @@ it("uses the path projection for built-ins and renamed compatible tools, not que
   }
   for (const mode of ["compact", "raw"] as const) {
     const command = `cat ${path}`;
-    expect(targetText({ kind: "command", command }, { commandPreview: mode }, width)).toBe(commandPreview(command, width, "bash", mode));
+    expect(targetText(displayFor("bash", {command})!.target, { commandPreview: mode }, width)).toBe(commandPreview(command, width, "bash", mode));
   }
   expect(displayFor("generic", { path })).toBeNull();
 });

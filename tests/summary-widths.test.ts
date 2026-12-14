@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { displayFor, joinLine, runningLine, settledLine, targetText } from "../src/display.js";
+import { interpretToolSummary, toolSummaryLine } from "../src/tool-summary.js";
 import { defaultSettings, parseSettings, SettingsFile } from "../src/settings.js";
 import { editSingleProfile as editSettings, loadSelectedSettings } from "./fixtures/single-profile-settings.js";
 
@@ -61,13 +62,65 @@ it("clips CJK, combining characters and emoji at grapheme boundaries", () => {
   const prefixes = new Set([""]);
   let prefix = "";
   for (const { segment } of new Intl.Segmenter().segment(command)) { prefix += segment; prefixes.add(prefix); }
+  const target = displayFor("bash", {command})!.target;
   for (let width = 1; width <= 35; width++) {
-    const shown = targetText({ kind: "command", command }, { commandMaxWidth: width, intentMaxWidth: 48 });
+    const shown = targetText(target, { commandMaxWidth: width, intentMaxWidth: 48 });
     expect(visibleWidth(shown)).toBeLessThanOrEqual(width);
     expect(prefixes.has(stripTerminalSequences(shown).replace(/…$/, ""))).toBe(true);
   }
-  const colored = targetText({ kind: "command", command: "\x1b[31m한글 명령어\x1b[0m" }, { commandMaxWidth: 5, intentMaxWidth: 48 });
+  const colored = targetText(displayFor("bash", {command: "\x1b[31m한글 명령어\x1b[0m"})!.target, { commandMaxWidth: 5, intentMaxWidth: 48 });
   expect(visibleWidth(colored)).toBeLessThanOrEqual(5);
+});
+
+it.each(["activity", "call"] as const)("counts leading marks with the %s delimiter without clipping the running status", captionFormat => {
+  const toolRow = {style: "pi", expanded: false, failureEmphasis: "whole-summary", captionFormat} as const;
+  const marks = "\u094c\u0301";
+  const path = marks + "notes.txt";
+  const move = {kind: "update", path, moveTo: marks + "draft.txt", lines: []} as const;
+  for (const [name, display, expected] of [
+    ["bash", displayFor("bash", {command: marks + "y"}), marks + "y"],
+    ["read", displayFor("read", {path}), path],
+    ["apply_patch", displayFor("apply_patch", {}, undefined, undefined, {targets: [move], delta: undefined}), path + " → " + move.moveTo],
+  ] as const) {
+    const render = (width: number) => joinLine(runningLine(name, display, undefined, {width, toolRow}));
+    const full = render(80), exact = visibleWidth(full);
+    expect(full).toContain(expected);
+    for (let width = exact - 1; width >= 4; width--) {
+      const narrow = render(width);
+      expect(visibleWidth(narrow)).toBeLessThanOrEqual(width);
+      expect(narrow.endsWith("…")).toBe(true);
+    }
+    expect(render(exact)).toBe(full);
+  }
+});
+
+it("budgets a saved preview, tool label and purpose where each joins the row", () => {
+  const value = "\u094c\u0301".repeat(3) + "notes";
+  const saved = interpretToolSummary({toolName: "tool", request: undefined, result: undefined, parameters: undefined,
+    capabilities: {read: undefined, mutation: undefined}, preview: value, lifecycle: {kind: "activity", status: "ok", parentFinal: true}});
+  for (const render of [
+    (width: number) => joinLine(toolSummaryLine(saved, {layout: {width}})),
+    (width: number) => joinLine(runningLine(value, null, undefined, {width})),
+    (width: number) => joinLine(runningLine("tool", null, value, {width})),
+  ]) {
+    const full = render(80), exact = visibleWidth(full);
+    expect(full).toContain(value);
+    expect(render(exact)).toBe(full);
+    expect(visibleWidth(render(exact - 1))).toBeLessThan(exact);
+  }
+});
+
+it("reserves the Raw omission marker before fitting a cluster attached to the row delimiter", () => {
+  const marks = "\u094c\u0301".repeat(8);
+  const display = displayFor("bash", {command: marks + "\npwd"});
+  const render = (width: number) => joinLine(runningLine("bash", display, undefined, {width, limits: {commandPreview: "raw"}}));
+  const full = render(80);
+  const exact = visibleWidth(full);
+  expect(full).toContain(marks + " […]");
+  const narrow = render(exact - 1);
+  expect(visibleWidth(narrow)).toBeLessThan(exact);
+  expect(narrow).toContain("[…]");
+  expect(render(exact)).toBe(full);
 });
 
 it("loads old files without rewriting or replacing explicit intent limits", async () => {

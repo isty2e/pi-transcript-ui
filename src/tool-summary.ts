@@ -32,6 +32,7 @@ interface SummaryInput {
   readonly lifecycle: Readonly<{kind: "native"; phase: ToolPhase}> | Readonly<{kind: "activity"; status: Exclude<SummaryStatus, "unknown">; parentFinal: boolean}>;
   readonly parameters: unknown;
   readonly capabilities: FileCapabilities;
+  readonly previousTarget?: ToolDisplay["target"] | undefined;
   readonly code?: CodeInvocationSummary | undefined;
   readonly recordedDurationMs?: number | undefined;
   readonly pathBase?: SummaryPathBase | undefined;
@@ -85,8 +86,8 @@ export function describeToolSchema(parameters: unknown) {
   return {mutation, read, patchParser};
 }
 
-function presentRequest({toolName, request, parameters, capabilities, result}: Pick<SummaryInput,
-  "toolName" | "request" | "parameters" | "capabilities" | "result">, phase: ToolPhase) {
+function presentRequest({toolName, request, parameters, capabilities, result, previousTarget}: Pick<SummaryInput,
+  "toolName" | "request" | "parameters" | "capabilities" | "result" | "previousTarget">, phase: ToolPhase) {
   const args = request?.args;
   const {mutation, read, patch} = capabilities;
   let display = displayFor(toolName, args, mutation, read, patch);
@@ -109,6 +110,9 @@ function presentRequest({toolName, request, parameters, capabilities, result}: P
   const shell = mutation || read || patch ? undefined : shellSessionSummary({toolName, parameters, args, result,
     isPartial: phase !== "settled", completeRequest: request?.complete ?? false});
   if (shell) display = shellSessionDisplay(shell);
+  if (display?.target.kind === "command" && previousTarget?.kind === "command" && previousTarget.matches(display.target)) {
+    display = {...display, target: previousTarget};
+  }
   const action = display?.action ?? mutation?.action ?? (read ? "Read" : undefined);
   const activity = action === "Use shell session" ? undefined : action;
   return {display, shell, activity};
@@ -155,7 +159,7 @@ export function interpretToolSummary(input: SummaryInput, observedRead?: ReadObs
   const {display, shell, activity} = code
     ? {display: {action: "Code", target: {kind: "none"}} as const,
       shell: undefined, activity: code.identified === false ? undefined : "Code" as const}
-    : presentRequest({toolName, request, result, parameters, capabilities}, phase);
+    : presentRequest(input, phase);
 
   const knownOperation = code ? "script" : shell ? shell.action === "Run" ? "run" : undefined
     : recognizedToolOperation(toolName, capabilities);

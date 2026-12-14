@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { joinLine } from "../src/display.js";
+import { displayFor, joinLine } from "../src/display.js";
 import { groupSummary, groupView, type GroupMemberSummary } from "../src/group-summary.js";
 import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
 import { resolveAppearance } from "../src/transcript-appearance.js";
@@ -23,6 +23,18 @@ const summary = (members: readonly GroupMemberSummary[], options: GroupOptions =
   joinLine(groupSummary({members, expanded: false, ...options}, "pi", "call"));
 const activity = (members: readonly GroupMemberSummary[], options: GroupOptions = {}) =>
   joinLine(groupSummary({members, expanded: false, ...options}, "pi", "activity"));
+
+it("fits the shared path and custom heading after their delimiters", () => {
+  const marks = "\u094c\u0301", path = marks + "notes.txt";
+  const members = [readMember(path), readMember(path)];
+  const narrow = activity(members, {width: visibleWidth(activity(members)) - 1});
+  expect(narrow).toContain(".txt");
+
+  const heading = {completed: marks + "Inspect"};
+  const full = activity(members, {heading}), width = visibleWidth(full) - 1;
+  expect(full).toContain(heading.completed);
+  expect(visibleWidth(activity(members, {heading, width}))).toBeLessThanOrEqual(width);
+});
 
 it("projects bounded request captions only for folded Codex-like groups", () => {
   const read = readMember("/src/한글.ts", 4);
@@ -210,7 +222,7 @@ it("uses each action's phase, keeping cancellation and unknown completion quiet"
 });
 
 it("distinguishes a confirmed continuing launch and describes code requests before results", () => {
-  const run = (command: string) => member({activity: "Run", display: {action: "Run", target: {kind: "command", command}}});
+  const run = (command: string) => member({activity: "Run", display: displayFor("bash", {command})});
   const started = {...run("npm run dev"), shell: {action: "Run", command: "npm run dev", continuing: true}} as const;
   expect(activity([run("npm test"), started])).toBe("▸ Ran npm test · Started npm run dev");
   expect(activity([started, {...started, status: "error", reportedSuccess: false}]))

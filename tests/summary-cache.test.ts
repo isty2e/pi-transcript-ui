@@ -36,6 +36,29 @@ function fixture(name: "bash" | "read", count: number, limits: Partial<DisplayLi
 }
 
 describe("revision-driven summary work", () => {
+  it("retains each command target across interleaved fits but replaces an edited request", () => {
+    const h = fixture("bash", 2), summarize = vi.spyOn(display, "settledLine");
+    h.targets().find(target => target.kind === "group")!.setExpanded(true);
+    for (const [i, args] of h.args.entries()) {
+      args.command = `echo row-${i}\nfor f in a b; do echo "$f"; done\ngit status`;
+      h.tools[i]!.updateArgs(args);
+    }
+    const fit = (width: number) => h.render(width).map(stripTerminalSequences).join("\n");
+    const targets = () => new Set(summarize.mock.calls.map(([input]) => input.display?.target));
+
+    const wide = fit(100);
+    expect(wide).toContain("for […] ↵ git status");
+    expect(fit(24)).not.toContain("git status");
+    h.tools[1]!.updateResult(h.results[1]!);
+    expect(fit(100)).toBe(wide);
+    expect(targets().size).toBe(2);
+
+    h.args[0]!.command = "echo updated\npwd";
+    h.tools[0]!.updateArgs(h.args[0]!);
+    expect(fit(92)).toContain("echo updated ↵ pwd");
+    expect(targets().size).toBe(3);
+  });
+
   it("reuses settled summaries across unchanged frames and navigator labels", () => {
     const h = fixture("bash", 40), summarize = vi.spyOn(display, "settledLine");
     h.targets().find(target => target.kind === "group")!.setExpanded(true);

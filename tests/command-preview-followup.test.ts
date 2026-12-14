@@ -80,7 +80,7 @@ it("reserves the opaque annotation even when the unparsed command name is long",
 });
 
 it("uses more without a numeric subtotal when an omitted remainder is unknown", () => {
-  const source = sample + "\nwhile true; do\n  printf 'tail'\ndone";
+  const source = sample + "\nwhile true; do\n  printf 'tail'";
   const previews = Array.from({ length: 121 }, (_, width) => commandPreview(source, width));
   expect(previews.some(s => s.includes("[more]"))).toBe(true);
   expect(previews.some(s => s.includes("tail"))).toBe(false);

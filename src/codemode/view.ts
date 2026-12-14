@@ -6,7 +6,7 @@ import { consumeMouse, type DisclosureControls, type DisclosureTarget } from "..
 import type { GroupingKey, ToolGroupingRole } from "../grouping-policy.ts";
 import type { GroupMemberSummary } from "../group-summary.ts";
 import { failureEmphasisKey, type TranscriptAppearance } from "../transcript-appearance.ts";
-import type { LineParts } from "../display.ts";
+import type { DisplayTarget, LineParts } from "../display.ts";
 import { setNativeOutputPad, syncNativeAppearance, type NativeToolComponent } from "../transcript/native-tool.ts";
 import type { RowTheme } from "../summary-style.ts";
 import type { PatchRequest } from "../patch-request.ts";
@@ -37,7 +37,8 @@ export interface ItemToolkit extends DisclosureControls {
   getTheme(): RowTheme;
   readonly appearance: TranscriptAppearance;
   readonly showScriptSections: boolean;
-  describe(record: ActivityRecord, source: ActivitySummarySource, parentFinal: boolean, activity?: CodeActivityRow): ItemDescription;
+  describe(record: ActivityRecord, source: ActivitySummarySource, parentFinal: boolean, activity?: CodeActivityRow,
+    previousTarget?: DisplayTarget): ItemDescription;
   group(key: GroupingKey, members: () => readonly GroupMemberSummary[], parent: () => DisclosureTarget,
     indent: () => number): GroupRow;
   activityChanged(scope: CodemodeScope): void;
@@ -249,7 +250,7 @@ class ItemRow implements PromotedToolRow {
     this.saved = saved;
     const source = this.activity ? binding.activitySummarySource(this.activity) : binding.summarySource(record);
     const final = this.activity !== undefined || binding.facts.final;
-    this.description = this.scope.toolkit.describe(record, source, final, this.activity);
+    this.description = this.scope.toolkit.describe(record, source, final, this.activity, this.description?.member.display?.target);
     const unknown = record.status === "running" && final && !matched;
     const cell = this.activity?.code?.outcome?.cell;
     const status = cell === "continuing" ? "yielded" : cell ?? (unknown && this.activity ? "unknown" : record.status);
