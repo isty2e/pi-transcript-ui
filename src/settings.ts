@@ -8,8 +8,10 @@ import { APPEARANCE_LAYOUT_CHOICES, APPEARANCE_PRESETS, FAILURE_HIGHLIGHT_PARTS,
   TOOL_CAPTION_FORMATS, TOOL_FAILURE_EMPHASES, WORKING_INDICATOR_OVERRIDES,
   type AppearancePreset, type AppearanceSettings } from "./transcript-appearance.ts";
 
+export const MISSING_SHELL_CHOICES = ["auto", "bash", "zsh", "none"] as const;
 export type CodeLayout = "items" | "flat" | "native";
 export type TranscriptDisplaySettings = DisplayLimits & AppearanceSettings & {
+  missingShell?: Exclude<typeof MISSING_SHELL_CHOICES[number], "auto">;
   codemode: CodeLayout;
   showCodeSections: boolean;
 };
@@ -124,7 +126,7 @@ export function parseSettings(value: unknown): Settings {
   }
   const display = defaultDisplaySettings();
   if (Object.hasOwn(value, "display")) {
-    const displayKeys = ["rowMaxWidth", "commandMaxWidth", "intentMaxWidth", "commandPreview", "toolDuration", "codemode",
+    const displayKeys = ["rowMaxWidth", "commandMaxWidth", "intentMaxWidth", "commandPreview", "missingShell", "toolDuration", "codemode",
       "showCodeSections", "messageAppearance", "toolRowStyle", "toolCaptionFormat", "toolFailureEmphasis", "workingIndicator",
       "noticeTitleColor", "compactionTitleColor", ...Object.keys(APPEARANCE_LAYOUT_CHOICES)];
     if (!isRecord(value.display) || Object.keys(value.display).some(key => !displayKeys.includes(key)))
@@ -191,6 +193,12 @@ export function parseSettings(value: unknown): Settings {
       const mode = value.display.commandPreview;
       if (mode !== "compact" && mode !== "raw") throw new Error("Command preview must be compact or raw");
       display.commandPreview = mode;
+    }
+    if (Object.hasOwn(value.display, "missingShell")) {
+      const requested = value.display.missingShell;
+      const choice = MISSING_SHELL_CHOICES.find(value => value === requested);
+      if (!choice) throw new Error("Missing shell must be auto, bash, zsh or none");
+      if (choice !== "auto") display.missingShell = choice;
     }
     if (Object.hasOwn(value.display, "toolDuration")) {
       if (typeof value.display.toolDuration !== "boolean") throw new Error("Tool duration must be boolean");

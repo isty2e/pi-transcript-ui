@@ -151,6 +151,26 @@ Intent SHALL default to enabled, language auto and a 48-code-point limit. It SHA
 - **WHEN** a profile is loaded in either supported settings version
 - **THEN** an omitted row width uses Auto, and an explicit numeric width retains its cap
 
+### Requirement: Choose a preview syntax for missing shell arguments
+
+Summary details SHALL offer Missing shell under Command preview. In either settings version, `display.missingShell` SHALL accept `auto` (default when omitted), `bash`, `zsh` or `none` per profile. Auto SHALL use the viewing Pi process’s `SHELL` only if its executable name selects Bash or zsh, and show the result. Bash and Zsh SHALL select the named syntax regardless of the environment. None SHALL disable inference. Raw SHALL ignore this choice.
+
+#### Scenario: Open an older profile with Auto
+
+- **WHEN** the profile has no Missing shell setting
+- **THEN** `/bin/zsh` shows Auto (zsh), `/bin/bash` shows Auto (bash), and an unset or unsupported `SHELL` shows Auto (none)
+- **AND** restoring a session does not read a historical shell from the profile or write the resolved value back
+
+#### Scenario: Change profiles with a command already on screen
+
+- **WHEN** the user switches from Bash to None for a Compact preview of a multiline command with no shell argument
+- **THEN** the row returns to a raw first line and the first profile still selects Bash
+
+#### Scenario: Choose Raw with a saved syntax
+
+- **WHEN** the user chooses Raw in a profile with Missing shell set to Zsh
+- **THEN** previews use the raw first line and switching back to Compact restores the Zsh choice
+
 ### Requirement: Configure script sections independently of Code placement
 
 Call & script output SHALL offer Show and Hide independently of placement. Save SHALL write the selected boolean as `display.showCodeSections`.

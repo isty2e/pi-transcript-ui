@@ -17,12 +17,23 @@ Raw mode SHALL show the original first line with display normalization of line c
 
 ### Requirement: Use explicit shell evidence
 
-For a recognized exec_command, Compact SHALL use shell-specific handling only when the declared shell explicitly identifies a supported executable. Missing, ambiguous or unsupported shells SHALL use a raw first line. A blank first line without a usable compact preview SHALL NOT produce an empty command target. Shell evidence selects preview syntax only; it does not establish which executable the provider ran.
+For a recognized exec_command, Compact SHALL honor an explicit supported shell and use a raw first line for ambiguous or unsupported values. Only a complete request with no shell argument SHALL use the viewing profile’s Missing shell setting. Without a selected syntax the preview SHALL use a raw first line. A blank first line without a usable compact preview SHALL NOT produce an empty command target. Preview syntax does not establish which executable the provider ran.
 
 #### Scenario: No shell is provided
 
-- **WHEN** a supported exec_command has no explicit shell
-- **THEN** preview selection does not infer the host's default shell
+- **WHEN** a complete exec_command omits the shell and the current profile selects zsh syntax
+- **THEN** the live and restored Compact previews use the same layout and colors as an explicit zsh request
+- **AND** neither the request nor the saved session gains a shell argument
+
+#### Scenario: An explicit shell takes precedence
+
+- **WHEN** the profile assumes Bash for missing shells but the request names zsh, pwsh or an ambiguous executable such as `zsh -fc`
+- **THEN** zsh uses its own syntax and the other two keep the raw first line
+
+#### Scenario: The argument record is incomplete
+
+- **WHEN** a saved argument preview contains the command but may have omitted a shell field
+- **THEN** the preview does not assume a shell
 
 ### Requirement: Compact supported outer commands only
 

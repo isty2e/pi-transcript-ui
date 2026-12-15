@@ -5,7 +5,7 @@ import { BlockBoundary } from "../block-boundary.ts";
 import type { FileCapabilities } from "../classify.ts";
 import type { GroupingKey } from "../grouping-policy.ts";
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts } from "../display.ts";
-import type { CommandTarget } from "../command-preview.ts";
+import type { CommandTarget, CompactShell } from "../command-preview.ts";
 import { captionIndent, captionWidth, fitStyledCaption, paintCaption } from "../caption-text.ts";
 import { styleLine, type RowTheme } from "../summary-style.ts";
 import { createNativeSummaryReader, toolSummaryLine, type SummaryPathBase } from "../tool-summary.ts";
@@ -26,6 +26,7 @@ export interface RowOptions {
   requestRender(): void;
   outputPad?(): number | undefined;
   displayLimits?: Readonly<Partial<DisplayLimits>>;
+  missingShell?: CompactShell | undefined;
   resolveIntent?(toolCallId: string): string | undefined;
 }
 
@@ -165,8 +166,11 @@ export function decorateTool(tool: NativeToolComponent, context: ToolRowContext)
   let commandTarget: CommandTarget | undefined;
   const currentSummary = (phase = phaseFor(tool), code = readCode(phase)) => {
     const executionObserved = tool.executionStarted === true;
+    // Replayed calls have a toolResult instead of live flags. An interrupted stream can have an error without either.
+    const argsFinal = executionObserved || tool.argsComplete === true || tool.result?.role === "toolResult";
     const summary = summarize({toolName, request: {args: tool.args, complete: true, source: executionObserved ? "live" : "recorded"},
       result: tool.result, lifecycle: {kind: "native", phase}, parameters, capabilities, code, previousTarget: commandTarget,
+      missingShell: argsFinal ? options.missingShell : undefined,
       // Pi's restored and pending cards also carry the viewing directory.
       pathBase: executionObserved && (capabilities.read || capabilities.mutation || toolName === "read")
         ? livePathBase(tool.cwd) : undefined});

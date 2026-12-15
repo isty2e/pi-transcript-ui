@@ -9,6 +9,14 @@ const command = 'cd /Users/example/' + 'long-directory/'.repeat(12) + 'project &
 it.each([null, true, 1, {}, "Raw", "auto"])("rejects invalid command preview mode %j", mode => {
   expect(() => parseSettings({ ...defaultSettings(), display: { commandPreview: mode } })).toThrow();
 });
+it("treats Auto like an omitted shell preference and rejects unknown choices", () => {
+  const settings = defaultSettings();
+  const parse = (missingShell: unknown) => parseSettings({ ...settings, display: { missingShell } });
+  expect(parse("auto")).toEqual(settings);
+  for (const choice of ["bash", "zsh", "none"]) expect(parse(choice).display.missingShell).toBe(choice);
+  for (const invalid of ["pwsh", "/bin/bash", null, true]) expect(() => parse(invalid)).toThrow();
+});
+
 it("defaults old settings to Compact without changing the supplied object", () => {
   const old = { ...defaultSettings(), display: { rowMaxWidth: 96, commandMaxWidth: 80, intentMaxWidth: 32 } };
   const original = JSON.stringify(old);

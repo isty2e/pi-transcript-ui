@@ -214,6 +214,22 @@ it("keeps established file capabilities ahead of a same-named shell request", ()
   } finally { dispose(); }
 });
 
+it.each(["complete", "interrupted"])("waits for a confirmed omission before inferring shell syntax: %s", end => {
+  initTheme();
+  const { root, chat } = nativeTranscript();
+  const def = definition("exec_command");
+  const tool = nativeTool({ name: def.name, id: "stream", args: { cmd: "echo ready\npwd" }, definition: def });
+  chat.addChild(tool);
+  const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), missingShell: "zsh" });
+  try {
+    const header = () => stripTerminalSequences(tool.render(80).join("\n"));
+    expect(header()).toContain("echo ready […]");
+    if (end === "complete") tool.setArgsComplete();
+    else tool.updateResult({ content: [{ type: "text", text: "Interrupted" }], isError: true });
+    expect(header()).toContain(end === "complete" ? "echo ready ↵ pwd" : "echo ready […]");
+  } finally { dispose(); }
+});
+
 it.each(["bash", "zsh"])("rechecks explicit %s preview evidence and Raw selection without changing Native state", shell => {
   initTheme();
   const { root, chat } = nativeTranscript();
@@ -223,7 +239,9 @@ it.each(["bash", "zsh"])("rechecks explicit %s preview evidence and Raw selectio
   const def = definition("exec_command");
   def.parameters = { type: "object", properties: fields, required: ["cmd"] } as ToolDefinition["parameters"];
   def.renderCall = () => new Text(`Native requested command\n${command}`, 0, 0);
-  const tool = nativeTool({ name: def.name, id: `${shell}-preview`, args, definition: def }) as unknown as NativeToolComponent;
+  const component = nativeTool({ name: def.name, id: `${shell}-preview`, args, definition: def });
+  component.markExecutionStarted();
+  const tool = component as unknown as NativeToolComponent;
   const result = { content: [{ type: "text" as const, text: "Original complete output" }], isError: false,
     details: { output: "Original complete output", wall_time_seconds: 1, exit_code: 0 }, durationMs: 125300 };
   tool.updateResult(result);
@@ -234,7 +252,7 @@ it.each(["bash", "zsh"])("rechecks explicit %s preview evidence and Raw selectio
   const limits = { commandPreview: "compact" as "compact" | "raw" };
   let purpose: string | undefined;
   const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), displayLimits: limits,
-    resolveIntent: () => purpose });
+    missingShell: "zsh", resolveIntent: () => purpose });
   try {
     const header = () => stripTerminalSequences(tool.render(72).join("\n"));
     expect(header()).toMatch(/&&.*\|\|.*\|/);
@@ -281,7 +299,10 @@ it.each(["bash", "zsh"])("rechecks explicit %s preview evidence and Raw selectio
     fields.shell.type = "string"; tool.updateDisplay();
     expect(header()).toMatch(/&&.*\|\|.*\|/);
     delete args.shell; tool.updateArgs(args);
+    expect(header()).toMatch(/&&.*\|\|.*\|/);
+    limits.commandPreview = "raw"; tool.updateDisplay();
     expect(header()).toBe(raw);
+    limits.commandPreview = "compact"; tool.updateDisplay();
     expect(tool.args).toBe(args); expect(tool.result).toBe(result); expect(tool.toolDefinition).toBe(def);
     args.shell = shell;
     const failed = { ...result, isError: true, details: { ...result.details, exit_code: 7 } };

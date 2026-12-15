@@ -10,6 +10,7 @@ import { INTENT_ENTRY, IntentTransport } from "./intent-transport.ts";
 import { groupingPolicy } from "./grouping-policy.ts";
 import { selectedProfile, singleProfileSettings, SettingsFile, type Settings, type SettingsDocument } from "./settings.ts";
 import { editSettings } from "./settings-ui.ts";
+import { compactShell } from "./shell-session-summary.ts";
 import { resolveAppearance, resolveNoticeTitleColors, resolveWorkingIndicator, WORKING_INDICATORS, type WorkingIndicator } from "./transcript-appearance.ts";
 import { CodemodeRuntime } from "./codemode/pi.ts";
 import { CodemodePresentation } from "./codemode/view.ts";
@@ -59,6 +60,7 @@ function applyWorkingIndicator(ctx: ExtensionContext, indicator: WorkingIndicato
 }
 
 export default function transcriptUi(pi: ExtensionAPI): void {
+  const autoShell = compactShell(process.env["SHELL"]);
   const file = new SettingsFile(process.env["PI_TRANSCRIPT_UI_SETTINGS"] ?? join(getAgentDir(), "extensions", "pi-transcript-ui", "settings.json"));
   let reportPersistenceError: (error: unknown) => void = (error) => { process.stderr.write(`transcript-ui intent was not persisted: ${String(error)}\n`); };
   const intents = new IntentTransport((records) => pi.appendEntry(INTENT_ENTRY, records), (error) => { reportPersistenceError(error); });
@@ -172,8 +174,10 @@ export default function transcriptUi(pi: ExtensionAPI): void {
           closeNavigator?.();
           if (toolAttachmentFailure) { codemode.start(ctx); codemode.captureMode(nativeObservation?.mode); codemode.setRoot(tui); }
           const {settings} = runningProfile;
+          const missingShell = settings.display.missingShell ?? autoShell;
           const options: PresentationOptions = {
             getTheme: () => ctx.ui.theme, requestRender: () => tui.requestRender(), grouping: groupingPolicy(settings.grouping), displayLimits: settings.display,
+            missingShell: missingShell === "none" ? undefined : missingShell,
             appearance: resolveAppearance(settings.display), outputPad,
             onClear: () => reading?.reset(),
             codemode: codemodePresentation,
@@ -288,7 +292,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     try {
       const loaded = await file.load();
       if (!isCurrent()) return;
-      const change = await editSettings(ctx.ui, loaded.document, runningProfile, ctx.mode === "tui");
+      const change = await editSettings(ctx.ui, loaded.document, runningProfile, ctx.mode === "tui", autoShell);
       if (!change || !isCurrent()) return;
 
       const admission = {replacing: false};

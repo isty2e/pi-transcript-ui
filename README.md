@@ -24,13 +24,13 @@ This registers the extension in your Pi user configuration. Start Pi in your pro
 To pin the npm version:
 
 ```sh
-pi install npm:pi-transcript-ui@0.7.4
+pi install npm:pi-transcript-ui@0.8.0
 ```
 
 To install a tagged release from GitHub instead:
 
 ```sh
-pi install git:github.com/isty2e/pi-transcript-ui@v0.7.4
+pi install git:github.com/isty2e/pi-transcript-ui@v0.8.0
 ```
 
 If switching from GitHub to npm, first remove the Git installation:
