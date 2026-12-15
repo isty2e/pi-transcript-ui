@@ -79,11 +79,26 @@ it.each(["zsh", "/bin/zsh", "/usr/local/bin/zsh", "/opt/homebrew/bin/zsh", "/nix
   },
 );
 
+it("borrows preview syntax only for a complete request without a shell field", () => {
+  const parameters = schema("exec_command", { shell: { type: "string" } });
+  const cmd = "npm test\nrepeat 2 printf x\nprintf after";
+  const preview = (args: unknown, completeRequest = true) => {
+    const summary = shellSessionSummary({ toolName: "exec_command", parameters, args, isPartial: false,
+      completeRequest, missingShell: "zsh" })!;
+    return shellSessionLine(summary, false, "settled");
+  };
+  const omitted = Object.freeze({ cmd });
+  expect(preview(omitted)).toEqual(preview({ cmd, shell: "/bin/zsh" }));
+  expect(joinLine(preview(omitted))).toContain("npm test ↵ repeat […]");
+  expect(joinLine(preview({ cmd, shell: "bash" }))).toContain("printf after");
+  expect(joinLine(preview(omitted, false))).toContain("npm test […]");
+});
+
 it.each([undefined, "", "/bin/fish", "sh", "pwsh", "cmd.exe", "/bin/mybash", "/bin/bash-wrapper",
   "/bin/bash -lc", "/usr/bin/env bash", "/bin/bash/", "/bin/bash\n", "/bin/myzsh", "/bin/zsh -fc", "/bin/zsh/", "/bin/zsh\n", 12])(
   "keeps unavailable or unsupported shell evidence opaque: %j", shell => {
-    const summary = summarize("exec_command", { cmd: chain, shell }, undefined,
-      schema("exec_command", { shell: { type: "string", default: "/bin/bash" } }))!;
+    const summary = shellSessionSummary({ toolName: "exec_command", args: { cmd: chain, shell }, isPartial: false,
+      parameters: schema("exec_command", { shell: { type: "string", default: "/bin/bash" } }), missingShell: "bash" })!;
     for (const width of [24, 72]) {
       expect(shellSessionLine(summary, false, "running", { layout: { width } })).toEqual(rawExecLine(chain, width));
     }
@@ -108,7 +123,7 @@ it("does not promote inherited or accessor shell evidence to a Bash command", ()
   let reads = 0;
   const accessor = Object.defineProperty({ cmd: chain }, "shell", { get() { reads++; return "/bin/bash"; } });
   for (const args of [inherited, accessor]) {
-    const summary = summarize("exec_command", args, undefined, parameters)!;
+    const summary = shellSessionSummary({ toolName: "exec_command", parameters, args, isPartial: false, missingShell: "zsh" })!;
     expect(shellSessionLine(summary, false, "running")).toEqual(rawExecLine(chain));
   }
   expect(reads).toBe(0);

@@ -215,8 +215,11 @@ class ItemRow implements PromotedToolRow {
   get header(): Component & { readonly text: string } { return this.headerValue; }
   reconfigure(sectionVisibilityChanged = false): void {
     this.headerValue.dispose(); this.headerValue = this.makeHeader();
+    this.published = undefined;
+    // A flat row can outlive the profile that supplied its summary.
+    if (this.activity && this.scope.binding.runtime.requested() === "flat") this.describe(this.activity.record, true);
     if (sectionVisibilityChanged && this.saved?.withEmittedImages) {
-      this.body?.dispose(); this.body = undefined; this.published = undefined;
+      this.body?.dispose(); this.body = undefined;
     }
   }
   get label(): string { return this.header.text; }
@@ -236,6 +239,12 @@ class ItemRow implements PromotedToolRow {
     this.update(activity.record, activity.input?.matched);
   }
 
+  private describe(record: ActivityRecord, final: boolean): void {
+    const {binding, toolkit} = this.scope;
+    const source = this.activity ? binding.activitySummarySource(this.activity) : binding.summarySource(record);
+    this.description = toolkit.describe(record, source, final, this.activity, this.description?.member.display?.target);
+  }
+
   update(record: ActivityRecord, matched: MatchedTerminal | undefined): void {
     this.published = undefined;
     this.recordedPatchBody = undefined;
@@ -248,9 +257,8 @@ class ItemRow implements PromotedToolRow {
     } else if (this.scope.binding.facts.final) this.body?.invalidate();
     this.matched = matched;
     this.saved = saved;
-    const source = this.activity ? binding.activitySummarySource(this.activity) : binding.summarySource(record);
     const final = this.activity !== undefined || binding.facts.final;
-    this.description = this.scope.toolkit.describe(record, source, final, this.activity, this.description?.member.display?.target);
+    this.describe(record, final);
     const unknown = record.status === "running" && final && !matched;
     const cell = this.activity?.code?.outcome?.cell;
     const status = cell === "continuing" ? "yielded" : cell ?? (unknown && this.activity ? "unknown" : record.status);

@@ -297,6 +297,56 @@ it.each([
   } finally { setCapabilities(caps); }
 });
 
+it.each([
+  ["/bin/zsh", "Auto (zsh)", "None", "↵ pwd", "[…]"],
+  ["/bin/pwsh", "Auto (none)", "Bash", "[…]", "↵ pwd"],
+] as const)("uses the viewing profile for missing shells on saved tool and Code rows with %s", async (env, auto, override, initial, changed) => {
+  vi.stubEnv("SHELL", env);
+  const parameters = {type: "object" as const, properties: {cmd: {type: "string" as const}}, required: ["cmd"]};
+  const shell: ExtensionFactory = pi => pi.registerTool({
+    name: "exec_command", label: "Run", description: "Run a command", parameters,
+    execute: async () => { throw new Error("Rendering must not execute a tool"); },
+  });
+  const h = await savedCodeFixture({codeLayout: "flat", groupingStyle: "none", extraTools: ["exec", "exec_command"],
+    beforeProduct: [fixtureTool(), shell]});
+  h.manager.appendMessage({role: "system", content: "", timestamp: 0,
+    toolsAdded: [{name: "exec_command", description: "Run a command", parameters}]});
+  h.manager.appendMessage(declaration("direct", "exec_command", {cmd: "echo direct\npwd"}));
+  h.manager.appendMessage({role: "toolResult", toolName: "exec_command", toolCallId: "direct", timestamp: 2, isError: false, content: []});
+  h.manager.appendMessage(declaration("call"));
+  const saved = receipt();
+  h.manager.appendMessage({...saved,
+    details: {...saved.details, traces: [
+      {id: "nested", name: "exec_command", status: "done", nativeCallIds: ["call/1"], result: {content: [text("OK")]}},
+    ]},
+    nestedCalls: {complete: true, calls: [{id: "call/1", name: "exec_command", status: "ok", arguments: {cmd: "echo nested\npwd"}}]},
+  });
+  h.draw();
+  const expectRows = (suffix: string) => {
+    const frame = h.render();
+    for (const name of ["direct", "nested"]) expect(frame).toContain(`echo ${name} ${suffix}`);
+  };
+  expectRows(initial);
+  click(h.mode.chatContainer, "▸ Ran echo nested");
+
+  const runner = h.owner.session.extensionRunner, ctx = runner.createCommandContext();
+  const choices = ["Summary details", `Missing shell: ${auto}`, override, "Back", "Save as new profile…"];
+  vi.spyOn(ctx.ui, "select").mockImplementation(async (_title, items) => {
+    const choice = choices.shift();
+    expect(items).toContain(choice);
+    return choice;
+  });
+  vi.spyOn(ctx.ui, "input").mockResolvedValue("Override");
+  const edit = () => runner.getCommand("transcript-ui")!.handler("settings", ctx);
+  await edit();
+  expectRows(changed);
+  expect(h.render()).toContain("▾ Ran echo nested");
+
+  choices.push("Profile: Override…", "Use Default");
+  await edit();
+  expectRows(initial);
+});
+
 it.each(["retained request", "unknown schema", "omitted arguments"] as const)("requires retained arguments and their schema for a requested diff: %s", async source => {
   const h = await savedCodeFixture({extraTools: ["exec"], beforeProduct: [fixtureTool()]});
   const input = "*** Begin Patch\n*** Update File: example.txt\n@@\n-old line\n+new \x1b[31mline\x1b[0m\n*** End Patch";

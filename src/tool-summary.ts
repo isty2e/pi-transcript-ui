@@ -1,4 +1,5 @@
 import { isAbsolute, normalize, resolve } from "node:path";
+import type { CompactShell } from "./command-preview.ts";
 import { INTENT_FIELD, isRecord } from "./intent.ts";
 import { supportedDirectSchema } from "./schema-capability.ts";
 import { builtInToolOperation, operationKind, recognizedToolOperation,
@@ -33,6 +34,7 @@ interface SummaryInput {
   readonly parameters: unknown;
   readonly capabilities: FileCapabilities;
   readonly previousTarget?: ToolDisplay["target"] | undefined;
+  readonly missingShell?: CompactShell | undefined;
   readonly code?: CodeInvocationSummary | undefined;
   readonly recordedDurationMs?: number | undefined;
   readonly pathBase?: SummaryPathBase | undefined;
@@ -86,8 +88,8 @@ export function describeToolSchema(parameters: unknown) {
   return {mutation, read, patchParser};
 }
 
-function presentRequest({toolName, request, parameters, capabilities, result, previousTarget}: Pick<SummaryInput,
-  "toolName" | "request" | "parameters" | "capabilities" | "result" | "previousTarget">, phase: ToolPhase) {
+function presentRequest({toolName, request, parameters, capabilities, result, previousTarget, missingShell}: Pick<SummaryInput,
+  "toolName" | "request" | "parameters" | "capabilities" | "result" | "previousTarget" | "missingShell">, phase: ToolPhase) {
   const args = request?.args;
   const {mutation, read, patch} = capabilities;
   let display = displayFor(toolName, args, mutation, read, patch);
@@ -108,7 +110,7 @@ function presentRequest({toolName, request, parameters, capabilities, result, pr
   }
 
   const shell = mutation || read || patch ? undefined : shellSessionSummary({toolName, parameters, args, result,
-    isPartial: phase !== "settled", completeRequest: request?.complete ?? false});
+    isPartial: phase !== "settled", completeRequest: request?.complete ?? false, missingShell});
   if (shell) display = shellSessionDisplay(shell);
   if (display?.target.kind === "command" && previousTarget?.kind === "command" && previousTarget.matches(display.target)) {
     display = {...display, target: previousTarget};

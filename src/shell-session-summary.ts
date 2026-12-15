@@ -1,8 +1,9 @@
+import type { CompactShell } from "./command-preview.ts";
 import { INTENT_FIELD, isRecord } from "./intent.ts";
 import { supportedDirectSchema } from "./schema-capability.ts";
 
 export type ShellSessionSummary = (
-  | Readonly<{ action: "Run"; command: string; commandSyntax?: "bash" | "zsh"; continuing?: true }>
+  | Readonly<{ action: "Run"; command: string; commandSyntax?: CompactShell; continuing?: true }>
   | Readonly<{ action: "Check output" | "Send input"; command?: never }>
 ) & Readonly<{ exitCode?: number }>;
 
@@ -39,14 +40,22 @@ export function isShellSessionTool(name: string): boolean {
   return name === "exec_command" || name === "write_stdin";
 }
 
+export function compactShell(shell: unknown): CompactShell | undefined {
+  const executable = typeof shell === "string" ? shell.split(/[\\/]/).at(-1) : undefined;
+  if (executable === "bash" || executable === "bash.exe") return "bash";
+  if (executable === "zsh" || executable === "zsh.exe") return "zsh";
+  return undefined;
+}
+
 /** Project the common request subset; unknown schemas, input channels and receipts stay opaque. */
-export function shellSessionSummary({ toolName, parameters, args, result, isPartial, completeRequest = true }: {
+export function shellSessionSummary({ toolName, parameters, args, result, isPartial, completeRequest = true, missingShell }: {
   readonly toolName: string;
   readonly parameters: unknown;
   readonly args: unknown;
   readonly result?: { details?: unknown } | undefined;
   readonly isPartial: boolean;
   readonly completeRequest?: boolean;
+  readonly missingShell?: CompactShell | undefined;
 }): ShellSessionSummary | undefined {
   try {
     if (!isShellSessionTool(toolName)) return undefined;
@@ -67,11 +76,10 @@ export function shellSessionSummary({ toolName, parameters, args, result, isPart
       const shellSchema: unknown = Object.getOwnPropertyDescriptor(fields, "shell")?.value;
       const shell: unknown = isRecord(shellSchema) && Object.getOwnPropertyDescriptor(shellSchema, "type")?.value === "string"
         ? Object.getOwnPropertyDescriptor(args, "shell")?.value : undefined;
-      const executable = typeof shell === "string" ? shell.split(/[\\/]/).at(-1) : undefined;
-      const syntax = executable === "bash" || executable === "bash.exe" ? { commandSyntax: "bash" as const }
-        : executable === "zsh" || executable === "zsh.exe" ? { commandSyntax: "zsh" as const } : {};
+      const commandSyntax = completeRequest && !("shell" in args) ? missingShell : compactShell(shell);
       const continuing = !isPartial && exit === undefined && isContinuingLaunch(result?.details);
-      return { action: "Run", command: args.cmd, ...syntax, ...outcome, ...(continuing ? {continuing: true as const} : {}) };
+      return { action: "Run", command: args.cmd, ...(commandSyntax ? { commandSyntax } : {}), ...outcome,
+        ...(continuing ? {continuing: true as const} : {}) };
     }
 
     if (!required("session_id", "number") || !isSafeInteger(args.session_id) || args.session_id < 0 ||

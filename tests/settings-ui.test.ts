@@ -34,6 +34,7 @@ const cases: readonly {
   { category: "Summary details", label: "Total row width: Auto", input: "99", change: s => { s.display.rowMaxWidth = 99; } },
   { category: "Tools & groups", label: "Standalone tools (0)", editor: "external", change: s => { s.grouping.standalone = ["external"]; } },
   { category: "Summary details", label: "Command preview: Compact", submenu: "Raw", change: s => { s.display.commandPreview = "raw"; } },
+  { category: "Summary details", label: "Missing shell: Auto (none)", submenu: "Bash", change: s => { s.display.missingShell = "bash"; } },
   { category: "Summary details", label: "Tool duration: on", change: s => { s.display.toolDuration = false; } },
   { category: "Tools & groups", label: "Tool calls in Codemode: Separate (flat)", submenu: "Original", change: s => { s.display.codemode = "native"; } },
   { category: "Tools & groups", label: "Tool calls in Codemode: Separate (flat)", submenu: "Separate (nested)", change: s => { s.display.codemode = "items"; } },

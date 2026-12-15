@@ -70,6 +70,7 @@ model {
     integration -[publicApi]-> pi.tui 'Registers controls and applies the saved working indicator preference; Pi owns the working row and timer'
     integration -[hostSeam]-> pi.tui 'Discovers the interactive instance at source rendering'
     integration -> rows 'Supplies grouping, applied display policy and the current native output padding; resolves purpose by call ID'
+    integration -> summaries 'Checks the viewing shell for the automatic command preview setting'
     integration -> code.sources 'Owns the observation lifecycle and supplies the current Code layout choice'
     integration -> compaction 'Attaches native entry presentation and supplies profile title colors and block spacing'
     integration -> settings 'Loads the startup selection and opens a draft for the applied profile'

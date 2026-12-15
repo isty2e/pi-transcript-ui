@@ -166,7 +166,9 @@ Checked output
 Sent input
 ```
 
-A declared shell selects the preview syntax; it does not tell Transcript UI which executable the provider ran. Compact recognizes a single executable whose basename is `bash`, `bash.exe`, `zsh` or `zsh.exe`. For example, `/opt/homebrew/bin/zsh` selects zsh syntax, but `zsh -fc` is not a single executable name. With no supported declaration, the preview uses the first line.
+For `exec_command`, **Compact** recognizes a `shell` argument whose executable name is `bash`, `bash.exe`, `zsh` or `zsh.exe`. For example, `/opt/homebrew/bin/zsh` selects zsh syntax. Other values, including `pwsh` and `zsh -fc`, keep the raw first line.
+
+When a complete request omits `shell`, [Missing shell](settings.md#command-preview) defaults to the `SHELL` of the Pi process viewing the transcript, even for a saved session. If that value is unsupported or unset, you see the first line. Transcript UI waits for the full arguments before assuming a shell, so it won’t guess from a partial stream or truncated record. The preview does not tell you which executable the provider ran.
 
 An empty input string or omitted optional input checks for output; a nonempty string sends input without echoing it. A final launch receipt that confirms a continuing session can show `Started`. A missing exit code alone does not establish that a process is still running. An exit code in the structured result applies only to that call. Expand the row to see the provider's original result.
 

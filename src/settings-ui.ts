@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { CompactShell } from "./command-preview.ts";
 import { APPEARANCE_LABELS, editAppearance } from "./appearance-settings-ui.ts";
 import { editGroupingRules, GROUPING_STYLES } from "./grouping-settings-ui.ts";
 import type { GroupingStyle } from "./grouping-policy.ts";
-import { defaultSettings, parseProfileName, parseSettings, selectedProfile,
+import { defaultSettings, MISSING_SHELL_CHOICES, parseProfileName, parseSettings, selectedProfile,
   type Settings, type SettingsDocument, type SettingsProfile } from "./settings.ts";
 import { APPEARANCE_PRESETS } from "./transcript-appearance.ts";
 
@@ -55,7 +56,8 @@ async function manageProfiles(ui: SettingsUI, document: SettingsDocument, curren
 }
 
 export async function editSettings(ui: SettingsUI, document: SettingsDocument, current: SettingsProfile,
-  inlinePreview = false): Promise<SettingsEdit | undefined> {
+  inlinePreview = false, autoShell?: CompactShell): Promise<SettingsEdit | undefined> {
+  const shellLabels = {auto: `Auto (${autoShell ?? "none"})`, bash: "Bash", zsh: "Zsh", none: "None"};
   const saved = document.profiles.find(profile => profile.id === current.id);
   const initial = saved?.settings ?? current.settings;
   let draft = structuredClone(initial);
@@ -150,6 +152,7 @@ export async function editSettings(ui: SettingsUI, document: SettingsDocument, c
       { category: "Summary details", id: "intentMaxWidth", label: `Purpose display width: ${draft.display.intentMaxWidth}` },
       { category: "Summary details", id: "rowMaxWidth", label: `Total row width: ${draft.display.rowMaxWidth === "auto" ? "Auto" : draft.display.rowMaxWidth}` },
       { category: "Summary details", id: "command-preview", label: `Command preview: ${draft.display.commandPreview === "raw" ? "Raw" : "Compact"}` },
+      { category: "Summary details", id: "missing-shell", label: `Missing shell: ${shellLabels[draft.display.missingShell ?? "auto"]}` },
       { category: "Summary details", id: "tool-duration", label: `Tool duration: ${draft.display.toolDuration ? "on" : "off"}` },
     ] as const satisfies readonly { category: SettingsCategory; id: string; label: string }[];
     const visibleOptions = options.filter(option => option.category === category);
@@ -226,6 +229,14 @@ export async function editSettings(ui: SettingsUI, document: SettingsDocument, c
         const mode = await ui.select("Command preview", ["Compact", "Raw"]);
         if (mode !== "Compact" && mode !== "Raw") continue;
         candidate.display.commandPreview = mode === "Raw" ? "raw" : "compact";
+        break;
+      }
+      case "missing-shell": {
+        const label = await ui.select("Missing shell", MISSING_SHELL_CHOICES.map(choice => shellLabels[choice]));
+        const choice = MISSING_SHELL_CHOICES.find(value => shellLabels[value] === label);
+        if (!choice) continue;
+        if (choice === "auto") delete candidate.display.missingShell;
+        else candidate.display.missingShell = choice;
         break;
       }
       case "codemode": {

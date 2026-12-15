@@ -127,12 +127,19 @@ This option does not alter group headers or the original expanded rendering. Nat
 | Menu option | JSON key | Default | Values |
 | --- | --- | --- | --- |
 | Command preview | `display.commandPreview` | Compact (`"compact"`) | Compact (`"compact"`) / Raw (`"raw"`) |
+| Missing shell | `display.missingShell` | Auto (key omitted or `"auto"`) | Auto / Bash (`"bash"`) / Zsh (`"zsh"`) / None (`"none"`) |
 
 **Compact** shortens supported Bash syntax and recognized zsh requests to keep command names and separators visible. See the [preview rules and markers](usage.md#command-previews).
 
 **Raw** shows the first line within the same width limits, without compact structure, path, environment or substitution transformations. `[…]` marks omitted lines containing non-whitespace source; trailing blank or whitespace-only lines do not add the marker. Both modes remove terminal formatting and normalize line controls for display. See the [preview details](usage.md#command-previews).
 
 PowerShell uses the raw first-line form in either mode. Neither mode changes execution or expanded output.
+
+**Missing shell** applies only in Compact mode when a complete `exec_command` request omits `shell`. In **Summary details**, **Auto** shows the syntax selected from `SHELL` when the extension loaded: `Auto (bash)`, `Auto (zsh)` or `Auto (none)`. This also applies when reopening a saved session.
+
+Choose **Bash** or **Zsh** if your tool uses a different shell from Pi’s environment. **None** keeps the raw first line for calls without a shell. An explicit `shell` always takes precedence, including unsupported values such as `pwsh`.
+
+Version 0.7.4 rejects the new key. Before downgrading, set **Missing shell** to **Auto** and save each affected profile to remove the key.
 
 ## Transcript appearance
 
