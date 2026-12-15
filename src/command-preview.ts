@@ -10,9 +10,12 @@ export interface CommandPreviewPlan {
   readonly spans: readonly Readonly<PreviewSpan>[] | undefined;
 }
 
-type Operator = "|" | "&&" | "||" | ";" | "\n";
-type Before = { operator: Operator; start: number } | undefined;
-type Stage = { kind: "command"; before: Before; words: CommandPreviewPlan[] }
+type Operator = "|" | "&&" | "||" | ";";
+type Before = { operator: "\n" }
+  | { operator: Operator; start: number; spacedBefore: boolean; spacedAfter: boolean }
+  | undefined;
+interface Word extends CommandPreviewPlan { readonly substitutions: number; readonly abbreviated: boolean }
+type Stage = { kind: "command"; before: Before; words: Word[] }
   | { kind: "block"; before: Before; head: CommandPreviewPlan }
   | { kind: "tail"; before: Before; head: string | undefined };
 const reserved = new Set(["if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "select", "function", "time", "coproc", "!", "[[", "]]"]);
@@ -21,12 +24,15 @@ const opaqueHeadsByShell = {
   zsh: new Set([...reserved, "repeat", "foreach", "end", "always", "nocorrect", "noglob", "-"]),
 };
 const subcommands = new Set(["git", "npm", "pnpm", "yarn", "bun", "uv", "pip", "cargo", "go", "docker", "kubectl", "kata"]);
+
+// Keep these commands in the sequence, but do not reserve their arguments ahead of names.
+const contextHeads = new Set(["cd", "pushd", "popd", "source", ".", "trap", "unset", "export", "setopt", "unsetopt", "umask"]);
+
 const assignment = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const opaqueHead = /^([A-Za-z_][A-Za-z0-9_.-]*)(?=[ \t\n]|$)/;
 const boundedOpaqueHead = /^([A-Za-z_][A-Za-z0-9_.-]*)(?=[ \t\n])/;
 const MAX_STAGES = 64, MAX_WORDS = 256, MAX_NESTING = 8;
 const canScan = (source: string) => source.length <= COMMAND_SOURCE_LIMIT && !/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/.test(source);
-const widthOf = (value: CommandPreviewPlan) => visibleWidth(value.text);
 const plain = (text: string): CommandPreviewPlan => ({ text, spans: undefined });
 
 function appendSpan(spans: PreviewSpan[], start: number, end: number, origin: number | "marker"): void {
@@ -190,6 +196,10 @@ function openingClause(word: string): Clause | undefined {
   }
 }
 
+function joinsOperands(edge: Before): boolean {
+  return edge?.operator === "|" || edge?.operator === "&&" || edge?.operator === "||";
+}
+
 /** Bounded Bash/zsh preview with a known prefix and, at most, one unparsed remainder. */
 function stages(source: string, shell: CompactShell, tracing: boolean): Stage[] | undefined {
   const command = source.slice(0, COMMAND_SOURCE_LIMIT);
@@ -199,7 +209,8 @@ function stages(source: string, shell: CompactShell, tracing: boolean): Stage[] 
   type Checkpoint = { count: number; before: Before; start: number };
   const clauses: Clause[] = [];
   const result: Stage[] = [];
-  let words: CommandPreviewPlan[] = [], word = "", before: Before, start = 0;
+  let words: Word[] = [], word = "", substitutions = 0, before: Before, start = 0;
+  let abbreviated = false;
   let wordSpans: PreviewSpan[] | undefined = tracing ? [] : undefined;
   let quote: {delimiter: "'" | '"'; offset: number; opaque: boolean} | undefined;
   let executable: string | undefined;
@@ -208,11 +219,13 @@ function stages(source: string, shell: CompactShell, tracing: boolean): Stage[] 
   let closedBlock = false, needsOperand = false;
   let wordBraces = 0;
   let redirectArgumentAt: number | undefined;
+  let afterBlank = -1;
   const literalRun = /[\w./-]+/y;
 
   const checkpoint = (): Checkpoint => block?.checkpoint ?? {count: result.length, before, start};
   const append = (text: string, origin?: number | "marker") => {
     if (quote?.opaque) return;
+    if (origin === "marker") abbreviated = true;
     if (wordSpans && origin !== undefined) appendSpan(wordSpans, word.length, word.length + text.length, origin);
     word += text;
   };
@@ -226,8 +239,8 @@ function stages(source: string, shell: CompactShell, tracing: boolean): Stage[] 
     if (!word) return true;
     const redirect = redirectArgumentAt !== undefined;
     if (redirectArgumentAt !== undefined) redirectArgumentAt = word.length > redirectArgumentAt ? undefined : 0;
-    const token = {text: word, spans: wordSpans};
-    word = ""; wordSpans = tracing ? [] : undefined;
+    const token = {text: word, spans: wordSpans, substitutions, abbreviated};
+    word = ""; substitutions = 0; abbreviated = false; wordSpans = tracing ? [] : undefined;
     if (closedBlock) return redirect;
 
     if (words.length === 0) {
@@ -294,7 +307,7 @@ function stages(source: string, shell: CompactShell, tracing: boolean): Stage[] 
     }
     words = []; executable = undefined; closedBlock = false;
     before = next;
-    needsOperand = next?.operator === "|" || next?.operator === "&&" || next?.operator === "||";
+    needsOperand = joinsOperands(next);
     return true;
   };
   const tail = (): Stage[] | undefined => {
@@ -331,7 +344,7 @@ function stages(source: string, shell: CompactShell, tracing: boolean): Stage[] 
         }
         continue;
       }
-      if (!flush() || !finish({operator: "\n", start: i})) return tail();
+      if (!flush() || !finish({operator: "\n"})) return tail();
       if (pending) {
         let bodyStart = i + 1;
         for (const document of pending.documents) {
@@ -350,6 +363,7 @@ function stages(source: string, shell: CompactShell, tracing: boolean): Stage[] 
     if (char === "$" && command[i + 1] === "(") {
       const end = substitutionEnd(command, i, opaqueHeads);
       if (end === undefined) return tail();
+      substitutions++;
       append("$(…)", "marker"); i = end; continue;
     }
     if (char === "$" && command[i + 1] === "{") {
@@ -399,7 +413,7 @@ function stages(source: string, shell: CompactShell, tracing: boolean): Stage[] 
         pending ??= { documents: [], checkpoint: checkpoint() };
         pending.documents.push(header.document);
         word = ""; wordSpans = tracing ? [] : undefined;
-        words.push(literal("[…]", tracing, "marker"));
+        words.push({...literal("[…]", tracing, "marker"), substitutions: 0, abbreviated: true});
         if (words.length > MAX_WORDS) return tail();
         i = header.end - 1;
         continue;
@@ -426,6 +440,7 @@ function stages(source: string, shell: CompactShell, tracing: boolean): Stage[] 
     }
     if (char === " " || char === "\t") {
       if (!flush()) return tail();
+      afterBlank = afterContinuations(command, i + 1);
       continue;
     }
     if (char === "|" || char === "&" || char === ";") {
@@ -440,7 +455,9 @@ function stages(source: string, shell: CompactShell, tracing: boolean): Stage[] 
         else operator = "|";
       }
       else operator = ";";
-      if (!finish({operator, start: operatorStart})) return tail();
+      const spacedBefore = afterBlank === operatorStart;
+      const spacedAfter = /[ \t\n]/.test(command[afterContinuations(command, i + 1)] ?? "");
+      if (!finish({operator, start: operatorStart, spacedBefore, spacedAfter})) return tail();
       start = i + 1;
     } else appendLiteral(char, i);
   }
@@ -468,7 +485,69 @@ function compactPath(token: CommandPreviewPlan, tracing: boolean): CommandPrevie
   return concat(slice(token, 0, prefix.length + quote.length), literal("…", tracing, "marker"), slice(token, slash));
 }
 
-function stageText(stage: Stage, tracing: boolean, opaqueHeads: ReadonlySet<string>): { full: CommandPreviewPlan; headLength: number } | undefined {
+function setupRole(stage: Stage, after: Before): "binding" | "setup" | undefined {
+  if (stage.kind !== "command") return undefined;
+  const {words} = stage;
+  const name = words[0]!.text;
+  if (name === "set" && words.length > 1) {
+    for (let i = 1; i < words.length; i++) {
+      const option = words[i]!.text;
+      if (!/^[-+][a-zA-Z]+$/.test(option)) return undefined;
+      if (option.endsWith("o") && !/^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(words[++i]?.text ?? "")) return undefined;
+    }
+    return "setup";
+  }
+
+  const start = name === "export" ? 1 : 0;
+  if (start === words.length) return undefined;
+  let computed = false;
+  for (let i = start; i < words.length; i++) {
+    const word = words[i]!;
+    if (!assignment.test(word.text)) return undefined;
+    if (word.substitutions) computed = true;
+  }
+  return computed || joinsOperands(stage.before) || joinsOperands(after) ? "setup" : "binding";
+}
+
+function joinWords(words: readonly CommandPreviewPlan[], tracing: boolean): CommandPreviewPlan {
+  return concat(...words.flatMap((word, i) => i ? [literal(" ", tracing), word] : [word]));
+}
+
+function compactAssignments(words: readonly Word[], tracing: boolean): CommandPreviewPlan {
+  const marker = "[env]";
+  let width = words.length - 1;
+  for (const word of words) {
+    width += visibleWidth(word.text);
+    if (word.abbreviated || width > marker.length) return literal(marker, tracing, "marker");
+  }
+  return joinWords(words, tracing);
+}
+
+function bindingText(words: readonly Word[], tracing: boolean): CommandPreviewPlan {
+  const pieces: CommandPreviewPlan[] = [];
+  for (let i = 0; i < words.length;) {
+    if (i) pieces.push(literal(" ", tracing));
+    const word = words[i]!;
+    if (!word.substitutions) {
+      const start = i++;
+      while (i < words.length && !words[i]!.substitutions) i++;
+      pieces.push(compactAssignments(words.slice(start, i), tracing));
+      continue;
+    }
+    i++;
+
+    // Keep substitution markers without restoring the literal parts of a mixed value.
+    const end = word.text.indexOf("=") + 1, value = word.text.slice(end);
+    if (value === "$(…)" || value === '"$(…)"') pieces.push(word);
+    else pieces.push(slice(word, 0, end), literal("…" + "$(…)…".repeat(word.substitutions), tracing, "marker"));
+  }
+  return concat(...pieces);
+}
+
+const SHORT_HEAD = 24;
+
+function stageText(stage: Stage, tracing: boolean, opaqueHeads: ReadonlySet<string>, identify: boolean):
+  { full: CommandPreviewPlan; headLength: number; intro?: number; context?: boolean } | undefined {
   if (stage.kind === "block") {
     const marker = stage.head.text === "{" ? "[…] }" : "[…]";
     const full = concat(stage.head, literal(" ", tracing), literal(marker, tracing, "marker"));
@@ -484,20 +563,39 @@ function stageText(stage: Stage, tracing: boolean, opaqueHeads: ReadonlySet<stri
   while (assignment.test(stage.words[index]?.text ?? "")) index++;
   const executable = stage.words[index]?.text;
   if (index > 0 && !executable) {
-    const full = literal("[env]", tracing, "marker");
+    const full = bindingText(stage.words, tracing);
     return {full, headLength: full.text.length};
   }
   if (!executable || opaqueHeads.has(executable)) return undefined;
   const tokens = stage.words.slice(index).map(token => compactPath(token, tracing));
-  const prefix = literal(index ? "[env] " : "", tracing, "marker");
-  const full = concat(prefix, ...tokens.flatMap((token, i) => i ? [literal(" ", tracing), token] : [token]));
-  let headLength = prefix.text.length + tokens[0]!.text.length;
+  const prefix = index ? compactAssignments(stage.words.slice(0, index), tracing) : undefined;
+  const full = joinWords(prefix ? [prefix, ...tokens] : tokens, tracing);
+  const nameEnd = (prefix ? prefix.text.length + 1 : 0) + tokens[0]!.text.length;
+  let headLength = nameEnd;
   if (subcommands.has(executable) && /^[A-Za-z][A-Za-z0-9_-]*$/.test(tokens[1]?.text ?? "")) headLength += 1 + tokens[1]!.text.length;
-  return {full, headLength};
+
+  // Short opening words can identify the work. Abbreviated paths compete as detail.
+  const context = contextHeads.has(executable);
+  let intro = 0;
+  if (identify && !context && tokens.length > 1) {
+    const nameWidth = visibleWidth(full.text.slice(0, headLength));
+    let end = nameEnd;
+    for (let i = 1; i <= 2 && i < tokens.length; i++) {
+      if (tokens[i]!.text !== stage.words[index + i]!.text) break;
+      end += 1 + tokens[i]!.text.length;
+      if (end <= headLength) continue;
+      const width = visibleWidth(full.text.slice(headLength, end)) + (end < full.text.length ? 1 : 0);
+      if (nameWidth + width > SHORT_HEAD) break;
+      intro = width;
+    }
+  }
+  return {full, headLength, intro, context};
 }
 
 type CompactShell = "bash" | "zsh";
 interface MeasuredStage {
+  readonly ordinal: number;
+  readonly separatorLength: number;
   readonly head: string;
   readonly detail: string;
   readonly spanStart: number;
@@ -508,6 +606,9 @@ interface MeasuredStage {
 }
 interface MeasuredPreview {
   readonly parts: readonly MeasuredStage[];
+  readonly lead: number;
+  readonly detailLead: number;
+  readonly stageCount: number;
   readonly leadingExtra: number;
   readonly unknownTail: boolean;
   readonly positions: Int32Array | undefined;
@@ -523,40 +624,64 @@ function measure(command: string, shell: CompactShell): MeasuredPreview | undefi
 
   const parts: MeasuredStage[] = [];
   const positions: number[] | undefined = tracing ? [] : undefined;
-  for (const stage of parsed) {
-    const description = stageText(stage, tracing, opaqueHeadsByShell[shell]);
+  let lead: number | undefined, detailLead: number | undefined;
+  for (let ordinal = 0; ordinal < parsed.length;) {
+    const stage = parsed[ordinal]!;
+    const role = setupRole(stage, parsed[ordinal + 1]?.before);
+
+    let end = ordinal + 1;
+    if (role === "binding") {
+      while (end < parsed.length && setupRole(parsed[end]!, parsed[end + 1]?.before) === "binding") end++;
+    }
+    const fold = end - ordinal > 1 ? literal(`[env×${end - ordinal}]`, tracing, "marker") : undefined;
+    const description = fold ? {full: fold, headLength: fold.text.length}
+      : stageText(stage, tracing, opaqueHeadsByShell[shell], !role && lead === undefined);
     if (!description) return undefined;
+    if (!role && stage.kind !== "tail") {
+      lead ??= parts.length;
+      if (!description.context) detailLead ??= parts.length;
+    }
+
     const {full, headLength} = description;
     const before = parts.length ? stage.before : undefined;
-    const separator = !before ? "" : before.operator === "\n" ? " ↵ " : ` ${before.operator} `;
+    const spanStart = positions?.length ?? 0;
+    let separator = "";
+    if (before?.operator === "\n") {
+      separator = " ↵ ";
+      positions?.push(0, separator.length, MARKER);
+    } else if (before) {
+      const left = before.spacedBefore && before.operator !== ";" ? " " : "";
+      separator = left + before.operator + (before.spacedAfter ? " " : "");
+      positions?.push(left.length, left.length + before.operator.length, before.start);
+    }
+
     const name = full.text.slice(0, headLength), detail = full.text.slice(headLength);
     const head = separator + name;
     const separatorWidth = visibleWidth(separator);
     const headWidth = name.charCodeAt(0) < 128 ? separatorWidth + visibleWidth(name) : visibleWidth(head);
-    const minimum = Math.min(separatorWidth + 24, headWidth);
+    const minimum = Math.min(separatorWidth + SHORT_HEAD, headWidth) + (description.intro ?? 0);
 
-    const spanStart = positions?.length ?? 0;
     if (positions && full.spans) {
-      if (before?.operator === "\n") positions.push(0, separator.length, MARKER);
-      else if (before) positions.push(1, separator.length - 1, before.start);
       for (const {start, end, origin} of full.spans) {
         positions.push(separator.length + start, separator.length + end, origin === "marker" ? MARKER : origin);
       }
     }
 
-    parts.push({head, detail, spanStart, spanEnd: positions?.length ?? 0,
+    parts.push({ordinal, separatorLength: separator.length, head, detail, spanStart, spanEnd: positions?.length ?? 0,
       headWidth, fullWidth: headWidth + visibleWidth(detail), minimum});
+    ordinal = end;
   }
-  return {parts, leadingExtra: captionJoinExtra(parts[0]!.head), unknownTail: parsed.at(-1)?.kind === "tail",
+  return {parts, lead: lead ?? 0, detailLead: detailLead ?? lead ?? 0, stageCount: parsed.length,
+    leadingExtra: captionJoinExtra(parts[0]!.head), unknownTail: parsed.at(-1)?.kind === "tail",
     positions: positions && Int32Array.from(positions)};
 }
 
-function fitStage(part: MeasuredStage, positions: Int32Array | undefined, budget: number, headOnly = false): CommandPreviewPlan {
+function fitStage(part: MeasuredStage, positions: Int32Array | undefined, budget: number): CommandPreviewPlan {
   const {head, detail, headWidth} = part;
-  const clipHead = headOnly || budget < headWidth;
+  const clipHead = budget < headWidth;
   const room = clipHead ? budget : budget - headWidth;
   const fragment = clipHead ? head : detail;
-  const omit = !clipHead && room <= 3 && part.fullWidth > budget;
+  const omit = !clipHead && room <= 2 && part.fullWidth > budget;
   const fitted = truncateCaption(omit ? " …" : fragment, room);
   const text = clipHead ? fitted : head + fitted;
   if (!positions) return plain(text);
@@ -568,6 +693,11 @@ function fitStage(part: MeasuredStage, positions: Int32Array | undefined, budget
     if (!fitted.endsWith("…") || !fragment.startsWith(fitted.slice(0, -1))) return plain(text);
     kept--;
   }
+  return project(part, positions, text, kept);
+}
+
+function project(part: MeasuredStage, positions: Int32Array | undefined, text: string, kept: number): CommandPreviewPlan {
+  if (!positions) return plain(text);
 
   const spans: PreviewSpan[] = [];
   for (let i = part.spanStart; i < part.spanEnd && positions[i]! < kept; i += 3) {
@@ -578,47 +708,99 @@ function fitStage(part: MeasuredStage, positions: Int32Array | undefined, budget
   return {text, spans};
 }
 
-function fitMeasured({parts, unknownTail, positions}: MeasuredPreview, width: number): CommandPreviewPlan {
+function fitMeasured({parts, lead, detailLead, stageCount, unknownTail, positions}: MeasuredPreview, width: number): CommandPreviewPlan {
   const tracing = positions !== undefined;
+  const first = parts[lead]!, last = parts.length - 1;
+  const marker = (text: string) => literal(text, tracing, "marker");
   if (width <= 0) {
     if (width === 0 && parts[0]!.headWidth === 0) return fitStage(parts[0]!, positions, 0);
-    return literal("…", tracing, "marker");
+    return marker("…");
   }
 
-  let count = parts.length;
-  let minimum = parts.reduce((sum, part) => sum + part.minimum, 0);
-  let marker = literal("", tracing);
-  let markerWidth = 0;
-  while (count > 1 && minimum + markerWidth > width) {
-    count--;
-    minimum -= parts[count]!.minimum;
-    if (count > 1 && minimum > width) continue;
-    marker = literal(unknownTail ? " [more]" : ` [+${parts.length - count}]`, tracing, "marker");
-    markerWidth = widthOf(marker);
+  const budgets = parts.map(part => part.minimum);
+  let start = lead;
+  let prefix = start ? `[+${first.ordinal}]` : "";
+  // A lone assignment like A=1 can cost less than the omission marker [+1].
+  const shortSetup = lead === 1 && parts[0]!.fullWidth <= prefix.length ? parts[0] : undefined;
+  const prefixWidth = shortSetup?.fullWidth ?? prefix.length;
+  const opening = () => shortSetup ? fitStage(shortSetup, positions, prefixWidth) : marker(prefix);
+
+  let spare = width - prefixWidth;
+  for (let i = lead; i <= last; i++) spare -= budgets[i]!;
+
+  // Try all names first: a short command can cost less than its gap marker.
+  // Keep the known end. With an opaque remainder only the contiguous prefix is reliable.
+  const right = unknownTail ? parts.length : last;
+  let end = right, gap = "";
+  while (spare < 0 && end > lead + 1) {
+    const omitted = parts[--end]!;
+    spare += omitted.minimum + gap.length;
+    gap = unknownTail ? " [more]" : omitted.head.slice(0, omitted.separatorLength) + `[+${parts[last]!.ordinal - omitted.ordinal}]`;
+    spare -= gap.length;
   }
-  if (minimum + markerWidth > width) {
-    if (markerWidth + 1 > width) return fitStage(parts[0]!, positions, width, true);
-    return concat(fitStage(parts[0]!, positions, width - markerWidth, true), marker);
+
+  if (spare < 0) {
+    const room = width - prefixWidth;
+    if (room <= first.separatorLength) return marker("…");
+    const suffix = lead === last ? "" : unknownTail ? " [more]" : ` [+${stageCount - parts[lead + 1]!.ordinal}]`;
+    const clippedHead = suffix && first.headWidth > first.minimum;
+    if (suffix && room < Math.min(first.headWidth, first.minimum) + suffix.length) {
+      const text = truncateCaption(first.head + "…", clippedHead ? Math.min(room, first.minimum) : room);
+      return concat(opening(), project(first, positions, text, text.length - 1));
+    }
+    const budget = clippedHead ? first.minimum : room - suffix.length;
+    return concat(opening(), fitStage(first, positions, budget), marker(suffix));
   }
-  const shown = parts.slice(0, count);
-  const budgets = shown.map(part => part.minimum);
-  let extra = width - minimum - markerWidth;
-  // Finish short stages before creating more fragments of long arguments.
-  const finishOrder = shown.map((part, i) => ({ i, needed: part.fullWidth - budgets[i]! })).sort((a, b) => a.needed - b.needed);
-  for (const { i, needed } of finishOrder) {
-    if (needed > extra) break;
-    budgets[i] = budgets[i]! + needed; extra -= needed;
-  }
-  while (extra > 0) {
-    const hungry = shown.map((part, i) => part.fullWidth > budgets[i]! ? i : -1).filter(i => i >= 0);
-    if (!hungry.length) break;
-    const share = Math.max(1, Math.floor(extra / hungry.length));
-    for (const i of hungry) {
-      const add = Math.min(share, extra, shown[i]!.fullWidth - budgets[i]!);
-      budgets[i] = budgets[i]! + add; extra -= add;
+
+  const extend = (i: number, limit: number) => {
+    if (i >= end && i < right) return;
+    if (gap && budgets[i]! < parts[i]!.headWidth) return;
+    const added = Math.min(spare, limit, parts[i]!.fullWidth - budgets[i]!);
+    budgets[i] = budgets[i]! + added;
+    spare -= added;
+  };
+
+  // Only finish a long name once later additions cannot take those columns back.
+  if (!gap) {
+    for (let i = lead; i <= last; i++) {
+      const needed = parts[i]!.headWidth - budgets[i]!;
+      if (needed > 0) extend(i, needed);
     }
   }
-  return concat(...shown.map((part, i) => fitStage(part, positions, budgets[i]!)), marker);
+
+  // A spare column can signal omitted arguments without displacing a name.
+  for (let i = lead; i <= last; i++) {
+    if (budgets[i] === parts[i]!.headWidth) extend(i, 1);
+  }
+  extend(detailLead, SHORT_HEAD);
+  if (last !== detailLead && !unknownTail) extend(last, SHORT_HEAD);
+  for (let i = detailLead; i <= last && spare > 0; i++) extend(i, spare);
+  for (let i = lead; i < detailLead && spare > 0; i++) extend(i, spare);
+
+  // Restoring setup must not reclaim work arguments. A free swap like “[+1]” → “set…” is fine.
+  while (start > 0 && !shortSetup) {
+    const next = start === 1 ? "" : `[+${parts[start - 1]!.ordinal}]`;
+    const setup = parts[start - 1]!;
+    const needed = setup.headWidth + (setup.detail ? 1 : 0);
+    const cost = needed + next.length - prefix.length;
+    if (cost > spare || gap && cost > 0) break;
+    spare -= cost;
+    prefix = next;
+    budgets[--start] = needed;
+  }
+
+  const result = [opening()];
+  for (let i = start; i <= last; i++) {
+    const part = parts[i]!;
+    if (i === end && gap) {
+      result.push(unknownTail ? marker(gap) : project(part, positions, gap, part.separatorLength));
+      i = right - 1;
+      continue;
+    }
+    if (i < lead) extend(i, spare);
+    result.push(fitStage(part, positions, budgets[i]!));
+  }
+  return concat(...result);
 }
 
 interface MeasuredLine {
@@ -665,12 +847,18 @@ export class CommandTarget {
     return this.command === other.command && this.shell === other.shell;
   }
 
+  compactSyntax(mode: CommandPreviewMode = "compact"): CompactShell | undefined {
+    if (mode !== "compact" || this.shell === "powershell") return undefined;
+    return this.shell ?? "bash";
+  }
+
   fit(width: number, mode: CommandPreviewMode = "compact", placement: CaptionPlacement = "standalone"): CommandPreviewPlan {
     if (width <= 0) return plain("");
     const attached = placement === "attached";
-    const {command, shell = "bash"} = this;
+    const {command} = this;
+    const shell = this.compactSyntax(mode);
     let single = this.#single;
-    if (mode === "compact" && shell !== "powershell") {
+    if (shell) {
       if (single === undefined) {
         single = measureLine(command, shell);
         // Retain the width without keeping a second oversized string.

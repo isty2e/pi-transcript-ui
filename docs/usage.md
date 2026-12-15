@@ -250,19 +250,30 @@ For example, three lines containing `set -euo pipefail`, `npm test` and `git dif
 Ran set -euo pipefail ↵ npm test ↵ git diff --check
 ```
 
-Shell settings such as `set` are displayed as ordinary commands, not hidden or classified as setup.
+When space is tight, Compact gives priority to the first command after setup and to the last command, if it can identify the end of the sequence. It keeps short arguments that identify the first command, such as `-m pytest`. For commands like `cd`, `trap` and `source`, it makes room for later command names before showing the directory, handler or script. For instance, `source ./build.sh && npm test` can appear as `source && npm test`.
+
+For example, if three setup lines precede `python -m pytest -q; sed -n 1,20p tests/conftest.py; rg -n fixtures tests | head -20`, a narrow preview can show:
+
+```text
+Ran [+3] ↵ python -m pytest…; [+2] | head
+```
+
+Here `[+3]` stands for the setup lines and `[+2]` for `sed` and `rg`. As the preview widens, Compact shows more of the commands and their arguments before restoring the setup lines.
+
+Setup includes assignments, `export` commands that assign values, and option changes such as `set -e`. Compact keeps assignments on either side of `&&`, `||` or `|` out of groups. Command substitutions also break a group. When two assignments share a command, you can see both substitutions, as in `A=$(…) B=$(…)`.
 
 | Marker | Meaning |
 | --- | --- |
 | `↵` | A newline separating outer commands |
 | `…/name` | A slash-shaped argument was shortened |
-| `[env]` | Shell assignments were abbreviated |
+| `[env]` | One or more assignments in a command. Compact keeps short assignments such as `CI=1` and `A=123` because `[env]` would save no space. |
+| `[env×N]` | N consecutive simple assignments or assignment-only exports, counted by command and separated by newlines or semicolons |
 | `$(…)` | Command-substitution contents were omitted |
 | `${…}` | A named parameter expansion was abbreviated |
 | `cat […]` | A confirmed heredoc was omitted, or the command has an unsupported remainder |
 | `if […]`, `for […]`, `while […]`, `until […]` | Compact omitted the block, or the rest of the command if it could not identify the end of the block |
 | `{ […] }` | A group of commands was abbreviated |
-| `[+N]` | Exactly N more known outer commands or blocks did not fit |
+| `[+N]` | N known outer commands or blocks were omitted here |
 | `[more]` | More syntax was omitted, but the full omitted command count is unknown |
 | `…` | Text was clipped to fit |
 

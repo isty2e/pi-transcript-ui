@@ -4,11 +4,152 @@ import { COMMAND_SOURCE_LIMIT, CommandTarget, commandPreview, commandPreviewPlan
 import { displayFor, joinLine, settledLine } from "../src/display.js";
 import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
 
-it("shows multiline command heads without classifying shell setup", () => {
+it("keeps shell setup visible when the sequence fits", () => {
   expect(commandPreview("set -euo pipefail\nnpm test\ngit diff --check", 120))
     .toBe("set -euo pipefail ↵ npm test ↵ git diff --check");
   expect(commandPreview("set -- one two\nset +e\nprintf '%s' x", 120))
     .toBe("set -- one two ↵ set +e ↵ printf '%s' x");
+});
+
+it.each(["bash", "zsh"] as const)("does not displace %s commands by padding their operators", shell => {
+  const work = "git status; npm test; git diff";
+  expect(commandPreview(work + " --stat", visibleWidth(work), shell)).toBe(work);
+
+  const width = visibleWidth("cd a&&ls|rg|wc");
+  expect(commandPreview("cd /workspace/project&&ls|rg|wc", width, shell)).toMatch(/^cd.*&&ls\|rg\|wc$/);
+});
+
+it("collapses only separating blanks and skips line continuations around operators", () => {
+  const source = "echo 'x ; y'  &&git diff|\t\thead\t||  pwd  ;ls";
+  const exact = source.replaceAll("\t", " ");
+  const target = new CommandTarget(source);
+  expect(target.fit(visibleWidth(exact) - 1).text).toBe("echo 'x ; y' &&git diff| head || pwd;ls");
+  expect(target.fit(visibleWidth(exact)).text).toBe(exact);
+
+  expect(commandPreview("echo x\\ &&pwd\\\n|\\\nhead \\\n||\\\n  tail\n", 80)).toBe("echo x\\ &&pwd|head || tail");
+});
+
+it.each(["bash", "zsh"] as const)("keeps %s assignment runs that are no wider than [env]", shell => {
+  const source = "CI=1 make\nA=123 run\nA= B= pwd\nA=1 B=2 ls\nA=한글 wc\nA=ééé git diff";
+  expect(commandPreview(source, 100, shell)).toBe("CI=1 make ↵ A=123 run ↵ A= B= pwd ↵ [env] ls ↵ [env] wc ↵ A=ééé git diff");
+  expect(commandPreview("A='…' pwd\nB='x\ny' run\nC=$(cmd) D=1", 80, shell)).toBe("A='…' pwd ↵ [env] run ↵ C=$(…) D=1");
+});
+
+it("does not pay for a wider marker when a short assignment leaves room for more names", () => {
+  const inline = "cd . && A=1 git status && B=2 npm test && C=3 git diff";
+  const longer = inline.replace("cd .", "cd /workspace/project");
+  expect(commandPreview(longer, visibleWidth(inline))).toMatch(/A=1 git status && B=2 npm test && C=3 git diff$/);
+
+  const work = "A=1; pwd; ls";
+  const target = new CommandTarget(work + " --all");
+  const full = target.fit(visibleWidth(work));
+  expect(full.text).toBe(work);
+  expect(full.spans?.[0]?.origin).toBe(0);
+  expectStableNames(target, ["pwd", "ls"], visibleWidth(target.command));
+});
+
+it.each(["bash", "zsh"] as const)("folds simple %s bindings by outer command and separates computed values", shell => {
+  const source = "A=1; export B=2 C=3; REV=$(revision); D=4; E='$(…)'\nF=6 npm test";
+  expect(commandPreview(source, 100, shell)).toBe("[env×2]; REV=$(…); [env×2] ↵ F=6 npm test");
+  expect(commandPreview("A=1; B=2; npm test", 100, shell)).toBe("A=1; B=2; npm test");
+  expect(commandPreview("A=1\nB=2", 100, shell)).toBe("[env×2]");
+});
+
+it("does not fold through operators, export queries, redirections or computed exports", () => {
+  const source = "A=1 && B=2 || C=3 | D=4; export -p; export E=5 >out; export F=$(revision)\nG=7";
+  expect(commandPreview(source, 120)).toBe("A=1 && B=2 || C=3 | D=4; export -p; export E=5 >out; export F=$(…) ↵ G=7");
+});
+
+it.each(["&&", "||", "|"])("keeps both operands of %s outside an adjacent binding run", operator => {
+  const source = `make ${operator} A=1; B=2\nC=3; D=4 ${operator} next`;
+  expect(commandPreview(source, 80)).toBe(`make ${operator} A=1; [env×2]; D=4 ${operator} next`);
+});
+
+it.each(["bash", "zsh"] as const)("preserves each computed %s assignment in a single command", shell => {
+  const source = `A=$(one) B="$(two)" L=literal M='$(…)' C=prefix$(three)$(four)\nrun`;
+  const {text, spans} = new CommandTarget(source, shell).fit(80);
+  expect(text).toBe('A=$(…) B="$(…)" [env] C=…$(…)…$(…)… ↵ run');
+  if (shell === "bash") {
+    const c = text.indexOf("C=");
+    const span = spans?.find(s => s.start <= c && c < s.end);
+    expect(typeof span?.origin === "number" && span.origin + c - span.start).toBe(source.indexOf("C="));
+  }
+});
+
+function expectStableNames(target: CommandTarget, names: string[], maxWidth: number) {
+  const shown = new Set<string>();
+  for (let width = 1; width <= maxWidth; width++) {
+    const {text} = target.fit(width);
+    expect(visibleWidth(text)).toBeLessThanOrEqual(width);
+    for (const name of names) {
+      if (text.includes(name)) shown.add(name);
+      else expect(shown.has(name), `${width}: ${text}`).toBe(false);
+    }
+  }
+  expect(shown.size).toBe(names.length);
+}
+
+it("keeps the work and known end as setup and longer arguments come into view", () => {
+  const setup = ["set -eo pipefail", ...Array.from({length: 18}, (_, i) => `export V${i}=value`)];
+  const work = '"$chem" -m pytest -q --collect-only tests; sed -n 1,20p tests/conftest.py; rg -n fixtures tests | head -20';
+  const source = [...setup, work].join("\n");
+  const target = new CommandTarget(source);
+  expectStableNames(target, ['"$chem" -m pytest', "sed", "rg", "head"], 180);
+  expect(target.fit(40).text).toMatch(/^\[\+19\] ↵ "\$chem" -m pytest.*; \[\+2\] \| head/);
+  expect(target.fit(65).text).toMatch(/pytest.*; sed.*; rg.* \| head/);
+  expect(target.fit(65).text).toBe(commandPreview(source, 65, "zsh"));
+  expect(target.fit(120).text).toContain("rg -n fixtures tests");
+  expect(target.fit(130).text).toContain("[env×18]");
+});
+
+it.each([
+  ["cd /repo && python -m pytest -q tests/test_x.py 2>&1 | tail -30", 60, "Run the focused tests", /cd.* && python.* \| tail/],
+  ["set -eu\ntmp=$(mktemp -d)\ntrap 'rm -rf \"$tmp\"' EXIT\nnpm ci\nnpm run build --production\nnpm test",
+    80, "Build the release bundle", /trap.* ↵ npm ci.* ↵ npm test/],
+] as const)("fits command names before context arguments in a caption: %s", (command, width, intent, expected) => {
+  const text = joinLine(settledLine({toolName: "bash", display: displayFor("bash", {command}), outputLines: 0,
+    isError: false, metrics: NO_SUMMARY_METRICS, durationMs: 2300, intent, layout: {width}}));
+  expect(text).toMatch(expected);
+  expect(visibleWidth(text)).toBeLessThanOrEqual(width);
+});
+
+it("keeps source visible without guessing what the script does", () => {
+  expect(commandPreview("source ./build.sh && npm test", 18)).toBe("source && npm test");
+  const source = "source ./build.sh && npm ci && npm run build && npm test";
+  expect(commandPreview(source, 46)).toContain("npm run build");
+});
+
+it("does not trade visible work arguments for earlier setup on widening", () => {
+  const source = "set -euo pipefail\nexport CI=1\nLANG=C\npython -m pytest -q; sed -n 1,20p tests/conftest.py; rg -n fixtures tests | head -20";
+  const target = new CommandTarget(source);
+  for (let width = 59; width <= 120; width++) {
+    expect(target.fit(width).text, `width ${width}`).toContain("sed -n 1,20p");
+  }
+  expect(target.fit(120).text).toContain("set -euo pipefail");
+});
+
+it("does not retract a long command name when a gap gains its count or another command", () => {
+  const names = ["first_command_with_a_long_name", "next_command_with_a_long_name", "last_command_with_a_long_name"];
+  expectStableNames(new CommandTarget(names.join("\n")), names, 120);
+});
+
+it.each([["; ", " | "], [";", "|"]])("counts commands and traces the gap between %s and %s", (left, right) => {
+  const source = `runinput${left}A=1; B=2; middle${right}tail\n`;
+  const expected = `runinput${left}[+3]${right}tail`;
+  const {text, spans} = commandPreviewPlan(source, visibleWidth(expected));
+  expect(text).toBe(expected);
+  for (const symbol of [";", "|", "tail", "[+3]"]) {
+    const at = text.indexOf(symbol);
+    const span = spans!.find(s => s.start <= at && at < s.end)!;
+    expect(span.origin === "marker" ? span.origin : span.origin + at - span.start)
+      .toBe(symbol === "[+3]" ? "marker" : source.indexOf(symbol));
+  }
+});
+
+it("marks a missing suffix even when the count would displace the command", () => {
+  expect(commandPreview("pwd && false", 4)).toBe("pwd…");
+  expect(commandPreview("pwd && false", 3)).toBe("pw…");
+  expect(commandPreview("pwd x\nlast-command", 9)).toBe("pwd… [+1]");
 });
 
 it.each(["&&", "||", "|"])("keeps %s across blank lines rather than inventing another stage", (operator) => {
@@ -200,7 +341,7 @@ it("counts known omitted multiline stages and preserves Unicode width limits", (
 
 it("fits a command head with combining marks attached to its separator across resizes", () => {
   const marks = "\u094c\u0301";
-  for (const source of ["x\n" + marks + "y", "x | " + marks.repeat(3) + "y".repeat(40) + "\npwd"]) {
+  for (const source of ["x\n" + marks + "y", "x | " + marks.repeat(3) + "y".repeat(40) + "\npwd", "x|" + marks + "y\npwd"]) {
     const target = new CommandTarget(source);
     const full = source.replace("\n", " ↵ ");
     const exact = visibleWidth(full);
