@@ -1,11 +1,11 @@
 import { expect, it, vi } from "vitest";
-import { Container, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { Container, Text, compositeTuiLine, stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { initTheme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { theme } from "../fixtures/pi-theme.js";
 import { relatedGroupingPolicy } from "../../src/grouping-policy.js";
 import { attachTranscriptPresentation, type NativeToolComponent } from "../../src/wiring.js";
 import { nativeTool, nativeTranscript } from "./fixtures/native-components.js";
-import { ToolNavigation } from "../../src/navigation.js";
+import { navigationComponent, ToolNavigation } from "../../src/navigation.js";
 
 function definition(name: "exec_command" | "write_stdin"): ToolDefinition {
   const key = name === "exec_command" ? "cmd" : "session_id";
@@ -39,6 +39,46 @@ it.each(["exec_command", "write_stdin"] as const)("summarizes %s without receipt
     expect(tool.result).toBe(result);
     expect(tool.toolDefinition).toBe(def);
     expect(def.execute).not.toHaveBeenCalled();
+  } finally { dispose(); }
+});
+
+it.each([
+  ["emoji modifier", "\u{1F3FB}"],
+  ["spacing mark and accent", "\u094c\u0301"],
+])("fits the exit status and navigation label across a color boundary (%s)", (_name, mark) => {
+  initTheme("dark", false);
+  const { root, chat } = nativeTranscript();
+  const def = definition("exec_command");
+  def.parameters = { type: "object", properties: { cmd: { type: "string" }, shell: { type: "string" } },
+    required: ["cmd"] } as ToolDefinition["parameters"];
+  const args = { cmd: `pwd\n${mark}x`, shell: "/bin/bash" };
+  const tool = nativeTool({ name: def.name, id: "exit", args, definition: def });
+  tool.updateResult({ content: [], isError: false, details: { output: "", wall_time_seconds: 1, exit_code: 7 } });
+  chat.addChild(tool);
+
+  const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
+  const navigation = navigationComponent(new ToolNavigation(() => dispose.targets()), {
+    close: vi.fn(), requestRender: vi.fn(), toggleAll: vi.fn(), isBulkToggle: () => false,
+  });
+  try {
+    const row = (width: number) => tool.render(width).join("");
+    const wide = row(120);
+    const end = visibleWidth(wide);
+    expect(stripTerminalSequences(wide)).toContain(`pwd ↵ ${mark}x (exit 7)`);
+    expect(row(end)).toBe(wide);
+
+    const adjacent = compositeTuiLine(wide, "|", end, 1, end + 1);
+    expect(stripTerminalSequences(adjacent)).toBe(stripTerminalSequences(wide) + "|");
+
+    const selected = navigation.render(120)[1]!;
+    const width = visibleWidth(selected);
+    expect(navigation.render(width)[1]).toBe(selected);
+
+    const narrow = navigation.render(width - 1)[1]!;
+    const plain = truncateToWidth(stripTerminalSequences(selected), width - 1);
+    expect(stripTerminalSequences(narrow)).toBe(stripTerminalSequences(plain));
+    expect(visibleWidth(narrow)).toBeLessThan(width);
+    expect(narrow).toContain(theme.getFgAnsi("muted"));
   } finally { dispose(); }
 });
 
@@ -212,10 +252,12 @@ it.each(["bash", "zsh"])("rechecks explicit %s preview evidence and Raw selectio
     purpose = undefined; tool.updateDisplay();
 
     args.shell = "/bin/zsh";
-    args.cmd = "npm test\nrepeat 2 do\nprintf HIDDEN\ndone\nprintf AFTER";
+    args.cmd = "npm test\nrepeat 2 printf HIDDEN\nprintf AFTER";
     tool.updateArgs(args);
     expect(header()).toContain("Ran npm test ↵ repeat […]");
     expect(header()).not.toMatch(/HIDDEN|AFTER/);
+    args.shell = "/bin/bash"; tool.updateArgs(args);
+    expect(header()).toContain("printf AFTER");
     args.shell = `/bin/${shell}`;
     args.cmd = "npm test\nprintf x >>| REDIRECTION_TARGET\nprintf AFTER";
     tool.updateArgs(args);

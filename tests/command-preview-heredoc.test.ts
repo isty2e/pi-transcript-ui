@@ -31,6 +31,21 @@ it.each(examples)("keeps outer structure around confirmed documents: %s", (sourc
   expect(commandPreviewPlan(source, 200).text).toBe(expected);
 });
 
+const continuedTab = "cat <<-END\n\\\n\tEND\n";
+
+it("distinguishes a continued tab from indentation at the start of a zsh heredoc line", () => {
+  const source = continuedTab + "echo BODY\nEND\npwd";
+  expect(commandPreview(source, 80, "bash")).toBe("cat […] ↵ echo BODY ↵ END ↵ pwd");
+  expect(commandPreview(source, 80, "zsh")).toBe("cat […] ↵ pwd");
+  expect(commandPreview("cat <<-END\n\tE\\\nND\npwd", 80, "zsh")).toBe("cat […] ↵ pwd");
+});
+
+it("does not close a zsh loop at a done inside a continued heredoc", () => {
+  const prefix = "pwd\nfor f in a; do\n" + continuedTab + "done\necho BODY\n";
+  expect(commandPreview(prefix + "END\ndone\ngit status", 80, "zsh")).toBe("pwd ↵ for […] ↵ git status");
+  expect(commandPreview(prefix + "git status", 80, "zsh")).toBe("pwd ↵ for […]");
+});
+
 it.each([
   'cat <<EOF\nhidden_command\n EOF\ngit status',
   'cat <<EOF\nhidden_command\nEOF \ngit status',
@@ -129,6 +144,22 @@ it("retains source, word and stage admission bounds", () => {
     expect(visibleWidth(preview)).toBeLessThanOrEqual(80);
   }
 });
+
+for (const shell of ["bash", "zsh"] as const) {
+  it(`matches ${shell} syntax at a tab after an empty continuation`, ({skip}) => {
+    // An unmatched parenthesis is valid only while the shell is still reading body text.
+    const args = shell === "bash" ? ["--noprofile", "--norc", "-n"] : ["-fn"];
+    const probe = spawnSync(shell, args, {input: continuedTab + ")\nEND\npwd\n", timeout: 3000});
+    if (probe.error && "code" in probe.error && probe.error.code === "ENOENT") return skip();
+    expect(probe.error).toBeUndefined();
+    expect(probe.status).not.toBeNull();
+
+    const source = continuedTab + "echo BODY\nEND\npwd\n";
+    expect(spawnSync(shell, args, {input: source, timeout: 3000}).status).toBe(0);
+    const shown = commandPreview(source, 80, shell);
+    expect(shown.includes("echo BODY")).toBe(probe.status !== 0);
+  });
+}
 
 const bashProbe = spawnSync('bash', ['--version'], { timeout: 3000 });
 const bashMissing = bashProbe.error && 'code' in bashProbe.error && bashProbe.error.code === 'ENOENT';

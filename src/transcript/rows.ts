@@ -1,11 +1,12 @@
 import { homedir } from "node:os";
-import { truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import type { Component } from "@earendil-works/pi-tui";
 import { isRecord } from "../intent.ts";
 import { BlockBoundary } from "../block-boundary.ts";
 import type { FileCapabilities } from "../classify.ts";
 import type { GroupingKey } from "../grouping-policy.ts";
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts } from "../display.ts";
-import { captionIndent, captionWidth, paintCaption } from "../caption-text.ts";
+import type { CommandTarget } from "../command-preview.ts";
+import { captionIndent, captionWidth, fitStyledCaption, paintCaption } from "../caption-text.ts";
 import { styleLine, type RowTheme } from "../summary-style.ts";
 import { createNativeSummaryReader, toolSummaryLine, type SummaryPathBase } from "../tool-summary.ts";
 import { consumeMouse, type DisclosureControls, type DisclosureTarget } from "../navigation.ts";
@@ -47,7 +48,7 @@ class SummaryLines implements Component {
     const cached = this.fitted.find(entry => entry.width === width && entry.text.length === text.length &&
       entry.text.every((line, i) => line === text[i]));
     if (cached) return cached.lines;
-    const lines = text.map(line => truncateToWidth(line.replace(/[\r\n\t]/g, " "), width));
+    const lines = text.map(line => fitStyledCaption(line.replace(/[\r\n\t]/g, " "), width));
     this.fitted.unshift({ width, text, lines });
     this.fitted.length = Math.min(this.fitted.length, 2);
     return lines;
@@ -161,13 +162,16 @@ export function decorateTool(tool: NativeToolComponent, context: ToolRowContext)
   };
 
   const summarize = createNativeSummaryReader();
+  let commandTarget: CommandTarget | undefined;
   const currentSummary = (phase = phaseFor(tool), code = readCode(phase)) => {
     const executionObserved = tool.executionStarted === true;
-    return summarize({toolName, request: {args: tool.args, complete: true, source: executionObserved ? "live" : "recorded"},
-      result: tool.result, lifecycle: {kind: "native", phase}, parameters, capabilities, code,
+    const summary = summarize({toolName, request: {args: tool.args, complete: true, source: executionObserved ? "live" : "recorded"},
+      result: tool.result, lifecycle: {kind: "native", phase}, parameters, capabilities, code, previousTarget: commandTarget,
       // Pi's restored and pending cards also carry the viewing directory.
       pathBase: executionObserved && (capabilities.read || capabilities.mutation || toolName === "read")
         ? livePathBase(tool.cwd) : undefined});
+    commandTarget = native.active && summary.display?.target.kind === "command" ? summary.display.target : undefined;
+    return summary;
   };
   let summaryRevision = 0;
   let summaries: { revision: number; width: number; intent: string | undefined; phase: ToolPhase;
@@ -210,7 +214,7 @@ export function decorateTool(tool: NativeToolComponent, context: ToolRowContext)
       const parts = toolSummaryLine(summary, { intent, layout });
       cachedSummary = { revision, width: contentWidth, intent, phase, code, limits: limitsKey, home, parts,
         isError: summary.status === "error", command, durationMs };
-      if (cacheable) { summaries.unshift(cachedSummary); summaries.length = Math.min(summaries.length, 2); }
+      if (cacheable && native.active) { summaries.unshift(cachedSummary); summaries.length = Math.min(summaries.length, 2); }
       else summaries = [];
     }
     return `${indent}${format(cachedSummary.parts)}`;
@@ -277,6 +281,7 @@ export function decorateTool(tool: NativeToolComponent, context: ToolRowContext)
 
   function release(): CleanupOutcome {
     if (codeParent?.onSummaryChange === codeChanged) codeParent.onSummaryChange = () => {};
+    commandTarget = undefined;
     summaries = [];
     return combineCleanup([native.release(), attemptCleanup("command colorizer", () => row.dispose())]);
   }

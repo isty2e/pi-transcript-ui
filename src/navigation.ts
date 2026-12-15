@@ -1,4 +1,5 @@
-import { matchesKey, truncateToWidth, type Component, type Container, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { matchesKey, type Component, type Container, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { fitStyledCaption } from "./caption-text.ts";
 
 export interface DisclosureTarget {
   readonly kind: "group" | "item";
@@ -106,7 +107,7 @@ export function navigationComponent(navigation: ToolNavigation, options: {
       const rows = targets.slice(start, start + 7).map((target) => `${target === selected ? "> " : "  "}${target.label}`);
       return ["Tool navigation — ↑↓ select · → open/enter · ← close/parent", ...rows,
         targets.length ? `${index + 1}/${targets.length} · Enter/Space toggle · Esc return` : "No tool rows · Esc return"]
-        .map((line) => truncateToWidth(line, Math.max(0, width)));
+        .map(line => fitStyledCaption(line, width));
     },
     handleInput(data) {
       if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c")) { options.close(); return; }

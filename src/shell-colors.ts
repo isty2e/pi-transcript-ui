@@ -1,6 +1,6 @@
 import { highlightCode, type Theme, type ThemeColor } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
-import { COMMAND_SOURCE_LIMIT, commandPreviewPlan, type CommandPreviewPlan } from "./command-preview.ts";
+import { COMMAND_SOURCE_LIMIT, type CommandPreviewPlan } from "./command-preview.ts";
 import type { CommandSpan } from "./display.ts";
 
 type Palette = { getFgAnsi?: Theme["getFgAnsi"] };
@@ -83,7 +83,7 @@ export function createCommandColorizer(highlight: (source: string) => string = s
         key = tokens.map(token => fg(token)).join("|");
         if (last?.source === input.source && last.palette === key && last.width === input.width && last.raw === raw) return last.result;
         if (styles && (styles.source !== input.source || styles.palette !== key)) clear();
-        const plan = commandPreviewPlan(input.source, input.width);
+        const {plan} = input;
         if (!plan.spans || plan.text !== stripTerminalSequences(raw)) { clear(); return remember(input, key, raw, raw); }
         if (plan.spans.some(span => typeof span.origin === "number") && !styles) {
           styles = { source: input.source, palette: key, runs: colorRuns(input.source, highlight(input.source)) };

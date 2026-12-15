@@ -1,6 +1,6 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { activityBreakdown, captionActivity, countActivities, quantity, type CaptionActivity } from "./activity-counts.ts";
-import { captionRoom, captionText, captionWidth, compactCaption, fitCaptionStatus, truncateCaption } from "./caption-text.ts";
+import { attachedWidth, captionRoom, captionText, captionWidth, compactCaption, fitCaptionStatus, truncateAttached, truncateCaption } from "./caption-text.ts";
 import { activityVerb, changeText, failureText, foldedMemberLine, joinLine, pluralLines, requestedPatchText, targetText,
   type CountedChange, type DisplayLimits, type DisplayTarget, type LineParts } from "./display.ts";
 import type { ToolSummary } from "./tool-summary.ts";
@@ -88,7 +88,7 @@ function commonNonFileTarget(members: readonly GroupMemberSummary[]): DisplayTar
     switch (target.kind) {
       case "path": return other?.kind === "path" && target.path === other.path;
       case "query": return other?.kind === "query" && target.query === other.query;
-      case "command": return other?.kind === "command" && target.command === other.command && target.shell === other.shell;
+      case "command": return other?.kind === "command" && target.matches(other);
       case "opaque-command": return other?.kind === "opaque-command" && target.command === other.command;
       default: return false;
     }
@@ -167,7 +167,7 @@ function activityHeading(phrases: readonly ActivityPhrase[], marker: string, bod
   let remaining = captionRoom(room, bare);
   const subjects = phrases.map(({subject: available, calls}) => {
     const fitted = typeof available === "string" ? available
-      : available && remaining > 1 ? targetText(available, limits, remaining - 1) : "";
+      : available && remaining > 1 ? targetText(available, limits, remaining - 1, "attached") : "";
     const subject = fitted && fitted !== "…" ? fitted : undefined;
     const text = subject ? " " + subject : calls ? ` (${calls})` : "";
     const size = visibleWidth(text);
@@ -177,10 +177,10 @@ function activityHeading(phrases: readonly ActivityPhrase[], marker: string, bod
   });
 
   const headingRoom = captionRoom(remaining, PHRASE_SEPARATOR);
-  const prefix = override && headingRoom > 0 ? truncateCaption(override, headingRoom) : "";
+  const prefix = override && headingRoom > 0 ? truncateAttached(override, headingRoom) : "";
   const label = prefix && prefix !== "…" ? prefix + PHRASE_SEPARATOR : "";
   const action = label + phrases[0]!.verb;
-  remaining = captionRoom(remaining, label);
+  remaining -= attachedWidth(label);
 
   let rest = "";
   const changes: NonNullable<LineParts["changes"]>[number][] = [];
@@ -240,7 +240,7 @@ export function groupSummary({members, expanded, heading, width: available, limi
     change = appliedChanges(members);
     if (kind === "Edit" && change?.counted === counts.total && comparableFiles(members) === 1) {
       const first = members[0]?.display?.target;
-      const target = first?.kind === "path" ? targetText(first, limits, width) : "";
+      const target = first?.kind === "path" ? targetText(first, limits, width, "attached") : "";
       if (target) subject = `${breakdown} · ${target}`;
     }
     if (change) detail = changeText(change);
@@ -274,7 +274,7 @@ export function groupSummary({members, expanded, heading, width: available, limi
     if (override) {
       const room = captionRoom(width, joinLine(row(` · ${text}`)));
       if (room > 0) {
-        const shortened = row(`${truncateCaption(override, room)} · ${text}`);
+        const shortened = row(`${truncateAttached(override, room)} · ${text}`);
         if (fits(shortened)) return shortened;
       }
     }

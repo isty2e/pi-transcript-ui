@@ -104,7 +104,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     activityChanged(scope) {
       if (groups.needsPublication(scope)) activityDirty = true;
     },
-    describe(record, {input, request, parameters: schema}, parentFinal, activity) {
+    describe(record, {input, request, parameters: schema}, parentFinal, activity, previousTarget) {
       const args = request?.args;
       const result = activity?.code
         ? input && record.status !== "running" ? {...input.result, isError: record.status === "error"} : undefined
@@ -114,7 +114,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       const caps: FileCapabilities = { mutation, read, patch };
       const nativeCode = !mutation && !read && !patch ? codemodeSummary({toolName: record.name, args, result,
         phase: record.status === "running" && !parentFinal && !result ? "running" : "settled"}) : undefined;
-      const summary = interpretToolSummary({toolName: record.name, request, result, parameters: schema, capabilities: caps,
+      const summary = interpretToolSummary({toolName: record.name, request, result, parameters: schema, capabilities: caps, previousTarget,
         code: activity?.code ?? (nativeCode ? {activity: nativeCode, outcome: undefined} : undefined), recordedDurationMs: record.durationMs,
         pathBase: input && (read || mutation || record.name === "read") ? livePathBase(input.cwd) : undefined,
         lifecycle: {kind: "activity", status: record.status, parentFinal}, preview: record.preview,

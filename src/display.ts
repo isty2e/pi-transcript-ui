@@ -2,13 +2,13 @@
 
 import { visibleWidth } from "@earendil-works/pi-tui";
 
-import { captionRoom, captionText, captionWidth, compactCaption, CAPTION_PREVIEW_WIDTH, DEFAULT_CAPTION_LIMIT, fitCaptionStatus,
-  truncateCaption as clip, type CaptionWidth } from "./caption-text.ts";
+import { attachedWidth, captionRoom, captionText, captionWidth, compactCaption, CAPTION_PREVIEW_WIDTH, DEFAULT_CAPTION_LIMIT,
+  fitCaptionStatus, truncateAttached, truncateCaption as clip, type CaptionPlacement, type CaptionWidth } from "./caption-text.ts";
 import type { FileRead } from "./read-body.ts";
 import type { SummaryMetrics } from "./tool-metrics.ts";
 import type { EditDelta } from "./edit-delta.ts";
 import { fileMutationTarget, type FileMutation } from "./file-mutation.ts";
-import { commandPreview, type CommandPreviewMode } from "./command-preview.ts";
+import { CommandTarget, type CommandPreviewMode, type CommandPreviewPlan } from "./command-preview.ts";
 import { pathPreview } from "./path-preview.ts";
 import { summarizePatchRequest, type PatchRequest, type RequestedPatchSummary } from "./patch-request.ts";
 import type { CodemodeSummary } from "./codemode/summary.ts";
@@ -40,9 +40,13 @@ const callLabels: ReadonlyMap<string, string> = new Map([
   ["exec", "Exec"], ["codemode", "Code"],
 ]);
 
-export interface CommandSpan {
+interface FittedCommand {
   readonly source: string;
   readonly width: number;
+  readonly plan: CommandPreviewPlan;
+}
+
+export interface CommandSpan extends FittedCommand {
   readonly offset: number;
   readonly length: number;
 }
@@ -72,7 +76,7 @@ export type DisplayTarget =
   | Readonly<{ kind: "none" }>
   | Readonly<{ kind: "path"; path: string }>
   | Readonly<{ kind: "query"; query: string }>
-  | Readonly<{ kind: "command"; command: string; shell?: "powershell" | "zsh" }>
+  | CommandTarget
   | Readonly<{ kind: "opaque-command"; command: string }>
   | Readonly<{ kind: "patch-request"; request: RequestedPatchSummary }>;
 
@@ -120,7 +124,7 @@ function bashDisplay(args: unknown, shell: "bash" | "powershell" = "bash"): Tool
   const command = fields === null ? undefined : optString(fields, "command");
   if (command === undefined) return null;
   if (firstLineOf(command).trim().length === 0) return null;
-  return { action: "Run", target: { kind: "command", command, ...(shell === "powershell" ? { shell } : {}) } };
+  return { action: "Run", target: new CommandTarget(command, shell) };
 }
 
 function grepDisplay(args: unknown): ToolDisplay | null {
@@ -178,9 +182,17 @@ export function displayFor(toolName: unknown, args: unknown, capability?: FileMu
   }
 }
 
+function fitCommand(target: Extract<DisplayTarget, {kind: "command" | "opaque-command"}>,
+  limits: Readonly<Partial<DisplayLimits>>, budget: number, placement: CaptionPlacement): FittedCommand {
+  const width = Math.min(budget, limits.commandMaxWidth ?? DEFAULT_DISPLAY_LIMITS.commandMaxWidth);
+  const plan = target.kind === "command" ? target.fit(width, limits.commandPreview, placement)
+    : new CommandTarget(target.command).fit(width, "raw", placement);
+  return {source: target.command, width, plan};
+}
+
 /** Render the target back to its display text. */
 export function targetText(target: DisplayTarget, limits: Readonly<Partial<DisplayLimits>> = DEFAULT_DISPLAY_LIMITS,
-  width = Infinity): string {
+  width = Infinity, placement: CaptionPlacement = "standalone"): string {
   if (width <= 0) return "";
   const automatic = (limits.rowMaxWidth ?? DEFAULT_CAPTION_LIMIT) === "auto";
   const targetWidth = automatic && Number.isFinite(width) ? width : Math.min(CAPTION_PREVIEW_WIDTH, width);
@@ -188,27 +200,23 @@ export function targetText(target: DisplayTarget, limits: Readonly<Partial<Displ
     case "none":
       return "";
     case "path":
-      return pathPreview(target.path, targetWidth);
+      return pathPreview(target.path, targetWidth, placement);
     case "patch-request": {
       const { targetCount, single: entry } = target.request;
       if (!entry) return clip(`${targetCount} targets`, width);
       const source = compactHome(entry.path);
-      if (entry.moveTo === undefined) return pathPreview(source, targetWidth);
+      if (entry.moveTo === undefined) return pathPreview(source, targetWidth, placement);
 
       const half = Math.max(0, Math.floor((targetWidth - 3) / 2));
       const destination = compactHome(entry.moveTo);
-      return clip(`${pathPreview(source, half)} → ${pathPreview(destination, half)}`, targetWidth);
+      return clip(`${pathPreview(source, half, placement)} → ${pathPreview(destination, half, "attached")}`, targetWidth);
     }
     case "query":
       return automatic ? clip(`"${captionText(target.query)}"`, targetWidth)
         : clip(`"${clip(captionText(target.query), CAPTION_PREVIEW_WIDTH)}"`, width);
+    case "command":
     case "opaque-command":
-    case "command": {
-      const available = Math.min(width, limits.commandMaxWidth ?? DEFAULT_DISPLAY_LIMITS.commandMaxWidth);
-      return target.kind === "command"
-        ? commandPreview(target.command, available, target.shell, limits.commandPreview)
-        : commandPreview(target.command, available, undefined, "raw");
-    }
+      return fitCommand(target, limits, width, placement).plan.text;
   }
 }
 
@@ -267,10 +275,10 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
   const format = toolRow?.captionFormat ?? "activity";
   const verb = display ? activityVerb(display.action, phase, options.neutral) : toolName;
   const callName = display?.action === "Patch" ? editVerbs.pending : display ? callLabels.get(toolName) ?? toolName : toolName;
-  const action = clip(captionText(format === "call" ? callName : options.action ?? verb).trim() || "Tool", actionBudget);
+  const action = truncateAttached(captionText(format === "call" ? callName : options.action ?? verb).trim() || "Tool", actionBudget);
   const target = display?.target.kind !== "none" ? display?.target : undefined;
   const asCall = format === "call" && target !== undefined;
-  const afterAction = captionRoom(available, action + ending);
+  const afterAction = available - attachedWidth(action + ending);
   const childStatus = fitCaptionStatus(childStatuses, afterAction);
   const detailBudget = captionRoom(afterAction, childStatus);
   const proposedDetail = typeof detailValue === "function" ? detailValue(detailBudget) : detailValue;
@@ -283,11 +291,18 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
   const initialBudget = captionRoom(optionalRoom, delimiters);
   const preview = options.preview ? captionText(options.preview) : "";
   // A recorded preview occupies the target slot but is not a request or a command.
-  const fitTarget = (budget: number): string => budget <= 0 ? ""
-    : preview ? clip(preview, budget) : target ? targetText(target, limits, budget) : "";
+  const fitTarget = (budget: number): {text: string; command?: FittedCommand} => {
+    if (budget <= 0) return {text: ""};
+    if (preview) return {text: truncateAttached(preview, budget)};
+    if (target?.kind !== "command" && target?.kind !== "opaque-command") {
+      return {text: target ? targetText(target, limits, budget, "attached") : ""};
+    }
+    const command = fitCommand(target, limits, budget, "attached");
+    return {text: command.plan.text, command};
+  };
   const initialTarget = fitTarget(initialBudget);
-  const targetColumns = visibleWidth(initialTarget);
-  const visibleTarget = initialTarget ? targetColumns + delimiters.length : 0;
+  const targetColumns = attachedWidth(initialTarget.text);
+  const visibleTarget = initialTarget.text ? targetColumns + delimiters.length : 0;
   const recognizableTarget = Math.min(visibleTarget, PREFERRED_TARGET_COLUMNS + delimiters.length);
 
   const duration = !running && limits.toolDuration && durationMs !== undefined ? " (" + toolDurationText(durationMs) + ")" : "";
@@ -295,11 +310,11 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
   const afterTiming = captionRoom(optionalRoom, timing);
   const reserve = Math.min(visibleTarget, Math.max(recognizableTarget, Math.ceil(afterTiming / 2)));
   const intentBudget = Math.min(limits.intentMaxWidth, Math.max(0, afterTiming - reserve - 3));
-  const shownIntent = intent && intentBudget > 0 ? clip(captionText(intent).trim(), intentBudget) : "";
+  const shownIntent = intent && intentBudget > 0 ? truncateAttached(captionText(intent).trim(), intentBudget) : "";
   const tail = shownIntent && shownIntent !== "…" ? " — " + shownIntent : "";
   const targetBudget = captionRoom(afterTiming, tail + delimiters);
   const paintBudget = targetColumns <= targetBudget ? initialBudget : targetBudget;
-  const shownTarget = paintBudget === initialBudget ? initialTarget : fitTarget(paintBudget);
+  const {text: shownTarget, command} = paintBudget === initialBudget ? initialTarget : fitTarget(paintBudget);
   const head = shownTarget ? beforeTarget + shownTarget + afterTarget : "";
 
   const accent: LineParts["accent"] = custom ? {
@@ -312,9 +327,8 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
   } : options.failure ? {kind: "failed-summary"} : options.neutral ? {kind: "muted-marker"} : undefined;
   return { marker, action, rest: head + outcome + timing + tail + ending,
     ...(accent ? {accent} : {}),
-    ...(shownTarget && !options.preview && target?.kind === "command" && target.shell === undefined && limits.commandPreview === "compact"
-      ? { command: { source: target.command, width: Math.min(paintBudget, limits.commandMaxWidth),
-        offset: beforeTarget.length, length: shownTarget.length } } : {}),
+    ...(shownTarget && command?.plan.spans
+      ? { command: { ...command, offset: beforeTarget.length, length: shownTarget.length } } : {}),
     ...(tail ? { intent: { offset: head.length + outcome.length + timing.length, length: tail.length } } : {}),
     ...(detail && options.delta ? { changes: [{ ...options.delta, offset: head.length + 2 }] } : {}) };
 }
@@ -379,7 +393,7 @@ export function recordedActivityLine(name: string, preview: string | undefined, 
 export function shellSessionDisplay(summary: ShellSessionSummary): ToolDisplay {
   const target: DisplayTarget = summary.action !== "Run" ? { kind: "none" }
     : !summary.commandSyntax ? { kind: "opaque-command", command: summary.command }
-    : { kind: "command", command: summary.command, ...(summary.commandSyntax === "zsh" ? { shell: summary.commandSyntax } : {}) };
+    : new CommandTarget(summary.command, summary.commandSyntax);
 
   return {action: summary.action, target};
 }

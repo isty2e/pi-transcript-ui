@@ -260,7 +260,8 @@ Shell settings such as `set` are displayed as ordinary commands, not hidden or c
 | `$(…)` | Command-substitution contents were omitted |
 | `${…}` | A named parameter expansion was abbreviated |
 | `cat […]` | A confirmed heredoc was omitted, or the command has an unsupported remainder |
-| `if […]` | The conditional body is not shown |
+| `if […]`, `for […]`, `while […]`, `until […]` | Compact omitted the block, or the rest of the command if it could not identify the end of the block |
+| `{ […] }` | A group of commands was abbreviated |
 | `[+N]` | Exactly N more known outer commands or blocks did not fit |
 | `[more]` | More syntax was omitted, but the full omitted command count is unknown |
 | `…` | Text was clipped to fit |
@@ -284,6 +285,23 @@ With enough space, the preview is:
 Ran cd foo && python […] | grep -i "bar" ↵ git status
 ```
 
-When Compact confirms the end of an `if` block, it abbreviates the block and can show what follows: `Ran npm test ↵ if […] ↵ git diff --check`. When a boundary is unclear or the preview reaches its scan limit, it can still show the confirmed prefix without counting the rest. See the [command preview specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/command-previews/spec.md) for the supported syntax.
+Compact can show a single-line command in full when it fits, including the body of a loop or conditional.
+
+When shortening a command, Compact counts each brace group, conditional (`if`) or loop (`for`, `while`, `until`) as one block if it can identify the end. Braces inside an argument such as `src/{lib,bin}` stay part of the word. Compact does not expand it.
+
+For example:
+
+```bash
+for item in *.log; do wc -l "$item"; done | sort -n
+git status
+```
+
+With enough space, the preview keeps both the pipeline and the command after it:
+
+```text
+Ran for […] | sort -n ↵ git status
+```
+
+If Compact cannot confirm where a block ends, for example in an arithmetic `for ((…))` loop, it can show the confirmed prefix without counting the rest. See the [command preview specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/command-previews/spec.md) for the supported syntax.
 
 Choose **Raw** in [command preview settings](settings.md#command-preview) to show the first line without compact transformations. PowerShell uses first-line previews in either mode.
