@@ -10,18 +10,19 @@ export interface RowTheme {
   fg(style: "error" | "success" | "toolDiffAdded" | "toolDiffRemoved" | "thinkingText", text: string): string;
 }
 
-export function styleGroup(theme: RowTheme, input: Parameters<typeof groupView>[0]): string[] {
+export type ColorCommand = (command: CommandSpan, text: string, theme: RowTheme) => string;
+
+export function styleGroup(theme: RowTheme, input: Parameters<typeof groupView>[0], colorCommand?: ColorCommand): string[] {
   const {title, preview} = groupView(input);
   const heading = styleLine(theme, title);
-  if (input.appearance !== "claude") return [heading, ...preview.map(parts => styleLine(theme, parts))];
+  if (input.appearance !== "claude") return [heading, ...preview.map(parts => styleLine(theme, parts, colorCommand))];
 
   const foreground = theme.getFgAnsi?.("thinkingText") ?? "";
   // Resume the subdued foreground after a highlighted failure or change count.
   return [theme.fg("thinkingText", heading.replace(/\x1b\[(?:22;)?39m/g, reset => reset + foreground))];
 }
 
-export function styleLine(theme: RowTheme, parts: LineParts,
-  colorCommand?: (command: CommandSpan, text: string, theme: RowTheme) => string): string {
+export function styleLine(theme: RowTheme, parts: LineParts, colorCommand?: ColorCommand): string {
   const accent = parts.accent;
   const fullError = accent?.kind === "failed-summary";
   const custom = accent?.kind === "custom-failure" ? accent : undefined;

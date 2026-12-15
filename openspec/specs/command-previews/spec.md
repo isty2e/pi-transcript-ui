@@ -93,14 +93,26 @@ A confirmed outer heredoc SHALL omit the body and closing delimiter from the pre
 - **WHEN** a requested zsh command uses a name whose meaning depends on a runtime alias or options
 - **THEN** the preview describes requested outer syntax only; it does not expand aliases or apply those options
 
-### Requirement: Limit syntax color to supported Bash preview regions
+### Requirement: Color Compact Bash and zsh previews by role
 
-Compact Bash MAY use Pi syntax colors for verified original regions and muted color for generated markers. Raw, zsh and opaque source SHALL NOT acquire Bash syntax colors. Failed rows SHALL retain their error appearance.
+Compact Bash and zsh command rows SHALL use Pi syntax colors for verified source text when available. Recognized outer separators SHALL use the theme’s operator color and generated omissions the muted color, whether the command fits or is shortened. Failure emphasis takes precedence. Raw, PowerShell and opaque requests SHALL NOT receive shell colors. If highlighting cannot be applied safely, the preview SHALL retain its plain text and width.
 
 #### Scenario: An explicit zsh command is compacted
 
-- **WHEN** the preview compacts an explicit zsh command
-- **THEN** it does not use Bash syntax colors
+- **WHEN** an explicit zsh command is shown in Compact mode
+- **THEN** it uses the same color roles as Bash, with syntax highlighting for the selected shell
+
+#### Scenario: Literal punctuation resembles an outer separator
+
+- **WHEN** a Compact row shows `echo 'a|b' && test -f x || echo done; cat x | head`
+- **THEN** the outer `&&`, `||`, `;` and `|` use the operator color
+- **AND** the quoted pipe retains its source highlighting
+
+#### Scenario: Shortening a multiline sequence
+
+- **WHEN** a Compact preview shows a line break as `↵` and skipped commands as `[+2]`
+- **THEN** the arrow uses the operator color and the count uses the muted color
+- **AND** any unverified text in the abbreviated tail stays plain
 
 ### Requirement: Reuse command analysis across resizes
 

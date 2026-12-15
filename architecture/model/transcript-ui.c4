@@ -84,7 +84,7 @@ model {
     rows -> mountedOrder 'Reconciles before drawing, navigation or disclosure and supplies observed copy provenance'
     mountedOrder -> native 'Reads native chat slots and distinguishes tool cards from other entries'
     mountedOrder -> code.items 'Prepares a Code scope and substitutes its slot only while it can present the card'
-    rows -[publicApi]-> pi.tui 'Uses native text, theme and Bash syntax highlighting'
+    rows -[publicApi]-> pi.tui 'Uses native text, theme and syntax highlighting for Bash and zsh'
     rows -> grouping 'Resolves tool roles and retained Code boundaries, then steps through adjacent runs'
     rows -> blockBoundaries 'Declares direct block starts and group continuations'
     rows -> summaries 'Supplies tool evidence, display policy and columns inside the shared transcript inset'

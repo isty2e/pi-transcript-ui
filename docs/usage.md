@@ -279,7 +279,9 @@ Setup includes assignments, `export` commands that assign values, and option cha
 
 Slash-shaped arguments can be shortened even when they are not filesystem paths. A preview shows requested syntax, not which branches actually executed. It is not a copyable replacement command. Neither mode is secret redaction; sensitive argument values may remain visible.
 
-Compact Bash previews use Pi's syntax colors from the original command; generated markers use the theme's muted color. Coloring is best effort: retained text with verified original-source positions keeps its syntax colors, while opaque regions remain plain. Oversized or control-bearing commands and unsupported highlighting output can still leave the whole preview uncolored. Failed rows keep their error color. Zsh, Raw and PowerShell previews do not apply shell syntax colors.
+Compact uses Pi's syntax colors for Bash and zsh. The theme's operator color marks `;`, `&&`, `||`, `|` and `↵` between commands. In `echo 'a | b' | head`, the first pipe keeps the string color and the second takes the operator color. Omission markers such as `[+2]` and `…` use the muted color. Error highlighting takes precedence.
+
+Text that Compact can't match to the original command stays plain. Very long commands, control characters or unsupported highlighting output can leave the whole preview uncolored. Raw and PowerShell previews never use shell syntax colors.
 
 Confirmed heredocs are omitted locally, so their surrounding commands remain visible. For example:
 

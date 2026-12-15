@@ -41,12 +41,12 @@ const callLabels: ReadonlyMap<string, string> = new Map([
 ]);
 
 interface FittedCommand {
-  readonly source: string;
   readonly width: number;
   readonly plan: CommandPreviewPlan;
 }
 
 export interface CommandSpan extends FittedCommand {
+  readonly target: CommandTarget;
   readonly offset: number;
   readonly length: number;
 }
@@ -187,7 +187,7 @@ function fitCommand(target: Extract<DisplayTarget, {kind: "command" | "opaque-co
   const width = Math.min(budget, limits.commandMaxWidth ?? DEFAULT_DISPLAY_LIMITS.commandMaxWidth);
   const plan = target.kind === "command" ? target.fit(width, limits.commandPreview, placement)
     : new CommandTarget(target.command).fit(width, "raw", placement);
-  return {source: target.command, width, plan};
+  return {width, plan};
 }
 
 /** Render the target back to its display text. */
@@ -347,8 +347,8 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
   } : options.failure ? {kind: "failed-summary"} : options.neutral ? {kind: "muted-marker"} : undefined;
   return { marker, action, rest: head + outcome + timing + tail + ending,
     ...(accent ? {accent} : {}),
-    ...(shownTarget && command?.plan.spans
-      ? { command: { ...command, offset: beforeTarget.length, length: shownTarget.length } } : {}),
+    ...(shownTarget && command?.plan.spans && target?.kind === "command"
+      ? { command: { ...command, target, offset: beforeTarget.length, length: shownTarget.length } } : {}),
     ...(tail ? { intent: { offset: head.length + outcome.length + timing.length, length: tail.length } } : {}),
     ...(detail && options.delta ? { changes: [{ ...options.delta, offset: head.length + 2 }] } : {}) };
 }

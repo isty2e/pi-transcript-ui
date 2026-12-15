@@ -2,7 +2,6 @@ import { expect, it } from "vitest";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { shellSessionSummary } from "../src/shell-session-summary.js";
 import { displayFor, joinLine, runningLine, shellSessionLine, targetText } from "../src/display.js";
-import { styleLine } from "../src/summary-style.js";
 
 const schema = (name: string, extras: Record<string, unknown> = {}) => ({ type: "object",
   properties: { [name === "exec_command" ? "cmd" : "session_id"]: { type: name === "exec_command" ? "string" : "number" },
@@ -69,14 +68,12 @@ it("honors Raw rather than forcing Compact for a known Bash executable", () => {
 
 it.each(["zsh", "/bin/zsh", "/usr/local/bin/zsh", "/opt/homebrew/bin/zsh", "/nix/store/custom/bin/zsh",
   "/Volumes/Custom Tools/bin/zsh", "zsh.exe", "C:\\Program Files\\zsh\\zsh.exe"])(
-  "uses plain zsh Compact rather than Bash coloring for explicit executable %j", shell => {
+  "selects zsh highlighting only in Compact mode for explicit executable %j", shell => {
     const summary = summarize("exec_command", { cmd: chain, shell }, undefined, schema("exec_command", { shell: { type: "string" } }))!;
     const layout = { width: 72 };
     const parts = shellSessionLine(summary, false, "running", { layout });
     expect(joinLine(parts)).toMatch(/&&.*\|\|.*\|/);
-    const color = () => { throw Error("Bash colorizer must not parse zsh"); };
-    const theme = { bold: (text: string) => text, fg: (_color: string, text: string) => text };
-    expect(styleLine(theme, parts, color)).toBe(joinLine(parts));
+    expect(parts.command?.target.compactSyntax()).toBe("zsh");
     expect(shellSessionLine(summary, false, "running", { layout: { ...layout, limits: { commandPreview: "raw" } } }))
       .toEqual(rawExecLine(chain, 72));
   },

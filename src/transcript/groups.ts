@@ -1,11 +1,13 @@
 import type { Component } from "@earendil-works/pi-tui";
 import { GROUP_BARRIER, stepAdjacentRun, type GroupingRole } from "../adjacent-runs.ts";
 import { captionIndent } from "../caption-text.ts";
+import type { CommandTarget } from "../command-preview.ts";
 import type { CodemodeScope, PromotedToolRow } from "../codemode/view.ts";
 import type { GroupMemberSummary } from "../group-summary.ts";
 import { retainedCodeRole, type GroupingPolicy, type GroupingKey, type ToolGroupingRole } from "../grouping-policy.ts";
 import type { DisclosureControls } from "../navigation.ts";
-import { styleGroup } from "../summary-style.ts";
+import { createCommandColorizer } from "../shell-colors.ts";
+import { styleGroup, type ColorCommand } from "../summary-style.ts";
 import type { TranscriptAppearance } from "../transcript-appearance.ts";
 import { isTool, type NativeToolComponent } from "./native-tool.ts";
 import { ToolGroup, type GroupMember, type ToolDecoration, type RowOptions } from "./rows.ts";
@@ -26,11 +28,22 @@ export function transcriptGroups({options, policy, controls, appearance, decorat
   const promotedGroups = new Map<PromotedToolRow, ToolGroup | null>();
   const retainedCode = new Set<NativeToolComponent>();
 
+  let previewColors: WeakMap<CommandTarget, ReturnType<typeof createCommandColorizer>> | undefined = new WeakMap();
+  const colorPreview: ColorCommand = (command, text, theme) => {
+    if (!previewColors) return text;
+    let colors = previewColors.get(command.target);
+    if (!colors) {
+      colors = createCommandColorizer();
+      previewColors.set(command.target, colors);
+    }
+    return colors.format(command, text, theme);
+  };
+
   const renderGroup = (key: GroupingKey, members: readonly GroupMemberSummary[], expanded: boolean, width: number, indent = 0) => {
     const style = appearance();
     const columns = captionIndent(width, indent);
     const lines = styleGroup(options.getTheme(), { members, expanded, heading: policy.headings?.get(key),
-      width: width - columns, appearance: style.preset, toolRows: style.toolRows, limits: options.displayLimits });
+      width: width - columns, appearance: style.preset, toolRows: style.toolRows, limits: options.displayLimits }, colorPreview);
     const padding = " ".repeat(columns);
     return columns ? lines.map(line => padding + line) : lines;
   };
@@ -169,6 +182,7 @@ export function transcriptGroups({options, policy, controls, appearance, decorat
     endRun() { run = null; },
     reset() {
       run = null;
+      previewColors = undefined;
       promotedSlots.clear(); promotedGroups.clear(); retainedCode.clear();
     },
   };

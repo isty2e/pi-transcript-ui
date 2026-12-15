@@ -3,6 +3,7 @@ import { initTheme, highlightCode, createBashToolDefinition } from "@earendil-wo
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { theme } from "../fixtures/pi-theme.js";
 import { relatedGroupingPolicy } from "../../src/grouping-policy.js";
+import { resolveAppearance } from "../../src/transcript-appearance.js";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
 import * as shellColors from "../../src/shell-colors.js";
 import { nativeTool, nativeTranscript } from "./fixtures/native-components.js";
@@ -69,6 +70,26 @@ it.each([
   const reference = fixture(false), trial = fixture(true);
   try { for (const width of [1, 12, 48, 120]) expect(trial.tool.render(width)).toEqual(reference.tool.render(width)); }
   finally { trial.detach(); reference.detach(); }
+});
+
+it("keeps separator colors on folded command captions without overriding error emphasis", () => {
+  initTheme("dark");
+  const {root, chat} = nativeTranscript();
+  for (const id of ["ok", "error"]) {
+    const tool = nativeTool({name: "bash", id, args: {command: `echo ${id} && pwd`}, definition: createBashToolDefinition("/tmp")});
+    tool.updateResult({content: [], isError: id === "error"});
+    chat.addChild(tool);
+  }
+  const detach = attachTranscriptPresentation(root, {getTheme: () => theme, requestRender: vi.fn(),
+    grouping: relatedGroupingPolicy({bash: "explore"}), appearance: resolveAppearance({messageAppearance: "codex", toolRowStyle: "pi"})});
+  try {
+    const lines = chat.render(100);
+    const row = (id: string) => lines.find(line => stripTerminalSequences(line).includes(`echo ${id} && pwd`));
+    expect(stripTerminalSequences(row("ok")!)).toContain("└");
+    expect(row("ok")).toContain(theme.getFgAnsi("syntaxOperator") + "&&");
+    expect(row("error")).toContain(theme.getFgAnsi("error"));
+    expect(row("error")).toContain("echo error && pwd");
+  } finally { detach(); }
 });
 
 it("preserves row whitespace across color boundaries and at the trailing edge", () => {
