@@ -238,6 +238,21 @@ export function pluralLines(count: number): string {
 
 const PREFERRED_TARGET_COLUMNS = 24;
 
+function intentTail(purpose: string, columns: number): string {
+  const shown = purpose && columns > 0 ? truncateAttached(purpose, columns) : "";
+  return shown && shown !== "…" ? " — " + shown : "";
+}
+
+function compactCommandBudget(room: number, delimiters: number, durationWidth: number, purposeWidth: number): number {
+  // At the timing threshold, hold the command's share until the whole token fits beside it.
+  const threshold = PREFERRED_TARGET_COLUMNS + delimiters + durationWidth;
+  const shared = Math.min(room, Math.max(threshold, room - durationWidth));
+  const available = Math.max(0, shared - delimiters);
+
+  // Split against the capped purpose, not the space left after clipping a wide character.
+  return Math.min(available, Math.max(PREFERRED_TARGET_COLUMNS, Math.ceil(shared / 2), available - purposeWidth));
+}
+
 interface SummaryPartsOptions {
   readonly failure?: boolean | undefined;
   readonly neutral?: boolean | undefined;
@@ -288,7 +303,6 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
   const beforeTarget = asCall ? "(" : " ", afterTarget = asCall ? ")" : "";
   const optionalRoom = captionRoom(detailBudget, detail);
   const delimiters = beforeTarget + afterTarget;
-  const initialBudget = captionRoom(optionalRoom, delimiters);
   const preview = options.preview ? captionText(options.preview) : "";
   // A recorded preview occupies the target slot but is not a request or a command.
   const fitTarget = (budget: number): {text: string; command?: FittedCommand} => {
@@ -300,21 +314,27 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
     const command = fitCommand(target, limits, budget, "attached");
     return {text: command.plan.text, command};
   };
+
+  const duration = !running && limits.toolDuration && durationMs !== undefined ? " (" + toolDurationText(durationMs) + ")" : "";
+  const durationWidth = visibleWidth(duration);
+  const purpose = intent ? captionText(intent).trim() : "";
+  const compact = !preview && target?.kind === "command" && target.compactSyntax(limits.commandPreview) !== undefined;
+  const initialBudget = compact
+    ? compactCommandBudget(optionalRoom, delimiters.length, durationWidth, visibleWidth(intentTail(purpose, limits.intentMaxWidth)))
+    : captionRoom(optionalRoom, delimiters);
   const initialTarget = fitTarget(initialBudget);
   const targetColumns = attachedWidth(initialTarget.text);
   const visibleTarget = initialTarget.text ? targetColumns + delimiters.length : 0;
-  const recognizableTarget = Math.min(visibleTarget, PREFERRED_TARGET_COLUMNS + delimiters.length);
+  const protectedTarget = compact ? visibleTarget : Math.min(visibleTarget, PREFERRED_TARGET_COLUMNS + delimiters.length);
 
-  const duration = !running && limits.toolDuration && durationMs !== undefined ? " (" + toolDurationText(durationMs) + ")" : "";
-  const timing = visibleWidth(duration) <= optionalRoom - recognizableTarget ? duration : "";
-  const afterTiming = captionRoom(optionalRoom, timing);
-  const reserve = Math.min(visibleTarget, Math.max(recognizableTarget, Math.ceil(afterTiming / 2)));
+  const timing = durationWidth <= optionalRoom - protectedTarget ? duration : "";
+  const afterTiming = timing ? optionalRoom - durationWidth : optionalRoom;
+  const reserve = Math.min(visibleTarget, Math.max(protectedTarget, Math.ceil(afterTiming / 2)));
   const intentBudget = Math.min(limits.intentMaxWidth, Math.max(0, afterTiming - reserve - 3));
-  const shownIntent = intent && intentBudget > 0 ? truncateAttached(captionText(intent).trim(), intentBudget) : "";
-  const tail = shownIntent && shownIntent !== "…" ? " — " + shownIntent : "";
-  const targetBudget = captionRoom(afterTiming, tail + delimiters);
-  const paintBudget = targetColumns <= targetBudget ? initialBudget : targetBudget;
-  const {text: shownTarget, command} = paintBudget === initialBudget ? initialTarget : fitTarget(paintBudget);
+  const tail = intentTail(purpose, intentBudget);
+
+  const targetBudget = compact ? initialBudget : captionRoom(afterTiming, tail + delimiters);
+  const {text: shownTarget, command} = targetColumns <= targetBudget ? initialTarget : fitTarget(targetBudget);
   const head = shownTarget ? beforeTarget + shownTarget + afterTarget : "";
 
   const accent: LineParts["accent"] = custom ? {

@@ -11,7 +11,7 @@ const examples = [
   ['cat << A |\nbody\nA\ngrep body', 'cat […] | grep body'],
   ['cat <<A &&\nbody\nA\nprintf done', 'cat […] && printf done'],
   ['cat <<A ||\nbody\nA\nprintf done', 'cat […] || printf done'],
-  ['cat <<A; printf queued\nbody\nA\nprintf after', 'cat […] ; printf queued ↵ printf after'],
+  ['cat <<A; printf queued\nbody\nA\nprintf after', 'cat […]; printf queued ↵ printf after'],
   ['cat <<A | cat <<\'B\'\nfirst\nA\nsecond\nB\npwd', 'cat […] | cat […] ↵ pwd'],
   ['cat 3<<A <<\'B\'\nfirst\nA\nsecond\nB\npwd', 'cat […] […] ↵ pwd'],
   ['cat 3 <<EOF\nbody\nEOF', 'cat 3 […]'],

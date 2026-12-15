@@ -56,6 +56,8 @@ it("keeps literal and generated markers distinct as a single line changes width 
 
 it("maps projections to original native colors or the unchanged plain fallback", () => {
   const sources = [
+    'A=1; B= C= git diff|D=한글 head\n',
+    'cd a&&git diff|head;echo "x ; y"||pwd\n',
     'echo "pwd" && pwd', 'X="pwd" pwd; echo "$HOME"', 'echo "$HOME"\npwd',
     'printf "%s" $(echo "$HOME")\npwd', 'pri\\\nntf "%s" "$HOME"\npwd',
     'echo "e\\\n\u0301"\npwd', 'echo "👩‍💻 한글 é"\npwd',

@@ -1,10 +1,26 @@
 import { expect, it } from "vitest";
 import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import { displayFor, joinLine, runningLine, settledLine } from "../src/display.js";
+import { displayFor, joinLine, requestOnlyLine, runningLine, settledLine, shellSessionDisplay } from "../src/display.js";
 
 const display = displayFor("bash", { command: "echo " + "Z".repeat(400) })!;
 const countTarget = (line: string) => (stripTerminalSequences(line).match(/Z/g) ?? []).length;
+
+it.each([
+  ["bash", "npm ci && npm run build && npm test", undefined, 36, "npm test"],
+  ["zsh", "cd /repo && npm ci && npm run build && npm test", "테스트 결과와 파일 목록을 확인합니다", 75, "npm ci"],
+] as const)("keeps a visible %s command as timing and purpose gain space", (shell, command, intent, start, name) => {
+  const display = shellSessionDisplay({ action: "Run", commandSyntax: shell, command });
+  const render = (width: number) => joinLine(requestOnlyLine({ toolName: "exec_command", display,
+    status: "ok", phase: "settled", durationMs: 2300, intent, layout: { width } }));
+
+  for (let width = start; width <= 100; width++) {
+    const line = render(width);
+    expect(line, `width ${width}`).toContain(name);
+    expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+  }
+  expect(render(100)).toContain(intent ? `(2.3s) — ${intent}` : "(2.3s)");
+});
 
 it("lets shorter and absent intent lend their unused columns to the description", () => {
   const render = (intent?: string) => joinLine(settledLine({ toolName: "bash", display, outputLines: 34, isError: false,

@@ -111,3 +111,77 @@ Compact's structural analysis SHALL depend only on the requested command and sel
 - **WHEN** the same row displays an unchanged command and shell syntax across resizes
 - **THEN** the row can show different portions of the command without rescanning its structure
 - **AND** its text and color regions agree with a fresh preview at the same width and settings
+
+### Requirement: Prefer the command sequence over setup and arguments
+
+Compact SHALL prioritize the first command or block after leading assignments, assignment-only exports and `set` option changes. It SHALL prefer the known end and intervening names to extra arguments. Short identifying arguments such as `-m pytest` take priority, but arguments of shell context commands such as `cd` and `trap` do not. Widening SHALL retain revealed names and the identifying prefix in source order. An unparsed remainder is not a known end.
+
+#### Scenario: Widen past an argument boundary
+
+- **WHEN** setup precedes `"$chem" -m pytest -q` and several later commands ending in `| head -20`
+- **THEN** once `-m pytest` and `head` fit, increasing the command budget keeps both while making room for other commands
+
+#### Scenario: No work follows setup
+
+- **WHEN** all recognized commands are setup
+- **THEN** Compact starts with the setup itself
+
+#### Scenario: A change of directory precedes a pipeline
+
+- **WHEN** there is room for `cd && python | tail` but not for the directory as well
+- **THEN** Compact keeps all three names and both operators before spending columns on the directory
+
+#### Scenario: More setup fits as the command area widens
+
+- **WHEN** all work command names fit and some of their arguments are visible
+- **THEN** Compact SHALL NOT remove those arguments to restore earlier setup commands or their details
+
+#### Scenario: Timing or purpose gains space as the row widens
+
+- **WHEN** an unchanged Compact Bash or zsh row has more room after its action and status
+- **THEN** showing the duration or more of the purpose SHALL NOT shrink the command budget or displace a revealed command name
+
+#### Scenario: Shortening a command does not add spaces around operators
+
+- **WHEN** Compact shortens a Bash or zsh sequence separated by `;`, `&&`, `||` or `|`
+- **THEN** Compact SHALL attach `;` to the preceding command
+- **AND** on all other sides of a retained operator, Compact SHALL leave adjacent text together and reduce separating spaces or tabs to one space
+
+### Requirement: Fold consecutive bindings without hiding command substitutions
+
+When shortening a sequence, Compact SHALL group consecutive simple assignment or assignment-export commands as `[env×N]`, counting commands. Only commands bounded on both sides by a list boundary (start, end, newline or semicolon) qualify. Neither a command with inline assignments nor a binding with command substitution qualifies. In an assignment-only command, Compact SHALL represent each computed binding separately when space permits.
+
+#### Scenario: A computed value splits a run
+
+- **WHEN** a multiline preview has room for `A=1; export B=2 C=3; REV=$(revision); D=4; E=5` and the next command
+- **THEN** two `[env×2]` markers surround `REV=$(…)` and the next command remains visible
+
+#### Scenario: A binding belongs to a conditional or pipeline
+
+- **WHEN** the preview shortens `make && A=1; B=2; C=3; D=4 | next`
+- **THEN** only `B=2` and `C=3` can form a group
+
+#### Scenario: A short assignment fits in the space of its marker
+
+- **WHEN** Compact can replace a run of assignments within one command with `[env]`
+- **THEN** it SHALL keep the assignments if their unabbreviated display takes no more columns than `[env]`, counting the spaces between them
+- **AND** a single leading assignment command that fits in place of its omission marker SHALL NOT cost more than its own width when reserving room for later commands
+
+#### Scenario: Multiple computed assignments share one command
+
+- **WHEN** `A=$(first) B=$(second)` is shortened in a multiline preview with room for both bindings
+- **THEN** it shows `A=$(…) B=$(…)` without creating a separator or another command
+
+### Requirement: Indicate omitted command ranges in place
+
+Compact SHALL mark omitted outer commands where they occurred. A count SHALL refer to the original known commands or blocks, including those in folded runs. A gap between visible commands SHALL retain the separators at its edges. An omission that includes an unknown remainder SHALL use an uncounted marker. If space is too short to label an omission, Compact SHALL indicate truncation.
+
+#### Scenario: Keep the last pipeline command
+
+- **WHEN** only the first and last commands and the gap fit in `first; middle1; middle2 | last`
+- **THEN** the preview shows `; [+2] |` between those commands
+
+#### Scenario: Only a short first command would fit
+
+- **WHEN** `pwd && false` has only four columns
+- **THEN** the preview indicates that `pwd` is not the whole request
