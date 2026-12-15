@@ -66,7 +66,7 @@ it("applies profile title colors without changing native bodies, status or check
   const chat = f.mode.chatContainer;
   f.mode.setToolsExpanded(true);
   const checkpoint = "Compacted from 42,123 tokens";
-  const notice = "Background shell completion · 3 sessions";
+  const notice = "Received output · 3 sessions";
   const row = (text: string) => chat.render(100).find(line => line.includes(text))!;
   const initialNotice = row(notice), initialCheckpoint = row(checkpoint);
   const narrowNotice = () => chat.render(25).find(line => line.includes("1 failed, 1 unknown"))!;
@@ -103,7 +103,7 @@ it("applies profile title colors without changing native bodies, status or check
   });
   const terminal = f.mode.ui.terminal;
   const originalRows = Object.getOwnPropertyDescriptor(terminal, "rows");
-  const noticeExample = "Background shell completion · 1 session";
+  const noticeExample = "Received output · 1 session";
   const checkpointExample = "Compacted from 12,000 tokens";
   const titleExamples = () => preview.render(100).filter(line => line.includes(noticeExample) || line.includes(checkpointExample));
   const expectShortPreview = (title: string) => {
@@ -156,6 +156,14 @@ it("applies profile title colors without changing native bodies, status or check
   expect(nativeBodies()).toEqual(initialBodies);
 });
 
+it("shows an empty shell delivery without creating a tool call", async () => {
+  const f = await compactionFixture({beforeProduct: [nativeRenderers([], () => {})]});
+  const content = "Background shell completion:\n" + JSON.stringify([{session_id: 9, command: "true", exit_code: 0, output: ""}]);
+  f.manager.appendCustomMessageEntry(shellType, content, true, {completionBatchId: "empty"});
+  f.draw();
+  expect(f.lines()).toEqual(["", "▸ No new output · 1 session"]);
+});
+
 it("compacts live custom messages, preserves failed and unknown outcomes, and delegates body controls after one click", async () => {
   const controls: string[] = [];
   let publisher: ExtensionAPI | undefined;
@@ -167,8 +175,8 @@ it("compacts live custom messages, preserves failed and unknown outcomes, and de
   publisher!.sendMessage({ customType: shellType, display: false, content: shellContent, details });
   const chat = f.mode.chatContainer;
   const summary = f.lines()[1] ?? "";
-  expect(f.lines()).toEqual(["", expect.stringContaining("Background shell completion")]);
-  expect(summary).toContain("Background shell completion");
+  expect(f.lines()).toEqual(["", expect.stringContaining("Received output")]);
+  expect(summary).toContain("Received output");
   expect(summary).toContain("1 failed");
   expect(summary).toContain("1 unknown");
   expect(chat.render(100)[1]).not.toContain("\x1b[45m");
@@ -244,7 +252,7 @@ it.each(["message", "entry"] as const)("keeps a %s notice boundary through spaci
   read("read-2", "after.txt");
   f.draw();
 
-  const title = source === "entry" ? "VM bindings unavailable" : "Background shell completion";
+  const title = source === "entry" ? "VM bindings unavailable" : "Received output";
   const body = source === "entry" ? "RENDERER INVENTORY" : "NATIVE SHELL BODY";
   const click = (label: string) => clickLine(f.mode.chatContainer, f.lines(), label);
   const assertBoundary = (rows: string[], spacing: "normal" | "compact", open = false) => {
@@ -294,7 +302,7 @@ it.each(["before mount", "after mount"])("keeps native notice spacing when the h
     if (timing === "before mount") wrap();
     f.draw();
     if (timing === "after mount") {
-      expect(f.lines()[1]).toMatch(/^▸ Background shell completion/);
+      expect(f.lines()[1]).toMatch(/^▸ Received output/);
       wrap();
       f.mode.chatContainer.invalidate();
     }
@@ -356,7 +364,7 @@ it("uses the padding selected in Pi while a notice is folded and a response is s
     expect(f.lines()).toContain("▸ Compacted from 42,123 tokens");
     f.mode.showSettingsSelector();
     expect(f.lines()).toContain(" ▸ Compacted from 42,123 tokens");
-    expect(clickLine(chat, f.lines(), " ▸ Background shell completion")?.handled).toBe(true);
+    expect(clickLine(chat, f.lines(), " ▸ Received output")?.handled).toBe(true);
     expect(f.lines()).toContain(" PRODUCER BODY");
   } finally { f.mode.streamingComponent = undefined; }
 });

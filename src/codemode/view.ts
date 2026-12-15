@@ -105,7 +105,8 @@ class SectionRow implements Component, DisclosureTarget {
     return this.scope.toolkit.row((width, format) => {
       const flat = this.flat, indent = captionIndent(width, flat ? flat.anchor.group ? 2 : 0 : this.scope.headingIndent);
       const failed = this.failedScript;
-      const action = failed ? "Script failed" : flat ? "Script details" : this.role === "source" ? "Call" : "Script output";
+      const action = failed ? "Script failed" : flat && !flat.script && this.scope.binding.continuation
+        ? this.scope.binding.receiptCaption : flat ? "Script details" : this.role === "source" ? "Call" : "Script output";
       const script = flat?.script;
       const rest = this.role === "output" ? ` (${this.scope.outputCount} ${this.scope.formattedOutput ? "sections" : "items"})`
         : script ? ` — ${captionText(script.name).trim()} (call ${script.callPath.join(".")})` : "";
@@ -174,7 +175,12 @@ class SectionRow implements Component, DisclosureTarget {
     }
     return undefined;
   }
-  invalidate(): void { if (this.live && this.scope.isAttached) this.scope.changed(); }
+  invalidate(): void {
+    if (!this.live || !this.scope.isAttached) return;
+    this.published = undefined;
+    this.body?.invalidate();
+    this.scope.changed();
+  }
   suspend(): void { this.body?.suspend(true); this.published = undefined; }
   dispose(): void { this.live = false; this.headerValue.dispose(); this.body?.dispose(); this.body = undefined; this.published = undefined; }
 }
@@ -353,6 +359,7 @@ class ItemRow implements PromotedToolRow {
   }
   invalidate(): void {
     if (!this.live || !this.scope.isAttached) return;
+    this.published = undefined;
     this.recordedPatchBody = undefined;
     this.body?.invalidate(); this.scope.changed();
   }
@@ -408,6 +415,11 @@ export class CodemodeScope implements Component, CodemodeProjection {
     binding.onChange = (initialExpansion) => {
       this.frame = undefined; this.parentFrame = undefined; this.parentNodes = undefined;
       this.sourceBodyLines = undefined; this.sourceSlot = undefined; this.dataRevision = -1;
+      if (this.model !== binding.facts) {
+        this.releaseRows();
+        this.model = binding.facts;
+        this.admitted = false;
+      }
       if (binding.facts.faulted) this.releaseRows();
       else if (this.items) {
         try { this.sync(initialExpansion); }
@@ -476,7 +488,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
     }
     const available = this.binding.facts.available && supported;
     this.admitted ||= available;
-    return available && (this.toolkit.showScriptSections || this.binding.facts.hasChildToolActivity);
+    return available && (this.toolkit.showScriptSections || this.binding.facts.hasChildToolActivity || this.binding.continuation);
   }
   reattach(target: DisclosureTarget, toolkit: ItemToolkit, visible: () => boolean): void {
     const sectionVisibilityChanged = this.toolkit.showScriptSections !== toolkit.showScriptSections;
@@ -597,7 +609,7 @@ export class CodemodeScope implements Component, CodemodeProjection {
       if (anchor) append(anchor, script);
     }
     const last = this.promoted.at(-1);
-    if (last) append(last);
+    if (last && (!this.binding.continuation || this.binding.hasNewOutput)) append(last);
     for (const section of reusable.values()) section.dispose();
   }
 
@@ -632,7 +644,6 @@ export class CodemodeScope implements Component, CodemodeProjection {
 
   private sync(initialExpansion = this.binding.runtime.initiallyExpanded()): void {
     const facts = this.binding.facts;
-    if (this.model !== facts) { this.releaseRows(); this.model = facts; this.dataRevision = -1; }
     if (this.toolkit.showScriptSections) this.sourceRow ??= new SectionRow(this, "source", initialExpansion);
     else { this.sourceRow?.dispose(); this.sourceRow = undefined; }
     if (this.dataRevision === facts.revision) return;
@@ -675,7 +686,10 @@ export class CodemodeScope implements Component, CodemodeProjection {
   }
 
   private syncOutput(initialExpansion: boolean): void {
-    const output = this.toolkit.showScriptSections ? this.binding.facts.output : undefined;
+    const {facts, continuation} = this.binding;
+    const output = this.toolkit.showScriptSections || (continuation &&
+      (!facts.hasChildToolActivity || this.binding.stopRequested || facts.outcome?.isError || facts.outcome?.cell === "terminated"))
+      ? facts.output : undefined;
     if (this.outputKey !== output?.disclosureKey) {
       for (const row of this.outputRows) row.dispose();
       this.outputRows = [];
@@ -782,9 +796,14 @@ export class CodemodeScope implements Component, CodemodeProjection {
   }
   invalidate(): void {
     if (!this.attached) return;
+    this.frame = undefined;
+    this.sourceBodyLines = undefined;
     this.original.invalidate();
+    this.sourceRow?.invalidate();
+    this.outputSection?.invalidate();
     for (const row of this.rows.values()) row.invalidate();
     for (const row of this.promoted) row.invalidate();
+    for (const sections of this.scriptSections.values()) for (const section of sections) section.invalidate();
     for (const row of this.outputRows) row.invalidate();
     this.changed();
   }

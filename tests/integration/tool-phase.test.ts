@@ -23,6 +23,44 @@ function definition(name: string, properties: Record<string, { readonly type: "s
   };
 }
 
+it("refreshes a completed web caption after same-object updates and invalidation", () => {
+  initTheme();
+  const def = definition("web_run");
+  def.parameters = {type: "object", properties: {search_query: {type: "array", items: {
+    type: "object", properties: {q: string}, required: ["q"],
+  }}}} as ToolDefinition["parameters"];
+  const query = {q: "before"};
+  const args = {search_query: [query]};
+  const component = nativeTool({name: def.name, id: "web", args, definition: def});
+  const {root, chat} = nativeTranscript();
+  chat.addChild(component);
+  const dispose = attachTranscriptPresentation(root, {getTheme: () => theme, requestRender: vi.fn()});
+  const header = () => stripTerminalSequences(component.render(120)[1]!);
+  try {
+    component.markExecutionStarted();
+    const result = {...receipt(), durationMs: 1000};
+    component.updateResult(result);
+    expect(header()).toContain('1 search "before"');
+    query.q = "after";
+    component.updateArgs(args);
+    expect(header()).toContain('1 search "after"');
+
+    query.q = "expanded";
+    component.setExpanded(true);
+    expect(header()).toContain('1 search "expanded"');
+    component.setExpanded(false);
+
+    args.search_query.push({q: "another"});
+    component.invalidate();
+    expect(header()).toContain("2 searches");
+    result.durationMs = 2000;
+    expect(header()).toContain("2.0s");
+    args.search_query.length = 0;
+    component.updateArgs(args);
+    expect(header()).toContain("▸ web_run");
+  } finally { dispose(); }
+});
+
 const cases = [
   { name: "read", args: { path: "a.txt" }, fields: { path: string, offset: number, limit: number }, required: ["path"],
     pending: "Read", running: "Reading", settled: "Read" },
@@ -37,7 +75,7 @@ const cases = [
   { name: "exec_command", args: { cmd: "echo ready" }, fields: { cmd: string }, required: ["cmd"],
     pending: "Run", running: "Running", settled: "Ran" },
   { name: "write_stdin", args: { session_id: 42 }, fields: { session_id: number, chars: string }, required: ["session_id"],
-    pending: "Check output", running: "Checking output", settled: "Checked output" },
+    pending: "Check output", running: "Checking output", settled: "Received output", failed: "Output check failed" },
   { name: "write_stdin", args: { session_id: 42, chars: "\n" }, fields: { session_id: number, chars: string }, required: ["session_id"],
     pending: "Send input", running: "Sending input", settled: "Sent input" },
   { name: "grep", args: { pattern: "missing" }, fields: { pattern: string }, required: ["pattern"],
@@ -63,7 +101,8 @@ it.each(cases)("uses native lifecycle facts for $name / $settled without changin
   const dispose = attachTranscriptPresentation(root, { getTheme: () => rowTheme, requestRender: vi.fn() });
   const header = () => stripTerminalSequences(component.render(120)[1]!);
   try {
-    expect(header()).toMatch(new RegExp(`^▸ ${scenario.running}(?: |…)`));
+    if (scenario.name === "write_stdin") expect(header()).toContain("▸ write_stdin");
+    else expect(header()).toMatch(new RegExp(`^▸ ${scenario.running}(?: |…)`));
     component.setArgsComplete();
     expect(header()).toMatch(new RegExp(`^▸ ${scenario.running}(?: |…)`));
     component.markExecutionStarted();
@@ -78,9 +117,10 @@ it.each(cases)("uses native lifecycle facts for $name / $settled without changin
     const error = receipt(true);
     component.updateResult(error);
     fg.mockClear();
-    expect(header()).toMatch(new RegExp(`^▸ ${scenario.settled}(?: |$)`));
+    const failureLabel = "failed" in scenario ? scenario.failed : scenario.settled;
+    expect(header()).toMatch(new RegExp(`^▸ ${failureLabel}(?: |$)`));
     expect(header()).not.toContain("— error");
-    expect(fg.mock.calls.some(([kind, text]) => kind === "error" && stripTerminalSequences(text).startsWith(`▸ ${scenario.settled}`))).toBe(true);
+    expect(fg.mock.calls.some(([kind, text]) => kind === "error" && stripTerminalSequences(text).startsWith(`▸ ${failureLabel}`))).toBe(true);
     for (const width of [1, 8, 24, 80, 120]) {
       expect(component.render(width).every(row => visibleWidth(row) <= width)).toBe(true);
     }
@@ -94,11 +134,12 @@ it.each(cases)("uses native lifecycle facts for $name / $settled without changin
     expect(expanded.slice(2)).toEqual(component.render(120));
 
     const history = nativeTool({ name: def.name, id: "history", args: scenario.args, definition: def });
-    history.updateResult(error);
+    const replay = {...error, role: "toolResult" as const};
+    history.updateResult(replay);
     chat.clear(); chat.addChild(history);
     const release = attachTranscriptPresentation(root, { getTheme: () => rowTheme, requestRender: vi.fn() });
     try {
-      expect(stripTerminalSequences(history.render(120)[1]!)).toMatch(new RegExp(`^▸ ${scenario.settled}(?: |$)`));
+      expect(stripTerminalSequences(history.render(120)[1]!)).toMatch(new RegExp(`^▸ ${failureLabel}(?: |$)`));
     } finally { release(); }
   } finally { dispose(); }
 });

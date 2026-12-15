@@ -8,7 +8,7 @@ import type { CodemodePresentation, ItemToolkit } from "./codemode/view.ts";
 import { codemodeSummary } from "./codemode/summary.ts";
 import { recordMountedParent, type CodemodeParent } from "./codemode/pi.ts";
 import { failureEmphasisKey, resolveAppearance, type TranscriptAppearance } from "./transcript-appearance.ts";
-import { shellSessionSummary } from "./shell-session-summary.ts";
+import { requestDeclaration } from "./schema-capability.ts";
 import { attemptCleanup, combineCleanup, COMPLETE, reportSafely, type CleanupIncomplete, type CleanupOutcome } from "./transcript/hooks.ts";
 import { captureChat, messageWindow, orderedChat, type WindowedChat } from "./transcript/native-chat.ts";
 import { isTool, matchesToolId, type NativeToolComponent } from "./transcript/native-tool.ts";
@@ -65,6 +65,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const changedFrame = () => { if (showsActivity()) chat.activityChanged(); };
   let active = true, reconciling = false;
   let activityDirty = true;
+  let roleChangedDuringProjection = false;
   let publishedActivityRevision: number | undefined;
 
   const reportUnsupported = (name: string, error: unknown) => reportSafely(() => options.onUnsupported?.(name, error));
@@ -104,7 +105,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     activityChanged(scope) {
       if (groups.needsPublication(scope)) activityDirty = true;
     },
-    describe(record, {input, request, parameters: schema}, parentFinal, activity, previousTarget) {
+    describe(record, {input, request, parameters: schema, savedPoll}, parentFinal, activity, previousTarget) {
       const args = request?.args;
       const result = activity?.code
         ? input && record.status !== "running" ? {...input.result, isError: record.status === "error"} : undefined
@@ -114,13 +115,13 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       const caps: FileCapabilities = { mutation, read, patch };
       const nativeCode = !mutation && !read && !patch ? codemodeSummary({toolName: record.name, args, result,
         phase: record.status === "running" && !parentFinal && !result ? "running" : "settled"}) : undefined;
-      const summary = interpretToolSummary({toolName: record.name, request, result, parameters: schema, capabilities: caps, previousTarget,
+      const summary = interpretToolSummary({toolName: record.name, request, result, savedPoll, parameters: schema, capabilities: caps, previousTarget,
         missingShell: options.missingShell,
         code: activity?.code ?? (nativeCode ? {activity: nativeCode, outcome: undefined} : undefined), recordedDurationMs: record.durationMs,
         pathBase: input && (read || mutation || record.name === "read") ? livePathBase(input.cwd) : undefined,
         lifecycle: {kind: "activity", status: record.status, parentFinal}, preview: record.preview,
         declaredAction: mutation?.action ?? (read ? "Read" : patchParser ? "Patch" : undefined)});
-      const groupingRole = selectGroup(record.name, activity?.code?.identified === false ? undefined : summary.knownOperation);
+      const groupingRole = selectGroup(record.name, summary.knownOperation);
       return { groupingRole, member: summary, patchRequest: patch, line(width, expanded) {
         const layout = { limits: options.displayLimits ?? DEFAULT_DISPLAY_LIMITS, toolRow: { ...appearance.toolRows, expanded }, width };
         const id = input?.id ?? record.id;
@@ -172,14 +173,16 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       // Opaque definitions retain native fallback.
     }
     let codeBinding: CodemodeParent | undefined;
+    const family = requestDeclaration(child.toolName, parameters)?.kind;
     const readGroupingRole = () => {
-      const operation = recognizedToolOperation(child.toolName, capability);
-      const shellLaunch = operation === undefined && child.toolName === "exec_command" &&
-        shellSessionSummary({toolName: child.toolName, parameters, args: child.args, isPartial: true})?.action === "Run";
-      return selectGroup(child.toolName, operation ?? (codeBinding?.isCodeInvocation ? "script" : shellLaunch ? "run" : undefined));
+      const operation = family === "web" || family === "launch" ? decorated?.groupMember().knownOperation
+        : recognizedToolOperation(child.toolName, capability);
+      return selectGroup(child.toolName, operation ?? (codeBinding?.isCodeInvocation ? "script" : undefined));
     };
     const refresh = () => {
-      if (active && groups.refresh(child, readGroupingRole)) reconcile();
+      if (!active || !groups.refresh(child, readGroupingRole)) return;
+      if (reconciling) roleChangedDuringProjection = true;
+      else reconcile();
     };
     const name = child.toolName;
     let decorated: ToolDecoration | undefined;
@@ -209,11 +212,12 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     let attempt: DecorationAttempt;
     try {
       attempt = decorateTool(child, {
-        controls, options, parameters, capabilities: capability,
+        controls, options, parameters, family, capabilities: capability,
         appearance: () => appearance, copied: order.copied, onFailure: failed,
+        onCodeChange: refresh,
         onUpdate() {
           attachCodeScope();
-          if (parsePatch || codeBinding || name === "exec_command") refresh();
+          if (parsePatch || codeBinding || family === "launch" || family === "web") refresh();
         },
       });
     }
@@ -275,6 +279,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     // A viewport can start inside a group. Reconcile against Pi's complete order, even on lazy hosts.
     const code = options.codemode;
     reconciling = true;
+    roleChangedDuringProjection = false;
     try {
       const change = order.reconcile(observeSafely, retireMissing, groups.withdraw);
       if (change.kind === "append") {
@@ -284,7 +289,8 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
           if (mounted.length) code.runtime.appendMounts(mounted);
           else code.runtime.publishPendingSaved();
         }
-        if (activityPending() && publishActivity()) {
+        const activityChanged = activityPending() && publishActivity();
+        if (activityChanged || roleChangedDuringProjection) {
           reconcileGroups(order.sourceChildren(), change.previous());
         } else {
           for (const source of added) groups.append(source);

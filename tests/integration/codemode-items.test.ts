@@ -532,6 +532,9 @@ describe("inline native body framing", () => {
     body.handleMouse?.({type: "click", button: "left", x: 3, y: 0, width: 100, height: refreshed.length,
       screenX: 3, screenY: 0, shift: false, alt: false, ctrl: false});
     expect(output.expanded).toBe(false);
+    expect(h.render()).not.toContain('"value": 1');
+    output.setExpanded(true);
+    expect(h.render()).toContain('"value": 1');
 
     const actual = h.tool("plain", "actual", {});
     actual.updateResult({content: [{type: "text", text: "ACTUAL BODY"}], isError}); actual.setExpanded(true);
@@ -2098,19 +2101,23 @@ describe("independent native codemode items", () => {
       }},
     ]});
     history.appendMessage(assistantCall("p"));
-    const names = ["exec_command", "apply_patch", "codemode", "write_stdin", "view_file", "change_file"];
-    const records = names.map((name, index) => ({...call(`saved/${index}`, name), args: "OPAQUE PREVIEW"}));
+    const names = ["exec_command", "apply_patch", "codemode", "write_stdin", "web_run", "view_file", "change_file"];
+    const records = names.map((name, index) => ({...call(`saved/${index}`, name), args: "OPAQUE PREVIEW " + name}));
     const saved = {...result(records), details: {calls: records},
       role: "toolResult" as const, toolCallId: "p", toolName: "codemode", timestamp: 0};
     history.appendMessage(saved);
     const h = fixture({layout: "flat", expanded: true, history});
     h.parent.updateResult(saved, false);
-    h.render();
-    const labels = h.targets().filter(target => target.label.includes("OPAQUE PREVIEW")).map(target => target.label);
-    for (const action of ["exec_command", "apply_patch", "codemode", "write_stdin", "Read", "Edited"]) {
-      expect(labels.some(label => label.trimStart().startsWith(`▾ ${action} `))).toBe(true);
+    const expanded = h.render();
+    const labels = h.targets().map(target => target.label.trim());
+    for (const action of ["exec_command", "apply_patch", "codemode", "Read", "Edited"]) {
+      expect(labels.some(label => label.startsWith(`▾ ${action} OPAQUE PREVIEW`))).toBe(true);
     }
-    expect(h.render()).toContain("Detailed result unavailable");
+    for (const name of ["write_stdin", "web_run"]) {
+      expect(labels).toContain(`▾ ${name}`);
+      expect(expanded).toContain(`Arguments preview: OPAQUE PREVIEW ${name}`);
+    }
+    expect(expanded).toContain("Detailed result unavailable");
     expect(h.genericResult).not.toHaveBeenCalled();
   });
 

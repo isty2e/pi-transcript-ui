@@ -1,4 +1,8 @@
+import { isDeepStrictEqual } from "node:util";
+import { pollOutput } from "../shell-session-summary.ts";
 import { isRecord } from "../intent.ts";
+import { activeControls, inspectControls, type Control } from "../control-options.ts";
+import { controlObject, effectiveOptions } from "../schema-capability.ts";
 import { toolDurationMs } from "../tool-duration.ts";
 import type { ActivityRecord, SavedActivityPreview, SavedCodeInvocation } from "./model.ts";
 import type { OutputBlock } from "./output.ts";
@@ -16,12 +20,45 @@ export interface RecordedActivity {
   readonly args: Record<string, unknown> | undefined;
 }
 
-export function codeRequest(args: unknown): string | undefined {
-  return isRecord(args) && typeof args.code === "string" ? args.code : undefined;
+export function codeRequest(args: unknown, parameters?: unknown): string | undefined {
+  if (!isRecord(args) || typeof args.code !== "string") return undefined;
+  if (args.cell_id === undefined) return args.code;
+  if (args.cell_id !== null) return undefined;
+  try {
+    return controlObject(parameters) && effectiveOptions(parameters, args).cell_id === undefined ? args.code : undefined;
+  } catch { return undefined; }
 }
 
-export function isExecCodeRequest(name: string, args: unknown): boolean {
-  return name === "exec" && codeRequest(args) !== undefined;
+const controls = new Map<string, Control>([
+  ["cell_id", "string"], ["terminate", "boolean"], ["max_tokens", "number"], ["yield_time_ms", "number"],
+]);
+
+/** Compared only within one named call on the active branch, never across cells. */
+export function invocationKey(args: unknown, parameters?: unknown): string | undefined {
+  const code = codeRequest(args, parameters);
+  if (code !== undefined) return "program:" + code;
+  if (!isRecord(args) || !Object.hasOwn(args, "cell_id") || typeof args.cell_id !== "string" || !args.cell_id) return undefined;
+
+  try {
+    // A missing declaration allows a historical candidate, not a contradictory declaration.
+    if (parameters !== undefined && !controlObject(parameters)) return undefined;
+    const values = parameters ? effectiveOptions(parameters, args) : args;
+    if (parameters?.required?.some(key => !Object.hasOwn(values, key) || values[key] === undefined)) return undefined;
+
+    const active = activeControls(parameters && inspectControls(parameters), values, controls);
+    if (!active || !active.cell_id) return undefined;
+    return (active.terminate === true ? "stop:" : "resume:") + active.cell_id;
+  } catch { return undefined; }
+}
+
+export function isContinuation(key: string | undefined): boolean {
+  return key !== undefined && !key.startsWith("program:");
+}
+
+export function matchesCell(key: string | undefined, details: unknown): details is Record<string, unknown> & {cellId: string} {
+  if (!isRecord(details) || typeof details.cellId !== "string" || !details.cellId ||
+      Object.hasOwn(details, "cell_id") && details.cell_id !== details.cellId) return false;
+  return !isContinuation(key) || key === "resume:" + details.cellId || key === "stop:" + details.cellId;
 }
 
 export function hasSavedCodeResult(result: unknown): boolean {
@@ -128,41 +165,109 @@ export function readRecordedActivity(rows: readonly unknown[]): readonly Recorde
   return activities;
 }
 
-/** Read a delivered result format, not a tool name or a provider identity. */
-export function readSavedCodeInvocation(source: Record<string, unknown>): SavedInvocationRead | undefined {
+function retainedRequestFor({record, args}: RecordedActivity) {
+  return args && Object.freeze({id: record.id, name: record.name, args,
+    isError: record.status === "error", durationMs: record.durationMs});
+}
+
+export interface LateReply {
+  readonly child: string;
+  readonly cellId: string;
+  readonly traceId: string;
+  readonly trace: Record<string, unknown>;
+}
+export type LateReplies = ReadonlyMap<string, LateReply>;
+
+export function agrees(left: LateReply, right: LateReply): boolean {
+  const a = left.trace, b = right.trace;
+  return left.traceId === right.traceId && a.name === b.name && a.status === b.status && a.error === b.error &&
+    isDeepStrictEqual(a.input, b.input) && isDeepStrictEqual(a.emittedImages, b.emittedImages) &&
+    (isRecord(a.result) && isRecord(b.result)
+      ? Boolean(a.result.isError) === Boolean(b.result.isError) && isDeepStrictEqual(a.result.content, b.result.content)
+      : a.result === b.result);
+}
+
+function reportedName(record: ActivityRecord, name: string): OutputBlock[] {
+  return name === record.name ? [] : [{type: "text", text: "Reported as: " + name}];
+}
+
+function latePreview(row: RecordedActivity, cellId: unknown, late: LateReplies | undefined,
+  pendingTraces: ReadonlyMap<string, Record<string, unknown>> | undefined) {
+  const {record, args} = row;
+  const reply = late?.get(record.id);
+  if (!reply || !args || reply.cellId !== cellId) return;
+  const {trace} = reply;
+  const pending = pendingTraces?.get(reply.traceId);
+  if (!pending || trace.id !== reply.traceId || !Array.isArray(trace.nativeCallIds) ||
+      trace.nativeCallIds.length !== 1 || trace.nativeCallIds[0] !== record.id || pending.name !== trace.name ||
+      !(trace.name === record.name || trace.name === "web__run" && record.name === "web_run") ||
+      !isDeepStrictEqual(pending.input, args) || !isDeepStrictEqual(trace.input, args) ||
+      trace.status !== (record.status === "error" ? "error" : "done") ||
+      (trace.emittedImages !== undefined && (!Array.isArray(trace.emittedImages) || trace.emittedImages.length)) ||
+      (trace.error !== undefined && typeof trace.error !== "string")) return;
+
+  const blocks = trace.result === undefined ? [] : isRecord(trace.result) ? deliveredBlocks(trace.result.content) : undefined;
+  if (!blocks || (record.status === "ok" && (trace.error !== undefined || isRecord(trace.result) && trace.result.isError))) return;
+  const error = trace.error ?? record.error;
+  if (!blocks.length && !error) return;
+  const content: OutputBlock[] = [{type: "text", text: "Saved preview"}, ...reportedName(record, trace.name)];
+  if (error) content.push({type: "text", text: error});
+  return Object.freeze(content.concat(blocks));
+}
+
+/** Read the delivered format; a tool name alone never identifies a code invocation. */
+export function readSavedCodeInvocation(source: Record<string, unknown>, late?: LateReplies, key?: string): SavedInvocationRead | undefined {
   const nested = source.nestedCalls;
   if (nested !== undefined && (!isRecord(nested) || typeof nested.complete !== "boolean" || !Array.isArray(nested.calls))) return undefined;
   const rows = nested && readRecordedActivity(nested.calls as unknown[]);
   if (nested && !rows) return undefined;
-  return readExecDelivery(source, rows, nested?.complete === false);
+  return readExecDelivery(source, rows, nested?.complete === false, late, key);
 }
 
 export function readExecDelivery(source: Record<string, unknown>, direct: readonly RecordedActivity[] | undefined,
-  incomplete = false, limit = Infinity): SavedInvocationRead | undefined {
+  incomplete = false, late?: LateReplies, key?: string): SavedInvocationRead | undefined {
   const details = source.details;
   if (!isRecord(details) || details.codeMode !== true || details.calls !== undefined ||
       (details.status !== "result" && details.status !== "yielded" && details.status !== "terminated") ||
       [details.opaqueOutputs, details.opaqueDeliveryId, details.opaqueScope, details.deliveryPending,
-        details.notification, details.droppedTraceCount].some(value => value !== undefined)) return undefined;
+        details.notification].some(value => value !== undefined)) return undefined;
+  if (!matchesCell(key, details)) return undefined;
+  const continuation = isContinuation(key);
+  const {droppedTraceCount: dropped = 0} = details;
+  if (typeof dropped !== "number" || !Number.isSafeInteger(dropped) || dropped < 0) return undefined;
   const content = deliveredBlocks(source.content);
   if (!content) return undefined;
   const leadingInformationBlocks = leadingInformation(details, content);
   if (leadingInformationBlocks === undefined) return undefined;
 
+  // A continuation may repeat traces, never another delivery's local inventory.
+  const parent = source.toolCallId;
+  if (continuation && typeof parent === "string" && direct?.some(({record}) =>
+      !record.id.startsWith(parent + "/") || record.id.lastIndexOf("/") !== parent.length)) return undefined;
   const byId = new Map((direct ?? []).map(row => [row.record.id, row]));
 
   const previews = new Map<ActivityRecord, SavedActivityPreview>();
   const deliveredChildren = new Map<ActivityRecord, DeliveredChild>();
   const traces: unknown = details.traces;
-  if (traces !== undefined && (!Array.isArray(traces) || traces.length > limit)) return undefined;
+  if (traces !== undefined && !Array.isArray(traces)) return undefined;
   const seenTraceIds = new Set<string>(), claimedImages = new Set<number>();
   const outputImages = content.filter(block => block.type === "image");
+  let pending = 0;
+  const pendingTraces = late && new Map<string, Record<string, unknown>>();
   for (const trace of traces ?? []) {
     if (!isRecord(trace) || typeof trace.id !== "string" || !trace.id || seenTraceIds.has(trace.id) ||
-        typeof trace.name !== "string" || !trace.name || !Array.isArray(trace.nativeCallIds) ||
-        trace.nativeCallIds.length !== 1 || typeof trace.nativeCallIds[0] !== "string") return undefined;
+        typeof trace.name !== "string" || !trace.name || !Array.isArray(trace.nativeCallIds)) return undefined;
     seenTraceIds.add(trace.id);
+    if (trace.status === "running" && details.status === "yielded" && trace.nativeCallIds.length === 0) {
+      pending++;
+      pendingTraces?.set(trace.id, trace);
+      continue;
+    }
+    if ((trace.status !== "done" && trace.status !== "error") || trace.nativeCallIds.length !== 1 ||
+        typeof trace.nativeCallIds[0] !== "string" || !trace.nativeCallIds[0]) return undefined;
     const row = byId.get(trace.nativeCallIds[0]);
+    // Wait traces cover the cell; Pi's inventory covers this delivery only.
+    if (!row && continuation) continue;
     if (!row) return undefined;
     const {record, args} = row;
     if (previews.has(record) ||
@@ -175,8 +280,7 @@ export function readExecDelivery(source: Record<string, unknown>, direct: readon
     if (!inline) return undefined;
     const referenceCount = inline.length - delivered.length;
 
-    const preview: OutputBlock[] = [];
-    if (trace.name !== record.name) preview.push({type: "text", text: "Reported as: " + trace.name});
+    const preview = reportedName(record, trace.name);
     if (args === undefined && trace.input !== undefined) {
       const serialized = JSON.stringify(trace.input);
       if (serialized === undefined || serialized.length > 128 * 1024) return undefined;
@@ -193,9 +297,13 @@ export function readExecDelivery(source: Record<string, unknown>, direct: readon
     if (referenceCount > 0) preview.push({type: "text", text: referenceCount === 1
       ? "Image shown in Script output." : referenceCount + " images shown in Script output."});
 
-    const retainedRequest = args && Object.freeze({id: record.id, name: record.name, args,
-      isError: record.status === "error", durationMs: record.durationMs});
+    const retainedRequest = retainedRequestFor(row);
+    const received = record.status === "ok" && trace.name === record.name &&
+      trace.error === undefined && !trace.preview && args && (Object.hasOwn(args, "session_id") || Object.hasOwn(args, "sessionId")) &&
+      isDeepStrictEqual(trace.input, args) && isRecord(trace.result) && !trace.result.isError
+      ? pollOutput(trace.result.details, args) : undefined;
     previews.set(record, Object.freeze({kind: "saved-preview", ordinal: record.ordinal,
+      ...(received === undefined ? {} : {pollOutput: received}),
       ...(withEmittedImages ? {withEmittedImages} : {}),
       content: Object.freeze(preview.map(block => Object.freeze(block))), ...(retainedRequest ? {retainedRequest} : {})}));
     // The renderer must not widen delivery or replace text that exists only in the saved preview.
@@ -205,7 +313,21 @@ export function readExecDelivery(source: Record<string, unknown>, direct: readon
     }
   }
 
-  if (previews.size !== byId.size) return undefined;
+  if (previews.size !== byId.size) {
+    if (incomplete || !isRecord(source.nestedCalls) || source.nestedCalls.complete !== true ||
+        byId.size - previews.size > dropped + pending) return undefined;
+    for (const row of byId.values()) {
+      const {record} = row;
+      if (previews.has(record)) continue;
+      if (record.status === "running" || typeof source.toolCallId !== "string" ||
+          record.id.lastIndexOf("/") !== source.toolCallId.length || !record.id.startsWith(source.toolCallId + "/")) return undefined;
+      const retainedRequest = retainedRequestFor(row);
+      previews.set(record, {kind: "saved-preview", ordinal: record.ordinal,
+        content: latePreview(row, details.cellId, late, pendingTraces) ??
+          [{type: "text", text: record.error ?? "Detailed result unavailable for this recorded activity."}],
+        ...(retainedRequest ? {retainedRequest} : {})});
+    }
+  }
 
   return {deliveredChildren, snapshot: Object.freeze({
     records: direct && Object.freeze(direct.map(row => row.record)),

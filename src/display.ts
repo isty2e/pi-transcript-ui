@@ -2,7 +2,7 @@
 
 import { visibleWidth } from "@earendil-works/pi-tui";
 
-import { attachedWidth, captionRoom, captionText, captionWidth, compactCaption, CAPTION_PREVIEW_WIDTH, DEFAULT_CAPTION_LIMIT,
+import { attachedWidth, captionRoom, captionText, captionWidth, compactCaption, outputCaption, CAPTION_PREVIEW_WIDTH, DEFAULT_CAPTION_LIMIT,
   fitCaptionStatus, truncateAttached, truncateCaption as clip, type CaptionPlacement, type CaptionWidth } from "./caption-text.ts";
 import type { FileRead } from "./read-body.ts";
 import type { SummaryMetrics } from "./tool-metrics.ts";
@@ -13,6 +13,7 @@ import { pathPreview } from "./path-preview.ts";
 import { summarizePatchRequest, type PatchRequest, type RequestedPatchSummary } from "./patch-request.ts";
 import type { CodemodeSummary } from "./codemode/summary.ts";
 import type { ShellSessionSummary } from "./shell-session-summary.ts";
+import type { WebAction, WebRequest } from "./web-request.ts";
 import type { ToolPhase } from "./tool-phase.ts";
 import { failureHighlightParts, type ToolRowAppearance } from "./transcript-appearance.ts";
 import { activityBreakdown, quantity } from "./activity-counts.ts";
@@ -30,6 +31,8 @@ const actionForms = {
   List: { pending: "List", running: "Listing", settled: "Listed" },
   "Check output": { pending: "Check output", running: "Checking output", settled: "Checked output" },
   "Send input": { pending: "Send input", running: "Sending input", settled: "Sent input" },
+  "Request stop": { pending: "Request stop", running: "Requesting stop", settled: "Requested stop" },
+  "Browse web": { pending: "Browse the web", running: "Browsing the web", settled: "Browsed the web" },
   "Use shell session": { pending: "Use shell session", running: "Using shell session", settled: "Used shell session" },
   Code: { pending: "Run code", running: "Running code", settled: "Ran code" },
 } as const;
@@ -76,12 +79,14 @@ export type DisplayTarget =
   | Readonly<{ kind: "none" }>
   | Readonly<{ kind: "path"; path: string }>
   | Readonly<{ kind: "query"; query: string }>
+  | Readonly<{ kind: "web"; request: WebRequest }>
   | CommandTarget
   | Readonly<{ kind: "opaque-command"; command: string }>
   | Readonly<{ kind: "patch-request"; request: RequestedPatchSummary }>;
 
 export interface ToolDisplay {
   readonly action: keyof typeof actionForms;
+  readonly outputReceived?: boolean;
   readonly target: DisplayTarget;
 }
 
@@ -190,6 +195,14 @@ function fitCommand(target: Extract<DisplayTarget, {kind: "command" | "opaque-co
   return {width, plan};
 }
 
+const webLabels: Record<WebAction, [string, string]> = {
+  search_query: ["search", "searches"],
+  image_query: ["image search", "image searches"],
+  open: ["page open", "page opens"],
+  click: ["link click", "link clicks"],
+  find: ["in-page search", "in-page searches"],
+};
+
 /** Render the target back to its display text. */
 export function targetText(target: DisplayTarget, limits: Readonly<Partial<DisplayLimits>> = DEFAULT_DISPLAY_LIMITS,
   width = Infinity, placement: CaptionPlacement = "standalone"): string {
@@ -201,6 +214,12 @@ export function targetText(target: DisplayTarget, limits: Readonly<Partial<Displ
       return "";
     case "path":
       return pathPreview(target.path, targetWidth, placement);
+    case "web": {
+      const {actions, otherInput, query} = target.request;
+      const labels = actions.map(({kind, count}) => quantity(count, ...webLabels[kind])).join(", ");
+      const detail = query ? ' "' + captionText(query) + '"' : "";
+      return clip((otherInput ? "other input + " : "") + labels + detail, targetWidth);
+    }
     case "patch-request": {
       const { targetCount, single: entry } = target.request;
       if (!entry) return clip(`${targetCount} targets`, width);
@@ -288,11 +307,17 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
   }
 
   const format = toolRow?.captionFormat ?? "activity";
-  const verb = display ? activityVerb(display.action, phase, options.neutral) : toolName;
+  let verb = display ? activityVerb(display.action, phase, options.neutral) : toolName;
+  if (display?.action === "Check output" && phase === "settled" && !options.neutral) {
+    if (options.failure) verb = "Output check failed";
+    else if (display.outputReceived !== undefined) verb = outputCaption(display.outputReceived);
+  }
   const callName = display?.action === "Patch" ? editVerbs.pending : display ? callLabels.get(toolName) ?? toolName : toolName;
   const action = truncateAttached(captionText(format === "call" ? callName : options.action ?? verb).trim() || "Tool", actionBudget);
   const target = display?.target.kind !== "none" ? display?.target : undefined;
-  const asCall = format === "call" && target !== undefined;
+  const sessionMode = format === "call" && (display?.action === "Check output" ||
+    display?.action === "Send input" || display?.action === "Request stop") ? display.action.toLowerCase() : undefined;
+  const asCall = format === "call" && (target !== undefined || sessionMode !== undefined);
   const afterAction = available - attachedWidth(action + ending);
   const childStatus = fitCaptionStatus(childStatuses, afterAction);
   const detailBudget = captionRoom(afterAction, childStatus);
@@ -300,7 +325,7 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
   const detail = visibleWidth(proposedDetail) <= detailBudget ? proposedDetail : "";
   const outcome = detail + childStatus;
 
-  const beforeTarget = asCall ? "(" : " ", afterTarget = asCall ? ")" : "";
+  const beforeTarget = asCall ? "(" : target?.kind === "web" ? " · " : " ", afterTarget = asCall ? ")" : "";
   const optionalRoom = captionRoom(detailBudget, detail);
   const delimiters = beforeTarget + afterTarget;
   const preview = options.preview ? captionText(options.preview) : "";
@@ -308,6 +333,7 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
   const fitTarget = (budget: number): {text: string; command?: FittedCommand} => {
     if (budget <= 0) return {text: ""};
     if (preview) return {text: truncateAttached(preview, budget)};
+    if (sessionMode) return {text: clip(sessionMode, budget)};
     if (target?.kind !== "command" && target?.kind !== "opaque-command") {
       return {text: target ? targetText(target, limits, budget, "attached") : ""};
     }
@@ -342,7 +368,7 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
     icon: custom.includes("icon"),
     name: custom.includes("name"),
     ...(head && custom.includes("arguments") ? {
-      arguments: {offset: asCall ? 0 : 1, length: head.length - (asCall ? 0 : 1)},
+      arguments: {offset: asCall ? 0 : beforeTarget.length, length: head.length - (asCall ? 0 : beforeTarget.length)},
     } : {}),
   } : options.failure ? {kind: "failed-summary"} : options.neutral ? {kind: "muted-marker"} : undefined;
   return { marker, action, rest: head + outcome + timing + tail + ending,
@@ -415,7 +441,8 @@ export function shellSessionDisplay(summary: ShellSessionSummary): ToolDisplay {
     : !summary.commandSyntax ? { kind: "opaque-command", command: summary.command }
     : new CommandTarget(summary.command, summary.commandSyntax);
 
-  return {action: summary.action, target};
+  return {action: summary.action, target,
+    ...(summary.outputReceived === undefined ? {} : {outputReceived: summary.outputReceived})};
 }
 
 export function shellSessionLine(summary: ShellSessionSummary, isError: boolean, phase: ToolPhase,
@@ -443,7 +470,7 @@ export function codemodeLine({ toolName = "codemode", summary, status, isError, 
 } & ToolSummaryContext): LineParts {
   const {calls, incomplete, phase, cell} = summary;
   const ongoing = phase !== "settled";
-  const fallback = !calls ? "" : incomplete || calls.total
+  const fallback = !calls || (summary.receipt && !calls.total) ? "" : incomplete || calls.total
     ? quantity(calls.total, "recorded call") + (ongoing ? " so far" : "") : ongoing ? "no tool calls yet" : "no tool calls";
   const breakdown = !calls || incomplete || !calls.total ? fallback
     : activityBreakdown(calls, "recorded call") + (ongoing ? " so far" : "");
@@ -453,7 +480,7 @@ export function codemodeLine({ toolName = "codemode", summary, status, isError, 
     [breakdown, fallback, brief].map(label => label ? " · " + label : "").find(text => visibleWidth(text) <= columns) ?? "";
   return summaryParts(toolName, { action: "Code", target: { kind: "none" } }, outcome, summary.phase, context, {
     childStatuses, failure: isError, neutral: cell === "terminated" || status !== undefined && neutralCaption(status),
-    action: cell === "continuing" ? "Yielded" : undefined,
+    action: summary.receipt ?? (cell === "continuing" ? "Yielded" : undefined),
   });
 }
 

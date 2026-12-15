@@ -62,6 +62,36 @@ it.each([
   expect(failure.replace(/<\/?error>/g, "")).toBe(`${marker} ${action} (exit 0)`);
 });
 
+it("names the session action in Call format without revealing input, or claiming an exit", () => {
+  const parameters = {type: "object", required: ["session_id"], properties: {
+    session_id: {type: "number"}, chars: {type: "string"}, terminate: {type: "boolean"},
+  }};
+  const card = (input: Record<string, unknown>, isError = false) => styled(summarize("read", {session_id: 8751, ...input}, {
+    toolName: "write_stdin", parameters, result: {isError, details: {termination: "requested"}},
+    capabilities: {read: undefined, mutation: undefined},
+  }));
+  const invalid = summarize("read", {session_id: "invalid"}, {toolName: "terminal_control", parameters,
+    result: {isError: false}, capabilities: {read: undefined, mutation: undefined}});
+  expect(styled(invalid)).not.toContain("<success>");
+  expect(card({})).toBe("⏺ write_stdin(check output)");
+  expect(card({chars: "private"})).toBe("⏺ write_stdin(send input)");
+  expect(card({terminate: true})).toBe("⏺ write_stdin(request stop)");
+  const failed = card({terminate: true}, true);
+  expect(failed).toContain("<error>");
+  expect(failed.replace(/<\/?error>/g, "")).toBe("⏺ write_stdin(request stop)");
+});
+
+it("keeps stdin arguments out of generic Code captions even without usable evidence", () => {
+  const preview = '{"session_id":8452,"chars":"private input","future":false}';
+  const schema = {type: "object", properties: {session_id: {type: "number"}, chars: {type: "string"}}, required: ["session_id"]};
+  for (const parameters of [schema, undefined]) {
+    const summary = summarize("read", {}, {toolName: "write_stdin", parameters, preview, request: argumentPreview(preview),
+      capabilities: {read: undefined, mutation: undefined}});
+    expect(line(summary)).toBe("▸ write_stdin");
+    expect(summary.activity).toBeUndefined();
+  }
+});
+
 it("keeps a known Code duration, otherwise uses only a final observation of the same call", () => {
   const verdict = (phase: "settled" | "running", durationMs: number | undefined) => summarize("read", {}, {
     toolName: "codemode", capabilities: {read: undefined, mutation: undefined}, result: {durationMs: 1400, isError: false},
@@ -124,4 +154,74 @@ it("settles stale running activity as completion unknown without claiming succes
   expect(cancelled.status).toBe("cancelled");
   expect(line(cancelled)).toBe("▸ Read /tmp/a.ts");
   expect(summarize("read", {path: "/tmp/a.ts"}, {lifecycle: {kind: "activity", status: "running", parentFinal: false}}).phase).toBe("running");
+});
+
+it("does not report a line count or success for rejected shell requests", () => {
+  const string = {type: "string"};
+  for (const [toolName, required, properties, args] of [
+    ["exec_command", "cmd", {cmd: string}, {cmd: "pwd", mode: "extra"}],
+    ["terminal", "session_id", {session_id: {type: "integer"}, chars: string}, {session_id: -1, chars: "private input"}],
+    ["terminal", "session_id", {session_id: {type: ["integer", "string"]}, chars: string}, {session_id: 7, chars: "private input"}],
+  ] as const) {
+    const input = {toolName, parameters: {type: "object", properties, required: [required]},
+      preview: JSON.stringify(args), capabilities: {read: undefined, mutation: undefined}};
+    const row = summarize("read", args, {...input, result: {isError: false, content: [{type: "text", text: "first\nsecond"}]}});
+    expect(row.activity).toBeUndefined();
+    expect(styled(row)).not.toMatch(/lines|<success>|private input/);
+    expect(line(row)).not.toContain("lines");
+
+    const image = {type: "image", data: "AA==", mimeType: "image/png"};
+    expect(line(summarize("read", args, {...input, result: {isError: true, content: [image]}}))).toContain("(image)");
+  }
+});
+
+it("preserves ordinary results and recorded previews for tools with shell-like option names", () => {
+  const number = {type: "integer"}, string = {type: "string"}, binary = {type: "boolean"};
+  for (const [toolName, properties, args] of [
+    ["export_file", {sessionId: number, binary}, {sessionId: 7, binary: true}],
+    ["export_file", {sessionId: number, binary: string}, {sessionId: 7, binary: "asset"}],
+    ["search_sessions", {session_id: number, chars: number}, {session_id: 7, chars: 120}],
+    ["fetch_blob", {sessionId: string, binary}, {sessionId: "a", binary: true}],
+    ["rpc_call", {cmd: {...string, enum: ["ping", "status"]}, timeout_ms: number}, {cmd: "status"}],
+    ["rpc_call", {cmd: string, timeout_ms: number}, {cmd: "status", timeout_ms: 10}],
+    ["execute", {cmd: string}, {cmd: "SELECT 1"}],
+    ["protocol_flags", {open: binary, click: binary, find: binary, search_query: binary}, {open: true}],
+  ] as const) {
+    const input = {toolName, capabilities: {read: undefined, mutation: undefined}, preview: JSON.stringify(args)};
+    const parameters = {type: "object", properties, required: [Object.keys(properties)[0]]};
+    for (const native of [false, true]) {
+      const lifecycle = native ? {lifecycle: {kind: "native" as const, phase: "settled" as const},
+        result: {content: [{type: "text", text: "first\nsecond"}], isError: false}} : {};
+      const render = (schema: unknown) => styled(summarize("read", args, {...input, ...lifecycle, parameters: schema}));
+      const ordinary = render(undefined);
+      expect(ordinary).toContain("<success>");
+      expect(render(parameters), toolName).toBe(ordinary);
+    }
+  }
+});
+
+it("withholds input even when conflicting roles preclude a specialized recorded caption", () => {
+  const args = {cmd: "run", session_id: 7, chars: "private input"};
+  const parameters = {type: "object", required: ["cmd", "session_id"], properties: {
+    cmd: {type: "string"}, tty: {type: "boolean"}, session_id: {type: "number"}, chars: {type: "string"},
+  }};
+  const text = {type: "string"}, bytes = {...text, contentEncoding: "base64"};
+  const mixed = {anyOf: [{type: "integer"}, text]};
+  const ambiguous = [{anyOf: [text, bytes]}, {anyOf: [bytes, text]}, {...text, format: "byte"}, {...text, format: "binary"}];
+  for (const [declaration, input] of [
+    ...ambiguous.map(binary => [
+      {type: "object", required: ["sessionId"], properties: {sessionId: {type: "integer"}, binary}},
+      {sessionId: 7, binary: "U2FtcGxl"},
+    ] as const),
+    [parameters, args],
+    [{type: "object", required: ["session_id"], properties: {session_id: mixed, chars: {type: "string"}}},
+      {session_id: 7, chars: args.chars}],
+    [{type: "object", required: ["session_id"], properties: {session_id: {type: "number"}, chars: mixed}},
+      {session_id: 7, chars: args.chars}],
+  ] as const) {
+    const row = summarize("read", input, {toolName: "terminal", parameters: declaration, preview: JSON.stringify(input),
+      capabilities: {read: undefined, mutation: undefined}});
+    expect(row.activity).toBeUndefined();
+    expect(styled(row)).not.toMatch(/private input|U2FtcGxl|<success>/);
+  }
 });

@@ -135,6 +135,18 @@ it("keeps a measurement when the same-file wording does not fit", () => {
   expect(summary(reads, {width: visibleWidth("▸ 2 reads")})).toBe("▸ 2 reads");
 });
 
+it("counts requests separately from known web actions and keeps partial input and failure visible", () => {
+  const search = {kind: "search_query", count: 1} as const;
+  const requests = [
+    {actions: [search], otherInput: false, query: "repeat"},
+    {actions: [search, {kind: "open", count: 1} as const], otherInput: true, query: undefined},
+  ].map((request, i) => member({activity: "Browse web", status: i ? "error" : "ok", reportedSuccess: !i,
+    display: {action: "Browse web", target: {kind: "web", request}}}));
+  expect(summary(requests)).toBe("▸ 2 web requests — 1 failed");
+  expect(activity(requests)).toBe("▸ Browsed the web · other input + 2 searches, 1 page open — 1 failed");
+  expect(activity(requests, {width: 38})).toContain("1 failed");
+});
+
 it("counts shell invocations, scripts, searches and session interactions by their own units", () => {
   const command = member({activity: "Run"});
   const started = {...command, shell: {action: "Run", command: "npm test", continuing: true}} as const;

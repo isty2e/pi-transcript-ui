@@ -1,5 +1,15 @@
 import { expect, it } from "vitest";
-import { readSavedCodeInvocation } from "../src/codemode/saved-invocation.js";
+import { invocationKey, readSavedCodeInvocation } from "../src/codemode/saved-invocation.js";
+
+it("does not link a resume if another omitted control inherits a stop default", () => {
+  const args = {cell_id: "cell", terminate: false};
+  const schema = {type: "object", required: ["cell_id"], properties: {
+    cell_id: {type: "string"}, terminate: {type: "boolean", default: true},
+  }};
+  expect(invocationKey(args, schema)).toBeDefined();
+  expect(invocationKey(args, {...schema, properties: {...schema.properties, future: {$ref: "#/properties/terminate"}}}))
+    .toBeUndefined();
+});
 
 const text = (value: string) => ({type: "text", text: value});
 const image = {type: "image", data: "AA==", mimeType: "image/png"};
@@ -20,6 +30,34 @@ it.each([
   ["pending delivery", {deliveryPending: true}, [text("Queued.")]],
 ] satisfies [string, Record<string, unknown>, unknown[]][])("refuses %s", (_case, details, content) => {
   expect(read(details, content)).toBeUndefined();
+});
+
+it.each(["lag", "eviction"])("retains calls without inventing results after trace %s", reason => {
+  const calls = ["parent/1", "parent/2"].map(id => ({id, name: "bash", status: "ok", arguments: {command: "pwd"}}));
+  const retained = {id: "second", name: "bash", status: "done", nativeCallIds: ["parent/2"],
+    result: {content: [text("SECOND RESULT")]}};
+  const details = {codeMode: true, cellId: "cell", statusPrefix: true, ...(reason === "lag" ?
+    {status: "yielded", traces: [{id: "first", name: "bash", status: "running", nativeCallIds: []}, retained]} :
+    {status: "result", droppedTraceCount: 1, traces: [retained]})};
+  const source = {toolCallId: "parent", details, content: [text("Status.")], nestedCalls: {complete: true, calls}};
+  const saved = readSavedCodeInvocation(source)!;
+  expect(saved.snapshot.previews.size).toBe(2);
+  expect([...saved.deliveredChildren.keys()].map(record => record.id)).toEqual(["parent/2"]);
+  expect(readSavedCodeInvocation({...source, nestedCalls: {complete: false, calls}})).toBeUndefined();
+  expect(readSavedCodeInvocation({...source, details: {...details, traces: [retained], droppedTraceCount: 0}})).toBeUndefined();
+});
+
+it("preserves the reported web alias in a late preview without lending it to a renderer", () => {
+  const child = "parent/1", cellId = "cell", input = {search_query: [{q: "weather"}]};
+  const pending = {id: "web", name: "web__run", input, status: "running", nativeCallIds: []};
+  const trace = {...pending, status: "done", nativeCallIds: [child], result: {content: [text("Forecast")]}};
+  const source = {toolCallId: "parent", content: [text("Yielded.")],
+    details: {codeMode: true, cellId, status: "yielded", statusPrefix: true, traces: [pending]},
+    nestedCalls: {complete: true, calls: [{id: child, name: "web_run", status: "ok", arguments: input}]}};
+  const saved = readSavedCodeInvocation(source, new Map([[child, {child, cellId, traceId: pending.id, trace}]]))!;
+  expect([...saved.snapshot.previews.values()][0]?.content).toEqual([
+    text("Saved preview"), text("Reported as: web__run"), text("Forecast")]);
+  expect(saved.deliveredChildren.size).toBe(0);
 });
 
 it("admits nested information at the first slot without treating it as a parent failure", () => {

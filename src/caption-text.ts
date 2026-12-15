@@ -1,5 +1,9 @@
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
+export function outputCaption(received: boolean) {
+  return received ? "Received output" : "No new output";
+}
+
 export type CaptionWidth = number | "auto";
 export const DEFAULT_CAPTION_LIMIT = "auto";
 export const CAPTION_PREVIEW_WIDTH = 120;

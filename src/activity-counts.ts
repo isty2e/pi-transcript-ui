@@ -17,6 +17,8 @@ const units = {
   Run: ["command", "commands"],
   "Check output": ["output check", "output checks"],
   "Send input": ["input submission", "input submissions"],
+  "Request stop": ["stop request", "stop requests"],
+  "Browse web": ["web request", "web requests"],
   Code: ["script", "scripts"],
 } satisfies Record<CaptionActivity, readonly [string, string]>;
 

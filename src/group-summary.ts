@@ -1,8 +1,9 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { activityBreakdown, captionActivity, countActivities, quantity, type CaptionActivity } from "./activity-counts.ts";
-import { attachedWidth, captionRoom, captionText, captionWidth, compactCaption, fitCaptionStatus, truncateAttached, truncateCaption } from "./caption-text.ts";
+import { attachedWidth, captionRoom, captionText, captionWidth, compactCaption, fitCaptionStatus, outputCaption, truncateAttached, truncateCaption } from "./caption-text.ts";
 import { activityVerb, changeText, failureText, foldedMemberLine, joinLine, pluralLines, requestedPatchText, targetText,
   type CountedChange, type DisplayLimits, type DisplayTarget, type LineParts } from "./display.ts";
+import type { WebAction } from "./web-request.ts";
 import type { ToolSummary } from "./tool-summary.ts";
 import type { RuleHeading } from "./grouping-policy.ts";
 import { resolveAppearance, type AppearancePreset, type ToolCaptionFormat, type ToolRowAppearance } from "./transcript-appearance.ts";
@@ -71,7 +72,7 @@ function groupStatus(members: readonly GroupMemberSummary[]) {
   return {failed, running, active: pending > 0 || running > 0, completed: !pending && !running && !cancelled && !unknown};
 }
 
-type ActivityKey = CaptionActivity | "Started";
+type ActivityKey = CaptionActivity | "Started" | ReturnType<typeof outputCaption>;
 interface ActivityPhrase {
   readonly verb: string;
   readonly subject?: DisplayTarget | string | undefined;
@@ -95,6 +96,19 @@ function commonNonFileTarget(members: readonly GroupMemberSummary[]): DisplayTar
   }) ? target : undefined;
 }
 
+function webTarget(group: readonly GroupMemberSummary[]): DisplayTarget | undefined {
+  const totals = new Map<WebAction, number>();
+  let otherInput = false;
+  for (const {display} of group) {
+    if (display?.target.kind !== "web") return undefined;
+    const {request} = display.target;
+    otherInput ||= request.otherInput;
+    for (const {kind, count} of request.actions) totals.set(kind, (totals.get(kind) ?? 0) + count);
+  }
+  const actions = Array.from(totals, ([kind, count]) => ({kind, count}));
+  return {kind: "web", request: {actions, otherInput, query: undefined}};
+}
+
 function activityPhrases(members: readonly GroupMemberSummary[]): ActivityPhrase[] {
   const byAction = new Map<ActivityKey, GroupMemberSummary[]>();
   let unknown = 0;
@@ -102,7 +116,8 @@ function activityPhrases(members: readonly GroupMemberSummary[]): ActivityPhrase
     if (member.activity === undefined) { unknown++; continue; }
     const continuing = member.activity === "Run" && member.phase === "settled" && member.status === "ok" &&
       member.shell?.action === "Run" && member.shell.continuing;
-    const key = continuing ? "Started" : captionActivity(member.activity);
+    const received = member.phase === "settled" && member.status === "ok" ? member.display?.outputReceived : undefined;
+    const key = continuing ? "Started" : received !== undefined ? outputCaption(received) : captionActivity(member.activity);
     const group = byAction.get(key);
     if (group) group.push(member);
     else byAction.set(key, [member]);
@@ -111,9 +126,13 @@ function activityPhrases(members: readonly GroupMemberSummary[]): ActivityPhrase
   const phrases: ActivityPhrase[] = [];
   for (const [action, group] of byAction) {
     const {active, completed} = groupStatus(group);
-    const verb = action === "Started" ? "Started"
+    const verb = action === "Started" || action === "Received output" || action === "No new output" ? action
       : activityVerb(action === "Code" ? "Run" : action, active ? "running" : "settled", !active && !completed);
     const calls = quantity(group.length, "call");
+    if (action === "Browse web") {
+      phrases.push({verb, subject: webTarget(group), calls});
+      continue;
+    }
     if (action === "Code") {
       phrases.push({verb, subject: quantity(group.length, "script")});
       continue;
@@ -166,10 +185,11 @@ function activityHeading(phrases: readonly ActivityPhrase[], marker: string, bod
 
   let remaining = captionRoom(room, bare);
   const subjects = phrases.map(({subject: available, calls}) => {
+    const separator = typeof available === "object" && available.kind === "web" ? PHRASE_SEPARATOR : " ";
     const fitted = typeof available === "string" ? available
-      : available && remaining > 1 ? targetText(available, limits, remaining - 1, "attached") : "";
+      : available ? targetText(available, limits, remaining - separator.length, "attached") : "";
     const subject = fitted && fitted !== "…" ? fitted : undefined;
-    const text = subject ? " " + subject : calls ? ` (${calls})` : "";
+    const text = subject ? separator + subject : calls ? ` (${calls})` : "";
     const size = visibleWidth(text);
     if (size > remaining) return {text: "", callCount: false};
     remaining -= size;

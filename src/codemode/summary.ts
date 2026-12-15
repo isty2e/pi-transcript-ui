@@ -1,13 +1,27 @@
+import { outputCaption } from "../caption-text.ts";
 import { isRecord } from "../intent.ts";
 import { countActivities, type ActivityCounts, type ToolActivity } from "../activity-counts.ts";
 import { recordedToolActivity } from "../tool-summary.ts";
 import type { ToolPhase } from "../tool-phase.ts";
 import { argumentPreview } from "./argument-preview.ts";
-import { activityRecords, type ActivityRecord, type ParentOutcome } from "./model.ts";
+import { activityRecords, type ActivityRecord, type ParentOutcome, type ScriptOutput } from "./model.ts";
+
+export function hasNewOutput(output: ScriptOutput | undefined): boolean {
+  return output?.content.some((block, index) =>
+    index >= (output.leadingInformationBlocks ?? 0) && (block.type !== "text" || block.text !== "")) ?? false;
+}
+
+export function continuationCaption(outcome: ParentOutcome | undefined, stop: boolean, output: ScriptOutput | undefined) {
+  if (outcome?.isError) return "Script failed";
+  if (outcome?.cell === "terminated") return "Script terminated";
+  if (stop) return "Requested stop";
+  return outputCaption(hasNewOutput(output));
+}
 
 export interface CodemodeSummary {
   readonly phase: ToolPhase;
   readonly incomplete?: boolean | undefined;
+  readonly receipt?: string | undefined;
   readonly cell?: "continuing" | "terminated" | undefined;
   readonly calls: (ActivityCounts & Readonly<{
     running: number;

@@ -16,6 +16,164 @@ const system = (...toolsAdded: ReturnType<typeof declaration>[]) => ({
   role: "system" as const, timestamp: 0, content: "", toolsAdded,
 });
 
+it("resolves competing trace ownership across deliveries, but not across cell lifetimes", () => {
+  const m = SessionManager.inMemory("/tmp"), index = new CodeBranchIndex();
+  const input = {command: "echo same"};
+  const trace = (id: string, child?: string) => ({id, name: "bash", input,
+    status: child ? "done" : "running", nativeCallIds: child ? [child] : [],
+    ...(child ? {result: {content: [{type: "text", text: id}]}} : {})});
+  const append = (id: string, traces: ReturnType<typeof trace>[], local = false,
+    args: Record<string, string | null> = {cell_id: "c", terminate: null}, cellId = "c", alias?: {cell_id: string | null}) => {
+    const name = args.code ? "evaluate" : "continue_cell";
+    m.appendMessage({...assistant(), content: [{...call(id, name), arguments: args}]});
+    return m.appendMessage({...result(id, name), content: [{type: "text", text: "Yielded."}],
+      details: {codeMode: true, cellId, ...alias, status: "yielded", statusPrefix: true, traces},
+      nestedCalls: {complete: true, calls: local ? [{id: id + "/1", name: "bash", arguments: input, status: "ok"}] : []}});
+  };
+  const check = (expected: (string | undefined)[]) => {
+    for (const reader of [index, new CodeBranchIndex()]) {
+      const branch = reader.observe(m)!;
+      expect(["start", "next"].map(id => branch.parent(id)?.late?.get(id + "/1")?.traceId)).toEqual(expected);
+    }
+  };
+
+  const start = append("start", [trace("x")], true, {code: "resume:c"});
+  append("next", [trace("x", "start/1"), trace("y")], true);
+  append("done", [trace("y", "next/1")]);
+  append("foreign", [trace("x", "next/1")], false, {cell_id: "elsewhere"}, "elsewhere");
+  append("mixed", [trace("x", "next/1")], false, {code: "a", cell_id: "c"});
+  const good = append("wrong", [trace("x", "next/1")], false, {cell_id: "elsewhere"});
+  check(["x", "y"]);
+  append("transfer", [trace("x", "next/1")]);
+  check([undefined, undefined]);
+  m.appendMessage(result("transfer", "continue_cell"));
+  check(["x", "y"]);
+  append("backwards", [trace("x")]);
+  check([undefined, "y"]);
+  m.branch(good);
+  append("local", [trace("x", "local/1")], true);
+  check([undefined, "y"]);
+  m.branch(good);
+  append("restart", [trace("x")], true, {code: "new program"});
+  append("complete", [trace("x", "restart/1")]);
+  check(["x", "y"]);
+  expect(index.observe(m)!.parent("restart")?.late?.get("restart/1")?.traceId).toBe("x");
+
+  for (const [cellId, cell_id, recovered] of [
+    ["c", "other", true], ["other", "c", true], ["c", null, true], ["c", "c", false],
+  ] as const) {
+    m.branch(start);
+    append("intervening", [], false, {code: "new program"}, cellId, {cell_id});
+    check([undefined, undefined]);
+    append("next", [trace("x", "start/1")]);
+    check([recovered ? "x" : undefined, undefined]);
+  }
+
+  m.branch(start);
+  append("intervening", [trace("x")], true, {code: "new program"}, "c", {cell_id: "other"});
+  append("next", [trace("x", "intervening/1")]);
+  check([undefined, undefined]);
+  expect(index.observe(m)!.parent("intervening")?.late).toBeUndefined();
+
+  m.branch(start);
+  append("drift", [{...trace("x"), input: {command: "different"}}]);
+  append("next", [trace("x", "start/1")]);
+  check([undefined, undefined]);
+  m.appendMessage(result("drift", "continue_cell"));
+  check(["x", undefined]);
+
+  m.branch(start);
+  const parameters = {type: "object" as const, properties: {cell_id: {type: "string"}, terminate: {type: "string"}}, required: ["cell_id"]};
+  m.appendMessage({...system(), toolsAdded: [{name: "continue_cell", description: "Other cell operation", parameters}]});
+  append("next", [trace("x", "start/1")]);
+  check([undefined, undefined]);
+  m.appendMessage({...system(), toolsAdded: [{name: "continue_cell", description: "Resume a cell",
+    parameters: {type: "object" as const, properties: {cell_id: {type: "string"}}}}]});
+  append("final", [trace("x", "start/1")], false, {cell_id: "c"});
+  check(["x", undefined]);
+});
+
+it("identifies continuations using the declaration at each call", () => {
+  const id = {type: "string"}, control = {type: "boolean"};
+  const timing = {type: "integer", minimum: 0, default: 10_000};
+  const fields = {cell_id: id, terminate: control, yield_time_ms: timing, max_tokens: {...timing, minimum: 1, maximum: 100_000}};
+  const resume = {cell_id: "c"};
+  const manager = SessionManager.inMemory("/tmp"), index = new CodeBranchIndex();
+  let ordinal = 0;
+  function check(properties: Record<string, unknown>, args: Record<string, string | number | boolean | null>, expected: string | undefined, required = ["cell_id"]) {
+    const name = "resume_cell", key = "call-" + ordinal++;
+    manager.appendMessage({...system(), toolsAdded: [{name, description: "Resume a cell", parameters: {type: "object" as const, properties, required}}]});
+    manager.appendMessage({...assistant(), content: [{...call(key, name), arguments: args}]});
+    manager.appendMessage({...result(key, name), details: {codeMode: true, cellId: "c", status: "result", traces: []}});
+    for (const reader of [index, new CodeBranchIndex()]) expect(reader.observe(manager)?.parent(key)?.code).toBe(expected);
+  }
+  const combined = {code: id, cell_id: id};
+  check(combined, {code: "run()", cell_id: null}, "program:run()", ["code"]);
+  check(combined, {code: "run()", cell_id: "c"}, undefined, ["code"]);
+  check({...combined, cell_id: {type: ["string", "null"]}}, {code: "run()", cell_id: null}, undefined, ["code"]);
+  check(fields, {...resume, terminate: null, max_tokens: null}, "resume:c");
+  check(fields, {...resume, terminate: true, yield_time_ms: 0}, "stop:c");
+  check(fields, {...resume, terminate: null}, undefined, ["cell_id", "terminate"]);
+  check({...fields, terminate: {type: ["boolean", "null"]}}, {...resume, terminate: null}, "resume:c", ["cell_id", "terminate"]);
+  check({...fields, yield_time_ms: id}, {...resume, yield_time_ms: 1}, undefined);
+  check({...fields, terminate: {...control, default: true}}, resume, undefined);
+  check({cell_id: id}, {...resume, terminate: true}, undefined);
+  check(fields, {...resume, future: null}, undefined);
+  check({...fields, future: {...control, default: true}}, resume, undefined);
+  check({...fields, cell_id: {...id, format: "uuid"}}, resume, undefined);
+  check({...fields, future: {if: control, then: {default: true}}}, resume, undefined);
+  check({...fields, cell_id: {...id, const: "other"}}, resume, undefined);
+  check({...fields, terminate: {...control, enum: [false]}}, {...resume, terminate: true}, undefined);
+  check(fields, {...resume, max_tokens: 0}, undefined);
+  check(fields, {...resume, yield_time_ms: 0.5}, undefined);
+
+  const nullable = (field: unknown) => ({anyOf: [field, {type: "null"}]});
+  const strict = {cell_id: {allOf: [id, {enum: ["c"]}]}, terminate: nullable(control),
+    yield_time_ms: nullable(timing), max_tokens: nullable(fields.max_tokens)};
+  const inactive = {...resume, terminate: null, yield_time_ms: null, max_tokens: null};
+  check(strict, inactive, "resume:c", Object.keys(strict));
+  check(strict, {...inactive, terminate: true}, "stop:c", Object.keys(strict));
+  check(strict, resume, undefined, Object.keys(strict));
+  check(strict, {...inactive, max_tokens: 0}, undefined);
+  const implicit = {...fields, terminate: nullable({...control, default: true})};
+  check(implicit, {...resume, terminate: null}, undefined);
+  check(implicit, {...resume, terminate: false}, "resume:c");
+  check({...fields, terminate: {oneOf: [control, {const: true}]}}, {...resume, terminate: true}, undefined);
+  check({...fields, displaySummary: id}, {...resume, displaySummary: "note"}, undefined);
+});
+
+it("withdraws a disputed reply on append and restores it when only agreeing waits remain", () => {
+  const m = SessionManager.inMemory("/tmp"), index = new CodeBranchIndex();
+  const input = {command: "pwd"}, child = "p/1";
+  const trace = {id: "trace", name: "bash", input};
+  const details = {codeMode: true, cellId: "cell", status: "yielded", statusPrefix: true};
+  const content = [{type: "text" as const, text: "Yielded."}];
+  m.appendMessage(assistant(call("p", "exec")));
+  m.appendMessage({...result("p", "exec"), content,
+    details: {...details, traces: [{...trace, nativeCallIds: [], status: "running"}]},
+    nestedCalls: {complete: true, calls: [{id: child, name: "bash", arguments: input, status: "ok"}]}});
+
+  function append(id: string, text: string) {
+    m.appendMessage({...assistant(), content: [{...call(id, "wait"), arguments: {cell_id: "cell"}}]});
+    m.appendMessage({...result(id, "wait"), content,
+      details: {...details, traces: [{...trace, nativeCallIds: [child], status: "done", result: {content: [{type: "text", text}]}}]}});
+  }
+  const reply = () => index.observe(m)!.parent("p")!.late?.get(child)?.trace.result;
+  append("a", "first");
+  const first = reply();
+  expect(first).toEqual({content: [{type: "text", text: "first"}]});
+  append("b", "second");
+  expect(reply()).toBeUndefined();
+  append("repeat", "first");
+  expect(reply()).toBeUndefined();
+  m.appendMessage(result("b", "wait"));
+  expect(reply()).toEqual(first);
+  m.appendMessage(result("a", "wait"));
+  expect(reply()).toEqual(first);
+  m.appendMessage(result("repeat", "wait"));
+  expect(reply()).toBeUndefined();
+});
+
 it("joins only an ancestor, not an abandoned but still addressable tip", () => {
   const m = SessionManager.inMemory("/tmp"), index = new CodeBranchIndex();
   const first = result("p"), other = result("p");

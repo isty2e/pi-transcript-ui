@@ -121,16 +121,50 @@ Patch summaries SHALL require a compatible bounded declaration and a complete va
 
 ### Requirement: Use shell-session facts without inferring a session history
 
-Specialized summaries SHALL require exact names, compatible bounded declarations and compatible requests, with recognized file operations taking precedence. They SHALL NOT echo input, show session IDs, join calls, infer process state from prose or replace native error status. Bash, PowerShell, shell-session calls and groups containing them SHALL omit output-line totals. Expanded calls SHALL keep the summary and selected native renderer.
+Specialized summaries SHALL require compatible bounded declarations and compatible requests, with recognized file operations taking precedence. They SHALL NOT echo input, show session IDs, join calls, infer process state from prose or replace native error status. Bash, PowerShell, shell-session calls and groups containing them SHALL omit output-line totals. Expanded calls SHALL keep the summary and selected native renderer.
 
 #### Scenario: Identify a compatible session request
 
-- **WHEN** a bounded direct schema declares required string cmd for exec_command, or required numeric session_id and string chars for write_stdin, and supplied inputs establish the request
+- **WHEN** a bounded direct schema declares required string cmd for exec_command, or one required numeric session target (session_id or sessionId) and a text or encoded input channel for write_stdin, and supplied inputs establish the request
 - **THEN** the row can show the command, check for valid empty or omitted optional input, or send nonempty text including whitespace and control input
+
+#### Scenario: Optional modes are added
+
+- **WHEN** a complete request leaves additional optional fields unused without competing roles or a mode-changing or unknown default
+- **THEN** it retains its summary, including an output check when optional text is omitted or empty and termination is absent or explicitly false
+
+#### Scenario: A provider represents unused controls with null
+
+- **WHEN** a known session option accepts one concrete type or null and the supplied value is null
+- **THEN** the option is inactive, including on a stop request; only a result can establish acceptance or rejection
+
+#### Scenario: Equivalent request roles
+
+- **WHEN** the same session input, structurally identified shell command or compound web operation is exposed under another name
+- **THEN** equivalent declared roles and effective arguments produce the same activity and grouping, unless overridden by a user rule; a name or ambiguous field alone does not establish a role
+
+#### Scenario: Optional nulls and competing input
+
+- **WHEN** Pi removes an optional non-nullable null before execution, or a competing input role has unresolved type
+- **THEN** the summary treats the removed field as absent but cannot infer a poll from an unresolved alternative
+- **AND** a competing input or session field remains ambiguous even if unused, unless the declaration rules out that role (including an intersection that allows only null)
+
+#### Scenario: Identify actions from roles and values
+
+- **WHEN** a tool's help text changes but its declared roles and effective arguments do not
+- **THEN** the action and encoding stay the same; an ambiguous command field needs a compatible tool name or distinguishing shell options
+- **AND** structured encoding or display metadata applies only to compatible channels. An active control must satisfy all applicable constraints, including exactly one alternative for oneOf.
+- **AND** a neutral default inside a nullable option does not activate it. An implicit stop or other mode-changing default precludes an output check unless explicitly overridden.
+
+#### Scenario: Request process termination
+
+- **WHEN** a complete write_stdin request supplies session_id and a declared boolean terminate set to true, with no other active options apart from marked display-only intent
+- **THEN** the activity describes a stop request, not a confirmed exit, output check, input submission or command launch
+- **AND** an explicit group or Code summary counts one stop request even if the process had already exited
 
 #### Scenario: The input mode is ambiguous
 
-- **WHEN** a complete request lacks a declared required field, or write_stdin has a truncated missing input, an unknown input field, an ambiguous default or nonempty binary input
+- **WHEN** a complete request lacks a declared required field, or write_stdin has competing input roles, an unobserved alternative in a stream or truncated request, an unknown supplied field, a conflicting mode (including termination with empty text or a numeric wait, even zero), a malformed input, an ambiguous default or nonempty binary input
 - **THEN** it stays generic/native instead of filling in arguments from defaults or showing a polling request
 
 #### Scenario: An exit receipt is present or incomplete
@@ -152,3 +186,43 @@ Operation labels and metric eligibility SHALL follow the evidenced operation, no
 
 - **WHEN** a grouping preference places actual Read calls in a mutation group
 - **THEN** their operation evidence and measurements remain those of Read calls, not applied changes
+
+### Requirement: Describe compound web requests without inventing results
+
+For compatible compound web requests, direct and Code captions SHALL distinguish web search, image search, page opening, link traversal and in-page lookup. They SHALL preserve known actions alongside an indication of additional uninterpreted input, not claim an exact total on partial evidence, and count each call once in activity summaries. A request SHALL NOT establish a result count, an execution order or the success of its parts.
+
+#### Scenario: Several actions in one request
+
+- **WHEN** a search and an image search use the same query, with response length and search settings
+- **THEN** both actions contribute separately, options and marked display-only intent contribute no actions, and expanding the row keeps the selected renderer
+- **AND** known inactive options and sections (declared null or an empty action list) do not count as additional input; an unknown supplied field still does
+
+#### Scenario: An additional section or item is not understood
+
+- **WHEN** a request contains a recognized action and another supplied field or item that cannot be interpreted
+- **THEN** its summary indicates other input without guessing the meaning from the field name or displaying the unknown value
+- **AND** an unused optional declaration alone does not change the summary
+
+#### Scenario: No action is established
+
+- **WHEN** only empty lists, options or unsupported inputs are supplied, or the request is not yet complete
+- **THEN** the caption does not assert a specific web action or count
+
+### Requirement: Describe actual follow-up output
+
+Activity captions SHALL use Received output for delivered follow-up output and No new output for a confirmed empty successful check. A missing receipt SHALL NOT imply empty output. Input, stop requests and failures SHALL retain their distinct meanings.
+
+#### Scenario: Polling returns no output
+
+- **WHEN** a successful check returns an empty output and a known exit code
+- **THEN** the caption distinguishes no new output from the exit status
+
+### Requirement: Summarize grouped web actions
+
+An activity group of recognized web calls SHALL summarize requested actions across members when space permits. The call count and failures SHALL still count requests, not individual actions.
+
+#### Scenario: Combine repeated requests
+
+- **WHEN** a search and a compound request for the same search and a page open are adjacent group members
+- **THEN** the activity caption can show two searches and one page open, while the call caption counts two web requests
+- **AND** partial input remains indicated without guessing a total

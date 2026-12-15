@@ -3,8 +3,8 @@ import type { FileMutation } from "./file-mutation.ts";
 import type { PatchRequest } from "./patch-request.ts";
 import type { FileRead } from "./read-body.ts";
 
-export type OperationKind = "read" | "search" | "list" | "mutate" | "execute" | "unknown";
-export type KnownToolOperation = "read" | "content-search" | "path-search" | "list" | "write" | "edit" | "patch" | "run" | "script";
+export type OperationKind = "read" | "search" | "list" | "mutate" | "execute" | "web" | "unknown";
+export type KnownToolOperation = "read" | "content-search" | "path-search" | "list" | "write" | "edit" | "patch" | "run" | "script" | "web";
 
 export interface FileCapabilities {
   readonly mutation: FileMutation | undefined;
@@ -12,7 +12,7 @@ export interface FileCapabilities {
   readonly patch?: PatchRequest | undefined;
 }
 
-export type ToolFamily = "exploration" | "mutation" | "execution";
+export type ToolFamily = "exploration" | "mutation" | "execution" | "web";
 
 interface GroupingFacts {
   readonly toolName: unknown;
@@ -56,6 +56,7 @@ export function relatedGroupingRole({ toolName, operation }: GroupingFacts,
       return GROUP_BARRIER;
   }
 
+  if (operation === "web") return "web";
   const kind = operationKind(operation);
   if (kind === "mutate") return "mutation";
   if (kind === "execute") return "execution";

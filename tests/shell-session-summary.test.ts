@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { shellSessionSummary } from "../src/shell-session-summary.js";
+import { addIntentSchema } from "../src/intent.js";
 import { displayFor, joinLine, runningLine, shellSessionLine, targetText } from "../src/display.js";
 
 const schema = (name: string, extras: Record<string, unknown> = {}) => ({ type: "object",
@@ -19,21 +20,215 @@ it.each([
   expect(summarize("write_stdin", { session_id: 73, chars: "\n" }, undefined, { ...schema("write_stdin", stdinExtras), additionalProperties: false })?.action).toBe("Send input");
 });
 
+it("uses declared session and command roles independently of the exported name", () => {
+  const marker = "[pi-transcript-ui intent]";
+  const session = schema("write_stdin", {session_id: {type: "integer"}, terminate: {type: "boolean"},
+    displaySummary: {description: marker, anyOf: [{type: "null"}, {type: "string"}]}});
+  expect(summarize("terminal", {session_id: 0, terminate: true, displaySummary: null}, undefined, session))
+    .toEqual({action: "Request stop"});
+  const launch = (shell: string | null) => shellSessionSummary({toolName: "terminal", args: {cmd: "pwd", shell},
+    parameters: schema("exec_command", {cmd: {type: "string", description: "Shell command to run"},
+      shell: {oneOf: [{type: "null"}, {type: "string"}]}}), isPartial: false, missingShell: "bash"});
+  expect(launch("/bin/zsh")).toMatchObject({commandSyntax: "zsh"});
+  expect(launch(null)).toMatchObject({commandSyntax: "bash"});
+  const receipt = {tool: "write_stdin", status: "exited", output: "", exitCode: 7, durationMs: 2};
+  const renamed = (tool: string) => summarize("terminal", {session_id: 0}, {...receipt, tool}, session);
+  expect(renamed(receipt.tool)?.exitCode).toBe(7);
+  expect(renamed("exec_command")?.exitCode).toBeUndefined();
+  const marked = {anyOf: [{type: "string", description: marker}, {type: "null"}]};
+  expect(summarize("terminal", {session_id: 0, displaySummary: null}, undefined,
+    {...session, properties: {...session.properties, displaySummary: marked}})?.action).toBe("Check output");
+  expect(summarize("diagnostic", {cmd: "pwd"}, undefined, schema("exec_command"))).toBeUndefined();
+  expect(summarize("exec_command", {cmd: "pwd", session_id: 0}, undefined,
+    {...session, required: ["cmd", "session_id"], properties: {...session.properties, cmd: {type: "string"}}})).toBeUndefined();
+});
+
 it("projects common requests without assuming shell language or process lifetime", () => {
   expect(summarize("exec_command", { cmd: "npm test", shell: "/bin/fish" })).toEqual({ action: "Run", command: "npm test" });
   for (const chars of [undefined, ""]) expect(summarize("write_stdin", { session_id: 1, chars })).toEqual({ action: "Check output" });
   for (const chars of ["\n", " ", "\u0003", "help\n", "\\x03"]) expect(summarize("write_stdin", { session_id: 1, chars })).toEqual({ action: "Send input" });
 });
 
+it("keeps a launch when an unused option has alternatives, without guessing the command or shell type", () => {
+  const choice = {anyOf: [{type: "string"}, {type: "boolean"}]};
+  const args = {cmd: "npm test", shell: "zsh"};
+  const launch = (fields: Record<string, unknown>) => summarize("exec_command", args, undefined, schema("exec_command", fields));
+  expect(launch({shell: {type: "string"}, future: choice})).toMatchObject({action: "Run", commandSyntax: "zsh"});
+  expect(launch({cmd: choice})).toBeUndefined();
+  expect(launch({shell: choice})).toEqual({action: "Run", command: "npm test"});
+});
+
+it("distinguishes an unused declaration, an explicit mode and conflicting input", () => {
+  const parameters = schema("write_stdin", {
+    terminate: {type: "boolean", default: false}, yield_time_ms: {type: "number"}, yield_until: {type: "string", format: "date-time"},
+    max_output_tokens: {type: "number"}, extra: {anyOf: [{type: "boolean"}, {type: "string"}]},
+  });
+  const action = (input: Record<string, unknown>) =>
+    summarize("write_stdin", {session_id: 7, ...input}, {termination: "already-exited"}, parameters)?.action;
+  expect(action({})).toBe("Check output");
+  expect(action({chars: "", terminate: false, yield_time_ms: 0})).toBe("Check output");
+  expect(action({chars: " ", terminate: false})).toBe("Send input");
+  expect(action({terminate: true})).toBe("Request stop");
+  const yield_until = "2026-03-21T12:00:00Z";
+  expect(action({yield_until})).toBe("Check output");
+  for (const other of [{chars: ""}, {yield_time_ms: 0}, {max_output_tokens: 1}, {extra: false}]) {
+    expect(action({terminate: true, ...other})).toBe("Use shell session");
+  }
+  for (const input of [{extra: false}, {terminate: "false"}, {yield_time_ms: "0"}, {unknown: "x"},
+    {yield_time_ms: -1}, {yield_until: "2026-02-29T12:00:00Z"}, {yield_until, chars: "x"}, {yield_until, yield_time_ms: 0}, {yield_until: "tomorrow"}]) {
+    expect(action(input)).toBe("Use shell session");
+  }
+});
+
+it("separates the requested action from whether a provider accepts it", () => {
+  const fields = {chars: {type: ["string", "null"]}, terminate: {anyOf: [{type: "boolean"}, {type: "null"}]},
+    yield_time_ms: {type: ["number", "null"]}};
+  const parameters = {...schema("write_stdin", fields), required: ["session_id", ...Object.keys(fields)]};
+  const action = (args: unknown) => summarize("write_stdin", args, undefined, parameters)?.action;
+  const poll = {session_id: 7, chars: null, terminate: null, yield_time_ms: null};
+  expect(action(poll)).toBe("Check output");
+  expect(action({...poll, chars: " "})).toBe("Send input");
+  const stop = {...poll, terminate: true};
+  expect(action(stop)).toBe("Request stop");
+  const strict = schema("write_stdin", {...fields, terminate: {...fields.terminate, description: "Omit other options."}});
+  expect(summarize("write_stdin", stop, undefined, strict)).toEqual({action: "Request stop"});
+  const optional = schema("write_stdin", {terminate: {type: "boolean", description: "No other options."}});
+  expect(summarize("write_stdin", {session_id: 7, chars: null, terminate: true}, undefined, optional)?.action).toBe("Request stop");
+  expect(action({...stop, chars: ""})).toBe("Use shell session");
+  expect(action({...stop, yield_time_ms: 0})).toBe("Use shell session");
+  expect(action({...poll, future: null})).toBe("Use shell session");
+  expect(action({session_id: 7})).toBeUndefined();
+  const exited = {session_id: null, exit_code: 7, output: "", wall_time_seconds: 1};
+  expect(summarize("write_stdin", {session_id: 7, terminate: true}, exited, schema("write_stdin", fields)))
+    .toEqual({action: "Request stop", exitCode: 7});
+});
+
+it("excludes only marked display metadata from a stop request", () => {
+  const args = {session_id: 7, terminate: true, displaySummary: null};
+  const parameters = schema("write_stdin", {terminate: {type: "boolean"}});
+  const marked = addIntentSchema(parameters, {enabled: true, language: "en", maxLength: 64}, true);
+  expect(shellSessionSummary({toolName: "write_stdin", args, parameters: marked, isPartial: false})?.action).toBe("Request stop");
+  expect(summarize("write_stdin", {...args, displaySummary: "input"}, undefined,
+    schema("write_stdin", {terminate: {type: "boolean"}, displaySummary: {type: "string"}}))?.action).toBe("Use shell session");
+});
+
+it("does not infer a mode from an unobserved alternative, a default or an undeclared flag", () => {
+  const args = {session_id: 7};
+  const parameters = schema("write_stdin", {terminate: {type: "boolean", default: true}});
+  expect(summarize("write_stdin", args, undefined, parameters)?.action).toBe("Use shell session");
+  expect(summarize("write_stdin", {...args, terminate: true})?.action).toBe("Use shell session");
+  for (const extra of [
+    {data: {type: "string"}}, {stdin: {type: ["string", "null"]}}, {input: {$ref: "#/$defs/text"}},
+    {sessionId: {type: "integer"}}, {sessionId: {$ref: "#/$defs/id"}},
+    {chars_b64: {$ref: "#/$defs/bytes"}}, {binary: {type: "string"}},
+    {chars: {type: "string", contentEncoding: "base64"}},
+    {chars_b64: {type: "string", contentEncoding: "utf-8"}},
+  ]) {
+    expect(summarize("write_stdin", args, undefined, schema("write_stdin", extra))?.action).toBe("Use shell session");
+  }
+  expect(summarize("write_stdin", args, undefined, {...parameters, required: ["session_id", "terminate"]})).toBeUndefined();
+  for (const partial of [{chars: ""}, {chars: "x"}, {terminate: true}]) {
+    expect(shellSessionSummary({toolName: "write_stdin", parameters, args: {...args, ...partial},
+      isPartial: false, completeRequest: false})?.action).toBe("Use shell session");
+  }
+});
+
+it("uses command and input roles rather than help text", () => {
+  const cmd = {type: "string", description: "Shell command to run."};
+  const launch = (fields: Record<string, unknown>) => summarize("lookup", {cmd: "pwd"}, undefined, schema("exec_command", fields));
+  expect(launch({cmd})).toBeUndefined();
+  expect(launch({cmd, tty: {anyOf: [{type: "boolean"}, {type: "string"}]}})).toBeUndefined();
+  expect(launch({tty: {type: "boolean"}})).toEqual({action: "Run", command: "pwd"});
+  expect(launch({cmd: {...cmd, enum: ["pwd"]}, tty: {type: "boolean"}})).toBeUndefined();
+
+  const parameters = schema("write_stdin", {
+    chars: {type: "string", description: "Base64 is not supported."},
+    alternate: {type: "string", description: "Send input to the process."},
+  });
+  const action = (input: Record<string, unknown>) => summarize("terminal", {session_id: 7, ...input}, undefined, parameters)?.action;
+  expect(action({})).toBe("Check output");
+  expect(action({chars: "AA=="})).toBe("Send input");
+  expect(action({alternate: "AA=="})).toBe("Use shell session");
+});
+
+it("requires compatible launch inputs, not just the presence of a typed companion", () => {
+  const fields = {cmd: {type: "string"}, tty: {type: "boolean"}};
+  const launch = (options: Record<string, unknown>, args = {}, name = "terminal") =>
+    summarize(name, {cmd: "pwd", ...args}, undefined, schema("exec_command", {...fields, ...options}));
+  expect(launch({future: {type: "boolean"}}, {tty: false})?.action).toBe("Run");
+  expect(launch({}, {tty: "yes"})).toBeUndefined();
+  expect(launch({}, {tty: "yes"}, "exec_command")).toBeUndefined();
+  expect(launch({pty: fields.tty})).toBeUndefined();
+  expect(launch({pty: {type: "null"}})?.action).toBe("Run");
+  expect(launch({pty: fields.tty, cwd: fields.cmd}, {tty: false})).toBeUndefined();
+  const deadline = {timeout_ms: {type: "number"}};
+  expect(launch(deadline, {timeout_ms: 20, timeout: 1})?.action).toBe("Run");
+  expect(launch(deadline, {timeout: -1})).toBeUndefined();
+  expect(launch({command: fields.cmd})).toBeUndefined();
+  expect(launch({mode: {type: "string", default: "inspect"}})).toBeUndefined();
+  expect(launch({}, {mode: "inspect"})).toBeUndefined();
+});
+
+it("only counts plausible competing roles, including through nested schema alternatives", () => {
+  const either = {oneOf: [{$ref: "#/$defs/other"}, {type: "null"}]};
+  const action = (key: string, field: unknown) =>
+    summarize("terminal", {session_id: 7}, undefined, schema("write_stdin", {[key]: field}))?.action;
+  for (const key of ["sessionId", "data", "chars_b64"]) {
+    expect(action(key, either)).toBe("Use shell session");
+    expect(action(key, {allOf: [either, {type: "null"}]})).toBe("Check output");
+    expect(action(key, {anyOf: [either, {type: "null"}]})).toBe("Use shell session");
+    expect(action(key, {...either, enum: [null]})).toBe("Check output");
+  }
+});
+
+it("checks whole control values and distinguishes explicit overrides from inactive defaults", () => {
+  const field = {anyOf: [{type: "boolean", default: true}, {type: "null"}]};
+  const action = (fields: Record<string, unknown>, args = {}) =>
+    summarize("terminal", {session_id: 7, ...args}, undefined, schema("write_stdin", fields))?.action;
+  expect(action({terminate: field})).toBe("Use shell session");
+  expect(action({terminate: field}, {terminate: null})).toBe("Use shell session");
+  expect(action({terminate: field}, {terminate: false})).toBe("Check output");
+  expect(action({terminate: field}, {terminate: true})).toBe("Request stop");
+  expect(action({terminate: {...field, const: false}}, {terminate: true})).toBe("Use shell session");
+  expect(action({terminate: {oneOf: [{type: "boolean"}, {const: true}]}}, {terminate: true})).toBe("Use shell session");
+  expect(action({session_id: {type: "number", enum: [8]}})).toBe("Use shell session");
+  expect(action({yield_time_ms: {type: "integer", maximum: 100}}, {yield_time_ms: 101})).toBe("Use shell session");
+  expect(action({future: {anyOf: [{type: "number", default: 0}, {type: "null"}]}})).toBe("Use shell session");
+  let hidden: unknown = {type: "boolean", default: true};
+  for (let i = 0; i < 8; i++) hidden = {anyOf: [hidden, {type: "null"}]};
+  expect(action({future: hidden})).toBe("Use shell session");
+  expect(action({yield_time_ms: {type: "integer", maximum: "100"}}, {yield_time_ms: 101})).toBe("Use shell session");
+});
+
+it("recognizes a declared session alias and distinguishes absent bytes from a binary submission", () => {
+  const parameters = {type: "object", required: ["sessionId"], properties: {
+    sessionId: {type: "integer"}, binary: {anyOf: [{type: "string", contentEncoding: "base64"}, {type: "null"}]},
+  }};
+  const check = (binary: string | null, session_id = 7) =>
+    summarize("terminal", {sessionId: 7, binary}, {output: "reply", session_id}, parameters);
+  expect(check(null)).toEqual({action: "Check output", outputReceived: true});
+  expect(check("", 8)).toEqual({action: "Check output"});
+  expect(check("QQ==")).toEqual({action: "Use shell session"});
+});
+
 it("does not treat missing truncated stdin alternatives as an empty polling request", () => {
   const partial = (args: unknown, parameters: unknown = schema("write_stdin")) => shellSessionSummary({
     toolName: "write_stdin", parameters, args, result: undefined, isPartial: false, completeRequest: false,
   });
-  expect(partial({session_id: 1})).toBeUndefined();
+  expect(partial({session_id: 1})).toEqual({action: "Use shell session"});
   expect(partial({session_id: 1, chars: ""})?.action).toBe("Check output");
   expect(partial({session_id: 1, chars: "\n"})?.action).toBe("Send input");
-  expect(partial({session_id: 1, chars: ""}, schema("write_stdin", {chars_b64: {type: "string"}}))).toBeUndefined();
+  expect(partial({session_id: 1, chars: ""}, schema("write_stdin", {chars_b64: {type: "string"}}))).toEqual({action: "Use shell session"});
   expect(partial({session_id: 1, chars: "", chars_b64: ""}, schema("write_stdin", {chars_b64: {type: "string"}}))?.action).toBe("Check output");
+  const timed = schema("write_stdin", {yield_until: {type: "string"}, yield_time_ms: {type: "number"}});
+  expect(partial({session_id: 1, chars: "text"}, timed)?.action).toBe("Use shell session");
+  expect(partial({session_id: 1, chars: "", yield_until: "2026-03-21T12:00:00Z"}, timed)?.action).toBe("Use shell session");
+});
+
+it("does not read an action from prototype fields outside the submitted request", () => {
+  const parameters = schema("write_stdin", {terminate: {type: "boolean"}});
+  const args = Object.assign(Object.create({terminate: true}), {session_id: 1, chars: "text"});
+  expect(summarize("write_stdin", args, undefined, parameters)?.action).toBe("Send input");
 });
 
 const chain = "cd /workspace/a/long/project/directory && npm run build --configuration lengthy-development-profile || printf '%s' fallback | head -n 20";
@@ -207,7 +402,7 @@ it.each([
   ["2h2d", { chunkId: "abc", wallTimeSeconds: 0.2, exitCode: -1, fullOutputPath: "/tmp/log" }, -1],
   ["capyup", { tool: "write_stdin", status: "exited", durationMs: 12, output: "", exitCode: 0, sessionId: 73 }, 0],
 ] as const)("reads only established exit facts from %s receipts", (_provider, details, exit) => {
-  expect(summarize("write_stdin", { session_id: 73 }, details)).toEqual({ action: "Check output", exitCode: exit });
+  expect(summarize("write_stdin", { session_id: 73 }, details)).toMatchObject({ action: "Check output", exitCode: exit });
 });
 
 it.each([undefined, {}, { exit_code: 0 }, { exitCode: 0 },
@@ -221,17 +416,48 @@ it.each([undefined, {}, { exit_code: 0 }, { exitCode: 0 },
   expect(summarize("write_stdin", { session_id: 73 }, details)?.exitCode).toBeUndefined();
 });
 
+it("withholds both exit and output when any reported session conflicts with the request", () => {
+  const details = {tool: "write_stdin", status: "exited", durationMs: 12, exitCode: 7, output: "late"};
+  for (const conflict of [{sessionId: 42}, {session_id: 42, sessionId: 73}, {session_id: 73, sessionId: "73"}]) {
+    const result = {...details, ...conflict};
+    expect(summarize("write_stdin", {session_id: 73}, result)).toEqual({action: "Check output"});
+    expect(summarize("write_stdin", {session_id: 73, chars: "x"}, result)).toEqual({action: "Send input"});
+  }
+});
+
+it("allows null terminal identifiers but never uses inconsistent launch or session receipts", () => {
+  for (const sessionId of [null, 73, 42]) {
+    const result = {output: "ok", wall_time_seconds: 1, exit_code: 0, session_id: 73, sessionId};
+    const exit = sessionId === 42 ? undefined : 0;
+    expect(summarize("exec_command", {cmd: "true"}, result)?.exitCode).toBe(exit);
+    expect(summarize("write_stdin", {session_id: 73}, result)?.exitCode).toBe(exit);
+  }
+});
+
+it("distinguishes empty, absent and mismatched poll output from send and failure", () => {
+  const poll = (details: unknown, failed = false, chars = "") =>
+    joinLine(shellSessionLine(summarize("write_stdin", {session_id: 73, chars}, details)!, failed, "settled"));
+  expect(poll({output: "", wall_time_seconds: 1, exit_code: 0})).toBe("▸ No new output (exit 0)");
+  expect(poll({output: " ", session_id: 73})).toBe("▸ Received output");
+  expect(poll({output: "", session_id: 42})).toBe("▸ Checked output");
+  expect(poll({})).toBe("▸ Checked output");
+  expect(poll({output: "failure"}, true)).not.toContain("Received output");
+  expect(poll({output: ""}, false, " ")).toBe("▸ Sent input");
+});
+
 it("refuses other input channels rather than treating their missing chars as a poll", () => {
   const binary = schema("write_stdin", { chars_b64: { type: "string" }, yield_until: { type: "string" } });
-  for (const chars_b64 of ["bHMK", "  ", null, 12]) {
-    expect(summarize("write_stdin", { session_id: 1, chars_b64 }, undefined, binary)).toBeUndefined();
+  for (const chars_b64 of ["bHMK", 12]) {
+    expect(summarize("write_stdin", { session_id: 1, chars_b64 }, undefined, binary)).toEqual({action: "Use shell session"});
   }
-  expect(summarize("write_stdin", { session_id: 1, chars_b64: "" }, undefined, binary)?.action).toBe("Check output");
-  expect(summarize("write_stdin", { session_id: 1, data: "input" })).toBeUndefined();
-  expect(summarize("write_stdin", { session_id: 1 }, undefined, schema("write_stdin", { data: { type: "string", default: "input" } }))).toBeUndefined();
+  for (const chars_b64 of ["", "  ", null]) {
+    expect(summarize("write_stdin", { session_id: 1, chars_b64 }, undefined, binary)?.action).toBe("Check output");
+  }
+  expect(summarize("write_stdin", { session_id: 1, data: "input" })).toEqual({action: "Use shell session"});
+  expect(summarize("write_stdin", { session_id: 1 }, undefined, schema("write_stdin", { data: { type: "string", default: "input" } }))).toEqual({action: "Use shell session"});
   for (const field of ["chars", "chars_b64"]) {
     const defaults = schema("write_stdin", { [field]: { type: "string", default: "input" } });
-    expect(summarize("write_stdin", { session_id: 1 }, undefined, defaults)).toBeUndefined();
+    expect(summarize("write_stdin", { session_id: 1 }, undefined, defaults)).toEqual({action: "Use shell session"});
   }
 });
 
@@ -249,7 +475,8 @@ it("refuses unknown names, schema meanings and malformed requests", () => {
     expect(summarize("exec_command", { cmd: "x" }, undefined, parameters)).toBeUndefined();
   }
   for (const args of [{}, { cmd: " " }, { cmd: 1 }, { command: "alias not declared" }]) expect(summarize("exec_command", args)).toBeUndefined();
-  for (const args of [{ session_id: "1" }, { session_id: -1 }, { session_id: 1, chars: 2 }]) expect(summarize("write_stdin", args)).toBeUndefined();
+  for (const args of [{ session_id: "1" }, { session_id: -1 }]) expect(summarize("write_stdin", args)).toBeUndefined();
+  expect(summarize("write_stdin", {session_id: 1, chars: 2})).toEqual({action: "Use shell session"});
   expect(summarize("exec_command", Object.defineProperty({}, "cmd", { get() { throw new Error("getter"); } }))).toBeUndefined();
 });
 
@@ -265,4 +492,64 @@ it("keeps opaque commands raw, uncolored, bounded and independent from exit/erro
   expect(failed.accent).toEqual({kind: "failed-summary"});
   expect(joinLine(failed)).not.toContain("— error");
   for (const width of [0, 1, 5, 24]) expect(visibleWidth(targetText({ kind: "opaque-command", command }, {}, width))).toBeLessThanOrEqual(width);
+});
+
+it("distinguishes structured media and format constraints from free strings", () => {
+  const string = {type: "string"};
+  for (const annotation of [{format: "byte"}, {contentMediaType: "application/sql"}]) {
+    const encoded = {anyOf: [{...string, ...annotation}, {type: "null"}]};
+    expect(summarize("exec_command", {cmd: "SELECT 1"}, undefined, schema("exec_command", {cmd: encoded}))).toBeUndefined();
+    expect(summarize("write_stdin", {session_id: 7, chars: "QQ=="}, undefined,
+      schema("write_stdin", {chars: encoded}))?.action).toBe("Use shell session");
+    const displaySummary = {...string, ...annotation, description: "[pi-transcript-ui intent] note"};
+    expect(summarize("write_stdin", {session_id: 7, displaySummary: "QQ=="}, undefined,
+      schema("write_stdin", {displaySummary}))?.action).toBe("Use shell session");
+  }
+  expect(summarize("terminal", {session_id: 7, chars: "typed"}, undefined,
+    schema("write_stdin", {chars: {...string, contentMediaType: "text/plain"}}))?.action).toBe("Send input");
+});
+
+it("does not grant a request mode via omitted defaults in references or conditionals", () => {
+  const ref = {$ref: "#/$defs/flag"};
+  for (const kind of ["write_stdin", "exec_command"]) {
+    const args = kind === "write_stdin" ? {session_id: 7} : {cmd: "pwd"};
+    const action = (future: unknown, flag: unknown) => summarize(kind, args, undefined,
+      {...schema(kind, {future}), $defs: {flag}})?.action;
+    const blocked = kind === "write_stdin" ? "Use shell session" : undefined;
+    expect(action(ref, {type: "boolean"})).toBe(kind === "write_stdin" ? "Check output" : "Run");
+    expect(action(ref, {type: "boolean", default: true})).toBe(blocked);
+    expect(action({$ref: "#/$defs/flag/properties/mode"}, {properties: {mode: {default: true}}})).toBe(blocked);
+    expect(action({$ref: "#/properties/chars"}, {})).toBe(kind === "write_stdin" ? "Check output" : "Run");
+    for (const opaque of [{$ref: "#/$defs/missing"}, {$ref: "https://example.org/mode"},
+      {$dynamicRef: "#flag"}, {dependentSchemas: {mode: {default: true}}}]) {
+      expect(action(opaque, {})).toBe(blocked);
+    }
+    expect(action(ref, ref)).toBe(blocked);
+    expect(action({if: {const: 1}, then: {default: true}}, {})).toBe(blocked);
+    expect(action({if: {const: 1}, else: ref}, {default: true})).toBe(blocked);
+  }
+});
+
+it("keeps required interpreter evidence separate from optional preview syntax", () => {
+  const cmd = "repeat 2 pwd";
+  const launch = (shell: unknown, input: Record<string, unknown>, required = ["cmd"]) =>
+    shellSessionSummary({toolName: "exec_command", args: {cmd, ...input}, isPartial: false, missingShell: "bash",
+      parameters: {...schema("exec_command", {shell}), required}});
+  const interpreter = {type: "string"};
+  for (const choice of [{const: "/bin/fish"}, {enum: ["pwsh"]}, {enum: ["/bin/zsh"]}]) {
+    expect(launch({...interpreter, ...choice}, {})).toEqual({action: "Run", command: cmd});
+  }
+
+  const path = {...interpreter, minLength: 5};
+  expect(launch(path, {})).toEqual({action: "Run", command: cmd});
+  expect(launch(path, {shell: "/bin/bash"})).toMatchObject({commandSyntax: "bash"});
+
+  const choices = {...interpreter, enum: ["/bin/bash", "/bin/zsh"]};
+  expect(launch(choices, {})).toMatchObject({commandSyntax: "bash"});
+  expect(launch(choices, {shell: "/bin/zsh"})).toMatchObject({commandSyntax: "zsh"});
+  const withDefault = {anyOf: [{...interpreter, default: "fish"}, {type: "null"}]};
+  for (const input of [{}, {shell: null}]) expect(launch(withDefault, input)).toEqual({action: "Run", command: cmd});
+  expect(launch(withDefault, {shell: "zsh"})).toMatchObject({commandSyntax: "zsh"});
+  for (const shell of [null, 123]) expect(launch(interpreter, {shell}, ["cmd", "shell"])).toBeUndefined();
+  expect(launch({...interpreter, type: ["string", "null"]}, {shell: null}, ["cmd", "shell"])).toMatchObject({commandSyntax: "bash"});
 });
