@@ -1,11 +1,12 @@
 import { highlightCode, type Theme, type ThemeColor } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
-import { COMMAND_SOURCE_LIMIT, type CommandPreviewPlan } from "./command-preview.ts";
+import { COMMAND_SOURCE_LIMIT, type CommandPreviewPlan, type CompactShell } from "./command-preview.ts";
 import type { CommandSpan } from "./display.ts";
 
 type Palette = { getFgAnsi?: Theme["getFgAnsi"] };
 interface ColorRun { start: number; end: number; color: string }
-const tokens: ThemeColor[] = ["syntaxKeyword", "syntaxType", "syntaxString", "syntaxVariable", "syntaxNumber", "syntaxComment", "syntaxFunction", "syntaxOperator", "syntaxPunctuation", "muted"];
+const tokens: ThemeColor[] = ["syntaxKeyword", "syntaxType", "syntaxString", "syntaxVariable", "syntaxNumber",
+  "syntaxComment", "syntaxFunction", "syntaxOperator", "syntaxPunctuation", "muted", "text", "mdCodeBlock"];
 
 function colorRuns(source: string, ansi: string): ColorRun[] {
   const runs: ColorRun[] = [];
@@ -33,7 +34,8 @@ function colorRuns(source: string, ansi: string): ColorRun[] {
   return runs;
 }
 
-function projectColors(source: string, plan: CommandPreviewPlan, runs: readonly ColorRun[], markerColor: string): string {
+function projectColors(source: string, plan: CommandPreviewPlan, runs: readonly ColorRun[], fg: Theme["getFgAnsi"]): string {
+  const markerColor = fg("muted"), operatorColor = fg("syntaxOperator");
   let run = 0, cursor = 0, previousSourceEnd = 0, current = "", result = "";
   const append = (text: string, color: string) => {
     if (!text) return;
@@ -43,7 +45,7 @@ function projectColors(source: string, plan: CommandPreviewPlan, runs: readonly 
   for (const span of plan.spans!) {
     if (span.start < cursor || span.end <= span.start || span.end > plan.text.length) throw new Error("Invalid preview span");
     append(plan.text.slice(cursor, span.start), "");
-    if (span.origin === "marker") append(plan.text.slice(span.start, span.end), markerColor);
+    if (span.origin === "marker") append(plan.text.slice(span.start, span.end), span.separator ? operatorColor : markerColor);
     else {
       const end = span.origin + span.end - span.start;
       if (span.origin < previousSourceEnd || end > source.length || source.slice(span.origin, end) !== plan.text.slice(span.start, span.end)) throw new Error("Invalid source span");
@@ -53,7 +55,7 @@ function projectColors(source: string, plan: CommandPreviewPlan, runs: readonly 
         const style = runs[run];
         if (!style || style.start > position) throw new Error("Unmapped source");
         const next = Math.min(end, style.end);
-        append(plan.text.slice(span.start + position - span.origin, span.start + next - span.origin), style.color);
+        append(plan.text.slice(span.start + position - span.origin, span.start + next - span.origin), span.separator ? operatorColor : style.color);
         position = next;
       }
       previousSourceEnd = end;
@@ -64,31 +66,36 @@ function projectColors(source: string, plan: CommandPreviewPlan, runs: readonly 
   return result + (current ? "\x1b[39m" : "");
 }
 
-/** One native component owns this cache; inactive callbacks must not repopulate it. */
-export function createCommandColorizer(highlight: (source: string) => string = source => highlightCode(source, "bash").join("\n")) {
+/** One row owns this cache; inactive callbacks must not repopulate it. */
+export function createCommandColorizer(highlight: (source: string, shell: CompactShell) => string =
+  (source, shell) => highlightCode(source, shell).join("\n")) {
   let styles: { source: string; palette: string; runs: ColorRun[] } | undefined;
   let last: { source: string; palette: string; width: number; raw: string; result: string } | undefined;
   const clear = (): void => { styles = undefined; last = undefined; };
   const remember = (input: CommandSpan, palette: string, raw: string, result: string): string => {
-    last = { source: input.source, palette, width: input.width, raw, result };
+    last = { source: input.target.command, palette, width: input.width, raw, result };
     return result;
   };
   return {
     clear,
     format(input: CommandSpan, raw: string, theme: Palette): string {
-      if (!theme.getFgAnsi || input.source.length > COMMAND_SOURCE_LIMIT) { clear(); return raw; }
+      const {target, plan} = input;
+      const source = target.command, shell = target.compactSyntax();
+      if (!plan.spans || !theme.getFgAnsi || !shell || source.length > COMMAND_SOURCE_LIMIT) { clear(); return raw; }
+
       let key = "";
       try {
+        if (plan.text !== stripTerminalSequences(raw)) { clear(); return raw; }
+
         const fg = theme.getFgAnsi.bind(theme);
-        key = tokens.map(token => fg(token)).join("|");
-        if (last?.source === input.source && last.palette === key && last.width === input.width && last.raw === raw) return last.result;
-        if (styles && (styles.source !== input.source || styles.palette !== key)) clear();
-        const {plan} = input;
-        if (!plan.spans || plan.text !== stripTerminalSequences(raw)) { clear(); return remember(input, key, raw, raw); }
+        key = shell + "|" + tokens.map(token => fg(token)).join("|");
+        if (last?.source === source && last.palette === key && last.width === input.width && last.raw === raw) return last.result;
+        if (styles && (styles.source !== source || styles.palette !== key)) clear();
+
         if (plan.spans.some(span => typeof span.origin === "number") && !styles) {
-          styles = { source: input.source, palette: key, runs: colorRuns(input.source, highlight(input.source)) };
+          styles = { source, palette: key, runs: colorRuns(source, highlight(source, shell)) };
         }
-        return remember(input, key, raw, projectColors(input.source, plan, styles?.runs ?? [], fg("muted")));
+        return remember(input, key, raw, projectColors(source, plan, styles?.runs ?? [], fg));
       } catch {
         clear();
         return remember(input, key, raw, raw);

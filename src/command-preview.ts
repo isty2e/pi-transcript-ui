@@ -4,16 +4,18 @@ import { captionJoinExtra, captionText, truncateAttached, truncateCaption, type 
 export type CommandPreviewMode = "compact" | "raw";
 export const COMMAND_SOURCE_LIMIT = 16384;
 
-interface PreviewSpan { start: number; end: number; origin: number | "marker" }
+interface PreviewSpan { start: number; end: number; origin: number | "marker"; separator?: true }
 export interface CommandPreviewPlan {
   readonly text: string;
   readonly spans: readonly Readonly<PreviewSpan>[] | undefined;
 }
 
 type Operator = "|" | "&&" | "||" | ";";
-type Before = { operator: "\n" }
-  | { operator: Operator; start: number; spacedBefore: boolean; spacedAfter: boolean }
-  | undefined;
+type SourceSeparator = {
+  operator: Operator; start: number; wholeToken: boolean;
+  spacedBefore: boolean; spacedAfter: boolean;
+};
+type Before = { operator: "\n" } | SourceSeparator | undefined;
 interface Word extends CommandPreviewPlan { readonly substitutions: number; readonly abbreviated: boolean }
 type Stage = { kind: "command"; before: Before; words: Word[] }
   | { kind: "block"; before: Before; head: CommandPreviewPlan }
@@ -35,10 +37,11 @@ const MAX_STAGES = 64, MAX_WORDS = 256, MAX_NESTING = 8;
 const canScan = (source: string) => source.length <= COMMAND_SOURCE_LIMIT && !/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/.test(source);
 const plain = (text: string): CommandPreviewPlan => ({ text, spans: undefined });
 
-function appendSpan(spans: PreviewSpan[], start: number, end: number, origin: number | "marker"): void {
+function appendSpan(spans: PreviewSpan[], start: number, end: number, origin: number | "marker", separator = false): void {
   if (start === end) return;
   const last = spans.at(-1);
-  if (last && last.end === start && (origin === "marker" ? last.origin === "marker"
+  if (separator) spans.push({ start, end, origin, separator: true });
+  else if (last && !last.separator && last.end === start && (origin === "marker" ? last.origin === "marker"
     : typeof last.origin === "number" && last.origin + last.end - last.start === origin)) last.end = end;
   else spans.push({ start, end, origin });
 }
@@ -51,7 +54,9 @@ function concat(...values: CommandPreviewPlan[]): CommandPreviewPlan {
   const spans: PreviewSpan[] | undefined = values.every(value => value.spans !== undefined) ? [] : undefined;
   let text = "";
   for (const value of values) {
-    if (spans) for (const span of value.spans!) appendSpan(spans, text.length + span.start, text.length + span.end, span.origin);
+    if (spans) for (const span of value.spans!) {
+      appendSpan(spans, text.length + span.start, text.length + span.end, span.origin, span.separator);
+    }
     text += value.text;
   }
   return { text, spans };
@@ -60,7 +65,7 @@ function concat(...values: CommandPreviewPlan[]): CommandPreviewPlan {
 function slice(value: CommandPreviewPlan, start: number, end = value.text.length): CommandPreviewPlan {
   const spans = value.spans?.flatMap(span => {
     const left = Math.max(start, span.start), right = Math.min(end, span.end);
-    return left < right ? [{ start: left - start, end: right - start,
+    return left < right ? [{ ...span, start: left - start, end: right - start,
       origin: typeof span.origin === "number" ? span.origin + left - span.start : span.origin }] : [];
   });
   return { text: value.text.slice(start, end), spans };
@@ -201,7 +206,7 @@ function joinsOperands(edge: Before): boolean {
 }
 
 /** Bounded Bash/zsh preview with a known prefix and, at most, one unparsed remainder. */
-function stages(source: string, shell: CompactShell, tracing: boolean): Stage[] | undefined {
+function stages(source: string, shell: CompactShell, tracing: boolean, intact?: SourceSeparator[]): Stage[] | undefined {
   const command = source.slice(0, COMMAND_SOURCE_LIMIT);
   if (!canScan(command)) return undefined;
   const opaqueHeads = opaqueHeadsByShell[shell];
@@ -301,6 +306,8 @@ function stages(source: string, shell: CompactShell, tracing: boolean): Stage[] 
       if (next?.operator === ";" || next?.operator === "\n") clause.hasList = true;
     } else {
       if (result.length >= MAX_STAGES) return false;
+      // An intact line also shows a final semicolon, which has no following stage.
+      if (!pending && next && next.operator !== "\n" && next.wholeToken) intact?.push(next);
       result.push(block ? {kind: "block", before: block.checkpoint.before, head: block.head}
         : {kind: "command", before, words});
       block = undefined;
@@ -455,9 +462,13 @@ function stages(source: string, shell: CompactShell, tracing: boolean): Stage[] 
         else operator = "|";
       }
       else operator = ";";
+
+      const following = command[afterContinuations(command, i + 1)] ?? "";
+      // Layout can retain a semicolon before an opaque tail. Do not highlight half of ;;, ;& or ;|.
+      const wholeToken = operator !== ";" || !/[;&|]/.test(following);
       const spacedBefore = afterBlank === operatorStart;
-      const spacedAfter = /[ \t\n]/.test(command[afterContinuations(command, i + 1)] ?? "");
-      if (!finish({operator, start: operatorStart, spacedBefore, spacedAfter})) return tail();
+      const spacedAfter = /[ \t\n]/.test(following);
+      if (!finish({operator, start: operatorStart, spacedBefore, spacedAfter, wholeToken})) return tail();
       start = i + 1;
     } else appendLiteral(char, i);
   }
@@ -592,7 +603,7 @@ function stageText(stage: Stage, tracing: boolean, opaqueHeads: ReadonlySet<stri
   return {full, headLength, intro, context};
 }
 
-type CompactShell = "bash" | "zsh";
+export type CompactShell = "bash" | "zsh";
 interface MeasuredStage {
   readonly ordinal: number;
   readonly separatorLength: number;
@@ -617,9 +628,9 @@ interface MeasuredPreview {
 // Each triple stores start and end in the stage (including its separator), then the original UTF-16 offset or MARKER.
 const MARKER = -1;
 
-function measure(command: string, shell: CompactShell): MeasuredPreview | undefined {
-  const tracing = shell === "bash" && canScan(command);
-  const parsed = stages(command, shell, tracing);
+function measure(command: string, shell: CompactShell, intact?: SourceSeparator[]): MeasuredPreview | undefined {
+  const tracing = canScan(command);
+  const parsed = stages(command, shell, tracing, intact);
   if (!parsed?.length) return undefined;
 
   const parts: MeasuredStage[] = [];
@@ -648,11 +659,11 @@ function measure(command: string, shell: CompactShell): MeasuredPreview | undefi
     let separator = "";
     if (before?.operator === "\n") {
       separator = " ↵ ";
-      positions?.push(0, separator.length, MARKER);
+      positions?.push(1, 2, MARKER);
     } else if (before) {
       const left = before.spacedBefore && before.operator !== ";" ? " " : "";
       separator = left + before.operator + (before.spacedAfter ? " " : "");
-      positions?.push(left.length, left.length + before.operator.length, before.start);
+      if (before.wholeToken) positions?.push(left.length, left.length + before.operator.length, before.start);
     }
 
     const name = full.text.slice(0, headLength), detail = full.text.slice(headLength);
@@ -702,7 +713,8 @@ function project(part: MeasuredStage, positions: Int32Array | undefined, text: s
   const spans: PreviewSpan[] = [];
   for (let i = part.spanStart; i < part.spanEnd && positions[i]! < kept; i += 3) {
     const origin = positions[i + 2]!;
-    appendSpan(spans, positions[i]!, Math.min(positions[i + 1]!, kept), origin === MARKER ? "marker" : origin);
+    const start = positions[i]!;
+    appendSpan(spans, start, Math.min(positions[i + 1]!, kept), origin === MARKER ? "marker" : origin, start < part.separatorLength);
   }
   appendSpan(spans, kept, text.length, "marker");
   return {text, spans};
@@ -807,27 +819,28 @@ interface MeasuredLine {
   readonly text: string | undefined;
   readonly width: number;
   readonly leadingExtra: number;
-  readonly tracing: boolean;
+  readonly spans: CommandPreviewPlan["spans"];
 }
 
-function measureLine(command: string, shell: CompactShell): MeasuredLine | null {
-  if (command.includes("\n")) return null;
-  const text = captionText(command);
-  return {text, width: visibleWidth(text), leadingExtra: captionJoinExtra(text), tracing: shell === "bash" && canScan(command)};
-}
-
-function originalLine(source: string, text: string, tracing: boolean): CommandPreviewPlan {
-  if (!tracing) return plain(text);
-  if (source === text) return literal(text, true, 0);
-
+// Intact lines keep every binding and space. Tabs become spaces, so they have no source color.
+function originalSpans(source: string, separators: readonly SourceSeparator[]): PreviewSpan[] {
   const spans: PreviewSpan[] = [];
-  let start = 0;
-  for (const match of source.matchAll(/[\r\t]/g)) {
-    appendSpan(spans, start, match.index, start);
-    start = match.index + 1;
+  let start = 0, tab = source.indexOf("\t");
+  const copyUntil = (end: number) => {
+    while (tab !== -1 && tab < end) {
+      appendSpan(spans, start, tab, start);
+      start = tab + 1;
+      tab = source.indexOf("\t", start);
+    }
+    appendSpan(spans, start, end, start);
+  };
+  for (const edge of separators) {
+    copyUntil(edge.start);
+    start = edge.start + edge.operator.length;
+    appendSpan(spans, edge.start, start, edge.start, true);
   }
-  appendSpan(spans, start, source.length, start);
-  return {text, spans};
+  copyUntil(source.length);
+  return spans;
 }
 
 /** One row owns the current source and shell. Only fitting depends on the viewport. */
@@ -852,6 +865,19 @@ export class CommandTarget {
     return this.shell ?? "bash";
   }
 
+  #measureLine(shell: CompactShell): MeasuredLine | null {
+    const {command} = this;
+    if (command.includes("\n")) return null;
+    const text = captionText(command);
+    const tracing = canScan(command);
+    const separators: SourceSeparator[] = [];
+    if (tracing && /[;&|]/.test(command)) this.#measured = measure(command, shell, separators) ?? null;
+
+    // A rejected scan may already have seen operators that never got a right operand.
+    const spans = tracing ? originalSpans(command, this.#measured === null ? [] : separators) : undefined;
+    return {text, width: visibleWidth(text), leadingExtra: captionJoinExtra(text), spans};
+  }
+
   fit(width: number, mode: CommandPreviewMode = "compact", placement: CaptionPlacement = "standalone"): CommandPreviewPlan {
     if (width <= 0) return plain("");
     const attached = placement === "attached";
@@ -860,13 +886,13 @@ export class CommandTarget {
     let single = this.#single;
     if (shell) {
       if (single === undefined) {
-        single = measureLine(command, shell);
+        single = this.#measureLine(shell);
         // Retain the width without keeping a second oversized string.
         this.#single = single?.text && single.text.length > COMMAND_SOURCE_LIMIT && single.text !== command
           ? {...single, text: undefined} : single;
       }
       if (single && single.width + (attached ? single.leadingExtra : 0) <= width) {
-        return originalLine(command, single.text ?? captionText(command), single.tracing);
+        return {text: single.text ?? captionText(command), spans: single.spans};
       }
 
       // null records an attempted scan that can only use the plain fallback.

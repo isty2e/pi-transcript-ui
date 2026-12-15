@@ -5,8 +5,10 @@ import { theme } from "./fixtures/pi-theme.js";
 import { CommandTarget, commandPreview, commandPreviewPlan } from "../src/command-preview.js";
 import { createCommandColorizer } from "../src/shell-colors.js";
 
-function commandSpan(source: string, width: number, plan = commandPreviewPlan(source, width)) {
-  return {source, width, plan, offset: 0, length: plan.text.length};
+function commandSpan(source: string | CommandTarget, width: number) {
+  const target = typeof source === "string" ? new CommandTarget(source) : source;
+  const plan = target.fit(width);
+  return {target, width, plan, offset: 0, length: plan.text.length};
 }
 
 function characterColors(ansi: string, expected: string): string[] {
@@ -54,6 +56,74 @@ it("keeps literal and generated markers distinct as a single line changes width 
   expect(target.fit(28)).toEqual(narrow);
 });
 
+it.each(["bash", "zsh"] as const)("colors only outer %s separators across resizes and folds", shell => {
+  const operator = "\x1b[34m", muted = "\x1b[90m", source = "\x1b[32m";
+  const palette = {getFgAnsi: (key: string) => key === "syntaxOperator" ? operator : muted};
+  const colorizer = createCommandColorizer(text => source + text);
+  const paint = (target: CommandTarget, width: number, expected: string) => {
+    const input = commandSpan(target, width);
+    return characterColors(colorizer.format(input, input.plan.text, palette), expected);
+  };
+
+  const chain = new CommandTarget("A=1;B=2;echo 'a|b'\t&& cat x||echo $(a|b);echo foo\\|bar | head; # a | b", shell);
+  const line = chain.command.replace("\t", " ");
+  const full = paint(chain, 100, line);
+  expect([...line].filter((_, i) => full[i] === operator).join("")).toBe(";;&&||;|;");
+  for (const literal of ["a|b", "$(a|b)", "foo\\|bar", "# a | b"]) {
+    expect(full[line.indexOf(literal) + literal.indexOf("|")]).toBe(source);
+  }
+  const shortened = chain.fit(27).text;
+  const narrow = paint(chain, 27, shortened);
+  expect(narrow[shortened.indexOf(";")]).toBe(operator);
+  expect(paint(chain, 100, line)).toEqual(full);
+
+  const gapText = "first; [+2] | last";
+  const gap = paint(new CommandTarget("first; middle1; middle2 | last", shell), 19, gapText);
+  expect(gap[gapText.indexOf(";")]).toBe(operator);
+  expect(gap[gapText.indexOf("|")]).toBe(operator);
+  expect(gap.slice(gapText.indexOf("["), gapText.indexOf("]") + 1)).toEqual(Array(4).fill(muted));
+
+  const folded = "[env×2];echo '↵' ↵ pwd";
+  const colors = paint(new CommandTarget("A=1;B=2;echo '↵'\npwd", shell), 80, folded);
+  expect(colors[0]).toBe(muted);
+  expect(colors[folded.indexOf("↵")]).toBe(source);
+  expect(colors[folded.lastIndexOf("↵")]).toBe(operator);
+
+  for (const suffix of ["&&", "|| # pending", "|", ";;", ";&", ";;&", ";|"]) {
+    const incomplete = new CommandTarget("echo a " + suffix, shell);
+    expect(paint(incomplete, 80, incomplete.command), suffix).toEqual(Array(incomplete.command.length).fill(source));
+  }
+
+  const partial = new CommandTarget("echo a ;& echo b", shell);
+  const preview = partial.fit(12).text;
+  expect(preview).toContain(";");
+  expect(paint(partial, 12, preview)).not.toContain(operator);
+});
+
+it("restores native zsh string colors after switching to Raw and back with identical text", () => {
+  initTheme("dark");
+  const target = new CommandTarget('echo "a|b" | head', "zsh");
+  const compact = commandSpan(target, 40);
+  const raw = {...compact, plan: target.fit(compact.width, "raw")};
+  const colorizer = createCommandColorizer();
+
+  const painted = colorizer.format(compact, compact.plan.text, theme);
+  const colors = characterColors(painted, target.command);
+  expect(colors[target.command.indexOf("|")]).toBe(theme.getFgAnsi("syntaxString"));
+  expect(colors[target.command.lastIndexOf("|")]).toBe(theme.getFgAnsi("syntaxOperator"));
+  expect(colorizer.format(raw, raw.plan.text, theme)).toBe(target.command);
+  expect(colorizer.format(compact, compact.plan.text, theme)).toBe(painted);
+});
+
+it("uses the selected shell when repainting identical command text", () => {
+  initTheme("dark");
+  const colorizer = createCommandColorizer((text, language) => theme.fg(language === "zsh" ? "syntaxString" : "syntaxType", text));
+  for (const shell of ["bash", "zsh"] as const) {
+    const input = commandSpan(new CommandTarget("echo ok", shell), 30);
+    expect(colorizer.format(input, input.plan.text, theme)).toBe(theme.fg(shell === "zsh" ? "syntaxString" : "syntaxType", "echo ok"));
+  }
+});
+
 it("maps projections to original native colors or the unchanged plain fallback", () => {
   const sources = [
     'A=1; B= C= git diff|D=한글 head\n',
@@ -83,8 +153,9 @@ it("maps projections to original native colors or the unchanged plain fallback",
       const colorizer = createCommandColorizer();
       try {
         for (const width of [1, 2, 3, 8, 12, 16, 24, 40, 80, 120]) {
-          const raw = commandPreview(source, width), plan = target.fit(width);
-          const rendered = colorizer.format(commandSpan(source, width, plan), raw, theme);
+          const raw = commandPreview(source, width), input = commandSpan(target, width);
+          const {plan} = input;
+          const rendered = colorizer.format(input, raw, theme);
           expect(stripTerminalSequences(rendered)).toBe(stripTerminalSequences(raw));
           if (!plan.spans) { expect(rendered).toBe(raw); continue; }
           const native = characterColors(highlightCode(source, "bash").join("\n"), source);
@@ -96,7 +167,8 @@ it("maps projections to original native colors or the unchanged plain fallback",
               previousEnd = span.origin + span.end - span.start;
               expect(plan.text.slice(span.start, span.end)).toBe(source.slice(span.origin, previousEnd));
             }
-            for (let i = span.start; i < span.end; i++) expected[i] = span.origin === "marker" ? theme.getFgAnsi("muted") : native[span.origin + i - span.start]!;
+            for (let i = span.start; i < span.end; i++) expected[i] = span.separator ? theme.getFgAnsi("syntaxOperator")
+              : span.origin === "marker" ? theme.getFgAnsi("muted") : native[span.origin + i - span.start]!;
           }
           expect(characterColors(rendered, plan.text)).toEqual(expected);
         }
@@ -129,15 +201,17 @@ it("colors confirmed regions without interpreting opaque tails, including long c
       const colorizer = createCommandColorizer();
       try {
         for (const width of [1, 8, 24, 80, 120]) {
-          const raw = commandPreview(source, width), plan = commandPreviewPlan(source, width);
-          const actual = colorizer.format(commandSpan(source, width, plan), raw, theme);
+          const raw = commandPreview(source, width), input = commandSpan(source, width);
+          const {plan} = input;
+          const actual = colorizer.format(input, raw, theme);
           expect(stripTerminalSequences(actual)).toBe(stripTerminalSequences(raw));
           if (width === 120) expect(actual).toContain(theme.fg("syntaxType", "cd"));
           const native = characterColors(highlightCode(source, "bash").join("\n"), source);
           const expected = Array<string>(plan.text.length).fill("");
           for (const span of plan.spans ?? []) {
             if (typeof span.origin === "number") expect(span.origin + span.end - span.start).toBeLessThanOrEqual(prefix.length);
-            for (let i = span.start; i < span.end; i++) expected[i] = span.origin === "marker" ? theme.getFgAnsi("muted") : native[span.origin + i - span.start]!;
+            for (let i = span.start; i < span.end; i++) expected[i] = span.separator ? theme.getFgAnsi("syntaxOperator")
+              : span.origin === "marker" ? theme.getFgAnsi("muted") : native[span.origin + i - span.start]!;
           }
           expect(characterColors(actual, plan.text)).toEqual(expected);
         }

@@ -78,7 +78,7 @@ it.each([
     const plain = truncateToWidth(stripTerminalSequences(selected), width - 1);
     expect(stripTerminalSequences(narrow)).toBe(stripTerminalSequences(plain));
     expect(visibleWidth(narrow)).toBeLessThan(width);
-    expect(narrow).toContain(theme.getFgAnsi("muted"));
+    expect(narrow).toContain(theme.getFgAnsi("syntaxOperator") + "↵");
   } finally { dispose(); }
 });
 
@@ -238,6 +238,7 @@ it.each(["bash", "zsh"])("rechecks explicit %s preview evidence and Raw selectio
   try {
     const header = () => stripTerminalSequences(tool.render(72).join("\n"));
     expect(header()).toMatch(/&&.*\|\|.*\|/);
+    expect(tool.render(72).join("\n")).toContain(theme.getFgAnsi("syntaxOperator") + "&&");
     expect(header()).toContain("(exit 0) (2m 5s)");
     tool.setExpanded(true);
     for (const width of widths) {
