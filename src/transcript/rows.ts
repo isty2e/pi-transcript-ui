@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import type { Component } from "@earendil-works/pi-tui";
 import { isRecord } from "../intent.ts";
+import type { RequestDeclaration } from "../schema-capability.ts";
 import { BlockBoundary } from "../block-boundary.ts";
 import type { FileCapabilities } from "../classify.ts";
 import type { GroupingKey } from "../grouping-policy.ts";
@@ -8,9 +9,8 @@ import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits, type LineParts } from "../d
 import type { CommandTarget, CompactShell } from "../command-preview.ts";
 import { captionIndent, captionWidth, fitStyledCaption, paintCaption } from "../caption-text.ts";
 import { styleLine, type RowTheme } from "../summary-style.ts";
-import { createNativeSummaryReader, toolSummaryLine, type SummaryPathBase } from "../tool-summary.ts";
+import { createNativeSummaryReader, toolSummaryLine, type SummaryPathBase, type ToolSummary } from "../tool-summary.ts";
 import { consumeMouse, type DisclosureControls, type DisclosureTarget } from "../navigation.ts";
-import type { GroupMemberSummary } from "../group-summary.ts";
 import type { GroupRow, ItemToolkit, CodemodeProjection, PromotedToolRow } from "../codemode/view.ts";
 import { createCommandColorizer } from "../shell-colors.ts";
 import { codemodeSummary, type CodeInvocationSummary } from "../codemode/summary.ts";
@@ -127,7 +127,7 @@ export type ToolDecoration = {
   setGroup(group: ToolGroup | null): void;
   setCode(code: CodemodeParent): void;
   setProjection(projection: CodemodeProjection): void;
-  groupMember(): GroupMemberSummary;
+  groupMember(): ToolSummary;
   release(): CleanupOutcome;
 };
 export type ToolCopy = { readonly source: NativeToolComponent; readonly group: ToolGroup | null; readonly selectionKey: symbol };
@@ -139,9 +139,11 @@ interface ToolRowContext {
   options: RowOptions;
   capabilities: FileCapabilities;
   parameters: unknown;
+  family: RequestDeclaration["kind"] | undefined;
   appearance(): TranscriptAppearance;
   copied(copy: NativeToolComponent, prior: ToolCopy): void;
   onUpdate(): void;
+  onCodeChange(): void;
   onFailure(error: unknown, cleanup: CleanupOutcome): void;
 }
 
@@ -163,17 +165,22 @@ export function decorateTool(tool: NativeToolComponent, context: ToolRowContext)
   };
 
   const summarize = createNativeSummaryReader();
+  const {family} = context;
   let commandTarget: CommandTarget | undefined;
   const currentSummary = (phase = phaseFor(tool), code = readCode(phase)) => {
     const executionObserved = tool.executionStarted === true;
     // Replayed calls have a toolResult instead of live flags. An interrupted stream can have an error without either.
     const argsFinal = executionObserved || tool.argsComplete === true || tool.result?.role === "toolResult";
-    const summary = summarize({toolName, request: {args: tool.args, complete: true, source: executionObserved ? "live" : "recorded"},
+    // A streaming value can still grow or gain a conflicting mode. A recorded prefix has complete fields instead.
+    const awaitingRequest = !argsFinal && tool.result?.isError !== false && (family === "session" || family === "web") &&
+      !capabilities.read && !capabilities.mutation && !capabilities.patch;
+    const summary = summarize({toolName, request: awaitingRequest ? undefined
+      : {args: tool.args, complete: true, source: executionObserved ? "live" : "recorded"},
       result: tool.result, lifecycle: {kind: "native", phase}, parameters, capabilities, code, previousTarget: commandTarget,
       missingShell: argsFinal ? options.missingShell : undefined,
       // Pi's restored and pending cards also carry the viewing directory.
       pathBase: executionObserved && (capabilities.read || capabilities.mutation || toolName === "read")
-        ? livePathBase(tool.cwd) : undefined});
+        ? livePathBase(tool.cwd) : undefined}, summaryRevision);
     commandTarget = native.active && summary.display?.target.kind === "command" ? summary.display.target : undefined;
     return summary;
   };
@@ -188,7 +195,10 @@ export function decorateTool(tool: NativeToolComponent, context: ToolRowContext)
   };
   const codeChanged = () => {
     dirtySummary();
-    if (native.active && !projection) reportSafely(options.requestRender);
+    if (!native.active) return;
+    try { context.onCodeChange(); }
+    catch (error) { onFailure(error, release()); return; }
+    if (!projection) reportSafely(options.requestRender);
   };
   const row = createSummaryRow((width, format) => {
     const revision = summaryRevision;

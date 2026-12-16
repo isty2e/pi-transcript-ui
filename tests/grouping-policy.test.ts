@@ -41,10 +41,11 @@ it("narrows only the known operations within eligible legacy families", () => {
   const {select: same} = groupingPolicy({...grouping, style: "same-operation"});
   const calls: readonly (readonly [string, KnownToolOperation | undefined])[] = [
     ["read", "read"], ["read", "read"], ["grep", "content-search"], ["grep", "content-search"],
-    ["find", "path-search"], ["ls", "list"], ["write", undefined], ["bash", "run"],
+    ["find", "path-search"], ["ls", "list"], ["web_run", "web"], ["web_run", "web"],
+    ["web_run", undefined], ["write", undefined], ["bash", "run"],
   ];
-  expect([...adjacentRuns(calls, ([n, op]) => related(n, op))].map(run => run.members.length)).toEqual([6, 1, 1]);
-  expect([...adjacentRuns(calls, ([n, op]) => same(n, op))].map(run => run.members.length)).toEqual([2, 2, 1, 1, 1]);
+  expect([...adjacentRuns(calls, ([n, op]) => related(n, op))].map(run => run.members.length)).toEqual([6, 2, 1, 1]);
+  expect([...adjacentRuns(calls, ([n, op]) => same(n, op))].map(run => run.members.length)).toEqual([2, 2, 1, 1, 2, 1]);
 
   const names = {matchAny: {tools: ["bash"]}};
   const {select: rulesOnly} = groupingPolicy({...grouping, style: "rules-only", rules: [names]});

@@ -194,7 +194,7 @@ const sampleCalls = [sample("bash", {command: "git status --short"}), sample("ba
 
 function noticeTitleSample(display: TranscriptDisplaySettings, width: number, theme: Pick<Theme, "fg">): string[][] {
   const {notice, compaction} = resolveNoticeTitleColors(display);
-  return [[fitNoticeTitle({prefix: "▸ ", title: "Background shell completion · 1 session"}, width,
+  return [[fitNoticeTitle({prefix: "▸ ", title: "Received output · 1 session"}, width,
     title => paintNoticeTitle(theme, notice, title))], [fitNoticeTitle({prefix: "▸ ", title: "Compacted from 12,000 tokens"}, width,
     title => paintNoticeTitle(theme, compaction, title))]];
 }

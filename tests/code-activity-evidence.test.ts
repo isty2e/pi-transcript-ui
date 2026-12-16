@@ -111,6 +111,62 @@ it("keeps deep witnessed activity without exposing output omitted by an enclosin
   expect(saved?.rows[0]?.preview?.content).toContainEqual(leafResult.content[0]);
 });
 
+it("does not promote a nested wait through a contradictory declaration or a provisional witness", () => {
+  const args = {cell_id: "c", terminate: null};
+  const wait = {id: "code/1", name: "resume_cell", status: "ok", arguments: args, durationMs: 2100};
+  const leaf = call("code/1/1", "leaf.txt");
+  const leafResult = {content: [chunk("leaf output")]};
+  const result = {content: [chunk("wait")], details: {codeMode: true, cellId: "c", status: "result", statusPrefix: false,
+    traces: [{id: "t", name: leaf.name, status: "done", nativeCallIds: [leaf.id], result: leafResult}]}};
+  const source = {content: [chunk("outer")], details: {...result.details, cellId: "outer",
+    traces: [{id: "w", name: wait.name, status: "done", nativeCallIds: [wait.id], result}]},
+    nestedCalls: {complete: true, calls: [wait, leaf]}};
+  const schema = (nullable: boolean) => ({type: "object", required: ["cell_id", "terminate"],
+    properties: {cell_id: {type: "string"}, terminate: {type: nullable ? ["null", "boolean"] : "boolean"}}});
+  const capture = (nullable: boolean) => {
+    const live = new CodeActivityCapture("code");
+    live.start("code", wait.id, wait.name, args, "/fixture", schema(nullable));
+    live.start(wait.id, leaf.id, leaf.name, leaf.arguments, "/fixture");
+    live.end(wait.id, leaf.id, leaf.name, leafResult, false);
+    live.end("code", wait.id, wait.name, result, false);
+    live.finish(source, false);
+    live.publish(source);
+    return live;
+  };
+  const rows = (nullable: boolean, live?: CodeActivityCapture, terminate: boolean | null = null) =>
+    readCodeActivity("code", false, terminate === null ? source : {...source, nestedCalls: {complete: true, calls: [
+      {...wait, arguments: {...args, terminate}}, leaf,
+    ]}}, live, {key: "program:outer", declarations: new Map([[wait.name, schema(nullable)]])})
+      ?.publication?.rows;
+  const expanded = [{record: {id: leaf.id}}];
+  const retained = [{record: {id: wait.id, status: "ok", durationMs: 2100}, code: undefined, groupingBoundary: true}];
+  expect(rows(true)).toMatchObject(expanded);
+  expect(rows(false)).toMatchObject(retained);
+  expect(rows(true, capture(true))).toMatchObject(expanded);
+  expect(rows(true, undefined, true)).toMatchObject([{record: {id: wait.id, status: "ok", durationMs: 2100},
+    code: {identified: false, activity: {receipt: "Requested stop"}}}]);
+  for (const denied of [rows(false, capture(true)), rows(true, capture(false))]) {
+    expect(denied).toMatchObject(retained);
+    expect(denied?.[0]?.input?.result.content).toEqual(result.content);
+  }
+});
+
+it("keeps a live veto when neither the recorder nor the capture retained the cell request", () => {
+  const live = new CodeActivityCapture("p");
+  const id = "p/1", name = "resume_cell";
+  live.start("p", id, name, {cell_id: "c", future: "x".repeat(600_000)}, "/fixture");
+  const body = {content: [chunk("OK")], details: {codeMode: true, cellId: "c", status: "result", statusPrefix: true, traces: []}};
+  live.end("p", id, name, body, false);
+  const message = {...body, details: {...body.details, cellId: "outer",
+    traces: [{id: "t", name, status: "done", nativeCallIds: [id], result: body}]},
+    nestedCalls: {complete: false, calls: [{id, name, status: "ok", argumentsBytes: 600_000}]}};
+  live.finish(message, false);
+  live.publish(message);
+
+  expect(readCodeActivity("p", false, message, live, {key: "program:outer"})?.publication?.rows)
+    .toMatchObject([{record: {id, status: "ok"}, code: undefined, input: undefined}]);
+});
+
 it("does not assume that a saved ordinary call accepting code was an exec cell", () => {
   const source = delivery([
     {...call("code/1", "first.txt"), name: "python", arguments: {path: "first.txt", code: "print(1)"}},

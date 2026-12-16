@@ -156,7 +156,7 @@ Requests can use LF or CRLF and are limited to 65,536 UTF-16 code units, 4,096 l
 
 ### Shell sessions
 
-Compatible `exec_command` and `write_stdin` calls use request-oriented summaries:
+Transcript UI recognizes `exec_command` and `write_stdin` from their declared inputs and the arguments in each call. A renamed tool can also qualify. For example, a required `cmd` string plus a `tty` switch can identify a shell command. A `cmd` field alone on an unfamiliar tool can’t.
 
 ```text
 Ran npm test
@@ -164,15 +164,26 @@ Started npm test
 Ran npm test (exit 7)
 Checked output
 Sent input
+Requested stop
 ```
 
 For `exec_command`, **Compact** recognizes a `shell` argument whose executable name is `bash`, `bash.exe`, `zsh` or `zsh.exe`. For example, `/opt/homebrew/bin/zsh` selects zsh syntax. Other values, including `pwsh` and `zsh -fc`, keep the raw first line.
 
 When a complete request omits `shell`, [Missing shell](settings.md#command-preview) defaults to the `SHELL` of the Pi process viewing the transcript, even for a saved session. If that value is unsupported or unset, you see the first line. Transcript UI waits for the full arguments before assuming a shell, so it won’t guess from a partial stream or truncated record. The preview does not tell you which executable the provider ran.
 
-An empty input string or omitted optional input checks for output; a nonempty string sends input without echoing it. A final launch receipt that confirms a continuing session can show `Started`. A missing exit code alone does not establish that a process is still running. An exit code in the structured result applies only to that call. Expand the row to see the provider's original result.
+For `write_stdin`, empty or omitted optional text checks for output. Nonempty text, even a space, sends input. The summary never repeats that input. A stop request says **Requested stop** even if the process had already exited. A known option set to `null` is inactive. An empty input string or a zero wait still conflicts with a stop. If the tool rejects the request, the row shows the failure.
+
+If the call supplies an unfamiliar option or the declaration leaves two possible session IDs, the summary keeps the tool name instead of guessing. An unused field that can only be `null` doesn’t compete.
+
+A completed output check says **Received output** or **No new output** when the result identifies the output. Otherwise it says **Checked output**. An automatic background shell notice uses the same wording and counts sessions, not tool calls. Expand it to see the original notice.
+
+A final launch receipt that confirms a continuing session can show `Started`. A missing exit code alone does not establish that a process is still running. An exit code in the structured result applies only to that call. Expand the row to see the provider's original result.
 
 Recognized exit receipts supply `output` / `wall_time_seconds` / `exit_code`, `chunkId` / `wallTimeSeconds` / `exitCode`, or a matching `tool` with status `exited` and `output` / `durationMs` / `exitCode`.
+
+### Web requests
+
+A single `web_run` call can search the web and images, open pages, follow links and find text on a page. For example, `Browsed the web · 1 search, 1 image search` describes two requested actions, even if the queries match. The Code header counts one web request. **Related activities** and **Same operation** group adjacent web requests. In a flat transcript that includes requests made inside scripts. The activity heading adds up the requested actions, while the call count and failures count whole requests. If the summary says `other input`, expand the row for details the summary couldn’t interpret.
 
 ### Codemode
 
@@ -202,11 +213,13 @@ Script output uses Pi's text and media rendering without a tool-card background 
 
 Complete JSON objects and arrays in Script output can be formatted with two-space indentation and inline arrays of scalars. Status and other identified informational blocks keep their text. Formatting is limited to 50 KiB and 2,000 logical lines across the result, both before and after formatting. If either version exceeds a limit or formatting fails, the text stays as supplied; these limits do not truncate output.
 
-Choose **Tools & groups → Tool calls in Codemode → Original** to open the whole selected renderer. If **Call & script output** is set to **Hide** and there are no identifiable child calls, the Code row also opens the selected renderer, so print-only output stays available. A yielded row describes how that invocation returned. `wait` and unsupported compound calls keep their ordinary display.
+Choose **Tools & groups → Tool calls in Codemode → Original** to open the whole selected renderer. If **Call & script output** is set to **Hide** and there are no identifiable child calls, the Code row also opens the selected renderer, so print-only output stays available. A yielded row describes how that invocation returned. In the separate layouts, a matching `wait` shows only the calls and output delivered on that turn. It doesn't repeat earlier calls or count as a new script. If the cell IDs in a saved result disagree, the row keeps its original display and the result can’t fill in an earlier command’s output. Unsupported compound calls keep their ordinary display.
 
-With **Related activities**, adjacent Bash or PowerShell launches, compatible shell-session launches, and single-row Code calls can form a group such as **Ran 2 commands · Ran 1 script**. Each member opens independently. Checking output or sending input to a shell session is not a launch.
+With **Related activities**, adjacent Bash or PowerShell launches, compatible shell-session launches, and single-row Code calls can form a group such as **Ran 2 commands · Ran 1 script**. Each member opens independently. Checking output, sending input and requesting a stop do not count as launches.
 
 A retained Code card names the child activities it can identify. It uses `recorded calls` when their kinds are unknown or the record is incomplete. `No tool calls` means the record is empty; a missing count means it is unavailable. Child failures are tallied separately from a failure of the Code invocation itself.
+
+In both **Separate** layouts, a command can finish just as the script yields. If a later wait supplies its missing result, the preview appears under the original command. The wait does not count that command again. If the records disagree about the command or its result, the preview stays unavailable until the conflict is resolved.
 
 #### Flat layout
 
@@ -216,7 +229,9 @@ With **Call & script output** set to **Show**, open **Script details** or **Scri
 
 If you switch to **Original** and back, the same calls and script details keep their open or closed state.
 
-A scope that is still running, yielded or cannot be placed from the available evidence keeps its own card. A rebuilt transcript may show fewer flat calls if the saved record does not contain the inner script's result or establish the order of its calls.
+A script that yields after two commands and finishes two more during a wait can form one **Ran 4 commands** group. If the provider drops an older result, the recorded command remains visible when Pi has the complete call list. Its details say when the result is unavailable.
+
+A scope that is still running, terminated or cannot be placed from the available evidence keeps its own card. A failed wait also keeps its own card so the failure remains visible. A rebuilt transcript may show fewer flat calls if the saved record does not contain the inner script's result or establish the order of its calls.
 
 See the [Codemode setting](settings.md#codemode) and the [code invocation specification](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/code-invocation-presentation/spec.md).
 

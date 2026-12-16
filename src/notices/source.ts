@@ -1,4 +1,5 @@
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import { outputCaption } from "../caption-text.ts";
 import { isRecord } from "../intent.ts";
 
 interface NoticeSource {
@@ -57,19 +58,20 @@ function shellHeading({ content, details }: MessageNotice["source"]): NoticeHead
   if (!Array.isArray(records) || !records.length) return undefined;
 
   const sessions = new Set<number>();
-  let failed = 0, unknown = 0;
+  let failed = 0, unknown = 0, received = false;
   for (const record of records as unknown[]) {
     if (!isRecord(record) || typeof record.session_id !== "number" || !Number.isSafeInteger(record.session_id) ||
         record.session_id < 1 || sessions.has(record.session_id) ||
         typeof record.command !== "string" || typeof record.output !== "string") return undefined;
     sessions.add(record.session_id);
+    received ||= record.output.length > 0;
     const code = record.exit_code;
     if (code === undefined) unknown++;
     else if (typeof code !== "number" || !Number.isSafeInteger(code)) return undefined;
     else if (code !== 0) failed++;
   }
 
-  const title = `${SHELL_HEADING} · ${sessions.size} ${sessions.size === 1 ? "session" : "sessions"}`;
+  const title = `${outputCaption(received)} · ${sessions.size} ${sessions.size === 1 ? "session" : "sessions"}`;
   const status = [failed ? `${failed} failed` : "", unknown ? `${unknown} unknown` : ""].filter(Boolean).join(", ");
   return status ? { title, status } : { title };
 }

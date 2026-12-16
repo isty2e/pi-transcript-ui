@@ -8,7 +8,7 @@ Present activity and output from supported code invocations consistently while p
 
 ### Requirement: Project verified Code scopes as tool activity
 
-In Separate (flat), a supported Code scope with a confirmed completed script result and nonempty, verifiably ordered activity SHALL publish its verified calls regardless of success. A scope that cannot be replaced SHALL stay inspectable. A replaced script's outcome SHALL NOT add a tool call or change call order, grouping, nesting or tool failure counts.
+In Separate (flat), a supported Code scope with a confirmed delivery outcome (including a top-level yield with verified completed children) and nonempty, verifiably ordered activity SHALL publish its verified calls regardless of success. A scope that cannot be replaced SHALL stay inspectable. A replaced script's outcome SHALL NOT add a tool call or change call order, grouping, nesting or tool failure counts.
 
 #### Scenario: Show known nested activity
 
@@ -18,7 +18,7 @@ In Separate (flat), a supported Code scope with a confirmed completed script res
 
 #### Scenario: Keep an unresolved scope visible
 
-- **WHEN** a scope is pending, yielded, terminated, empty, opaque, protected, or its sequence or own outcome cannot be established
+- **WHEN** a scope is pending, terminated, empty, opaque, protected, nested and yielded, or its sequence or own outcome cannot be established
 - **THEN** it remains a separate row with the available outcome and inspection; its unpromoted descendants do not also appear as peer rows
 
 #### Scenario: Keep verified activity flat when a script fails
@@ -41,7 +41,7 @@ In Separate (flat), a supported Code scope with a confirmed completed script res
 #### Scenario: Open script details in a flat group
 
 - **WHEN** Call & script output is Show and the current publication supplies details for a replaced scope
-- **THEN** the details are available under a separate disclosure, once at the scope's last member, inside its group if applicable
+- **THEN** the details are available under a separate disclosure, once at the scope's last member, inside its group if applicable; a resumed delivery with calls but no new output needs no extra disclosure
 - **AND** folding that tool group hides both its members and the script disclosures they anchor
 - **AND** showing or expanding the details does not add a call or change membership
 
@@ -54,7 +54,7 @@ In Separate (flat), a supported Code scope with a confirmed completed script res
 
 #### Scenario: Hide script sections when child calls cannot be identified
 
-- **WHEN** Call & script output is Hide and the separate layout has no identified child calls to show for an invocation
+- **WHEN** Call & script output is Hide and the separate layout has no identified child calls to show for a script launch
 - **THEN** the invocation stays one tool row with the selected renderer available on expansion
 - **AND** missing call evidence is not presented as proof of zero calls
 
@@ -118,7 +118,7 @@ Separate (nested) and retained flat scopes SHALL keep identified calls inside th
 
 ### Requirement: Admit only supported invocations
 
-Independent items SHALL require a supported invocation, unambiguous activity linkage and a usable separate Call renderer. A compatible exec declaration MAY identify the action before a result. Child counts, sections and script-specific outcomes SHALL still require admitted execution evidence. Opaque, protected, pending and ambiguously linked deliveries SHALL retain their original expanded bodies. Original SHALL keep the whole selected renderer without output formatting. Wait SHALL stay separate.
+Independent items SHALL require a supported invocation, unambiguous activity linkage and a usable separate Call renderer. A compatible exec declaration MAY identify the action before a result. Child counts, sections and script-specific outcomes SHALL still require admitted execution evidence. Opaque, protected, pending and ambiguously linked deliveries SHALL retain their original expanded bodies. Original SHALL keep the whole selected renderer without output formatting.
 
 #### Scenario: A recognized invocation cannot be projected
 
@@ -392,3 +392,48 @@ Script output MAY reflow whitespace in complete JSON objects or arrays on a disp
 
 - **WHEN** a complete short JSON object with duplicate keys is formatted
 - **THEN** both entries stay in order without changing the original result
+
+### Requirement: Present each delivery's activity once
+
+A matching wait SHALL show only its own recorded calls, in place and in recorded order. A cumulative trace SHALL NOT repeat an earlier call or supply another call's reply. Verified calls from consecutive deliveries SHALL follow normal grouping. A wait without calls SHALL preserve output or state without counting as a script launch. Failed waits and stop requests SHALL remain inspectable as separate rows, including when script details are hidden.
+
+#### Scenario: Equivalent cell requests
+
+- **WHEN** a renamed continuation has inactive null controls and a compatible result with the requested cell ID
+- **THEN** it follows the same rules as a wait; a mixed program and continuation request does not establish either role
+- **AND** a contradictory declaration, including a required non-nullable control supplied as null, cannot authorize a continuation or supply a delayed reply, even in a nested scope
+- **AND** withholding descendants preserves the recorded call's status, timing and result; a verified nested continuation retains its own outcome without counting as a script launch
+
+#### Scenario: Strict and historical continuation inputs
+
+- **WHEN** a wait has neutral timing or output limits inside nullable alternatives, or a historical wait with no declaration includes a string or null displaySummary
+- **THEN** a matching marked result can establish the continuation without manufacturing missing required fields or interpreting display text as input
+- **AND** an implicit stop, unknown active input or incompatible declared value prevents that interpretation. All supplied result identifiers must agree before linking activity or attributing a later reply.
+
+#### Scenario: Trace disagreement across deliveries
+
+- **WHEN** eligible deliveries assign a trace to different children or regress a terminal trace to running
+- **THEN** no disputed late preview is shown, even across distinct parents, without replacing local replies or affecting another cell lifetime
+
+#### Scenario: Multiple waits
+
+- **WHEN** one exec and two waits record two, one and one finished commands respectively, including repeated commands
+- **THEN** Flat can show four commands, once each, without an extra wait member
+- **AND** intervening messages still break the group
+
+#### Scenario: A trace window rolls or an observation lags
+
+- **WHEN** Pi confirms a complete ordered inventory but some trace bodies have expired or remain pending
+- **THEN** the recorded calls remain inspectable without presenting an unconfirmed body as a verified result
+
+#### Scenario: A pending trace finishes in a later wait
+
+- **WHEN** the active branch uniquely links a missing child reply from a yield to a completed trace in a later wait for the same cell
+- **THEN** separate layouts show the saved preview on the original child, without repeating the call, altering its outcome or replacing an existing reply
+- **AND** ambiguous or withdrawn evidence leaves the reply unavailable; a late preview does not authorize a native result renderer
+
+#### Scenario: A wait returns only output or a terminal status
+
+- **WHEN** a linked wait delivers output, no new output, a failure or termination
+- **THEN** its own result or state remains inspectable without repeating earlier child results
+- **AND** a mismatched cell or an unrelated shell recovery does not supply continuation activity

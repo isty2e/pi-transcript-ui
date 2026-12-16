@@ -1,7 +1,7 @@
 export const INTENT_FIELD = "displaySummary";
 export const INTENT_MAX_LENGTH = 48;
 export const INTENT_LENGTH_LIMIT = 256;
-const INTENT_SCHEMA_MARKER = "[pi-transcript-ui intent]";
+export const INTENT_SCHEMA_MARKER = "[pi-transcript-ui intent]";
 const intentGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 export type IntentLanguage = "auto" | "en" | "zh-CN";
 export interface IntentPolicy { enabled: boolean; language: IntentLanguage; maxLength: number }
@@ -55,6 +55,8 @@ export function normalizeIntent(value: unknown, maxLength = INTENT_MAX_LENGTH): 
 export function intentFromArgs(args: unknown, maxLength = INTENT_MAX_LENGTH): string | undefined {
   return isRecord(args) && Object.hasOwn(args, INTENT_FIELD) ? normalizeIntent(args[INTENT_FIELD], maxLength) : undefined;
 }
+
+
 export function hasIntentParameter(parameters: unknown): boolean {
   return isRecord(parameters) && isRecord(parameters.properties) && Object.hasOwn(parameters.properties, INTENT_FIELD);
 }

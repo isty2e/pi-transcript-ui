@@ -3,13 +3,13 @@ model {
     description 'The evidence interpreted in direct tool rows and Code activity rows. Neither a renderer body nor a display label is source evidence.'
 
     request = fact 'Selected request evidence' {
-      description 'SummaryRequest carries arguments, a completeness flag and live, recorded or preview provenance. Relative Read paths use a base only when it is known to apply to the call. A partial preview cannot turn omitted values into defaults.'
+      description 'SummaryRequest carries arguments, a completeness flag and live, recorded or preview provenance. Relative Read paths use a base only when it is known to apply to the call. A partial preview cannot turn omitted values into defaults. Shell and web summaries interpret declared options after optional null removal without changing the arguments used for trace matching.'
     }
     result = fact 'Supplied result and lifecycle' {
       description 'Result content, details, error and final time are separate from request inputs. Direct tool observations supply pending / running / settled phase; activity supplies recorded status and whether its parent is final.'
     }
     operation = fact 'Recognized operation' {
-      description 'File declarations and supported patch requests establish operation kinds. Search and list use Pi name conventions. Shell launches and Code executions are separate operations; a Code scope with separately browsable calls is not an atomic execution member.'
+      description 'File declarations and supported patch requests establish operation kinds. Search and list use Pi name conventions. Recognized web requests form one operation regardless of the number of searches or page actions. Shell launches and Code executions are separate operations; a Code scope with separately browsable calls is not an atomic execution member.'
     }
     classification = fact 'Grouping admission' {
       description 'The attached policy uses the exact tool name, recognized operation and settings. An exclusion, first matching rule or fallback chooses a key or a barrier.'
@@ -33,7 +33,7 @@ model {
       description 'An attachment-local reference to a row, its parent and its expansion actions. A native tool and its compacted replacement share a selection key, not a control. The key neither identifies an execution nor selects a renderer. Keyboard navigation can enter a group or fall back to a visible ancestor or another target. A click toggles only the pressed disclosure while it remains visible in the same attachment.'
     }
 
-    request -> operation 'Supplies supported patch request evidence'
+    request -> operation 'Supplies supported patch, shell and web request evidence'
     operation -> classification 'Supplies an operation when recognized'
     operation -> toolSummary 'Supports operation labels independently of group membership'
     request -> toolSummary 'Provides target and, where supported, requested quantities'

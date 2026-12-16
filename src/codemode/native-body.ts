@@ -177,7 +177,14 @@ export class NativeCodeBodies {
     return {
       get children() { return options.active() ? body.children : []; }, render: width => options.active() ? body.render(width) : [],
       handleMouse: event => options.active() ? body.handleMouse?.(event) : { handled: true },
-      invalidate: () => body.invalidate(), setExpanded: value => { if (options.active()) nativeExpanded(value); },
+      invalidate: () => body.invalidate(),
+      setExpanded(value) {
+        if (!options.active()) return;
+        // The outer row hides the whole preview or script output. Keep Pi's full text behind
+        // the fold instead of rebuilding a shortened reply that nobody sees.
+        if (source.kind !== "tool" && (!value || host.expanded)) return;
+        nativeExpanded(value);
+      },
       appearance(value) {
         if (options.active() && Reflect.get(host, "showImages") !== value.showImages) host.setShowImages(value.showImages);
         if (options.active() && Reflect.get(host, "imageWidthCells") !== value.imageWidthCells) host.setImageWidthCells(value.imageWidthCells);

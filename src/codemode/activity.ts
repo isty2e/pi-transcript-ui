@@ -4,9 +4,9 @@ import { isRecord } from "../intent.ts";
 import { activityRecords, type ActivityRecord, type MatchedTerminal, type ParentOutcome,
   type SavedActivityPreview, type SavedCodeInvocation } from "./model.ts";
 import { ChildRetention, inspectChildResult } from "./retained-json.ts";
-import { codeRequest, hasSavedCodeResult, isExecCodeRequest, readExecDelivery, readRecordedActivity, readSavedCodeInvocation,
-  type DeliveredChild, type RecordedActivity } from "./saved-invocation.ts";
-import { summarizeActivity, type CodeInvocationSummary } from "./summary.ts";
+import { codeRequest, hasSavedCodeResult, invocationKey, isContinuation, readExecDelivery, readRecordedActivity, readSavedCodeInvocation,
+  type DeliveredChild, type LateReplies, type RecordedActivity } from "./saved-invocation.ts";
+import { continuationCaption, summarizeActivity, type CodeInvocationSummary } from "./summary.ts";
 import type { CompletedInput } from "./activity-body.ts";
 import { scriptOutput, type ScriptOutput } from "./output.ts";
 
@@ -22,6 +22,7 @@ interface Observation {
   args: unknown;
   readonly cwd: string;
   readonly children: RecordedActivity[];
+  readonly continuation: string | null | undefined;
   terminal?: {readonly isError: boolean; readonly result?: Record<string, unknown>};
   scope?: {readonly proof: ScopeFacts | undefined};
 }
@@ -46,13 +47,15 @@ export class CodeActivityCapture {
 
   get publishedNative(): boolean { return !!this.nativeChild && !!this.publication; }
 
-  start(parent: string, id: string, name: string, args: unknown, cwd: string): boolean {
+  start(parent: string, id: string, name: string, args: unknown, cwd: string, parameters?: unknown): boolean {
     if (!this.valid || this.closed || this.calls.size >= MAX_RECORDED_ACTIVITY || id === this.id || this.calls.has(id)) {
       this.revoke(); return false;
     }
     // Borrow a direct request until its result tells us whether it opens another script scope.
     const request = parent === this.id && this.nativeChild ? args : this.retention.request(args);
-    this.calls.set(id, {parent, name, args: request, cwd, children: []});
+    // Missing is an ordinary call; null records a veto that a later delivery cannot undo.
+    const continuation = isRecord(args) && Object.hasOwn(args, "cell_id") ? invocationKey(request, parameters) ?? null : undefined;
+    this.calls.set(id, {parent, name, args: request, cwd, children: [], continuation});
     return true;
   }
 
@@ -74,7 +77,8 @@ export class CodeActivityCapture {
     const retained = call.args !== undefined ? this.retention.result(id, result) : undefined;
     const observed = retained ?? inspectChildResult(result);
     if (direct || native || hasSavedCodeResult(observed)) {
-      call.scope = {proof: observed && observedScope(native, {...observed, isError}, call.children)};
+      const key = call.continuation === undefined ? invocationKey(call.args) : call.continuation;
+      call.scope = {proof: observed && key !== null ? observedScope(native, {...observed, isError}, call.children, key) : undefined};
     }
     call.terminal = retained ? {isError, result: retained} : {isError};
 
@@ -172,6 +176,7 @@ interface Node extends RecordedActivity {
 
 interface ScopeFacts {
   readonly outcome: ParentOutcome;
+  readonly continuation?: {readonly caption: string; readonly unfold: boolean} | undefined;
   readonly records: readonly RecordedActivity["record"][];
 }
 
@@ -182,13 +187,24 @@ interface Receipt extends ScopeFacts {
   readonly output?: ScriptOutput;
 }
 
-function receipt(native: boolean, source: Record<string, unknown>, direct: readonly RecordedActivity[]): Receipt | undefined {
+function receipt(native: boolean, source: Record<string, unknown>, direct: readonly RecordedActivity[], late?: LateReplies, key?: string): Receipt | undefined {
+  const proof = scopeReceipt(native, source, direct, late, key);
+  return proof?.continuation?.unfold === false ? undefined : proof;
+}
+
+// A retained continuation can prove its own outcome without authorizing replacement by its children.
+function scopeReceipt(native: boolean, source: Record<string, unknown>, direct: readonly RecordedActivity[], late?: LateReplies, key?: string): Receipt | undefined {
   if (source.terminate === true) return undefined;
   if (!native) {
-    const delivered = readExecDelivery(source, direct, false, MAX_RECORDED_ACTIVITY);
+    const delivered = readExecDelivery(source, direct, false, late, key);
     if (!delivered) return undefined;
     const {snapshot} = delivered;
-    return {outcome: snapshot.outcome, records: direct.map(node => node.record),
+    const stop = key?.startsWith("stop:") === true;
+    const continuation = isContinuation(key) ? {
+      caption: continuationCaption(snapshot.outcome, stop, snapshot.output),
+      unfold: !stop && !snapshot.outcome.isError,
+    } : undefined;
+    return {outcome: snapshot.outcome, continuation, records: direct.map(node => node.record),
       previews: snapshot.previews, deliveries: delivered.deliveredChildren, ...(snapshot.output ? {output: snapshot.output} : {})};
   }
 
@@ -211,10 +227,11 @@ function receipt(native: boolean, source: Record<string, unknown>, direct: reado
     records: direct.map(node => node.record), previews: undefined, deliveries: undefined};
 }
 
-function observedScope(native: boolean, result: Record<string, unknown>, children: readonly RecordedActivity[]): ScopeFacts | undefined {
+function observedScope(native: boolean, result: Record<string, unknown>, children: readonly RecordedActivity[], key: string | undefined): ScopeFacts | undefined {
   try {
-    const proof = receipt(native, result, children);
-    return proof && {outcome: proof.outcome, records: proof.records};
+    if (!native && key === undefined) return undefined;
+    const proof = scopeReceipt(native, result, children, undefined, key);
+    return proof && {outcome: proof.outcome, records: proof.records, continuation: proof.continuation};
   } catch { return undefined; }
 }
 
@@ -278,9 +295,24 @@ export interface SavedActivity {
   readonly children: ReadonlyMap<ActivityRecord, ScopedChild>;
 }
 
+function nestedReceipt(id: string, source: Record<string, unknown>, late?: LateReplies, key?: string) {
+  const tree = activityTree(id, source);
+  if (!tree?.consecutive || !tree.children.some(child => child.children.length)) return undefined;
+  const root = receipt(false, source, tree.children, late, key);
+  return root && {root, children: tree.children};
+}
+
+/** Validate the delivery without granting a renderer to any of its descendants. */
+export function successfulDelivery(id: string, source: Record<string, unknown>, key: string): boolean {
+  const direct = readSavedCodeInvocation(source, undefined, key);
+  const outcome = direct ? direct.snapshot.outcome : nestedReceipt(id, source, undefined, key)?.root.outcome;
+  return outcome?.isError === false;
+}
+
 /** Pi records all levels in one list, but each exec only vouches for its immediate calls. */
-export function readSavedActivity(id: string, source: Record<string, unknown>, hasLiveEvidence: boolean): SavedActivity | undefined {
-  const direct = readSavedCodeInvocation(source);
+export function readSavedActivity(id: string, source: Record<string, unknown>, hasLiveEvidence: boolean, late?: LateReplies, key?: string,
+  declarations?: ReadonlyMap<string, unknown>): SavedActivity | undefined {
+  const direct = readSavedCodeInvocation(source, late, key);
   const linked = new Map<ActivityRecord, ScopedChild>();
   if (direct) {
     for (const record of direct.snapshot.records ?? [])
@@ -290,19 +322,18 @@ export function readSavedActivity(id: string, source: Record<string, unknown>, h
 
   // A multi-level delivery can confirm renderer inputs, but cannot supply a nested card's single list.
   if (!hasLiveEvidence) return undefined;
-  const tree = activityTree(id, source);
-  if (!tree?.consecutive || !tree.children.some(child => child.children.length)) return undefined;
-  const {children} = tree;
-  const root = receipt(false, source, children);
-  if (!root) return undefined;
+  const proof = nestedReceipt(id, source, late, key);
+  if (!proof) return undefined;
+  const {children, root} = proof;
 
   function collect(parent: string, nodes: readonly Node[], proof: Receipt): void {
     for (const {record, children} of nodes) {
       const delivery = proof.deliveries?.get(record);
       if (!delivery) continue;
       const result = delivery.result;
-      const scope = children.length > 0 && record.name !== "codemode" && isRecord(result) && hasSavedCodeResult(result)
-        ? receipt(false, result, children) : undefined;
+      const key = children.length > 0 && record.name !== "codemode" && hasSavedCodeResult(result)
+        ? invocationKey(delivery.args, declarations?.get(record.name)) : undefined;
+      const scope = key !== undefined && isRecord(result) ? receipt(false, result, children, undefined, key) : undefined;
       linked.set(record, {parent, delivery, scope: scope !== undefined});
       if (scope) collect(record.id, children, scope);
     }
@@ -342,8 +373,8 @@ type SavedChild = (record: ActivityRecord, delivery: DeliveredChild | undefined)
   (CompletedInput & {readonly matched: MatchedTerminal}) | undefined;
 
 function projectScope(outcome: ParentOutcome, children: readonly Node[], delivery: ScopeDelivery | undefined,
-  path: readonly number[], describe?: DescribeChild, savedChild?: SavedChild): PlacedActivity | undefined {
-  if (outcome.cell || children.length === 0) return undefined;
+  path: readonly number[], declarations: ReadonlyMap<string, unknown> | undefined, describe?: DescribeChild, savedChild?: SavedChild): PlacedActivity | undefined {
+  if (outcome.cell === "terminated" || (outcome.cell && path.length > 0) || children.length === 0) return undefined;
   const rows: PlacedRow[] = [], scripts: CodeActivityScript[] = [];
   for (const [index, node] of children.entries()) {
     const {record, args, observed} = node;
@@ -356,23 +387,28 @@ function projectScope(outcome: ParentOutcome, children: readonly Node[], deliver
     const request = args ?? input?.args ?? observed?.args;
     const savedResult = delivered?.result;
     const deliveredResult = input?.result ?? (isRecord(savedResult) ? {...savedResult, isError: record.status === "error"} : undefined);
-    const candidate = deliveredResult && (native || hasSavedCodeResult(deliveredResult))
-      ? receipt(native, deliveredResult, node.children) : undefined;
-    const identified = native || observed?.scope !== undefined || hasSavedCodeResult(result) || candidate !== undefined;
+    const script = native || observed?.scope !== undefined || hasSavedCodeResult(deliveredResult);
+    const key = script ? invocationKey(request, declarations?.get(record.name)) : undefined;
+    const admitted = native || (key !== undefined && (observed?.continuation === undefined || observed.continuation === key));
+    const candidate = admitted && deliveredResult && (native || hasSavedCodeResult(deliveredResult))
+      ? scopeReceipt(native, deliveredResult, node.children, undefined, key) : undefined;
+    const cellRequest = !native && !key?.startsWith("program:") &&
+      (observed?.continuation !== undefined || isRecord(request) && Object.hasOwn(request, "cell_id"));
+    const identified = !cellRequest && (native || observed?.scope !== undefined || hasSavedCodeResult(result) || candidate !== undefined);
     const possibleScript = identified ||
-      (!result && (isExecCodeRequest(record.name, request) || node.children.length > 0 && codeRequest(request) !== undefined));
+      (!result && ((record.name === "exec" || node.children.length > 0) && codeRequest(request, declarations?.get(record.name)) !== undefined));
 
     // An observation can establish what ran even when an enclosing delivery omitted its result.
-    const witnessed = confirmedScope(observed?.scope?.proof, node.children);
+    const witnessed = admitted ? confirmedScope(observed?.scope?.proof, node.children) : undefined;
     const deliveredScope = candidate && (!witnessed ||
       (candidate.outcome.isError === witnessed.outcome.isError && candidate.outcome.cell === witnessed.outcome.cell))
       ? candidate : undefined;
-    const known = deliveredScope ?? witnessed;
+    const known = deliveredScope ?? (cellRequest && deliveredResult ? undefined : witnessed);
     const nestedDelivery = deliveredScope && {receipt: deliveredScope, allowRendererInputs: input !== undefined};
     const preview = delivery?.receipt.previews?.get(record);
     const callPath = [...path, index + 1];
-    const descendants = known && projectScope(known.outcome, node.children, nestedDelivery, callPath, describe,
-      native ? undefined : savedChild);
+    const descendants = known && known.continuation?.unfold !== false &&
+      projectScope(known.outcome, node.children, nestedDelivery, callPath, declarations, describe, native ? undefined : savedChild);
     if (known && descendants) {
       rows.push(...descendants.rows);
       scripts.push(...descendants.scripts);
@@ -389,14 +425,14 @@ function projectScope(outcome: ParentOutcome, children: readonly Node[], deliver
       possibleScript && !known && record.status === "ok" ? "running" : record.status;
     const kinds = known && describe && new Map(node.children.map(child =>
       [child.record.id, describe(child, nestedDelivery?.allowRendererInputs ? rendererInput(child, nestedDelivery.receipt) : undefined)] as const));
-    const availableCode = possibleScript ? {activity: {
+    const availableCode = possibleScript || known?.continuation ? {activity: {
       ...summarizeActivity(known?.records, "settled", undefined, child => child.id ? kinds?.get(child.id) : undefined),
-      cell: known?.outcome.cell},
+      cell: known?.outcome.cell, receipt: known?.continuation?.caption},
       outcome: known?.outcome, identified} : undefined;
     rows.push({last: node.last, row: {
       record: status === record.status ? record : {...record, status},
       args, input, preview,
-      groupingBoundary: (possibleScript || !result) && node.children.length > 0,
+      groupingBoundary: (possibleScript || cellRequest || !result) && node.children.length > 0,
       code: availableCode,
     }});
   }
@@ -441,17 +477,25 @@ class ActivityDisclosures {
   }
 }
 
+interface ActivityContext {
+  readonly describe?: DescribeChild;
+  readonly savedChild?: SavedChild | undefined;
+  readonly previous?: ActivityDisclosures | undefined;
+  readonly late?: LateReplies | undefined;
+  readonly key?: string | undefined;
+  readonly declarations?: ReadonlyMap<string, unknown> | undefined;
+}
+
 export function readCodeActivity(id: string, native: boolean, source: Record<string, unknown>,
-  capture: CodeActivityCapture | undefined, describe?: DescribeChild, savedChild?: SavedChild,
-  previous?: ActivityDisclosures): ActivityRevision | undefined {
+  capture: CodeActivityCapture | undefined, {describe, savedChild, previous, late, key, declarations}: ActivityContext = {}): ActivityRevision | undefined {
   const tree = activityTree(id, source, capture);
   if (!tree || (!tree.consecutive && !previous)) return undefined;
   const {children, consecutive} = tree;
-  const proof = receipt(native, source, children);
+  const proof = receipt(native, source, children, late, key);
   if (!proof) return undefined;
 
   // A gap can leave identifiable siblings, but cannot establish adjacency or supply a renderer.
-  const activity = projectScope(proof.outcome, children, {receipt: proof, allowRendererInputs: consecutive}, [],
+  const activity = projectScope(proof.outcome, children, {receipt: proof, allowRendererInputs: consecutive}, [], declarations,
     consecutive ? describe : undefined, consecutive ? savedChild : undefined);
   if (!activity) return undefined;
   const disclosures = new ActivityDisclosures(children, activity, previous);

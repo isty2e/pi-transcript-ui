@@ -1,7 +1,7 @@
 import { isAbsolute, normalize, resolve } from "node:path";
 import type { CompactShell } from "./command-preview.ts";
 import { INTENT_FIELD, isRecord } from "./intent.ts";
-import { supportedDirectSchema } from "./schema-capability.ts";
+import { requestDeclaration, supportedDirectSchema } from "./schema-capability.ts";
 import { builtInToolOperation, operationKind, recognizedToolOperation,
   type FileCapabilities, type KnownToolOperation, type OperationKind } from "./classify.ts";
 import { codemodeLine, displayFor, recordedActivityLine, requestOnlyLine, runningLine, settledLine, shellSessionDisplay,
@@ -10,6 +10,7 @@ import { countTextLines, returnedOutput, summaryMetrics, UNAVAILABLE_OUTPUT,
   type ReturnedOutput, type SummaryMetrics } from "./tool-metrics.ts";
 import { fileMutationFor, fileMutationPath, requestedWrittenLineCount } from "./file-mutation.ts";
 import { isShellSessionTool, shellSessionSummary, type ShellSessionSummary } from "./shell-session-summary.ts";
+import { webRequest } from "./web-request.ts";
 import { fileReadFor, observeReadBody, type ReadBodyEvidence } from "./read-body.ts";
 import { createPatchRequestParser, type RequestedPatchSummary } from "./patch-request.ts";
 import type { ToolActivity } from "./activity-counts.ts";
@@ -37,6 +38,7 @@ interface SummaryInput {
   readonly missingShell?: CompactShell | undefined;
   readonly code?: CodeInvocationSummary | undefined;
   readonly recordedDurationMs?: number | undefined;
+  readonly savedPoll?: boolean | undefined;
   readonly pathBase?: SummaryPathBase | undefined;
   readonly preview?: string | undefined;
   readonly declaredAction?: ToolDisplay["action"] | undefined;
@@ -88,8 +90,8 @@ export function describeToolSchema(parameters: unknown) {
   return {mutation, read, patchParser};
 }
 
-function presentRequest({toolName, request, parameters, capabilities, result, previousTarget, missingShell}: Pick<SummaryInput,
-  "toolName" | "request" | "parameters" | "capabilities" | "result" | "previousTarget" | "missingShell">, phase: ToolPhase) {
+function presentRequest({toolName, request, parameters, capabilities, result, previousTarget, missingShell, savedPoll}: Pick<SummaryInput,
+  "toolName" | "request" | "parameters" | "capabilities" | "result" | "previousTarget" | "missingShell" | "savedPoll">, phase: ToolPhase) {
   const args = request?.args;
   const {mutation, read, patch} = capabilities;
   let display = displayFor(toolName, args, mutation, read, patch);
@@ -109,15 +111,24 @@ function presentRequest({toolName, request, parameters, capabilities, result, pr
     display = {action: "List", target: {kind: "none"}};
   }
 
-  const shell = mutation || read || patch ? undefined : shellSessionSummary({toolName, parameters, args, result,
-    isPartial: phase !== "settled", completeRequest: request?.complete ?? false, missingShell});
-  if (shell) display = shellSessionDisplay(shell);
+  const declaration = mutation || read || patch ? undefined : requestDeclaration(toolName, parameters);
+  const family = declaration?.kind;
+  const shell = family !== "launch" && family !== "session" ? undefined : shellSessionSummary({toolName, parameters, args, result,
+    isPartial: phase !== "settled", completeRequest: request?.complete ?? false, missingShell}, declaration);
+  if (shell && shell.action !== "Use shell session") {
+    display = shellSessionDisplay(shell);
+    if (!result && shell.action === "Check output" && savedPoll !== undefined) display = {...display, outputReceived: savedPoll};
+  }
+  if (!display && request?.complete && family === "web") {
+    const web = webRequest(parameters, args);
+    if (web) display = {action: "Browse web", target: {kind: "web", request: web}};
+  }
   if (display?.target.kind === "command" && previousTarget?.kind === "command" && previousTarget.matches(display.target)) {
     display = {...display, target: previousTarget};
   }
   const action = display?.action ?? mutation?.action ?? (read ? "Read" : undefined);
   const activity = action === "Use shell session" ? undefined : action;
-  return {display, shell, activity};
+  return {display, shell, activity, family};
 }
 
 /** Parent cards need only the child's request kind, never a body measurement. */
@@ -158,20 +169,26 @@ export function interpretToolSummary(input: SummaryInput, observedRead?: ReadObs
   else status = result ? result.isError === true ? "error" : "ok" : lifecycle.status;
 
   const args = request?.args;
-  const {display, shell, activity} = code
+  const {display, shell, activity, family} = code
     ? {display: {action: "Code", target: {kind: "none"}} as const,
-      shell: undefined, activity: code.identified === false ? undefined : "Code" as const}
+      family: undefined, shell: undefined, activity: code.identified === false ? undefined : "Code" as const}
     : presentRequest(input, phase);
 
-  const knownOperation = code ? "script" : shell ? shell.action === "Run" ? "run" : undefined
+  const knownOperation = code ? code.identified === false ? undefined : "script"
+    : display?.target.kind === "web" ? "web"
+    : shell ? shell.action === "Run" ? "run" : undefined
     : recognizedToolOperation(toolName, capabilities);
   const operation = code ? "code" : shell ? "execute"
     : knownOperation === undefined ? builtInToolOperation(toolName) : operationKind(knownOperation);
   const metrics = summaryMetrics({operation, args, result, isPartial: phase !== "settled", capabilities}, observedRead);
-  const output = phase !== "settled" || display?.action === "Code" || operation === "execute" ||
+
+  // Without the extension on replay, a known name can still rule out a line count, not prove an action.
+  const shellDeclaration = family === "launch" || family === "session" || family === "conflict";
+  const output = phase !== "settled" || display?.action === "Code" || display?.target.kind === "web" || operation === "execute" ||
       operation === "code" || operation === "mutate" ? UNAVAILABLE_OUTPUT
     : observedRead?.output ?? returnedOutput(result?.content,
-      operation === "read" || operation === "search" || operation === "list" ? undefined : countText);
+      operation === "read" || operation === "search" || operation === "list" ||
+      shellDeclaration || isShellSessionTool(toolName) ? undefined : countText);
   const filePath = display?.target.kind === "path" && isRecord(args) && activity === "Read"
     ? comparableFilePath(args.path, input.pathBase, true)
     : capabilities.mutation
@@ -182,10 +199,13 @@ export function interpretToolSummary(input: SummaryInput, observedRead?: ReadObs
     : undefined;
 
   const reportedSuccess = phase === "settled" && status === "ok" &&
+    (shell !== undefined || !shellDeclaration) &&
     (result !== undefined || lifecycle.kind === "activity" && lifecycle.status === "ok");
   return {toolName, operation, knownOperation, display, activity, shell, phase, status, resultReceived: result !== undefined, reportedSuccess,
     filePath, output, metrics,
-    durationMs, code: code?.activity, preview, declaredAction: input.declaredAction,
+    durationMs, code: code?.activity, preview: family === "session" || family === "web" || family === "conflict" ||
+      toolName === "write_stdin" || toolName === "web_run" ? undefined : preview,
+    declaredAction: input.declaredAction,
     requestedPatch: display?.target.kind === "patch-request" ? display.target.request : undefined,
     requestedExtent: !result && phase === "settled" && display?.action === "Read" ? requestedExtent(request) : undefined,
     requestedLines: !result && phase === "settled" ? requestedWrittenLineCount(capabilities.mutation, args) : undefined};
@@ -199,10 +219,22 @@ export function createNativeSummaryReader() {
     if (textCount?.text !== text) textCount = {text, lines: countTextLines(text)};
     return textCount.lines;
   };
-  return (input: SummaryInput): ToolSummary => {
+  const cached = (key: readonly unknown[]) => previous && previous.key.length === key.length &&
+    previous.key.every((value, index) => Object.is(value, key[index])) ? previous.summary : undefined;
+
+  return (input: SummaryInput, revision: number): ToolSummary => {
     if (input.code || !input.capabilities.read || input.capabilities.mutation || input.capabilities.patch || input.lifecycle.kind !== "native") {
-      previous = undefined;
+      // Group and member captions share the completed request. Pi can update args in place,
+      // so use the display revision as well as the object identity.
+      const key = !input.code && input.lifecycle.kind === "native" &&
+        input.lifecycle.phase === "settled" && input.request?.complete && input.result
+        ? [input.toolName, revision, input.parameters, input.request.args, input.result.isError, toolDurationMs(input.result, false)]
+        : undefined;
+      const hit = key && cached(key);
+      if (hit) return hit;
+
       const summary = interpretToolSummary(input, undefined, count);
+      previous = key && summary.display?.target.kind === "web" ? {key, summary} : undefined;
       if (summary.output.kind !== "text") textCount = undefined;
       return summary;
     }
@@ -230,7 +262,8 @@ export function createNativeSummaryReader() {
       process.env["HOME"], input.preview, input.declaredAction, request?.complete, args !== undefined, args?.path, args?.offset,
       args !== undefined && Object.hasOwn(args, "offset"), args?.limit, hasResult, isError, durationMs, output.kind,
       input.recordedDurationMs, ...(body ?? [])];
-    if (previous && previous.key.length === key.length && previous.key.every((value, index) => Object.is(value, key[index]))) return previous.summary;
+    const hit = cached(key);
+    if (hit) return hit;
     const summary = interpretToolSummary(readInput, {body, output});
     previous = { key, summary };
     return summary;
@@ -244,7 +277,7 @@ export function toolSummaryLine(summary: ToolSummary, layoutContext: SummaryLayo
   const style = layoutContext.layout?.toolRow?.style;
   const success = style !== undefined && usesSuccessMarker(style) && summary.reportedSuccess &&
     !summary.code && summary.display?.action !== "Code" && summary.toolName !== "codemode" &&
-    (!isShellSessionTool(summary.toolName) || summary.shell?.exitCode === 0);
+    (!summary.shell && !isShellSessionTool(summary.toolName) || summary.shell?.exitCode === 0);
   return success ? {...parts, accent: {kind: "success-marker"}} : parts;
 }
 

@@ -57,6 +57,7 @@ export interface SavedActivityPreview {
   readonly content: readonly OutputBlock[];
   readonly withEmittedImages?: readonly OutputBlock[];
   readonly retainedRequest?: RetainedChildRequest;
+  readonly pollOutput?: boolean;
 }
 
 export interface SavedCodeInvocation {

@@ -96,7 +96,7 @@ Style none SHALL leave every call separate. Otherwise standalone SHALL veto grou
 
 ### Requirement: Use the selected fallback grouping style
 
-Related SHALL keep the exploration and mutation families and group adjacent shell launches and single-row Code executions. Code scopes with separate child activity SHALL NOT join the fallback execution group. Same-operation SHALL narrow fallback groups to identical recognized operations. Rules-only SHALL leave unmatched calls separate. Rules and same-operation SHALL NOT infer an unavailable operation.
+Related SHALL keep the exploration and mutation families, group adjacent recognized web requests together, and group adjacent shell launches and single-row Code executions. Code scopes with separate child activity SHALL NOT join the fallback execution group. Same-operation SHALL narrow fallback groups to identical recognized operations. Rules-only SHALL leave unmatched calls separate. Rules and same-operation SHALL NOT infer an unavailable operation.
 
 #### Scenario: Adjacent operations differ
 
@@ -107,6 +107,11 @@ Related SHALL keep the exploration and mutation families and group adjacent shel
 
 - **WHEN** a historical call has a known name but its file-operation definition is unavailable
 - **THEN** an exact-name rule can match it but an operation selector cannot infer a file operation from that name
+
+#### Scenario: Web requests across deliveries
+
+- **WHEN** a direct web call and a promoted web call are adjacent with no grouping override
+- **THEN** Related and Same-operation can group them together without including unrelated file searches
 
 ### Requirement: Recognize operations without inferring effects
 
@@ -595,3 +600,12 @@ The interactive extension SHALL expose /transcript-ui help, /transcript-ui setti
 
 - **WHEN** a user updates the package at the same path and successfully runs /reload in the same Pi process
 - **THEN** /transcript-ui and /transcript-ui help show the newly loaded version
+
+### Requirement: Present automatic shell output without a tool call
+
+A recognized shell completion notice SHALL use the same received or empty output wording as an output check, preserve session counts and adverse or unknown exit status, and remain a notice outside tool groups and call counts.
+
+#### Scenario: Two shell sessions complete together
+
+- **WHEN** a notice reports new output from one session and an unsuccessful exit for another
+- **THEN** the folded receipt reports two sessions and one failure without adding a poll

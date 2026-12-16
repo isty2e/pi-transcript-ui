@@ -206,7 +206,7 @@ export async function checkBoltMessageAppearance(directory: string): Promise<voi
     const bindingTitle = "VM Code bindings";
     const binding = manager.appendCustomEntry("vm-binding-status",
       {protocol: 1, id: "fixture-binding", title: bindingTitle, content: "NATIVE BINDINGS CONTENT"});
-    const shellTitle = "Background shell completion · 1 session";
+    const shellTitle = "Received output · 1 session";
     const shell = manager.appendCustomMessageEntry("codex-shell-completion",
       "Background shell completion:\n" + JSON.stringify([{session_id: 1, command: "fixture", exit_code: 0, output: "output"}]),
       true, {completionBatchId: "fixture-shell"});
