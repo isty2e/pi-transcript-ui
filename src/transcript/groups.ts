@@ -1,5 +1,5 @@
 import type { Component } from "@earendil-works/pi-tui";
-import { GROUP_BARRIER, stepAdjacentRun, type GroupingRole } from "../adjacent-runs.ts";
+import { GROUP_BARRIER, stepAdjacentRun, transferHeaders, type GroupingRole } from "../adjacent-runs.ts";
 import { captionIndent } from "../caption-text.ts";
 import type { CommandTarget } from "../command-preview.ts";
 import type { CodemodeScope, PromotedToolRow } from "../codemode/view.ts";
@@ -12,7 +12,15 @@ import type { TranscriptAppearance } from "../transcript-appearance.ts";
 import { isTool, type NativeToolComponent } from "./native-tool.ts";
 import { ToolGroup, type GroupMember, type ToolDecoration, type RowOptions } from "./rows.ts";
 
+type PriorHeader = {readonly expanded: boolean};
+type SavedHeader = {expanded: boolean; readonly key: GroupingKey; readonly size: number};
+type Surface = Map<Component | symbol, SavedHeader | null>;
+export type HeaderChoices = Map<string, Surface>;
+
 interface GroupContext {
+  choices?: HeaderChoices | undefined;
+  layout: string;
+  lastLayout?: string | undefined;
   options: RowOptions;
   policy: GroupingPolicy;
   controls: DisclosureControls;
@@ -22,7 +30,7 @@ interface GroupContext {
   showsActivity(): boolean;
 }
 
-export function transcriptGroups({options, policy, controls, appearance, decorations, readAssistantRole, showsActivity}: GroupContext) {
+export function transcriptGroups({choices = new Map(), layout, lastLayout = layout, options, policy, controls, appearance, decorations, readAssistantRole, showsActivity}: GroupContext) {
   const groupingRoles = new Map<NativeToolComponent, ToolGroupingRole>();
   const promotedSlots = new Map<NativeToolComponent, readonly PromotedToolRow[]>();
   const promotedGroups = new Map<PromotedToolRow, ToolGroup | null>();
@@ -69,75 +77,119 @@ export function transcriptGroups({options, policy, controls, appearance, decorat
     if (!binding) { advanceGroup(GROUP_BARRIER); return; }
 
     const group = advanceGroup(presentedRole(child));
-    binding.setGroup(group);
     if (group) {
       group.addMember(binding);
       if (group.members.length === 2) {
         const first = group.members[0]!;
         if ("groupingRole" in first) first.setGroup(group, true);
+        else first.setGroup(group);
         if (group.members.some(member => member.expanded)) group.inheritMemberExpansion();
       }
     }
+    binding.setGroup(group);
+  };
+
+  const arrangements: HeaderChoices = policy.disabled ? new Map() : choices;
+  let handedOff = false;
+  let resumed = arrangements.get(layout) ?? arrangements.get(lastLayout);
+  function restore(member: GroupMember, key: Component | symbol, previous: Map<GroupMember, PriorHeader | null>) {
+    const prior = resumed?.get(key);
+    if (prior !== undefined && !previous.has(member)) previous.set(member, prior);
+  }
+
+  const snapshot = () => {
+    handedOff = true;
+    if (policy.disabled) return arrangements;
+    const surface: Surface = new Map();
+    const headers = new Map<ToolGroup, SavedHeader>();
+    const save = (key: Component | symbol, group: ToolGroup | null) => {
+      if (!group?.hadHeader) { surface.set(key, null); return; }
+      if (!headers.has(group)) headers.set(group, {expanded: group.expanded, key: group.key, size: group.members.length});
+      surface.set(key, headers.get(group)!);
+    };
+    for (const [child, member] of decorations) if (isTool(child) && !promotedSlots.has(child)) save(child, member.group);
+    for (const [row, group] of promotedGroups) save(row.foldKey, group);
+    // Only an identical run shares its most recent choice across layouts.
+    // A mixed run hidden by Original still owns its separate Flat choice.
+    for (const [other, suspended] of arrangements) {
+      if (other === layout) continue;
+      const shared = new Map<SavedHeader, SavedHeader | null>();
+      for (const [key, current] of surface) {
+        if (!current) continue;
+        const old = suspended.get(key);
+        const same = old && old.key === current.key && old.size === current.size &&
+          (!shared.has(current) || shared.get(current) === old);
+        shared.set(current, same ? old : null);
+      }
+      for (const [current, old] of shared) if (old) old.expanded = current.expanded;
+    }
+    arrangements.set(layout, surface);
+    return arrangements;
   };
 
   const rebuild = (current: readonly Component[], published: ReadonlySet<Component>) => {
-    const available = new Set<GroupMember>();
-    const previous = new Map<GroupMember, ToolGroup | null>();
-    for (const [tool, binding] of decorations) {
-      previous.set(binding, binding.group);
-      if (published.has(tool)) available.add(binding);
-    }
-    for (const [row, group] of promotedGroups) { previous.set(row, group); available.add(row); }
-    const visibleExpanded = new Set([...available].filter(member => {
-      const group = previous.get(member);
-      return member.expanded && (!group?.hadHeader || group.expanded);
-    }));
-    const oldGroups = new Set(previous.values());
-    const oldFolded = new Set([...oldGroups].filter(group => group?.hadHeader && !group.expanded));
-    for (const group of oldGroups) group?.resetMembers();
-    const used = new Set<ToolGroup>();
-    const visibleMemberGroups = new Set<ToolGroup>();
-    const inheritedFold = new Set<ToolGroup>();
-    const expandedNewMembers = new Set<ToolGroup>();
-    run = null;
-    const include = (member: GroupMember, role: ToolGroupingRole): ToolGroup | null => {
-      const old = previous.get(member);
-      const group = advanceGroup(role, key => {
-        const next = old && !used.has(old) && old.key === key ? old : newGroup(key);
-        used.add(next);
-        return next;
-      });
-      if (group && old) group.inheritExpansion(old);
-      if (group) {
-        group.addMember(member);
-        if (visibleExpanded.has(member)) visibleMemberGroups.add(group);
-        if (old && oldFolded.has(old)) inheritedFold.add(group);
-        if (!available.has(member) && member.expanded) expandedNewMembers.add(group);
-      }
-      return group;
+    const previous = new Map<GroupMember, PriorHeader | null>();
+    const remember = (member: GroupMember, group: ToolGroup | null) => {
+      previous.set(member, group?.hadHeader ? group : null);
     };
+    for (const [tool, binding] of decorations) if (published.has(tool)) remember(binding, binding.group);
+    const priorPromotions = new Map(promotedGroups);
+
+    const plans: {key: GroupingKey; members: GroupMember[]}[] = [];
+    let tail: typeof plans[number] | undefined;
+    const advance = (role: GroupingRole<GroupingKey>, member?: GroupMember) => {
+      const step = stepAdjacentRun(tail?.key, role);
+      if (step.kind === "end") tail = undefined;
+      if (step.kind === "start") {
+        tail = {key: step.key, members: []};
+        plans.push(tail);
+      }
+      if (member && tail) tail.members.push(member);
+    };
+
     promotedGroups.clear();
     for (const child of current) {
       const binding = decorations.get(child);
-      if (!binding || !isTool(child)) { advanceGroup(readAssistantRole(child)); continue; }
+      if (!binding || !isTool(child)) { advance(readAssistantRole(child)); continue; }
       const contribution = promotedSlots.get(child);
       if (contribution) {
         binding.setGroup(null);
-        for (const row of contribution) promotedGroups.set(row, include(row, row.groupingRole));
+        for (const row of contribution) {
+          if (priorPromotions.has(row)) remember(row, priorPromotions.get(row)!);
+          restore(row, row.foldKey, previous);
+          advance(row.groupingRole, row);
+          if (!tail) promotedGroups.set(row, null);
+        }
       } else {
-        binding.setGroup(include(binding, presentedRole(child)));
+        restore(binding, child, previous);
+        advance(presentedRole(child), binding);
+        if (!tail) binding.setGroup(null);
       }
     }
-    for (const [row, group] of promotedGroups) {
-      const visibleGroup = group && group.members.length > 1 ? group : undefined;
-      row.setGroup(visibleGroup, visibleGroup?.members[0] === row);
+
+    const choices = transferHeaders(plans, previous);
+    run = null;
+    for (const [index, {key, members}] of plans.entries()) {
+      const {expanded, predecessor} = choices[index]!;
+      const group = predecessor instanceof ToolGroup && predecessor.key === key ? predecessor : newGroup(key);
+      group.resetMembers();
+      group.initialize(expanded);
+      for (const member of members) group.addMember(member);
+      for (const member of members) {
+        if ("groupingRole" in member) promotedGroups.set(member, group);
+        else member.setGroup(group);
+      }
+      if (tail === plans[index]) run = group;
     }
-    for (const group of expandedNewMembers) if (!inheritedFold.has(group)) group.inheritMemberExpansion();
-    for (const group of visibleMemberGroups) group.inheritMemberExpansion();
+    for (const [row, group] of promotedGroups) {
+      const visible = group?.hadHeader ? group : undefined;
+      row.setGroup(visible, visible?.members[0] === row);
+    }
+    resumed = undefined;
   };
 
   return {
-    render: renderGroup, append: appendGroup, rebuild,
+    render: renderGroup, append: appendGroup, rebuild, snapshot,
     setRole(child: NativeToolComponent, role: ToolGroupingRole) { groupingRoles.set(child, role); },
     refresh(child: NativeToolComponent, read: () => ToolGroupingRole): boolean {
       const previous = groupingRoles.get(child);
@@ -177,6 +229,7 @@ export function transcriptGroups({options, policy, controls, appearance, decorat
     },
     remove(child: NativeToolComponent, binding: ToolDecoration) {
       groupingRoles.delete(child);
+      if (!handedOff) for (const surface of arrangements.values()) surface.delete(child);
       binding.group?.removeMember(binding);
     },
     endRun() { run = null; },

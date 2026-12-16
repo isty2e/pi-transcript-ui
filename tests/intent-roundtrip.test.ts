@@ -12,21 +12,24 @@ for (const limit of [16, 48, 256]) {
       const policy = { enabled: true, language: "auto", maxLength: limit } as const;
       transport.preparePayload({ tools: [{ type: "function", function: { name: "read", parameters } }] }, [{ name: "read", parameters }], policy, () => {});
       const text = normalizeIntent(sample, limit)!;
-      const prepared = transport.prepareMessage({ role: "assistant", content: [{ type: "toolCall", id: "call", name: "read", arguments: { path: "source.ts", displaySummary: text } }] });
-      expect(prepared).toEqual({ role: "assistant", content: [
+      transport.start({role: "assistant", content: []});
+      const prepared = transport.prepareMessage({ role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "call", name: "read", arguments: { path: "source.ts", displaySummary: text } }] }) as object;
+      expect(prepared).toEqual({ role: "assistant", stopReason: "toolUse", content: [
         { type: "toolCall", id: "call", name: "read", arguments: { path: "source.ts" } },
       ] });
-      expect(transport.resolve("call", limit)).toBe(text);
+      expect(transport.calls.purpose(prepared, "call")?.text).toBe(text);
 
       const restored = new IntentTransport(() => {});
-      restored.restore(JSON.parse(JSON.stringify(entries)));
-      expect(restored.resolve("call", limit)).toBe(text);
+      const saved = JSON.parse(JSON.stringify([...entries, {type: "message", message: prepared}]));
+      restored.restore(saved);
+      expect(restored.calls.purpose(saved.at(-1).message, "call")?.text).toBe(text);
     });
   }
 }
 
 it.each(["x".repeat(257), "🔎".repeat(257), "x".repeat(1_000_000)])("rejects over-limit persisted records (%#)", text => {
   const transport = new IntentTransport(() => {});
-  transport.restore([{ type: "custom", customType: INTENT_ENTRY, data: [{ toolCallId: "call", text, source: "model" }] }]);
-  expect(transport.resolve("call", 256)).toBeUndefined();
+  const message = {role: "assistant", stopReason: "stop", content: [{type: "toolCall", name: "read", id: "call", arguments: {}}]};
+  transport.restore([{ type: "custom", customType: INTENT_ENTRY, data: [{ toolCallId: "call", text, source: "model" }] }, {type: "message", message}]);
+  expect(transport.calls.purpose(message, "call")).toBeUndefined();
 });

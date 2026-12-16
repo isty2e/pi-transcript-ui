@@ -18,7 +18,7 @@ model {
       description 'Presentation keyed by session and checkpoint entry. Compares the declared provider/API of the active provider-native checkpoint with the current model route. The route diagnostic is not checkpoint validation or a reuse decision.'
     }
     intent = fact 'Call purpose record' {
-      description 'Purpose acquired by the extension and indexed by call ID on the active branch. The transport saves and restores it through Pi custom entries. A tool-owned argument with the same name does not supply caption purpose.'
+      description 'Purpose belongs to one finalized call in its response. A reused ID in another response does not inherit it. The transport saves and restores it through Pi custom entries. A tool-owned argument with the same name does not supply caption purpose.'
     }
     profiles = fact 'Settings document' {
       description 'One versioned file with complete profiles and one next-session selection. A version-1 file supplies the implicit Default profile on read.'

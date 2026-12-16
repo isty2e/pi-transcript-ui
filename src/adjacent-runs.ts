@@ -36,3 +36,30 @@ export function* adjacentRuns<Key extends string, Item>(items: Iterable<Item>,
   }
   if (run) yield run;
 }
+
+/** Resolve the entire replacement at once. A singleton has a choice but no header. */
+export function transferHeaders<Member extends {readonly expanded: boolean}, Header extends {readonly expanded: boolean}>(
+  runs: readonly {readonly members: readonly Member[]}[],
+  prior: ReadonlyMap<Member, Header | null>,
+) {
+  const surviving = new Map<Header, number>();
+  for (const header of prior.values()) if (header) surviving.set(header, (surviving.get(header) ?? 0) + 1);
+
+  return runs.map(({members}) => {
+    const from = new Set<Header>();
+    let exposed = false, added = false, inherited = 0;
+    if (members.length > 1) for (const member of members) {
+      const old = prior.get(member);
+      if (old) { from.add(old); inherited++; }
+      else if (old === null) exposed ||= member.expanded;
+      else added ||= member.expanded;
+    }
+
+    // A split transfers the choice, not the control, even if one side became a singleton.
+    const only = from.size === 1 ? [...from][0] : undefined;
+    return {
+      expanded: exposed || (from.size ? [...from].some(header => header.expanded) : added),
+      predecessor: only && surviving.get(only) === inherited ? only : undefined,
+    };
+  });
+}

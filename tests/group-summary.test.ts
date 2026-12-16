@@ -63,6 +63,16 @@ it("uses the same mixed activity facts and no unscoped measurements in every app
   }
 });
 
+it("counts a targetless command in a mixed heading and keeps its folded caption", () => {
+  const command = member({toolName: "exec_command", activity: "Run", display: {action: "Run", target: {kind: "none"}},
+    shell: {action: "Run", command: null}, reportedSuccess: false});
+  const script = member({activity: "Code", display: {action: "Code", target: {kind: "none"}}});
+  const members = [{...command, status: "error" as const}, script];
+  expect(activity(members)).toBe("▸ Ran 1 command · Ran 1 script — 1 failed");
+  expect(groupView({members, expanded: false, appearance: "codex"}).preview.map(joinLine)[0]).toBe("  └ Ran command");
+  expect(activity([command, {...command, status: "unknown"}])).toBe("▸ Run 2 commands");
+});
+
 it("shares an explicit Call format across group members without changing the group count", () => {
   const members = [readMember("queued.ts"), readMember("done.ts")];
   members[0] = {...members[0]!, phase: "pending", reportedSuccess: false};

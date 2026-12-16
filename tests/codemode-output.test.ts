@@ -19,7 +19,8 @@ async function execute(code: string) {
   let definition: ToolDefinition | undefined;
   createCodemodeExtension({models: false, mode: "on"})({
     registerTool: (tool: ToolDefinition) => { if (tool.name === "codemode") definition = tool; },
-    getAllTools: () => [], getSettings: () => ({}), appendEntry: () => { throw new Error("Unexpected storage mutation"); },
+    on: () => {}, getAllTools: () => [], getPendingNamespaces: () => [], getSettings: () => ({}),
+    appendEntry: () => { throw new Error("Unexpected storage mutation"); },
   } as unknown as ExtensionAPI);
   if (!definition) throw new Error("Native codemode definition unavailable");
 

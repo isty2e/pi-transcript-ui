@@ -4,7 +4,7 @@ import { isRecord } from "../intent.ts";
 import { inlineNativeToolBody } from "../native-tool-body.ts";
 import type { NativeToolComponent, NativeToolAppearance as Appearance, DisplayTool } from "../transcript/native-tool.ts";
 import type { RetainedChildRequest, SavedActivityPreview } from "./model.ts";
-import { RETAINED_CHILD_BYTES, retainJson } from "./retained-json.ts";
+import { inspectChildResult, RETAINED_CHILD_BYTES, retainJson } from "./retained-json.ts";
 import { recoverActivityBody, type ActivityBodyMount, type BodyAttempt, type CompletedInput,
   type CompletedBody, type MountedBody } from "./activity-body.ts";
 
@@ -25,6 +25,7 @@ export interface BodyControls {
 }
 export interface ToolBodyControls extends BodyControls {
   readonly showScriptSections: boolean;
+  previewFailed(): boolean;
   inlineOutput(): boolean;
   status(): Component | undefined;
   savedRequestFallback?(): Component | undefined;
@@ -44,19 +45,26 @@ function watchRenderer<Args extends unknown[], Result>(render: (...args: Args) =
   };
 }
 
-function observedRenderers(definition: ToolRenderers, attempt: BodyAttempt): ToolRenderers {
+function observedRenderers(definition: ToolRenderers, attempt: BodyAttempt, input: CompletedInput): ToolRenderers {
   const {renderShell, renderCall, renderResult} = definition;
+  // Pi forwards only content and details to renderResult. Preserve the other
+  // verified report on the same child, never on a retained request or preview.
+  const value = input.result.structuredContent;
+  const selected: ToolRenderers["renderResult"] = renderResult && isRecord(value) ? (result, ...rest) => {
+    const report = inspectChildResult(value);
+    if (!report) throw new Error("Cannot present a partial child result");
+    return renderResult({...result, structuredContent: report}, ...rest);
+  } : renderResult;
   return {
     ...(renderShell === undefined ? {} : {renderShell}),
     ...(renderCall ? {renderCall: watchRenderer(renderCall, attempt)} : {}),
-    ...(renderResult ? {renderResult: watchRenderer(renderResult, attempt)} : {}),
+    ...(selected ? {renderResult: watchRenderer(selected, attempt)} : {}),
   };
 }
 
 /** Renderer attempts consult the source again before using or displaying retained input. */
 export class NativeCodeBodies {
-  constructor(private readonly parent: NativeToolComponent, private readonly appearance: () => Appearance,
-    private readonly previewResult: (preview: SavedActivityPreview) => CardResult) {}
+  constructor(private readonly parent: NativeToolComponent, private readonly appearance: () => Appearance) {}
 
   text(result: CardResult, owned: () => boolean, expanded: boolean, controls: BodyControls): CompletedBody {
     let active = true, suspended = false;
@@ -83,22 +91,23 @@ export class NativeCodeBodies {
     if (tool) {
       const mountTool = (attempt: BodyAttempt, definition: ToolRenderers | undefined) => {
         const current = input();
-        if (current) return this.mountBody({kind: "tool", input: current, definition, inlineOutput: controls.inlineOutput},
+        if (current) return this.mountBody({kind: "tool", input: current, inlineOutput: controls.inlineOutput,
+          definition: definition && observedRenderers(definition, attempt, current)},
           {...attempt, setExpanded: controls.setExpanded});
         return undefined;
       };
       if (selected) {
         const definition = selected;
-        mounts.push(attempt => mountTool(attempt, observedRenderers(definition, attempt)));
+        mounts.push(attempt => mountTool(attempt, definition));
       }
       mounts.push(attempt => mountTool(attempt, undefined));
     }
 
     if (preview()) {
-      const visiblePreview = (saved: SavedActivityPreview) => {
-        const result = this.previewResult(saved);
-        return !controls.showScriptSections && saved.withEmittedImages ? {...result, content: saved.withEmittedImages} : result;
-      };
+      const visiblePreview = (saved: SavedActivityPreview): CardResult => ({
+        content: !controls.showScriptSections && saved.withEmittedImages ? saved.withEmittedImages : saved.content,
+        details: {}, isError: controls.previewFailed(),
+      });
       const mountSaved = (attempt: BodyAttempt, saved: SavedActivityPreview, source: NativeBodySource) => preview() === saved
         ? this.mountBody(source, {...attempt, active: () => attempt.active() && preview() === saved,
           setExpanded: controls.setExpanded})
@@ -112,7 +121,7 @@ export class NativeCodeBodies {
 
         // The call renderer gets the recorded arguments. Pi displays the saved reply
         // as text/media; it is not passed to the tool's result renderer.
-        const result = {...visiblePreview(saved), isError: request.isError, durationMs: request.durationMs};
+        const result = {...visiblePreview(saved), durationMs: request.durationMs};
         return mountSaved(attempt, saved, {kind: "retained-request", request: {...request, args}, result,
           definition: {renderCall: watchRenderer(renderCall, attempt), ...(renderShell === undefined ? {} : {renderShell})},
           inlineOutput: controls.inlineOutput});

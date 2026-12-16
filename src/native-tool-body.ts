@@ -24,7 +24,7 @@ export function inlineNativeToolBody(host: Component, body: NativeToolBody,
   return {
     onCompact() {
       // Pi-Bolt keeps the rendered lines but discards the shell that supplied the gap.
-      frame = undefined;
+      if (frame) frame = {width: frame.width, top: frame.top, rawChildren: [], children: []};
       separator = "compacted";
     },
     get children() {

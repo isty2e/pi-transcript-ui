@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import { createReadToolDefinition, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { defaultSettings, parseSettings, parseSettingsDocument, selectedProfile } from "../../src/settings.js";
 import { FAILURE_HIGHLIGHT_PARTS, resolveAppearance } from "../../src/transcript-appearance.js";
@@ -9,6 +9,8 @@ import { compactionFixture, usage } from "./fixtures/compaction.js";
 
 it("applies the same saved appearance to messages and groups without refolding open tools", async () => {
   const f = await compactionFixture({ extraTools: ["grep", "read", "bash"] });
+  f.manager.appendMessage({role: "system", content: "", timestamp: 0, toolsAdded: [
+    {name: "read", description: "Read", parameters: createReadToolDefinition("/fixture").parameters}]});
   f.manager.appendMessage({ role: "user", content: [{ type: "text", text: "Compare the saved files" }], timestamp: 0 });
   f.manager.appendMessage({ role: "assistant", timestamp: 1, api: "openai-codex-responses", provider: "openai-codex",
     model: "fixture", usage: usage(), stopReason: "toolUse", content: [
@@ -110,7 +112,12 @@ it("applies the same saved appearance to messages and groups without refolding o
 
   const failed = f.mode.chatContainer.children.find(child => child instanceof ToolExecutionComponent && Reflect.get(child, "toolCallId") === "second");
   if (!(failed instanceof ToolExecutionComponent)) throw new Error("Missing second read");
-  failed.updateResult({ content: [{ type: "text", text: "Could not read the second file" }], isError: true });
+  const second = f.manager.getBranch().find(entry => entry.type === "message" &&
+    entry.message.role === "toolResult" && entry.message.toolCallId === "second");
+  if (second?.type !== "message" || second.message.role !== "toolResult") throw new Error("Missing read receipt");
+  Object.assign(second.message, {content: [{type: "text", text: "Could not read the second file"}], isError: true});
+  failed.updateResult(second.message);
+  await runner.emit({type: "session_tree", oldLeafId: second.id, newLeafId: second.id});
   const failure = ctx.ui.theme.fg("error", "1 failed");
   const muted = ctx.ui.theme.getFgAnsi("thinkingText");
   expect(f.mode.chatContainer.render(100).some(line => line.includes(muted) && line.includes(failure))).toBe(true);

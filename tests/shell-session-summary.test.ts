@@ -6,7 +6,7 @@ import { displayFor, joinLine, runningLine, shellSessionLine, targetText } from 
 
 const schema = (name: string, extras: Record<string, unknown> = {}) => ({ type: "object",
   properties: { [name === "exec_command" ? "cmd" : "session_id"]: { type: name === "exec_command" ? "string" : "number" },
-    chars: { type: "string" }, ...extras }, required: [name === "exec_command" ? "cmd" : "session_id"] });
+    ...(name === "write_stdin" ? {chars: {type: "string"}} : {}), ...extras }, required: [name === "exec_command" ? "cmd" : "session_id"] });
 const summarize = (name = "write_stdin", args: unknown = { session_id: 73 }, details?: unknown, parameters: unknown = schema(name)) =>
   shellSessionSummary({ toolName: name, parameters, args, result: { details }, isPartial: false });
 
@@ -18,6 +18,22 @@ it.each([
 ] as const)("admits the common direct request fields with %s options", (_provider, execExtras, stdinExtras) => {
   expect(summarize("exec_command", { cmd: "npm test" }, undefined, { ...schema("exec_command", execExtras), additionalProperties: false })?.action).toBe("Run");
   expect(summarize("write_stdin", { session_id: 73, chars: "\n" }, undefined, { ...schema("write_stdin", stdinExtras), additionalProperties: false })?.action).toBe("Send input");
+});
+
+it("keeps fixed, renamed and strict launchers distinct from unresolved modes when input is absent", () => {
+  const string = {type: "string"};
+  const options = {workdir: string, tty: {type: "boolean"}, on_exit: {...string, enum: ["none", "wake"]}};
+  const parameters = schema("exec_command", options);
+  const strict = {...parameters, additionalProperties: false, required: ["cmd", "workdir", "tty", "on_exit", "displaySummary"],
+    properties: {...parameters.properties, workdir: {type: ["string", "null"]},
+      displaySummary: {description: "[pi-transcript-ui intent]", type: ["string", "null"]}}};
+  const missing = (declaration: unknown) => shellSessionSummary({toolName: "terminal", parameters: declaration,
+    args: undefined, completeRequest: false, isPartial: false, missingShell: "bash"});
+  expect(missing(strict)).toEqual({action: "Run", command: null});
+  expect(summarize("terminal", {cmd: "pwd", tty: "yes"}, undefined, parameters)?.action).toBe("Run");
+  expect(missing(schema("exec_command", {...options, cwd: string}))).toBeUndefined();
+  expect(missing(schema("exec_command", {...options, cmd: {type: ["string", "null"]}}))).toBeUndefined();
+  expect(missing(schema("exec_command", {...options, dry_run: {type: "boolean", default: true}}))).toBeUndefined();
 });
 
 it("uses declared session and command roles independently of the exported name", () => {
@@ -151,22 +167,22 @@ it("uses command and input roles rather than help text", () => {
   expect(action({alternate: "AA=="})).toBe("Use shell session");
 });
 
-it("requires compatible launch inputs, not just the presence of a typed companion", () => {
+it("distinguishes a non-selecting option error from an ambiguous launch", () => {
   const fields = {cmd: {type: "string"}, tty: {type: "boolean"}};
   const launch = (options: Record<string, unknown>, args = {}, name = "terminal") =>
     summarize(name, {cmd: "pwd", ...args}, undefined, schema("exec_command", {...fields, ...options}));
   expect(launch({future: {type: "boolean"}}, {tty: false})?.action).toBe("Run");
-  expect(launch({}, {tty: "yes"})).toBeUndefined();
-  expect(launch({}, {tty: "yes"}, "exec_command")).toBeUndefined();
+  for (const name of ["terminal", "exec_command"]) expect(launch({}, {tty: "yes"}, name)).toEqual({action: "Run", command: "pwd"});
   expect(launch({pty: fields.tty})).toBeUndefined();
   expect(launch({pty: {type: "null"}})?.action).toBe("Run");
   expect(launch({pty: fields.tty, cwd: fields.cmd}, {tty: false})).toBeUndefined();
   const deadline = {timeout_ms: {type: "number"}};
   expect(launch(deadline, {timeout_ms: 20, timeout: 1})?.action).toBe("Run");
-  expect(launch(deadline, {timeout: -1})).toBeUndefined();
+  expect(launch(deadline, {timeout: -1})?.action).toBe("Run");
   expect(launch({command: fields.cmd})).toBeUndefined();
   expect(launch({mode: {type: "string", default: "inspect"}})).toBeUndefined();
-  expect(launch({}, {mode: "inspect"})).toBeUndefined();
+  expect(launch({}, {mode: "inspect"})?.action).toBe("Run");
+  expect(launch({mode: {type: "string"}}, {mode: "inspect"})).toBeUndefined();
 });
 
 it("only counts plausible competing roles, including through nested schema alternatives", () => {
@@ -329,7 +345,7 @@ it("does not promote inherited or accessor shell evidence to a Bash command", ()
   expect(shellSessionLine(summary, false, "running")).toEqual(rawExecLine(chain));
 });
 
-it.each(["exec_command", "write_stdin"])("requires every declared input before projecting %s", name => {
+it.each(["exec_command", "write_stdin"])("distinguishes required launch options from missing %s mode evidence", name => {
   const key = name === "exec_command" ? "workdir" : "chars";
   const base = name === "exec_command" ? { cmd: "npm test" } : { session_id: 1 };
   const value = name === "exec_command" ? "/tmp" : "";
@@ -338,7 +354,7 @@ it.each(["exec_command", "write_stdin"])("requires every declared input before p
   const inherited = { ...base }; Object.setPrototypeOf(inherited, { [key]: value });
   for (const args of [base, { ...base, [key]: undefined }, inherited]) {
     for (const isPartial of [true, false]) {
-      expect(shellSessionSummary({ toolName: name, parameters, args, isPartial })).toBeUndefined();
+      expect(shellSessionSummary({ toolName: name, parameters, args, isPartial })?.action).toBe(name === "exec_command" ? "Run" : undefined);
     }
   }
   expect(summarize(name, { ...base, [key]: value }, undefined, parameters)?.action)
@@ -351,7 +367,7 @@ it("does not fill missing required inputs from schema defaults", () => {
     const args = name === "exec_command" ? { cmd: "npm test" } : { session_id: 1 };
     const parameters = { ...schema(name, { [key]: { type: "string", default: name === "exec_command" ? "/tmp" : "" } }),
       required: [name === "exec_command" ? "cmd" : "session_id", key] };
-    expect(summarize(name, args, undefined, parameters)).toBeUndefined();
+    expect(summarize(name, args, undefined, parameters)).toEqual(name === "exec_command" ? {action: "Run", command: "npm test"} : undefined);
   }
 });
 
@@ -391,8 +407,10 @@ it.each(["\n", "\n\n  \n", "\r\n", "\r\n \t\r\n"])("keeps trailing whitespace ou
   expect(args.cmd).toBe("npm test" + suffix);
 });
 
-it.each(["\nnpm test", " \t\nnpm test", "\r\nnpm test"])("refuses an empty first command line: %j", cmd => {
-  expect(summarize("exec_command", { cmd })).toBeUndefined();
+it.each(["\nnpm test", " \t\nnpm test", "\r\nnpm test"])("marks later source after a blank first line: %j", cmd => {
+  const summary = summarize("exec_command", { cmd })!;
+  expect(summary.command).toBe(cmd);
+  expect(joinLine(shellSessionLine(summary, false, "settled"))).toBe("▸ Ran […]");
 });
 
 it.each([
@@ -431,6 +449,45 @@ it("allows null terminal identifiers but never uses inconsistent launch or sessi
     const exit = sessionId === 42 ? undefined : 0;
     expect(summarize("exec_command", {cmd: "true"}, result)?.exitCode).toBe(exit);
     expect(summarize("write_stdin", {session_id: 73}, result)?.exitCode).toBe(exit);
+  }
+});
+
+it("compares concrete reports before reducing a poll to an output claim", () => {
+  const empty = {session_id: 0, output: "", wall_time_seconds: 1, exit_code: 0};
+  const check = (a: unknown, b: unknown, facts: object) => {
+    for (const result of [{details: a, structuredContent: b}, {details: b, structuredContent: a}]) {
+      expect(shellSessionSummary({toolName: "write_stdin", parameters: schema("write_stdin"), args: {session_id: 0},
+        isPartial: false, result})).toEqual({action: "Check output", ...facts});
+    }
+  };
+  check({output: " "}, {session_id: null, output: null}, {outputReceived: true});
+  check(empty, {sessionId: 0, output: ""}, {outputReceived: false, exitCode: 0});
+  check(empty, {output: "new"}, {exitCode: 0});
+  check({output: "a"}, {output: "b"}, {});
+  check(empty, {output: 0}, {exitCode: 0});
+  check(empty, {sessionId: 1}, {});
+  check(empty, {session_id: "0"}, {});
+  check(empty, "not a session report", {outputReceived: false, exitCode: 0});
+  check({...empty, trace_truncated: true}, undefined, {outputReceived: false, exitCode: 0});
+  const foreign = {sessionId: 1, failureMessage: "foreign"};
+  check(empty, foreign, {});
+  check({failure_message: "local"}, foreign, {failed: true});
+  check({...empty, failure_message: "local"}, foreign, {failed: true});
+  check(empty, {...foreign, session_id: 0}, {});
+  check(empty, {exitCode: 1}, {outputReceived: false});
+  check(empty, {state: "running"}, {outputReceived: false});
+  check({...empty, signal: "INT"}, {signal: "TERM"}, {outputReceived: false});
+  check({output: "", wall_time_seconds: 1}, {exit_code: 0}, {outputReceived: false});
+});
+
+it("does not infer a continuing launch across conflicting reports", () => {
+  const started = {chunk_id: "a", output: "", wall_time_seconds: 1, session_id: 4};
+  const launch = (details: unknown) => shellSessionSummary({toolName: "exec_command",
+    parameters: schema("exec_command"), args: {cmd: "pwd"}, isPartial: false, result: {details, structuredContent: started}});
+  expect(launch(undefined)).toMatchObject({action: "Run", continuing: true});
+  expect(launch({failureMessage: "rejected", sessionId: 7})).toEqual({action: "Run", command: "pwd"});
+  for (const contrary of [{sessionId: 7}, {running: false}, {exitCode: 0}, {signal: "TERM"}, {state: "stopped"}, {status: "failed"}]) {
+    expect(launch(contrary)).toEqual({action: "Run", command: "pwd"});
   }
 });
 
@@ -474,10 +531,10 @@ it("refuses unknown names, schema meanings and malformed requests", () => {
     { type: "object", properties: { cmd: { type: "number" } }, required: ["cmd"] }]) {
     expect(summarize("exec_command", { cmd: "x" }, undefined, parameters)).toBeUndefined();
   }
-  for (const args of [{}, { cmd: " " }, { cmd: 1 }, { command: "alias not declared" }]) expect(summarize("exec_command", args)).toBeUndefined();
+  expect(summarize("exec_command", { command: "alias not declared" })).toEqual({action: "Run", command: null});
   for (const args of [{ session_id: "1" }, { session_id: -1 }]) expect(summarize("write_stdin", args)).toBeUndefined();
   expect(summarize("write_stdin", {session_id: 1, chars: 2})).toEqual({action: "Use shell session"});
-  expect(summarize("exec_command", Object.defineProperty({}, "cmd", { get() { throw new Error("getter"); } }))).toBeUndefined();
+  expect(summarize("exec_command", Object.defineProperty({}, "cmd", { get() { throw new Error("getter"); } }))).toEqual({action: "Run", command: null});
 });
 
 it("keeps opaque commands raw, uncolored, bounded and independent from exit/error status", () => {
@@ -519,7 +576,7 @@ it("does not grant a request mode via omitted defaults in references or conditio
     expect(action(ref, {type: "boolean"})).toBe(kind === "write_stdin" ? "Check output" : "Run");
     expect(action(ref, {type: "boolean", default: true})).toBe(blocked);
     expect(action({$ref: "#/$defs/flag/properties/mode"}, {properties: {mode: {default: true}}})).toBe(blocked);
-    expect(action({$ref: "#/properties/chars"}, {})).toBe(kind === "write_stdin" ? "Check output" : "Run");
+    expect(action({$ref: kind === "write_stdin" ? "#/properties/chars" : "#/properties/cmd"}, {})).toBe(kind === "write_stdin" ? "Check output" : "Run");
     for (const opaque of [{$ref: "#/$defs/missing"}, {$ref: "https://example.org/mode"},
       {$dynamicRef: "#flag"}, {dependentSchemas: {mode: {default: true}}}]) {
       expect(action(opaque, {})).toBe(blocked);
@@ -550,6 +607,6 @@ it("keeps required interpreter evidence separate from optional preview syntax", 
   const withDefault = {anyOf: [{...interpreter, default: "fish"}, {type: "null"}]};
   for (const input of [{}, {shell: null}]) expect(launch(withDefault, input)).toEqual({action: "Run", command: cmd});
   expect(launch(withDefault, {shell: "zsh"})).toMatchObject({commandSyntax: "zsh"});
-  for (const shell of [null, 123]) expect(launch(interpreter, {shell}, ["cmd", "shell"])).toBeUndefined();
+  for (const shell of [null, 123]) expect(launch(interpreter, {shell}, ["cmd", "shell"])).toEqual({action: "Run", command: cmd});
   expect(launch({...interpreter, type: ["string", "null"]}, {shell: null}, ["cmd", "shell"])).toMatchObject({commandSyntax: "bash"});
 });

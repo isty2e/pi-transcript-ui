@@ -1,12 +1,14 @@
-/** Pending also covers activity that the host has not confirmed. */
-export type ToolPhase = "pending" | "running" | "settled";
+export type ToolPhase = "unconfirmed" | "pending" | "running" | "settled";
 
-export function toolPhase({ hasResult, isPartial, executionStarted }: {
-  readonly hasResult: boolean;
-  readonly isPartial: boolean;
-  readonly executionStarted: boolean;
-}): ToolPhase {
-  if (hasResult && !isPartial) return "settled";
-  if (executionStarted || (hasResult && isPartial)) return "running";
-  return "pending";
+
+export type Ending = "ok" | "error" | "cancelled" | "unknown";
+export interface Reports {
+  readonly activity?: "pending" | "running" | undefined;
+  readonly closed?: boolean;
+  readonly ending?: Ending | undefined;
+}
+
+export function progress({activity, closed, ending}: Reports): {phase: ToolPhase; status: Ending | "running"} {
+  if (ending || closed) return {phase: "settled", status: ending ?? "unknown"};
+  return activity ? {phase: activity, status: "running"} : {phase: "unconfirmed", status: "unknown"};
 }

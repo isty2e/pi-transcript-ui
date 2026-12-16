@@ -244,7 +244,6 @@ interface ChatPresentation {
   removed(child: Component): void;
   clear(nativeClear: () => void): void;
   project(): void;
-  prepare(width: number): void;
   tracksActivity(): boolean;
   requestRender(): void;
 }
@@ -290,6 +289,7 @@ export function captureChat(root: unknown, previous?: WindowedChat) {
 
   let view: ChatPresentation;
   let drawing = false;
+  let failedPlacement = 0;
   let activityFrame = 0, paintedActivityFrame = -1;
   // Keep the stable array returned by Pi-Bolt, not a second copy of the document.
   let paintedChat: { width: number; lines: readonly string[]; relocated: boolean } | undefined;
@@ -299,7 +299,6 @@ export function captureChat(root: unknown, previous?: WindowedChat) {
     const wasDrawing = drawing;
     drawing = true;
     try {
-      if (view.active()) view.prepare(width);
       const frame = activityFrame;
       const host = windows.get(this)?.chat, before = host?.prefix.length;
       const lines = originalRender.call(this, width);
@@ -311,7 +310,15 @@ export function captureChat(root: unknown, previous?: WindowedChat) {
   }
 
   const render = function (this: ChatContainer, width: number): readonly string[] {
-    const { frame, lines } = layout.call(this, width);
+    // Each rejected shared Call retires one binding. Recompute any affected
+    // earlier headings before publishing the enclosing transcript.
+    let start = failedPlacement;
+    let result = layout.call(this, width);
+    while (start !== failedPlacement && view.active()) {
+      start = failedPlacement;
+      result = layout.call(this, width);
+    }
+    const { frame, lines } = result;
     paintedActivityFrame = frame;
     if (view.active() && methods.has("replaceMountedChild")) paintedChat = { width, lines, relocated: false };
     return lines;
@@ -340,6 +347,7 @@ export function captureChat(root: unknown, previous?: WindowedChat) {
     container, canWrapDraw, publishesOnDraw,
     get drawing() { return drawing; },
     activityChanged() { activityFrame++; },
+    placementFailed() { failedPlacement++; activityFrame++; },
     install(presentation: ChatPresentation, watchActivity: boolean): void {
       view = presentation;
       const replace = propertyDescriptor(container, "replaceMountedChild");

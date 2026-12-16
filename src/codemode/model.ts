@@ -1,4 +1,5 @@
 import { isRecord } from "../intent.ts";
+import type { ShellReceipt } from "../shell-session-summary.ts";
 import { toolDurationMs } from "../tool-duration.ts";
 import { reconcileOutput, scriptOutput, type OutputBlock, type OutputDelivery, type OutputPart,
   type OutputWitness, type ScriptOutput } from "./output.ts";
@@ -46,7 +47,6 @@ export interface RetainedChildRequest {
   readonly id: string;
   readonly name: string;
   readonly args: Record<string, unknown>;
-  readonly isError: boolean;
   readonly durationMs: number | undefined;
 }
 
@@ -57,7 +57,7 @@ export interface SavedActivityPreview {
   readonly content: readonly OutputBlock[];
   readonly withEmittedImages?: readonly OutputBlock[];
   readonly retainedRequest?: RetainedChildRequest;
-  readonly pollOutput?: boolean;
+  readonly shellReceipt?: ShellReceipt;
 }
 
 export interface SavedCodeInvocation {
@@ -97,7 +97,7 @@ export class CodemodeFacts {
   private invalid = false;
   private current: readonly ActivityRecord[] | undefined;
   private currentById = new Map<string, ActivityRecord>();
-  private readonly disclosureKeys = new WeakMap<ActivityRecord, symbol>();
+  private readonly slotKeys = new WeakMap<ActivityRecord, symbol>();
   private outputValue: OutputDelivery | undefined;
   private outcomeValue: ParentOutcome | undefined;
   private saved: SavedCodeInvocation | undefined;
@@ -111,7 +111,7 @@ export class CodemodeFacts {
     for (const record of records) {
       const id = this.realId(record);
       if (!id) continue;
-      this.inheritDisclosure(record, this.currentById.get(id));
+      this.inheritSlot(record, this.currentById.get(id));
       ids.set(id, record);
 
       const invocation = this.invocations.get(id);
@@ -159,15 +159,15 @@ export class CodemodeFacts {
     return record.id === `${this.parentId}/?` ? undefined : record.id;
   }
 
-  private inheritDisclosure(record: ActivityRecord, predecessor: ActivityRecord | undefined): void {
-    if (predecessor?.name === record.name) this.disclosureKeys.set(record, this.disclosureKey(predecessor));
+  private inheritSlot(record: ActivityRecord, predecessor: ActivityRecord | undefined): void {
+    if (predecessor?.name === record.name) this.slotKeys.set(record, this.slotKey(predecessor));
   }
 
-  disclosureKey(record: ActivityRecord): symbol {
-    let key = this.disclosureKeys.get(record);
+  slotKey(record: ActivityRecord): symbol {
+    let key = this.slotKeys.get(record);
     if (!key) {
       key = Symbol();
-      this.disclosureKeys.set(record, key);
+      this.slotKeys.set(record, key);
     }
     return key;
   }
@@ -212,7 +212,13 @@ export class CodemodeFacts {
 
   observe(result: unknown, isPartial: boolean, witness?: OutputWitness): void {
     if (this.invalid || (this.sealed && isPartial)) return;
-    const calls = isRecord(result) && isRecord(result.details) ? result.details.calls : undefined;
+    const details = isRecord(result) && isRecord(result.details) ? result.details : undefined;
+    if (details && (details.codeMode === true || details.opaqueOutputs !== undefined || details.opaqueScope !== undefined ||
+        details.opaqueDeliveryId !== undefined || details.deliveryPending !== undefined || details.notification !== undefined)) {
+      this.fault();
+      return;
+    }
+    const calls = details?.calls;
     const records = activityRecords(calls);
     if (!records) {
       if (this.current !== undefined || calls !== undefined || (result !== undefined && !isPartial)) this.fault();
@@ -228,7 +234,7 @@ export class CodemodeFacts {
       }
       if (id) ids.set(id, record);
 
-      this.inheritDisclosure(record, previous ?? (this.sealed && id ? this.currentById.get(id) : undefined));
+      this.inheritSlot(record, previous ?? (this.sealed && id ? this.currentById.get(id) : undefined));
       if (!this.sealed) this.known.set(record.ordinal, priorId && !id ? previous! : record);
     }
     this.current = records;
@@ -242,6 +248,10 @@ export class CodemodeFacts {
       this.known.clear(); this.ambiguous.clear();
     }
     this.revision++;
+  }
+
+  withdrawChild(id: string): void {
+    if (this.invocations.delete(id)) this.revision++;
   }
 
   matched(record: ActivityRecord): MatchedTerminal | undefined {

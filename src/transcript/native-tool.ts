@@ -12,10 +12,11 @@ export interface NativeToolComponent extends Component {
   args: unknown;
   cwd?: string;
   toolDefinition?: { parameters?: unknown };
-  result?: { role?: string; content?: unknown; isError?: boolean; details?: unknown; durationMs?: unknown };
+  result?: { role?: string; content?: unknown; isError?: boolean; details?: unknown; structuredContent?: unknown; durationMs?: unknown };
   expanded: boolean;
   isPartial: boolean;
   readonly argsComplete?: boolean;
+  readonly argsPending?: boolean;
   readonly executionStarted?: boolean;
   updateDisplay(): void;
   setExpanded(expanded: boolean): void;

@@ -908,6 +908,7 @@ export class CommandTarget {
     if (available <= 0) return plain(truncateCaption(marker.trimStart(), width));
 
     const first = newline < 0 ? single?.text ?? captionText(command) : captionText(command.slice(0, newline).replace(/\r$/, ""));
+    if (!first.trim()) return plain(marker.trimStart());
     const text = attached ? truncateAttached(first, available, single?.leadingExtra) : truncateCaption(first, available);
     return plain(text + marker);
   }

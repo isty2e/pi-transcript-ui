@@ -3,20 +3,22 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import type { Component } from "@earendil-works/pi-tui";
 import { isDeepStrictEqual } from "node:util";
 import { isRecord } from "../intent.ts";
+import { declarationsFor, parametersAt } from "../tool-declarations.ts";
 import type { CodeLayout } from "../settings.ts";
 import { nativeCall, type NativeToolAppearance as Appearance, type NativeToolComponent } from "../transcript/native-tool.ts";
 import { CodemodeFacts, evidenceHandle, type ActivityRecord, type EvidenceHandle, type MatchedTerminal,
   type SavedActivityPreview, type ScriptOutput } from "./model.ts";
 import { CodeBranchIndex, NO_DECLARATIONS, type CodeBranch, sameDeclarations, type ParentSource } from "./branch-index.ts";
 import { argumentPreview } from "./argument-preview.ts";
-import { recordedToolActivity, type SummaryRequest } from "../tool-summary.ts";
-import type { ToolActivity } from "../activity-counts.ts";
+import { fixedScript } from "../schema-capability.ts";
+import { recordedToolActivity, type RecordedToolActivity, type SummaryRequest, type SummaryResult } from "../tool-summary.ts";
 import { CodemodeOutputObserver } from "./output-observer.ts";
 import { formattedOutput } from "./output-format.ts";
 import { outputPartContent, scriptOutput, type OutputBlock, type OutputPart, type OutputWitness } from "./output.ts";
 import type { CompletedBody, CompletedInput } from "./activity-body.ts";
 import { NativeCodeBodies, type RendererRegistry, type BodyControls, type ToolBodyControls } from "./native-body.ts";
-import { codeRequest, invocationKey, hasSavedCodeResult, isContinuation, matchesCell, type DeliveredChild } from "./saved-invocation.ts";
+import { bindSavedRequest, codeRequest, confirmsRequest, confirmsResult, invocationKey, hasSavedCodeResult, isContinuation,
+  matchesCell, type DeliveredChild } from "./saved-invocation.ts";
 import { continuationCaption, hasNewOutput, summarizeActivity, type CodeInvocationSummary } from "./summary.ts";
 import type { ToolPhase } from "../tool-phase.ts";
 import { ChildRetention, inspectChildResult, RETAINED_CHILD_BYTES, retainJson, type RetentionBudget } from "./retained-json.ts";
@@ -34,7 +36,7 @@ interface Mode extends RendererRegistry {
   toolOutputExpanded: boolean;
 }
 type Payload =
-  | { kind: "request"; args: unknown; cwd: string | undefined }
+  | { kind: "request"; args: unknown; cwd: string | undefined; parameters: unknown; recorded?: boolean }
   | { kind: "terminal"; result: unknown; isError: boolean; durationMs: number | undefined }
   | { kind: "scope"; isError: boolean };
 type CardResult = NonNullable<NativeToolComponent["result"]>;
@@ -61,12 +63,14 @@ export interface ActivitySummarySource {
   readonly request: SummaryRequest | undefined;
   readonly parameters?: unknown;
   readonly input?: CompletedInput;
-  readonly savedPoll?: boolean | undefined;
+  readonly savedShell?: SavedActivityPreview["shellReceipt"];
 }
 
-function activityKind(name: string, {request, parameters, input}: ActivitySummarySource): ToolActivity | undefined {
-  return recordedToolActivity(name, request, parameters)
-    ?? (input && codeRequest(input.args, parameters) !== undefined && hasSavedCodeResult(input.result) ? "Code" : undefined);
+function describeActivity(name: string, {request, parameters, input, savedShell}: ActivitySummarySource): RecordedToolActivity {
+  const fact = recordedToolActivity(name, request, parameters, input?.result, savedShell);
+  if (!fact.activity && input && codeRequest(input.args, parameters) !== undefined && hasSavedCodeResult(input.result))
+    return {...fact, activity: "Code"};
+  return fact;
 }
 
 type StoredRequest = Readonly<{name: string; request: SummaryRequest | undefined; supplied: boolean}>;
@@ -93,10 +97,10 @@ interface EntryRevision {
 }
 interface SavedAssociation extends EntryRevision {
   readonly cardResult: CardResult;
-  readonly controls: Record<string, unknown> | undefined;
+  readonly matchesRequest: (args: unknown) => boolean;
 }
 
-function sharesDelivery(result: CardResult | Record<string, unknown>, observed: CardResult): boolean {
+function sharesDelivery(result: CardResult | Record<string, unknown>, observed: SummaryResult): boolean {
   return result.content === observed.content && result.details === observed.details &&
     (result.isError === true) === (observed.isError === true);
 }
@@ -159,8 +163,16 @@ export class CodemodeRuntime {
     pi.on("tool_execution_start", (event, context) => {
       if (!this.active) return;
       if (event.parentToolCallId) {
-        this.startActivityChild(event.parentToolCallId, event.toolCallId, event.toolName, event.args, context.cwd);
+        const activity = this.activityCalls.get(event.parentToolCallId);
         const execution = this.childExecution(event.parentToolCallId);
+        if (!activity && !execution) return;
+        const parameters = this.parameters(event.toolName);
+        if (activity) {
+          if (activity.start(event.parentToolCallId, event.toolCallId, event.toolName, event.args, context.cwd, parameters))
+            this.claimActivityCall(event.toolCallId, activity);
+          else this.releaseActivityCalls(activity);
+        }
+
         if (!execution || !execution.eligible || execution.closed ||
           (this.requested() === "native" && !execution.admitted)) return;
         if (execution.saved && ++execution.saved.seen > MAX_RECORDED_ACTIVITY) {
@@ -171,7 +183,7 @@ export class CodemodeRuntime {
         if (execution.facts.start(event.toolCallId, event.toolName, handle, event.parentToolCallId)) {
           const args = execution.saved ? execution.saved.retention.request(event.args) : event.args;
           if (!execution.saved || isRecord(args))
-            this.payloads.set(handle, { owner: execution.facts, payload: { kind: "request", args, cwd: context.cwd } });
+            this.payloads.set(handle, { owner: execution.facts, payload: { kind: "request", args, cwd: context.cwd, parameters } });
         }
         this.changed(execution.facts);
         return;
@@ -183,7 +195,7 @@ export class CodemodeRuntime {
         return;
       }
       const native = event.toolName === "codemode";
-      const parameters = this.continuationParameters(event.toolName, event.args);
+      const parameters = this.scriptParameters(event.toolName, event.args);
       const code = invocationKey(event.args, parameters);
       if (!native && code === undefined) return;
       const execution: Execution = { facts: new CodemodeFacts(event.toolCallId), closed: false, admitted: false,
@@ -199,7 +211,9 @@ export class CodemodeRuntime {
           const input = matched && this.input(matched);
           return input && {...input, matched};
         };
-        this.claimActivityCall(event.toolCallId, new CodeActivityCapture(event.toolCallId, native ? nativeChild : undefined), facts);
+        const capture = native ? new CodeActivityCapture(event.toolCallId, nativeChild, id => facts.withdrawChild(id))
+          : new CodeActivityCapture(event.toolCallId);
+        this.claimActivityCall(event.toolCallId, capture, facts);
       }
       this.bindMountedExecution(event.toolCallId, execution);
     });
@@ -314,13 +328,6 @@ export class CodemodeRuntime {
     if (facts) this.activityCaptures.set(facts, capture);
   }
 
-  private startActivityChild(parent: string, id: string, name: string, args: unknown, cwd: string): void {
-    const activity = this.activityCalls.get(parent);
-    if (!activity) return;
-    if (activity.start(parent, id, name, args, cwd, this.continuationParameters(name, args))) this.claimActivityCall(id, activity);
-    else this.releaseActivityCalls(activity);
-  }
-
   private releaseActivityCalls(capture: CodeActivityCapture): void {
     for (const [id, activity] of this.activityCalls) if (activity === capture) this.activityCalls.delete(id);
   }
@@ -369,21 +376,21 @@ export class CodemodeRuntime {
     };
 
     const historical = this.declarations(source.parameters);
+    const before = facts.revision;
     let revision: ActivityRevision | undefined;
     try {
       revision = readCodeActivity(binding.parent.toolCallId, binding.native, source.message, capture, {
         previous, late: source.late, key: source.code, declarations: historical,
         savedChild: !binding.native && facts.final ? savedChild : undefined,
-        describe: (child, input) => {
+        describe: (child, input, savedShell) => {
           const {name} = child.record;
-          if (input) return activityKind(name, binding.liveSummarySource(input));
-
-          const request = recordedRequest(child.args);
-          return activityKind(name, {request, parameters: historical?.get(name)});
+          return describeActivity(name, input ? binding.liveSummarySource(input)
+            : {request: recordedRequest(child.args), parameters: parametersAt(historical, name), savedShell});
         },
       });
       return revision;
     } finally {
+      if (facts.revision !== before) this.prune(facts);
       if (!revision?.witnessed || !capture?.publishedNative) this.revokeActivity(facts);
     }
   }
@@ -448,14 +455,12 @@ export class CodemodeRuntime {
     entry: ParentSource | null): SavedAssociation | undefined {
     const {parent} = binding, id = parent.toolCallId, cardResult = parent.result;
     if (parent.isPartial || !cardResult || !this.matchesMount(parent, mounted)) return undefined;
-    if (!entry || entry.code === undefined || entry.code !== invocationKey(parent.args, entry.parameters?.get(parent.toolName)) ||
-        entry.message.toolName !== parent.toolName) return undefined;
+    if (!entry || entry.code === undefined || entry.message.toolName !== parent.toolName) return undefined;
 
-    if (!matchesCell(entry.code, entry.message.details)) return undefined;
+    const matchesRequest = bindSavedRequest(parent.args, entry.callParameters, entry.code);
+    if (!matchesRequest || !matchesCell(entry.code, entry.message.details)) return undefined;
 
-    // Only admitted continuations have a flat scalar request. Pi may mutate a mounted args object.
-    const controls = isContinuation(entry.code) && isRecord(parent.args) ? {...parent.args} : undefined;
-    const source = {...entryRevision(entry), cardResult, controls};
+    const source = {...entryRevision(entry), cardResult, matchesRequest};
     if (previous?.cardResult === cardResult) return previous.entry.id === entry.id ? source : undefined;
     const execution = this.executions.get(id), publication = execution?.saved?.publication;
     if (execution?.owner === binding && publication) return matchesPublication(publication, source) ? source : undefined;
@@ -541,7 +546,7 @@ export class CodemodeRuntime {
 
         // Reused IDs can still have a declaration for a particular raw result.
         if (binding.native) {
-          if (!parent.result || entry && !binding.observes(entry)) parameters = NO_DECLARATIONS;
+          if (!parent.result || entry && !binding.observes(entry)) parameters = this.declarations(null, hasMode);
           else if (entry === null && branch) parameters = this.historicalParameters(parent, parent.result, branch);
         }
         if (branch?.invalidated) break;
@@ -639,24 +644,17 @@ export class CodemodeRuntime {
   }
 
   parameters(name: string): unknown {
+    return parametersAt(this.currentParameters(new Set([name])), name);
+  }
+
+  private scriptParameters(name: string, args: unknown): unknown {
+    return isRecord(args) && (Object.hasOwn(args, "code") || Object.hasOwn(args, "cell_id")) ? this.parameters(name) : undefined;
+  }
+
+  currentParameters(names: ReadonlySet<string>): ReadonlyMap<string, unknown> | undefined {
     if (!this.active) return undefined;
-    return this.pi.getAllTools().find(tool => tool.name === name)?.parameters;
-  }
-
-  private continuationParameters(name: string, args: unknown): unknown {
-    if (!isRecord(args) || !Object.hasOwn(args, "cell_id")) return undefined;
-    try { return this.parameters(name); }
-    catch { return null; }
-  }
-
-  currentParameters(): ReadonlyMap<string, unknown> {
-    if (!this.active) return new Map();
-
-    const parameters = new Map<string, unknown>();
-    try {
-      for (const tool of this.pi.getAllTools()) if (!parameters.has(tool.name)) parameters.set(tool.name, tool.parameters);
-      return parameters;
-    } catch { return new Map(); }
+    try { return declarationsFor(this.pi.getAllTools(), names); }
+    catch { return undefined; }
   }
 
   declarations(parameters: ParentSource["parameters"], hasMode = !!this.mode()): ParentSource["parameters"] {
@@ -684,7 +682,7 @@ export class CodemodeRuntime {
       // A mounting candidate alone cannot authorize capture or publication.
       if (!native && !hasSavedCodeResult(parent.result)) {
         if (!parent.isPartial && parent.result) return undefined;
-        if (invocationKey(parent.args, this.continuationParameters(parent.toolName, parent.args)) === undefined) return undefined;
+        if (invocationKey(parent.args, this.scriptParameters(parent.toolName, parent.args)) === undefined) return undefined;
       }
       const execution = this.executions.get(parent.toolCallId);
       binding = new CodemodeParent(this, parent, new CodemodeFacts(parent.toolCallId));
@@ -759,8 +757,8 @@ export class CodemodeRuntime {
     const start = this.payloads.get(invocation.request);
     if (!delivery || start?.owner !== facts || start.payload.kind !== "request") return undefined;
     const attempt = { bytes: budget.bytes };
-    const args = delivery.args === undefined ? start.payload.args : retainJson(delivery.args, attempt);
-    if (!isDeepStrictEqual(args, start.payload.args)) return undefined;
+    const request = start.payload;
+    if (!confirmsRequest(request, delivery, args => isDeepStrictEqual(retainJson(args, attempt), request.args))) return undefined;
     // A changed inner result can still link its independently verified children, never its old body.
     if (!invocation.terminal) return "scope";
     const end = this.payloads.get(invocation.terminal);
@@ -768,8 +766,7 @@ export class CodemodeRuntime {
     if (end.payload.kind === "scope") return "scope";
     if (!isRecord(end.payload.result)) return undefined;
     const result = retainJson(delivery.result, attempt), observed = end.payload.result;
-    const rendererResult = {content: observed.content, ...(observed.details === undefined ? {} : {details: observed.details})};
-    if (!isDeepStrictEqual(result, rendererResult)) return hasSavedCodeResult(observed) ? "scope" : undefined;
+    if (!confirmsResult(result, observed)) return hasSavedCodeResult(observed) ? "scope" : undefined;
     budget.bytes = attempt.bytes;
     return "terminal";
   }
@@ -783,7 +780,7 @@ export class CodemodeRuntime {
     if (!requestValue || requestValue.owner !== endValue?.owner || !requestValue.owner.owns(matched)) return undefined;
     const request = requestValue.payload, end = endValue.payload;
     if (request?.kind !== "request" || end?.kind !== "terminal" || !isRecord(end.result)) return undefined;
-    return { name: matched.name, id: matched.id, args: request.args, cwd: request.cwd,
+    return { name: matched.name, id: matched.id, args: request.args, cwd: request.cwd, parameters: request.parameters,
       result: { ...end.result, isError: end.isError, durationMs: end.durationMs } };
   }
   private changed(facts: CodemodeFacts): void {
@@ -827,10 +824,11 @@ export class CodemodeParent {
   onChange: (initialExpansion?: boolean) => void = () => {};
   onSummaryChange: () => void = () => {};
   onSettled: () => void = () => {};
-  private readonly codeSchema: boolean;
+  nativeScriptSelected?: () => boolean;
+  private readonly nativeRenderer: boolean;
   private displayOutput: {source: ScriptOutput; content: ReturnType<typeof formattedOutput>} | undefined;
   private historyRequests: HistoryRequests | undefined;
-  private liveParameters: ReadonlyMap<string, unknown> | undefined;
+  private readonly previewParameters = new WeakMap<symbol, unknown>();
   private observedSource: unknown;
   private sourceEntry: EntryRevision | undefined;
   private historyParameters: ParentSource["parameters"] = NO_DECLARATIONS;
@@ -845,15 +843,13 @@ export class CodemodeParent {
   readonly native: boolean;
   private readonly bodies: NativeCodeBodies;
   constructor(readonly runtime: CodemodeRuntime, readonly parent: NativeToolComponent, public facts: CodemodeFacts) {
-    this.bodies = new NativeCodeBodies(parent, () => runtime.appearance(), preview => this.textBodyResult(preview));
+    this.bodies = new NativeCodeBodies(parent, () => runtime.appearance());
     this.native = parent.toolName === "codemode";
-    const parameters = this.native ? runtime.parameters(parent.toolName) : undefined;
-    this.codeSchema = isRecord(parameters) && isRecord(parameters.properties) &&
-      isRecord(parameters.properties.code) && parameters.properties.code.type === "string";
+    this.nativeRenderer = this.native && fixedScript(parent.toolName, runtime.parameters(parent.toolName));
   }
   clearPresentation(next?: SavedAssociation): void {
     if (!next || !this.continuesSavedEntry(next.entry)) this.continuity = undefined;
-    this.displayOutput = undefined; this.historyRequests = undefined; this.liveParameters = undefined; this.observedSource = undefined;
+    this.displayOutput = undefined; this.historyRequests = undefined; this.observedSource = undefined;
     this.sourceEntry = undefined; this.savedSource = undefined;
     this.suspended = false; this.historyParameters = NO_DECLARATIONS;
     this.summaryValue = undefined;
@@ -863,7 +859,6 @@ export class CodemodeParent {
   changed(initialExpansion?: boolean): void {
     if (this.displayOutput?.source !== this.facts.output) this.displayOutput = undefined;
     if (this.historyRequests?.source !== this.observedSource) this.historyRequests = undefined;
-    this.liveParameters = undefined;
     this.summaryValue = undefined;
     this.onSummaryChange();
     this.onChange(initialExpansion);
@@ -894,15 +889,9 @@ export class CodemodeParent {
   }
 
   matchesRequest(entry: ParentSource): boolean {
-    const {args, toolName} = this.parent;
-    const saved = this.savedSource;
-    if (saved?.entry === entry && saved.controls && isRecord(args)) {
-      const keys = Object.keys(args);
-      if (keys.length !== Object.keys(saved.controls).length) return false;
-      for (const key of keys) if (!Object.hasOwn(saved.controls, key) || args[key] !== saved.controls[key]) return false;
-      return true;
-    }
-    return (this.native || entry.code !== undefined) && entry.code === invocationKey(args, entry.parameters?.get(toolName));
+    const {args} = this.parent;
+    if (this.savedSource?.entry === entry) return this.savedSource.matchesRequest(args);
+    return (this.native || entry.code !== undefined) && entry.code === invocationKey(args, entry.callParameters);
   }
 
   matchesApplied(entry: ParentSource, mounted: MountedCodeParents, parameters: ParentSource["parameters"]): boolean {
@@ -979,9 +968,17 @@ export class CodemodeParent {
   }
 
   private observeNative(result: unknown, partial: boolean, output?: OutputWitness): void {
+    const capture = this.liveOwner && !this.facts.final && !(isRecord(result) && result.role === "toolResult");
     if (hasSavedCodeResult(result)) this.facts.dispose();
     else this.facts.observe(result, partial, output);
     this.runtime.prune(this.facts);
+
+    // Pi publishes a placeholder before dispatch. Bind the declaration to that slot on arrival, not on draw.
+    if (!capture) return;
+    const added = this.facts.records?.filter(record => !this.previewParameters.has(this.facts.slotKey(record)));
+    if (!added?.length) return;
+    const declarations = this.runtime.currentParameters(new Set(added.map(record => record.name)));
+    for (const record of added) this.previewParameters.set(this.facts.slotKey(record), parametersAt(declarations, record.name));
   }
 
   private withdrawNative(): void {
@@ -1043,32 +1040,27 @@ export class CodemodeParent {
   }
 
   get hasLiveEvidence(): boolean { return this.facts.hasLiveEvidence; }
-  source(): Component | undefined { return nativeCall(this.parent); }
-  summary(phase: ToolPhase): CodeInvocationSummary | undefined {
+  source(forDisplay = false): Component | undefined {
+    if (forDisplay && this.parent.argsPending) this.parent.updateDisplay();
+    return this.parent.argsPending ? undefined : nativeCall(this.parent);
+  }
+  summary(phase: ToolPhase, call: {readonly result: SummaryResult | undefined} | undefined): CodeInvocationSummary | undefined {
     const facts = this.facts;
+    if (this.suspended || facts.faulted) return undefined;
     if (this.native) {
-      if (codeRequest(this.parent.args) === undefined || hasSavedCodeResult(this.parent.result)) return undefined;
-    } else if (!facts.available) return undefined;
-
-    if (this.suspended) return undefined;
+      if (facts.final && call && (!call.result || !isRecord(this.observedSource) || !sharesDelivery(this.observedSource, call.result)))
+        return undefined;
+    } else if (!facts.available || !this.appliedEntry?.code) return undefined;
     const settledPhase = facts.final ? "settled" : phase;
     if (this.summaryValue?.revision === facts.revision && this.summaryValue.phase === settledPhase) return this.summaryValue.value;
 
-    const confirmed = new Map<number, boolean>(), kinds = new Map<number, ToolActivity>();
-    for (const record of facts.records ?? []) {
-      const source = this.summarySource(record), {input} = source;
-      if (input && record.status === "running") confirmed.set(record.ordinal, input.result.isError);
-      if (!facts.incomplete) {
-        const kind = activityKind(record.name, source);
-        if (kind) kinds.set(record.ordinal, kind);
-      }
-    }
+    const activity = summarizeActivity(facts.records, settledPhase, record => describeActivity(record.name, this.summarySource(record)));
     const value = {
-      activity: {...summarizeActivity(facts.records, settledPhase, confirmed, record => kinds.get(record.ordinal)),
+      activity: {...activity,
         incomplete: facts.incomplete, cell: facts.outcome?.cell,
         receipt: this.continuation ? this.receiptCaption : undefined},
       outcome: facts.outcome,
-      identified: this.isCodeInvocation,
+      identified: !this.continuation,
     };
     this.summaryValue = { revision: facts.revision, phase: settledPhase, value };
     return value;
@@ -1083,7 +1075,9 @@ export class CodemodeParent {
     const source: unknown = this.observedSource;
     const preview = () => argumentPreview(record.preview);
     if (!isRecord(source) || source.role !== "toolResult") {
-      return {request: preview(), parameters: this.liveOwner ? this.liveSchema(record.name) : undefined};
+      const slot = this.facts.slotKey(record);
+      const parameters = this.previewParameters.has(slot) ? this.previewParameters.get(slot) : null;
+      return {request: preview(), parameters: this.liveOwner ? parameters : undefined};
     }
     if (source.toolCallId !== this.parent.toolCallId || source.toolName !== this.parent.toolName || !this.facts.final) {
       return {request: undefined};
@@ -1099,24 +1093,19 @@ export class CodemodeParent {
       this.historyRequests = {source, calls};
     }
     const stored = record.id && record.id !== `${this.parent.toolCallId}/?` ? this.historyRequests.calls.get(record.id) : undefined;
-    const parameters = this.historyParameters?.get(record.name);
-    if (record.id && this.historyRequests.calls.has(record.id) && !stored) return {request: undefined, parameters};
-    if (stored && stored.name !== record.name) return {request: undefined, parameters};
-    if (stored?.name === record.name && stored.supplied)
-      return {request: stored.request, parameters, savedPoll: this.facts.savedPreview(record)?.pollOutput};
+    const parameters = parametersAt(this.historyParameters, record.name);
+    if (record.id && this.historyRequests.calls.has(record.id) && stored?.name !== record.name) return {request: undefined};
+    if (stored?.name === record.name)
+      return {request: stored.supplied ? stored.request : preview(), parameters, savedShell: this.facts.savedPreview(record)?.shellReceipt};
     return {request: preview(), parameters};
   }
 
-  private liveSchema(name: string): unknown {
-    this.liveParameters ??= this.runtime.currentParameters();
-    return this.liveParameters.get(name);
-  }
-
   liveSummarySource(input: CompletedInput): ActivitySummarySource {
-    return {request: {args: input.args, complete: true, source: "live"}, parameters: this.liveSchema(input.name), input};
+    return {request: {args: input.args, complete: true, source: "live"}, parameters: input.parameters, input};
   }
   supported(): boolean {
-    return Boolean(this.runtime.mode() && (!this.native || this.codeSchema) && (this.appliedEntry?.code !== undefined || this.isCodeInvocation) && this.source());
+    const admitted = this.native ? this.nativeRenderer && (this.nativeScriptSelected?.() ?? true) : this.appliedEntry?.code !== undefined;
+    return Boolean(admitted && this.runtime.mode() && (this.parent.argsPending || this.source()));
   }
 
   get continuation(): boolean { return this.facts.available && isContinuation(this.appliedEntry?.code); }
@@ -1124,16 +1113,10 @@ export class CodemodeParent {
     return this.appliedEntry?.code?.startsWith("stop:") === true;
   }
 
-  get hasNewOutput(): boolean { return hasNewOutput(this.facts.output); }
+  get hasNewOutput(): boolean | undefined { return hasNewOutput(this.facts.output); }
 
   get receiptCaption(): string {
     return continuationCaption(this.facts.outcome, this.stopRequested, this.facts.output);
-  }
-
-  get isCodeInvocation(): boolean {
-    const parent = this.parent;
-    return codeRequest(parent.args, this.appliedEntry?.parameters?.get(parent.toolName)) !== undefined && ((this.native && this.codeSchema) ||
-      (!parent.isPartial && hasSavedCodeResult(parent.result)));
   }
 
   get tracksActivity(): boolean { return this.continuity !== undefined; }
@@ -1190,8 +1173,8 @@ export class CodemodeParent {
   activitySummarySource(row: CodeActivityRow): ActivitySummarySource {
     if (row.input) return this.liveSummarySource(row.input);
 
-    const parameters = this.activityView && this.runtime.declarations(this.activityView.entry.parameters)?.get(row.record.name);
-    return {request: recordedRequest(row.args), parameters, savedPoll: row.preview?.pollOutput};
+    const parameters = parametersAt(this.activityView && this.runtime.declarations(this.activityView.entry.parameters), row.record.name);
+    return {request: recordedRequest(row.args), parameters, savedShell: row.preview?.shellReceipt};
   }
 
   createBody(input: MatchedTerminal | TextBodyEvidence, expanded: boolean, controls: ToolBodyControls): CompletedBody {
@@ -1238,11 +1221,9 @@ export class CodemodeParent {
       owned, true, controls);
   }
 
-  private textBodyResult(input: TextBodyEvidence): CardResult {
+  private textBodyResult(input: ScriptOutput | OutputPart): CardResult {
     const output = this.facts.output;
     const details = output?.fullOutputPath === undefined ? {} : {fullOutputPath: output.fullOutputPath};
-    if ("kind" in input && input.kind === "saved-preview")
-      return {content: input.content, details, isError: this.facts.records?.[input.ordinal]?.status === "error"};
 
     let content: readonly OutputBlock[] | undefined;
     if (output) {

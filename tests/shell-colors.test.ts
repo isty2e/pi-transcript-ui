@@ -220,6 +220,21 @@ it("colors confirmed regions without interpreting opaque tails, including long c
   }
 });
 
+it.each(["bash", "zsh"] as const)("keeps Pi's %s colors around long words across resizes", shell => {
+  initTheme("dark");
+  const word = "Ab_9".repeat(256);
+  const native = createCommandColorizer((source, lang) => highlightCode(source, lang).join("\n"));
+  const compact = createCommandColorizer();
+  for (const source of ["echo " + word + " pwd " + "0".repeat(512), "echo __PI_LONG_WORD__ " + word,
+    "echo \"$HOME\" " + word, word + " () { echo ok; }"]) {
+    const target = new CommandTarget(source, shell);
+    for (const width of [80, source.length + 1]) {
+      const input = commandSpan(target, width);
+      expect(compact.format(input, input.plan.text, theme)).toBe(native.format(input, input.plan.text, theme));
+    }
+  }
+});
+
 it("retains bounds and cache invalidation for partially colored requests", () => {
   initTheme("dark");
   const highlight = vi.fn((source: string) => highlightCode(source, "bash").join("\n"));

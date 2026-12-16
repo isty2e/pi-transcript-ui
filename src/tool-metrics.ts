@@ -34,6 +34,7 @@ export function returnedOutput(content: unknown, countText?: (text: string) => n
     for (const block of content) {
       if (isRecord(block) && block.type === "image" && typeof block.data === "string" &&
           typeof block.mimeType === "string") return imageOutput;
+      if (!countText) continue;
       if (!isRecord(block) || block.type !== "text" || typeof block.text !== "string") textOnly = false;
       else {
         first ??= block.text;

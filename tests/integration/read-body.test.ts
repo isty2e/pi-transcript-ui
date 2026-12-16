@@ -20,8 +20,8 @@ const cases: [string, string, { offset?: number; limit?: number }, number | unde
   ["multiple blanks", "\n\n", {}, 2, "body"],
   ["CRLF", "a\r\nb\r\n\r\n", {}, 3, "body"],
   ["limited", "a\nb\nc\nd", { limit: 2 }, 2, "limited-body"],
-  ["limited blank ending", "a\n\nb\nc", { limit: 2 }, 1, "limited-body"],
-  ["limited blank only", "\na\nb", { limit: 1 }, 0, "limited-body"],
+  ["limited blank ending", "a\n\nb\nc", { limit: 2 }, 2, "limited-body"],
+  ["limited blank only", "\na\nb", { limit: 1 }, 1, "limited-body"],
   ["zero limit", "a\nb", { limit: 0 }, 0, "limited-body"],
   ["offset", "a\nb\nc\nd", { offset: 2, limit: 2 }, 2, "limited-body"],
   ["offset zero", "a\nb\nc", { offset: 0, limit: 1 }, 1, "limited-body"],
@@ -113,6 +113,7 @@ it("sums repeated/overlapping real reads, preserves native bodies, updates/remov
       expect(member.render(120)[index === 0 ? 2 : 0]).toContain("(140 lines)");
       member.setExpanded(false);
     }
+    members[2]!.markExecutionStarted();
     members[2]!.updateResult({ content: [{ type: "text", text: "untrusted update" }], isError: false }, true);
     expect(render(chat)).toContain(`Reading ${path} (280 lines from 2 reads)`);
     members[2]!.updateResult({ content: [{ type: "text", text: "failure" }], isError: true });
@@ -181,7 +182,7 @@ it("keeps pending/image/unknown members uncounted, knows empty zero, and snapsho
   const def = { ...original, get parameters() { reads++; return parameters as typeof original.parameters; } };
   const a = native(def, "a", { path: "a" }), b = native(def, "b", { path: "b" });
   chat.addChild(a); chat.addChild(b);
-  a.markExecutionStarted();
+  a.markExecutionStarted(); b.setArgsComplete();
   a.updateResult({ content: [{ type: "text", text: "" }], isError: false });
   reads = 0;
   const attach = () => attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
@@ -220,7 +221,7 @@ it("does not present output-line counts for excluded schema-unknown reads or lab
   dispose(); chat.clear();
   const renamed = native({ ...def, name: "grep" }, "renamed", { path: "same" });
   renamed.updateResult({ content: [{ type: "text", text: "a\nb" }], isError: false });
-  const search = native({ ...opaqueDef, name: "grep" }, "search", { pattern: "query" });
+  const search = native({ ...opaqueDef, name: "grep", parameters: {type: "object", properties: {pattern: {type: "string"}}, required: ["pattern"]} } as unknown as typeof def, "search", { pattern: "query" });
   search.updateResult({ content: [{ type: "text", text: "match" }], isError: false });
   chat.addChild(renamed); chat.addChild(search);
   dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });

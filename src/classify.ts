@@ -60,8 +60,8 @@ export function relatedGroupingRole({ toolName, operation }: GroupingFacts,
   const kind = operationKind(operation);
   if (kind === "mutate") return "mutation";
   if (kind === "execute") return "execution";
-  const builtIn = builtInToolOperation(toolName);
-  return builtIn === "read" || builtIn === "search" || builtIn === "list" ? "exploration" : GROUP_BARRIER;
+  const named = builtInToolOperation(toolName);
+  return named === "read" || named === "search" || named === "list" ? "exploration" : GROUP_BARRIER;
 }
 
 function namedOperation(toolName: string): KnownToolOperation | undefined {

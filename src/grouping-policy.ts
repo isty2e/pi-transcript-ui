@@ -40,6 +40,7 @@ export interface GroupingSettings {
 export type GroupingKey = ToolFamily | `rule:${number}` | `operation:${ToolFamily}:${KnownToolOperation}`;
 export type ToolGroupingRole = GroupingKey | typeof GROUP_BARRIER;
 export interface GroupingPolicy {
+  readonly disabled?: boolean;
   select(toolName: string, operation: KnownToolOperation | undefined): ToolGroupingRole;
   readonly headings?: ReadonlyMap<GroupingKey, RuleHeading>;
 }
@@ -59,7 +60,7 @@ export function relatedGroupingPolicy(rules?: ToolGroupingRules) {
 /** Resolve configured rules before the legacy family policy. */
 export function groupingPolicy(settings: GroupingSettings): GroupingPolicy {
   const style = settings.style ?? "related";
-  if (style === "none") return {select: () => GROUP_BARRIER};
+  if (style === "none") return {disabled: true, select: () => GROUP_BARRIER};
 
   const standalone = new Set(settings.standalone);
   const families: Record<string, ToolGroupingRules[string]> = Object.create(null);

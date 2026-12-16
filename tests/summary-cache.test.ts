@@ -116,7 +116,7 @@ describe("revision-driven summary work", () => {
   });
 
   it("does not rescan a settled group for each hidden member, but refreshes changed membership and phase", () => {
-    const h = fixture("read", 200), summarize = vi.spyOn(metrics, "summaryMetrics"), phases = vi.spyOn(phase, "toolPhase");
+    const h = fixture("read", 200), summarize = vi.spyOn(metrics, "summaryMetrics"), phases = vi.spyOn(phase, "progress");
     const initial = h.render();
     summarize.mockClear(); phases.mockClear();
     for (let i = 0; i < 3; i++) expect(h.render()).toEqual(initial);

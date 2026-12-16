@@ -1,5 +1,5 @@
 import { isRecord } from "./intent.ts";
-import { supportedDirectSchema } from "./schema-capability.ts";
+import { controlObject, effectiveOptions, supportedDirectSchema } from "./schema-capability.ts";
 import type { EditDelta } from "./edit-delta.ts";
 
 export type PatchTarget = Readonly<{ path: string } & (
@@ -169,7 +169,7 @@ export function createPatchRequestParser(parameters: unknown): ((args: unknown) 
 
   return (args) => {
     try {
-      const values = inputValues(shape, args);
+      const values = inputValues(shape, controlObject(parameters) && isRecord(args) ? effectiveOptions(parameters, args) : args);
       if (!values) {
         previous = undefined;
         request = undefined;

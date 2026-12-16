@@ -1,5 +1,24 @@
 import { expect, it } from "vitest";
-import { invocationKey, readSavedCodeInvocation } from "../src/codemode/saved-invocation.js";
+import { confirmsResult, invocationKey, readSavedCodeInvocation } from "../src/codemode/saved-invocation.js";
+
+it("keeps a renderer for a duplicate image report but not an omitted result detail", () => {
+  const image = {type: "image", data: "AA==", mimeType: "image/png"};
+  const note = "Read image file [image/png]";
+  const delivery = {content: [{type: "text", text: note}, image]};
+  const observed = (structuredContent: unknown) => ({...delivery, structuredContent});
+  expect(confirmsResult(delivery, observed({...image, note}))).toBe(true);
+  expect(confirmsResult(delivery, observed({...image, note: "different"}))).toBe(false);
+  expect(confirmsResult(delivery, observed({...image, note, extra: "only live"}))).toBe(false);
+});
+
+it("ignores undeclared program options only with a declaration and never treats a cell request as a program", () => {
+  const args = {code: "run()", dry_run: true};
+  const schema = {type: "object", properties: {code: {type: "string"}}, required: ["code"], additionalProperties: true};
+  expect(invocationKey(args, schema)).toBe("program:run()");
+  expect(invocationKey(args)).toBeUndefined();
+  expect(invocationKey({...args, cell_id: "existing"}, schema)).toBeUndefined();
+  expect(invocationKey(args, {...schema, required: ["code", "dry_run"]})).toBeUndefined();
+});
 
 it("does not link a resume if another omitted control inherits a stop default", () => {
   const args = {cell_id: "cell", terminate: false};

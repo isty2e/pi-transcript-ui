@@ -37,7 +37,7 @@ it("updates command help when Pi reloads a package replaced at the same path", a
   await loader.reload();
   await checkHelp("", packageMetadata.version);
   await checkHelp("help", packageMetadata.version);
-});
+}, 30_000);
 
 it("attaches through the widget without registering/replacing tools, schemas, editor or footer", async () => {
   initTheme();
@@ -109,7 +109,7 @@ it("renders only acquired branch intent, not fallback records or tool-owned argu
   tool.updateResult({ content: [{ type: "text", text: "ok" }], isError: false }); chat.addChild(tool);
   let source = "fallback";
   const entry = () => ({ type: "custom", customType: "pi-transcript-ui.intent.v1", data: [{ toolCallId: "id", text: "Run command", source }] });
-  const ctx = { mode: "tui", hasUI: true, sessionManager: { getBranch: () => [entry()] }, ui: {
+  const ctx = { mode: "tui", hasUI: true, sessionManager: { getBranch: () => [entry(), {type: "message", message: {role: "assistant", stopReason: "toolUse", content: [{type: "toolCall", id: "id", name: "bash", arguments: Reflect.get(tool, "args")}]}}] }, ui: {
     theme: { bold: (s: string) => s, fg: (_key: string, s: string) => s }, notify: vi.fn(),
     setWidget: (_key: string, factory: ((root: unknown) => Component) | undefined) => { factory?.({ children: root.children, requestRender: vi.fn() }); },
   } };

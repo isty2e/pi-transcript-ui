@@ -17,7 +17,7 @@ model {
     delivery = fact 'Saved delivery admission' {
       description '''
         The saved input adapter checks status and informational block positions, supported content types and trace and image linkage. Message wording and renderer capabilities do not decide admission.
-        The local inventory gives call order. When traces lag a yield or roll off, a complete inventory can still identify calls without attesting their results. Later waits may fill a missing preview on the original child only while the active branch links its pending trace to the same cell, native call, input and outcome and the deliveries agree on content. Agreement covers all deliveries of that cell lifetime, including transfers between parents and regressions to running. A new program starts a separate lifetime. This grants no result renderer.
+        Each scope checks its own direct calls against the ordered inventory. A missing trace can cost a preview without losing the call when that scope reports the loss. Summary coverage alone grants no renderer or late reply. Later waits may fill a missing preview on the original child only while the active branch links its pending trace to the same cell, native call, input and outcome and the deliveries agree on content. Agreement covers all deliveries of that cell lifetime, including transfers between parents and regressions to running. A new program starts a separate lifetime. This grants no result renderer.
         An admitted delivery keeps every supplied block in order and records which leading blocks are informational. Unsupported or ambiguous deliveries retain the original presentation.
       '''
     }
@@ -27,15 +27,16 @@ model {
         Child handles and observed Script output belong to this mounted parent. Pi cannot reconstruct them from a copied card.
         Capture can close before the final saved source is admitted. A sealed source can be revised or withdrawn without restarting capture. An invalid or retired owner no longer supplies renderer evidence.
         On a recheck of the same entry and code request, the binding revalidates each retained child against the current delivery. A match preserves the selected body and its controls. A mismatch revokes the body, not the call’s disclosure.
-        An absent activity list is not an observed empty list. Incompleteness of a saved recording is separate from the outcome of the parent.
+        An absent list supplies no count. An empty list supplies zero. A list with uncertain membership supplies only a recorded total. Losing arguments alone need not make membership uncertain.
       '''
     }
     activity = fact 'Activity record' {
       description '''
         ActivityRecord describes a tool call or model operation in the supplied order, with name, recorded running / ok / error / cancelled status, and optional call ID, request preview, error, duration and cost.
-        CodemodeFacts follows a validated slot during progress. Across final revisions it carries disclosure identity only for a surviving concrete call ID and tool name under the same parent.
-        A preview is display data. Neither a placeholder nor a disclosure key proves that a child ran.
-        Completion unknown is a summary interpretation of missing terminal evidence, not an additional recorded status.
+        CodemodeFacts follows a validated slot during progress. Across final revisions only a surviving concrete call ID and tool name under the same parent keep the slot.
+        The view keeps disclosure by slot. CodemodeParent binds the live preview to the declaration observed when the slot first appeared, even if the tool changes before the next draw.
+        Neither a placeholder nor a slot key proves that a child ran.
+        A recorded tool status and duration survive the loss of a request. An inner script can lack its own outcome even when its tool call returned successfully.
       '''
     }
     outcome = fact 'Parent outcome' {
@@ -55,7 +56,7 @@ model {
     }
     captured = fact 'Retained request and terminal payloads' {
       description '''
-        Separately from the execution capture index, CodemodeRuntime owns payloads behind opaque EvidenceHandles. Start associates original arguments with a child under this parent. End associates the matching result, error flag and final timing.
+        Separately from the execution capture index, CodemodeRuntime owns payloads behind opaque EvidenceHandles. Start associates original arguments and the execution-time declaration with a child under this parent. End associates the matching result, error flag and final timing.
         The bound facts track unique IDs and names; duplicate starts, missing terminal evidence and discarded payloads cannot supply a renderer. Exec retention is bounded and a saved trace must corroborate the retained request and result.
       '''
     }
@@ -82,7 +83,10 @@ model {
     savedPreview = fact 'Saved activity preview' {
       description '''
         A SavedActivityPreview is display content linked to a recorded child. It can refer to an image already in Script output.
-        The preview preserves the delivered view, not the original renderer arguments and result pair.
+        The preview preserves the delivered view, not the original renderer arguments and result pair. A linked shell receipt can inform the row, group and child failure count without granting a renderer.
+        Only the declaration can establish a launch after Pi omits the request. A conflicting byte count or declared option can disqualify the trace.
+        A clipped trace can preserve an intact failure attributable to the call. Discard individually truncated reports and withhold process and output claims.
+        The row supplies its verdict to the preview and its retained call renderer. A verified result keeps its own error flag.
       '''
     }
     requestedPatch = projection 'Requested patch body' {
@@ -98,7 +102,7 @@ model {
     }
     bodyAdapter = projection 'Pi body adapter' {
       description '''
-        NativeCodeBodies builds the body from inputs authorized by CodemodeParent. A verified child keeps the call and result bodies Pi selects. For a saved exec child, the call renderer can use the retained request; the preview and Script output remain native text and media.
+        NativeCodeBodies builds the body from inputs authorized by CodemodeParent. A verified child keeps the call and result bodies Pi selects, including the structured report Pi omits from its result callback. For a saved exec child, the call renderer can use the retained request; the preview and Script output remain native text and media.
         A child body failure revokes only that body. The adapter tries Pi\'s generic display of the matched input when available, then the recorded request, preview or status. A retired body cannot update the row.
         For inline child layout, the adapter reads the public renderShell option through Pi\'s private toolDefinition and checks private selfRenderHeight after rendering. Those checks distinguish Pi\'s leading separator from renderer and image spacing and align the exposed children and pointer coordinates.
         Recheck rendered lines and pointer ranges, including image-only bodies, when a supported host changes this seam.
@@ -139,7 +143,7 @@ model {
     requestedPatch -> items 'Can be placed before retained display content'
     savedPreview -> bodyAdapter 'Supplies the retained request independently of the saved reply'
     output -> bodyAdapter 'Supplies separate text and media'
-    bodyAdapter -> items 'Realizes bodies during scope preparation'
+    bodyAdapter -> items 'Realizes admitted bodies on demand'
     activitySlots = projection 'Flattened Code slot contribution' {
       description 'In Separate (flat), a native slot retains the Code row or contributes verified tool rows in observed order. With Show, a replaced scope anchors its script disclosure at its last member, inside the group when applicable. A nested disclosure identifies the call path in the verified inventory. Script outcomes do not enter tool grouping. The attachment owns cross-slot grouping; Code owns each scoped renderer or preview.'
     }

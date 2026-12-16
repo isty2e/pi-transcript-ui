@@ -48,8 +48,14 @@ it.each(["data", "accessor"])("%s children: live settings, reload and session na
     transcriptUi(api as never);
     await handlers.get("session_start")!({}, ctx);
     handlers.get("before_provider_request")!({ payload: { tools: [{ name: "custom", parameters }] } }, ctx);
-    const cleaned = handlers.get("message_end")!({ message: { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "custom", arguments: { displaySummary: "Check original rendering" } }] } });
+    handlers.get("message_start")!({message: {role: "assistant", content: []}}, ctx);
+    const cleaned = handlers.get("message_end")!({ message: { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "c1", name: "custom", arguments: { displaySummary: "Check original rendering" } }] } });
     tool.updateArgs(cleaned.message.content[0].arguments);
+    handlers.get("tool_execution_end")!({toolName: "custom", toolCallId: "c1", result: Reflect.get(tool, "result"), durationMs: 1234, isError: false}, ctx);
+    branch.push({type: "message", message: cleaned.message},
+      {type: "message", message: {role: "toolResult", toolName: "custom", toolCallId: "c1", ...Reflect.get(tool, "result")}},
+      {type: "message", message: {role: "assistant", stopReason: "toolUse", content: [{type: "toolCall", id: "b1", name: "bash", arguments: bashArgs}]}},
+      {type: "message", message: {role: "toolResult", toolName: "bash", toolCallId: "b1", ...Reflect.get(bash, "result")}});
     expect(tool.render(80)[1]).toContain("Check original rendering");
     expect(tool.render(80).slice(2)).toEqual(native);
     expect(tool.render(80)[1]).toContain("(1.2s)");

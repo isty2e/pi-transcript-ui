@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { createReadTool, createWriteTool, createEditTool } from "@earendil-works/pi-coding-agent";
-import { interpretToolSummary, toolSummaryLine } from "../src/tool-summary.js";
+import { createNativeSummaryReader, describeToolSchema, interpretToolSummary, toolSummaryLine } from "../src/tool-summary.js";
+import { addIntentSchema } from "../src/intent.js";
 import { argumentPreview } from "../src/codemode/argument-preview.js";
 import { fileReadFor } from "../src/read-body.js";
 import { fileMutationFor } from "../src/file-mutation.js";
@@ -37,7 +38,7 @@ it("marks reported individual success, not an unfinished or aggregate Code outco
 
   const code = summarize("read", {}, {
     toolName: "codemode", result: {isError: false}, lifecycle: {kind: "native", phase: "settled"},
-    code: {activity: {phase: "settled", calls: undefined, incomplete: true}, outcome: {isError: false, durationMs: undefined}},
+    code: {identified: true, activity: {phase: "settled", calls: undefined, incomplete: true}, outcome: {isError: false, durationMs: undefined}},
   });
   expect(styled(code)).toBe("⏺ Code");
 });
@@ -92,11 +93,85 @@ it("keeps stdin arguments out of generic Code captions even without usable evide
   }
 });
 
+const launcher = {
+  toolName: "exec_command", parameters: {type: "object", required: ["cmd"], properties: {cmd: {type: "string"}}},
+  capabilities: {read: undefined, mutation: undefined},
+};
+const launch = (request: Input["request"], change: Partial<Input> = {}) =>
+  summarize("read", undefined, {...launcher, request, ...change});
+
+it("does not let an unidentified Code report supply a verb or a verdict", () => {
+  const row = launch(undefined, {toolName: "codemode", parameters: undefined,
+    lifecycle: {kind: "native", phase: "settled"},
+    code: {identified: false, activity: {phase: "settled", calls: undefined}, outcome: {isError: false, durationMs: 10}}});
+  expect(row).toMatchObject({operation: "unknown", status: "unknown", code: undefined});
+  expect(line(row)).toBe("▸ codemode");
+});
+
+it("keeps launch identity, the actual value and the fitted preview independent", () => {
+  for (const cmd of [undefined, null, 123, ""]) {
+    const row = launch({args: {cmd}, complete: true, source: "recorded"});
+    expect(row.shell).toEqual({action: "Run", command: cmd === "" ? "" : null});
+    expect(line(row)).toBe("▸ Ran command");
+    expect(styled(row)).toBe("⏺ exec_command");
+  }
+
+  const args = {cmd: "echo half"};
+  expect(launch({args, complete: false, source: "live"}).shell).toEqual({action: "Run", command: null});
+  expect(line(launch(argumentPreview('{"cmd":"echo half","shell":...')))).toBe("▸ Ran echo half");
+
+  const multiline = launch({args: {cmd: "\npwd"}, complete: true, source: "recorded"}, {missingShell: "bash"});
+  const render = (commandPreview: "compact" | "raw", width: number, toolRowStyle: AppearancePreset = "pi") =>
+    joinLine(toolSummaryLine(multiline, {layout: {limits: {commandPreview}, width,
+      toolRow: {...resolveAppearance({toolRowStyle}).toolRows, expanded: false}}}));
+  for (const mode of ["raw", "compact"] as const) {
+    expect(render(mode, 5)).toBe("▸ Ran");
+    expect(render(mode, 14, "claude")).toBe("⏺ exec_command");
+  }
+  expect(render("raw", 80)).toBe("▸ Ran […]");
+  expect(render("compact", 80)).toBe("▸ Ran pwd");
+});
+
+it.each([["exec_command", "cmd"], ["bash", "command"], ["powershell", "command"]])(
+  "does not resolve an open %s mode from a missing or partial request", (toolName, field) => {
+    const properties = {[field]: {type: "string"}};
+    const fixed = {type: "object", required: [field], properties};
+    const parameters = {...fixed, properties: {...properties, dry_run: {type: "boolean"}}};
+    const request = {args: {[field]: "pwd"}, source: "live" as const, complete: true};
+    expect(launch(undefined, {toolName, parameters: fixed}).activity).toBe("Run");
+    expect(launch(undefined, {toolName, parameters: undefined}).activity).toBeUndefined();
+    for (const input of [undefined, {...request, complete: false},
+      {...request, args: {...request.args, dry_run: true}}]) {
+      expect(launch(input, {toolName, parameters}).activity).toBeUndefined();
+    }
+    for (const args of [{}, request.args, {...request.args, dry_run: false}]) {
+      expect(launch({...request, args}, {toolName, parameters}).activity).toBe("Run");
+    }
+  });
+
+it("reads launch status, timing and process reports even when no command was recorded", () => {
+  const details = {output: "", wall_time_seconds: 0};
+  const outcome = {details: {...details, exit_code: 0}};
+  expect(line(launch(undefined, {recordedDurationMs: 0}))).toBe("▸ Ran command (0.0s)");
+  expect(styled(launch(undefined, {result: outcome}))).toBe("<success>⏺</success> exec_command (exit 0)");
+  expect(styled(launch(undefined, {result: {...outcome, isError: true}}))).toContain("<error>⏺</error>");
+  expect(line(launch(undefined, {result: {details: {...details, chunk_id: "c", session_id: 12}}}))).toBe("▸ Started command");
+  for (const status of ["running", "cancelled"] as const) {
+    expect(line(launch(undefined, {lifecycle: {kind: "activity", status, parentFinal: true}}))).toBe("▸ Run command");
+  }
+});
+
+it("keeps fixed file operations with no recorded path", () => {
+  for (const [name, label] of [["read", "Read"], ["write", "Wrote"], ["edit", "Edited"]] as const) {
+    expect(line(summarize(name, undefined, {request: undefined}))).toBe("▸ " + label + " file");
+  }
+});
+
 it("keeps a known Code duration, otherwise uses only a final observation of the same call", () => {
   const verdict = (phase: "settled" | "running", durationMs: number | undefined) => summarize("read", {}, {
     toolName: "codemode", capabilities: {read: undefined, mutation: undefined}, result: {durationMs: 1400, isError: false},
     lifecycle: {kind: "native", phase},
-    code: {activity: {phase: "settled", calls: undefined}, outcome: {isError: false, durationMs}},
+    code: {identified: true, activity: {phase: "settled", calls: undefined}, outcome: {isError: false, durationMs}},
   });
   expect(line(verdict("settled", 0))).toBe("▸ Ran code (0.0s)");
   expect(line(verdict("settled", undefined))).toBe("▸ Ran code (1.4s)");
@@ -111,6 +186,55 @@ it("uses identical request meaning for direct, retained and complete-preview fac
   expect(line(direct)).toBe(line(saved)); expect(line(preview)).toBe(line(saved));
   expect(line(saved)).toContain("Read /tmp/a.ts (requested lines 3–4)");
   expect(saved.metrics.read.kind).toBe("unavailable");
+});
+
+it("uses a Read start convention only when the declaration supports it", () => {
+  const fields = {path: {type: "string"}, offset: {type: "number", default: 50}, limit: {type: "number"}};
+  const schema = {type: "object", required: ["path"], properties: fields};
+  const read = (parameters: unknown, args: Record<string, unknown> = {path: "a", limit: 10}) =>
+    summarize("read", args, {parameters, capabilities: describeToolSchema(parameters)});
+
+  expect(line(read(schema))).toBe("▸ Read a (requested up to 10 lines)");
+  expect(line(read(schema, {path: "a", offset: 8, limit: 2}))).toContain("requested lines 8–9");
+  const footer = {content: [{type: "text", text: "first\nsecond\n\n[1 more lines in file. Use offset=3 to continue.]"}], isError: false};
+  const measured = (parameters: unknown) => summarize("read", {path: "a", limit: 2},
+    {parameters, capabilities: describeToolSchema(parameters), result: footer}).metrics.read.kind;
+  expect(measured(schema)).not.toBe("known");
+  for (const required of [false, true]) {
+    const withIntent = addIntentSchema({...schemas.read}, {enabled: true, maxLength: 48, language: "auto"}, required);
+    expect(measured(withIntent)).toBe("known");
+  }
+  expect(read({...schema, properties: {...fields, limit: {type: "string"}}}).activity).toBeUndefined();
+  expect(read(undefined, {path: "a", delete: true}).activity).toBeUndefined();
+  expect(line(read(undefined))).toBe("▸ Read a (requested lines 1–10)");
+});
+
+it("distinguishes an implicit read limit from an unlimited body and an explicit selection", () => {
+  const parameters = {...schemas.read, properties: {...schemas.read.properties, limit: {type: "number", default: 2}}};
+  const notice = "first\nsecond\n\n[5 more lines in file. Use offset=3 to continue.]";
+  const measure = (args: Record<string, unknown>, text = notice, schema: unknown = parameters) =>
+    summarize("read", args, {parameters: schema, capabilities: describeToolSchema(schema),
+      result: {content: [{type: "text", text}], isError: false}});
+  const omitted = {path: "a"};
+  expect(line(measure(omitted))).toBe("▸ Read a");
+  expect(line(measure({...omitted, limit: 2}))).toBe("▸ Read a (2 lines)");
+  expect(line(measure(omitted, "first\nsecond"))).toBe("▸ Read a (2 lines)");
+  expect(line(measure(omitted, notice, schemas.read))).toBe("▸ Read a (4 lines)");
+});
+
+it("keeps an identified image separate from an unknown or cancelled verdict", () => {
+  const image = {type: "image", data: "AA==", mimeType: "image/png"};
+  const read = createNativeSummaryReader();
+  const input = {toolName: "read", parameters: schemas.read, capabilities: describeToolSchema(schemas.read),
+    request: {args: {path: "a", limit: 2}, complete: true, source: "recorded"}, result: {content: [image]},
+    lifecycle: {kind: "native", phase: "settled"}} as const;
+  for (const ending of [undefined, "cancelled"] as const) {
+    const observed = {...input, lifecycle: {...input.lifecycle, ...(ending ? {reports: {ending}} : {})}};
+    const summary = read(observed, 1);
+    expect(summary.status).toBe(ending ?? "unknown");
+    expect(line(summary)).toBe("▸ Read a (image)");
+    expect(summary).toEqual(interpretToolSummary(observed));
+  }
 });
 
 it("does not turn an absent read result into zero or replace a supplied unknown/error result with a request extent", () => {
@@ -129,7 +253,7 @@ it("retains a target despite unusable extent fields, and applies defaults only t
   expect(line(summarize("read", {}, {request: argumentPreview('{"path":"/tmp/a.ts","limit":2,...')})))
     .toContain("requested up to 2 lines");
   expect(line(summarize("read", {}, {request: argumentPreview('{"limit":2,"path":"unfinished...')})))
-    .toBe("▸ Read (requested up to 2 lines)");
+    .toBe("▸ Read file (requested up to 2 lines)");
   expect(line(summarize("read", {path: "/tmp/a.ts", limit: 0}))).toContain("requested 0 lines");
   expect(line(summarize("read", {path: "/tmp/a.ts", offset: Number.MAX_SAFE_INTEGER, limit: 3})))
     .not.toContain("requested lines");
@@ -166,7 +290,7 @@ it("does not report a line count or success for rejected shell requests", () => 
     const input = {toolName, parameters: {type: "object", properties, required: [required]},
       preview: JSON.stringify(args), capabilities: {read: undefined, mutation: undefined}};
     const row = summarize("read", args, {...input, result: {isError: false, content: [{type: "text", text: "first\nsecond"}]}});
-    expect(row.activity).toBeUndefined();
+    expect(row.activity).toBe(toolName === "exec_command" ? "Run" : undefined);
     expect(styled(row)).not.toMatch(/lines|<success>|private input/);
     expect(line(row)).not.toContain("lines");
 
@@ -225,3 +349,56 @@ it("withholds input even when conflicting roles preclude a specialized recorded 
     expect(styled(row)).not.toMatch(/private input|U2FtcGxl|<success>/);
   }
 });
+
+it("keeps a fixed operation across a change of representation, not across a change of selector", () => {
+  const args = {cmd: "echo original"};
+  const recorded = launch({args, complete: true, source: "recorded"});
+  const live = launch({args: {...args}, complete: true, source: "live"});
+  args.cmd = "changed after delivery";
+  expect(line(recorded)).toBe(line(live));
+  expect(line(recorded)).toContain("echo original");
+  const {parameters} = launcher;
+  const declared = {...parameters, properties: {...parameters.properties, inspect: {type: "boolean", default: true}}};
+  const command = {args, complete: true, source: "recorded" as const};
+  expect(launch(command, {parameters: declared}).knownOperation).toBeUndefined();
+  expect(launch({...command, args: {...args, inspect: false}}, {parameters: declared}).knownOperation).toBe("run");
+  expect(launch({...command, args: {...args, inspect: true}}).knownOperation).toBe("run");
+});
+
+it("counts a fixed script without arguments only when extra controls are identified as display metadata", () => {
+  const parameters = {type: "object", required: ["code"], properties: {code: {type: "string"}}};
+  const policy = {enabled: true, language: "auto", maxLength: 48} as const;
+  const activity = (schema: unknown) => launch(undefined, {toolName: "exec", parameters: schema}).activity;
+
+  expect(activity({...parameters, properties: {...parameters.properties, displaySummary: {type: "string"}}})).toBeUndefined();
+  expect(activity(addIntentSchema(parameters, policy))).toBe("Code");
+  expect(activity(addIntentSchema(parameters, policy, true))).toBe("Code");
+});
+
+it("keeps independent Read bounds, defaults and measurements", () => {
+  const read = (args: Record<string, unknown>) => line(summarize("read", {path: "a", ...args}));
+  expect(read({offset: 50})).toContain("requested from line 50");
+  expect(read({})).not.toContain("requested");
+  expect(read({offset: -5, limit: 3})).toContain("requested up to 3 lines");
+  expect(read({offset: 0, limit: 3})).toContain("requested lines 1–3");
+  expect(read({offset: Number.MAX_SAFE_INTEGER, limit: 3})).toContain("from line 9007199254740991; up to 3 lines");
+  const result = {isError: false, content: [{type: "text", text: "first\n"}]};
+  expect(line(summarize("read", {path: "a", limit: 2}, {result}))).toContain("(1 line)");
+  const selection = {content: [{type: "text", text: "first\n\n\n[1 more lines in file. Use offset=3 to continue.]"}]};
+  expect(line(summarize("read", {path: "a", limit: 2}, {result: selection}))).toContain("(2 lines)");
+  expect(line(summarize("read", {path: "a", offset: 3, limit: 2}, {result: selection}))).not.toContain("lines");
+  expect(line(summarize("read", {path: "a", limit: 2}, {result: {...result, content: []}}))).not.toContain("requested");
+});
+
+it.each([["ls", "List"], ["grep", "Search"], ["find", "Find"]])(
+  "uses the full historical %s shape only when a declaration is absent", (toolName, activity) => {
+    const query = toolName === "ls" ? {} : {pattern: "test"};
+    const select = (args: unknown, parameters?: unknown) => launch({args, complete: true, source: "recorded"}, {toolName, parameters}).activity;
+    expect(select(query)).toBe(activity);
+    expect(select({...query, limit: 0})).toBe(activity);
+    expect(select({...query, path: null})).toBeUndefined();
+    expect(select({...query, extra: 0})).toBeUndefined();
+    expect(select(query, {type: "string"})).toBeUndefined();
+    expect(launch(undefined, {toolName, parameters: undefined}).activity).toBeUndefined();
+    if (toolName !== "ls") expect(select({})).toBeUndefined();
+  });

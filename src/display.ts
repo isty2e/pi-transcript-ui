@@ -81,7 +81,7 @@ export type DisplayTarget =
   | Readonly<{ kind: "query"; query: string }>
   | Readonly<{ kind: "web"; request: WebRequest }>
   | CommandTarget
-  | Readonly<{ kind: "opaque-command"; command: string }>
+  | Readonly<{ kind: "opaque-command"; command: string; provisional?: true }>
   | Readonly<{ kind: "patch-request"; request: RequestedPatchSummary }>;
 
 export interface ToolDisplay {
@@ -120,15 +120,10 @@ function readDisplay(args: unknown): ToolDisplay | null {
   return { action: "Read", target: { kind: "path", path: compactHome(path) } };
 }
 
-function firstLineOf(text: string): string {
-  return text.split("\n")[0] ?? "";
-}
-
 function bashDisplay(args: unknown, shell: "bash" | "powershell" = "bash"): ToolDisplay | null {
   const fields = record(args);
   const command = fields === null ? undefined : optString(fields, "command");
   if (command === undefined) return null;
-  if (firstLineOf(command).trim().length === 0) return null;
   return { action: "Run", target: new CommandTarget(command, shell) };
 }
 
@@ -165,7 +160,11 @@ export function displayFor(toolName: unknown, args: unknown, capability?: FileMu
       return path === undefined ? null : { action: capability.action, target: { kind: "path", path: compactHome(path) } };
     }
     if (reader) return readDisplay(args);
-    if (patch) return { action: "Patch", target: { kind: "patch-request", request: summarizePatchRequest(patch) } };
+    if (patch) {
+      const request = summarizePatchRequest(patch), entry = request.single;
+      return {action: "Patch", target: {kind: "patch-request", request: {...request,
+        single: entry && {path: compactHome(entry.path), moveTo: entry.moveTo === undefined ? undefined : compactHome(entry.moveTo)}}}};
+    }
     switch (toolName) {
       case "read":
         return readDisplay(args);
@@ -223,11 +222,11 @@ export function targetText(target: DisplayTarget, limits: Readonly<Partial<Displ
     case "patch-request": {
       const { targetCount, single: entry } = target.request;
       if (!entry) return clip(`${targetCount} targets`, width);
-      const source = compactHome(entry.path);
+      const source = entry.path;
       if (entry.moveTo === undefined) return pathPreview(source, targetWidth, placement);
 
       const half = Math.max(0, Math.floor((targetWidth - 3) / 2));
-      const destination = compactHome(entry.moveTo);
+      const destination = entry.moveTo;
       return clip(`${pathPreview(source, half, placement)} → ${pathPreview(destination, half, "attached")}`, targetWidth);
     }
     case "query":
@@ -338,7 +337,7 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
       return {text: target ? targetText(target, limits, budget, "attached") : ""};
     }
     const command = fitCommand(target, limits, budget, "attached");
-    return {text: command.plan.text, command};
+    return command.plan.text.trim() ? {text: command.plan.text, command} : {text: ""};
   };
 
   const duration = !running && limits.toolDuration && durationMs !== undefined ? " (" + toolDurationText(durationMs) + ")" : "";
@@ -348,7 +347,10 @@ function summaryParts(toolName: string, display: ToolDisplay | null, detailValue
   const initialBudget = compact
     ? compactCommandBudget(optionalRoom, delimiters.length, durationWidth, visibleWidth(intentTail(purpose, limits.intentMaxWidth)))
     : captionRoom(optionalRoom, delimiters);
-  const initialTarget = fitTarget(initialBudget);
+  const fitted = fitTarget(initialBudget);
+  const noun = display?.action === "Run" ? "command"
+    : display?.action === "Read" || display?.action === "Edit" || display?.action === "Write" ? "file" : "";
+  const initialTarget = format === "activity" && !fitted.text && noun && noun.length < optionalRoom ? {text: noun} : fitted;
   const targetColumns = attachedWidth(initialTarget.text);
   const visibleTarget = initialTarget.text ? targetColumns + delimiters.length : 0;
   const protectedTarget = compact ? visibleTarget : Math.min(visibleTarget, PREFERRED_TARGET_COLUMNS + delimiters.length);
@@ -388,7 +390,7 @@ export function runningLine(
   isError = false,
 ): LineParts {
   const outcome = display?.target.kind === "patch-request" ? ` ${requestedPatchText(display.target.request.delta)}` : "";
-  return summaryParts(toolName, display, outcome, phase, { intent, layout }, {failure: isError});
+  return summaryParts(toolName, display, outcome, phase, { intent, layout }, {failure: isError, neutral: phase === "unconfirmed"});
 }
 
 type CaptionStatus = "running" | "ok" | "error" | "cancelled" | "unknown";
@@ -406,7 +408,7 @@ export function foldedMemberLine(toolName: string, display: ToolDisplay | null, 
   });
 }
 
-export function requestOnlyLine({toolName, display, status, phase, requestedExtent, requestedLines, exitCode, continuing, ...context}: {
+export function requestOnlyLine({toolName, display, status, phase, requestedExtent, requestedLines, exitCode, continuing, image, ...context}: {
   readonly toolName: string;
   readonly display: ToolDisplay | null;
   readonly status: CaptionStatus;
@@ -415,10 +417,11 @@ export function requestOnlyLine({toolName, display, status, phase, requestedExte
   readonly requestedLines?: number | undefined;
   readonly exitCode?: number | undefined;
   readonly continuing?: boolean | undefined;
+  readonly image?: boolean | undefined;
 } & ToolSummaryContext): LineParts {
   const annotation = display?.target.kind === "patch-request" ? requestedPatchText(display.target.request.delta)
     : requestedExtent ? `(${requestedExtent})` : requestedLines !== undefined ? `(requested ${pluralLines(requestedLines)})` : undefined;
-  const detail = `${annotation ? ` ${annotation}` : ""}${exitCode === undefined ? "" : ` (exit ${exitCode})`}`;
+  const detail = `${image ? " (image)" : ""}${annotation ? ` ${annotation}` : ""}${exitCode === undefined ? "" : ` (exit ${exitCode})`}`;
   const started = continuing === true && phase === "settled" && status === "ok";
   return summaryParts(toolName, display, detail, phase, context, {
     action: started ? "Started" : undefined, neutral: neutralCaption(status), failure: status === "error",
@@ -427,17 +430,15 @@ export function requestOnlyLine({toolName, display, status, phase, requestedExte
 
 /** An opaque producer preview is not a tool request or an output count. */
 export function recordedActivityLine(name: string, preview: string | undefined, status: CaptionStatus,
-  layout: RowLayout, durationMs?: number, declaredAction?: ToolDisplay["action"]): LineParts {
-  const action = declaredAction;
-  const display: ToolDisplay | null = action ? { action, target: { kind: "none" } } : null;
-  return summaryParts(name, display, "", status === "running" ? "running" : "settled",
+  layout: RowLayout, durationMs?: number): LineParts {
+  return summaryParts(name, null, "", status === "running" ? "running" : "settled",
     { layout, durationMs }, {
       preview, neutral: neutralCaption(status), failure: status === "error",
     });
 }
 
 export function shellSessionDisplay(summary: ShellSessionSummary): ToolDisplay {
-  const target: DisplayTarget = summary.action !== "Run" ? { kind: "none" }
+  const target: DisplayTarget = summary.action !== "Run" || summary.command === null ? { kind: "none" }
     : !summary.commandSyntax ? { kind: "opaque-command", command: summary.command }
     : new CommandTarget(summary.command, summary.commandSyntax);
 
@@ -510,10 +511,7 @@ export function settledLine({
     return summaryParts(toolName, display, detail, "settled", context, options);
   }
   const delta = metrics.patch.kind === "known" ? metrics.patch.value : undefined;
-  if (!delta && (toolName === "bash" || toolName === "powershell") && display?.action !== "Write" && display?.action !== "Edit") {
-    return summaryParts(toolName, display, "", "settled", context, options);
-  }
-  if (!delta && (display?.action === "Write" || display?.action === "Edit" || toolName === "write" || toolName === "edit")) {
+  if (!delta && (display?.action === "Run" || display?.action === "Write" || display?.action === "Edit")) {
     return summaryParts(toolName, display, "", "settled", context, options);
   }
   if (delta && !isError) return summaryParts(toolName, display, ` ${changeText(delta)}`, "settled", context, {delta});

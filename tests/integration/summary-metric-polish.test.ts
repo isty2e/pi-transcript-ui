@@ -21,6 +21,7 @@ it("uses real Write contents, keeps native bodies, and handles partial/error/rec
     const output = await definition.execute("write", args, undefined, undefined, {} as never);
     expect(await readFile(join(dir, args.path), "utf8")).toBe(args.content);
     const tool = new ToolExecutionComponent(definition.name, "write", args, {}, definition, { requestRender: vi.fn() } as never, dir);
+    tool.markExecutionStarted();
     tool.updateResult({ ...output, isError: false }); tool.setExpanded(true);
     const widths = [1, 12, 48, 120, 180];
     const native = new Map(widths.map(w => [w, tool.render(w)]));
@@ -73,6 +74,7 @@ it.each([
   const definition = (name === "bash" ? createBashToolDefinition : createPowerShellToolDefinition)("/tmp");
   const tools = [0, 1].map(i => {
     const tool = new ToolExecutionComponent(name, String(i), { command: 'echo example' }, {}, definition, { requestRender: vi.fn() } as never, '/tmp');
+    tool.markExecutionStarted();
     tool.updateResult({ content: [{ type: 'text', text: 'a\nb\nc' }], isError: i === 1 });
     chat.addChild(tool); return tool;
   });
@@ -114,6 +116,7 @@ it("distinguishes empty, missing, and image output in individual rows without su
     expect(screen()).not.toMatch(/0 lines|lines unknown|no output/i);
 
     const image = {type: "image" as const, data: "payload", mimeType: "image/png"};
+    b.markExecutionStarted();
     b.updateResult({content: [text("caption\nsecond caption line"), image], isError: true});
     expect(stripTerminalSequences(group.label)).toBe("▾ 2 tool calls — 1 failed");
     expect(screen()).toContain("query (image)");

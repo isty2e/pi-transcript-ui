@@ -33,7 +33,7 @@ it("uses only observed nested calls and final parent time, not source prediction
   chat.addChild(component);
   const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
   try {
-    expect(text(chat)).toBe("\n▸ Running code…");
+    expect(text(chat)).toBe("\n▸ Run code");
     component.updateResult(result([]), true);
     expect(text(chat)).toBe("\n▸ Running code · no tool calls yet…");
 
@@ -63,7 +63,7 @@ it.each([undefined, null, {}, [call("read"), { name: "bash", status: "new-status
     component.updateResult(result(calls));
     chat.addChild(component);
     const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
-    try { expect(text(chat)).toBe("\n▸ Ran code (1.2s)"); }
+    try { expect(text(chat)).toBe("\n▸ Run code (1.2s)"); }
     finally { dispose(); }
   },
 );

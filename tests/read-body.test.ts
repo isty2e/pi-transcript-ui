@@ -8,7 +8,7 @@ const args = { path: "a" };
 const result = (text: string) => ({ content: [{ type: "text", text }] });
 
 it("recognizes only the bounded complete native-compatible read schema", () => {
-  expect(capability).toEqual({ kind: "native-compatible-read" });
+  expect(readBodyCount(capability, args, result("first\nsecond"))?.lines).toBe(2);
   for (const parameters of [undefined, {}, { type: "object" },
     { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
     { ...schema, required: [] }, { ...schema, required: ["path", "limit"] },

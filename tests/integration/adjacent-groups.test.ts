@@ -280,3 +280,39 @@ it("keeps the folded run during a rebuild, and reads a native middle insertion b
     expect(remainder?.expanded).toBe(false);
   } finally { detach(); }
 });
+
+it.each([true, false])("transfers header choice through a surviving member only while a header exists (intermediate singleton: %s)", singleton => {
+  const {chat, attach} = fixture();
+  const a = tool("a"), b = tool("b"), c = tool("c");
+  chat.addChild(a); chat.addChild(b);
+  const view = attach();
+  view.targets()[0]!.setExpanded(true);
+  if (singleton) {
+    chat.removeChild(a);
+    expect(view.targets().map(t => t.kind)).toEqual(["item"]);
+    chat.addChild(c);
+  } else chat.children.splice(0, 2, b, c);
+  const [header] = view.targets();
+  expect(header?.kind).toBe("group");
+  expect(header?.expanded).toBe(!singleton);
+  expect(view.targets().filter(t => t.kind === "item").every(t => !t.expanded)).toBe(true);
+  view();
+});
+
+it("transfers open choices but retires the original control on split and merge", () => {
+  const {chat, attach} = fixture();
+  for (const name of ["a", "b", "c", "d"]) chat.addChild(tool(name));
+  const view = attach();
+  const before = view.targets()[0]!;
+  before.setExpanded(true);
+  chat.children.splice(2, 0, new Text("note", 0, 0));
+  const split = view.targets().filter(t => t.kind === "group");
+  expect(split.map(t => t.expanded)).toEqual([true, true]);
+  expect(split).not.toContain(before);
+  split[0]!.setExpanded(false);
+  chat.children.splice(2, 1);
+  const merged = view.targets()[0]!;
+  expect(merged.expanded).toBe(true);
+  expect(split).not.toContain(merged);
+  view();
+});
