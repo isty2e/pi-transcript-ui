@@ -50,7 +50,7 @@ model {
         description 'CodemodeFacts is scoped to one invocation. It keeps ordered activity, parent outcome, Script output and separately admitted evidence handles. Raw renderer inputs stay with the binding. Source: model.ts and output.ts.'
       }
       items = component 'Shared Code items' {
-        description 'Composes Call, activity and Script output rows and owns their disclosure, including groups of siblings inside this invocation. Reuses the existing parent renderer for Call or Original. On a settled notification, prepares matched child renderers even when rows are still folded; other admitted bodies can be lazy. Source: view.ts.'
+        description 'Composes Call, activity and Script output rows and owns their disclosure, including groups of siblings inside this invocation. Reuses the existing parent renderer for Call or Original. Addresses logical outputs before paint and requests an admitted body when shown. Source: view.ts.'
       }
       bodies = component 'Child and output body adapter' {
         description 'NativeCodeBodies selects and mounts Pi renderers under the current binding. A saved request can use a call renderer; saved replies and Script output stay text and media. Recovery retires a failed attempt before trying a fallback. Sources: native-body.ts and activity-body.ts.'
@@ -58,6 +58,9 @@ model {
     }
     compaction = component 'Native entry presentation' {
       description 'Owns the instance source-render hooks and exact slot binding for checkpoints, ordinary notices and the native separator emitted with a user message. Checkpoints resolve explicit links and route diagnostics. Notice presentation comes from the mounted card; source data can enrich its caption without controlling admission. The selected renderer keeps its body and controls; the adapter keeps a paired close when its compact line opens the notice through Pi. Source: src/compaction/ and src/notices/.'
+    }
+    calls = component 'Call history' {
+      description 'Joins declarations, response slots, purposes, execution reports and saved results by occurrence. Binds a mounted card only with consistent witnesses. Sources: src/transcript/calls.ts and src/tool-declarations.ts.'
     }
     intent = component 'Intent transport' {
       description 'Separates optional model-supplied purpose from tool arguments and restores branch-local display metadata. Integration captures the purpose policy for prompt composition and provider requests of a run. Source: src/intent-transport.ts and src/intent.ts, with hooks in src/index.ts.'
@@ -69,7 +72,11 @@ model {
     integration -[publicApi]-> pi.agent 'Registers session and request hooks'
     integration -[publicApi]-> pi.tui 'Registers controls and applies the saved working indicator preference; Pi owns the working row and timer'
     integration -[hostSeam]-> pi.tui 'Discovers the interactive instance at source rendering'
-    integration -> rows 'Supplies grouping, applied display policy and the current native output padding; resolves purpose by call ID'
+    integration -> rows 'Supplies grouping, applied display policy and the current native output padding'
+    integration -> calls 'Reports streaming, execution and turn boundaries'
+    intent -> calls 'Supplies response declarations, finalized purposes and active branch entries'
+    rows -> calls 'Binds original cards and reads occurrence facts'
+    code.sources -> calls 'Uses the same declaration and request admission rules'
     integration -> summaries 'Checks the viewing shell for the automatic command preview setting'
     integration -> code.sources 'Owns the observation lifecycle and supplies the current Code layout choice'
     integration -> compaction 'Attaches native entry presentation and supplies profile title colors and block spacing'
@@ -84,7 +91,7 @@ model {
     native -[hostSeam]-> pi.tui 'Decorates chat, tool and message components; observes copies, replacement and painting'
     rows -> mountedOrder 'Reconciles before drawing, navigation or disclosure and supplies observed copy provenance'
     mountedOrder -> native 'Reads native chat slots and distinguishes tool cards from other entries'
-    mountedOrder -> code.items 'Prepares a Code scope and substitutes its slot only while it can present the card'
+    mountedOrder -> code.items 'Routes the stable slot to its current Code scope or the original card'
     rows -[publicApi]-> pi.tui 'Uses native text, theme and syntax highlighting for Bash and zsh'
     rows -> grouping 'Resolves tool roles and retained Code boundaries, then steps through adjacent runs'
     rows -> blockBoundaries 'Declares direct block starts and group continuations'
@@ -120,7 +127,7 @@ model {
     compaction -> native 'Identifies deferred user messages and replies without calls; captures eager additions at the chat tail'
     compaction -> blockBoundaries 'Uses the same outer gap for supported checkpoints, notices and user message separators'
     intent -[publicApi]-> pi.agent 'Adapts supported provider requests and extracts extension-owned purpose'
-    intent -[publicApi]-> pi.session 'Appends and restores presentation-only purpose entries'
+    intent -[publicApi]-> pi.session 'Appends purpose entries; passes active branch records to call history'
     settings -[publicApi]-> pi.tui 'Presents the editor and an inline appearance sample'
     settings -> summaries 'Fits the same caption projection to the preview area using the draft policy'
     settings -> blockBoundaries 'Previews the draft block spacing'

@@ -1,7 +1,8 @@
 import { expect, it, vi } from "vitest";
-import { initTheme, VERSION, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, initTheme, VERSION, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { attachTranscriptPresentation, type NativeToolComponent } from "../../src/wiring.js";
+import { CallHistory } from "../../src/transcript/calls.js";
 import type { RowTheme } from "../../src/summary-style.js";
 import { piCapabilities } from "../fixtures/pi-capabilities.js";
 import { theme } from "../fixtures/pi-theme.js";
@@ -22,6 +23,38 @@ function definition(name: string, properties: Record<string, { readonly type: "s
     renderResult: () => new Text("Native body", 0, 0),
   };
 }
+
+it("keeps the assistant insertion across a draw between two streaming cards", () => {
+  initTheme();
+  const {root, chat} = nativeTranscript();
+  const calls = new CallHistory(), assistant = new AssistantMessageComponent();
+  const read = definition("read", {path: string}, ["path"]), bash = definition("bash", {command: string}, ["command"]);
+  const declarations = new Map([[read.name, read.parameters], [bash.name, bash.parameters]]);
+  const a = {type: "toolCall", id: "a", name: read.name, arguments: {path: "first.txt"}};
+  const b = {type: "toolCall", id: "b", name: bash.name, arguments: {command: "echo second"}};
+  const stream = {role: "assistant", content: [a], stopReason: "toolUse"};
+  const final = {...stream, content: [a, b]};
+  const dispose = attachTranscriptPresentation(root, {calls, getTheme: () => theme, requestRender: vi.fn()});
+  try {
+    calls.start(stream, declarations);
+    assistant.updateContent(stream as never, true);
+    chat.addChild(assistant);
+    chat.render(120);
+    chat.addChild(nativeTool({name: a.name, id: a.id, args: {}, definition: read}));
+    chat.render(120);
+
+    calls.update(final, {type: "toolcall_start", contentIndex: 1});
+    assistant.updateContent(final as never, true);
+    chat.addChild(nativeTool({name: b.name, id: b.id, args: {}, definition: bash}));
+    expect(stripTerminalSequences(chat.render(120).join("\n"))).toContain("echo second");
+
+    calls.finalize(final, final, new Map(), declarations);
+    assistant.updateContent(final as never, false);
+    const text = stripTerminalSequences(chat.render(120).join("\n"));
+    expect(text).toContain("first.txt");
+    expect(text).toContain("echo second");
+  } finally { dispose(); }
+});
 
 it("refreshes a completed web caption after same-object updates and invalidation", () => {
   initTheme();
@@ -102,7 +135,10 @@ it.each(cases)("uses native lifecycle facts for $name / $settled without changin
   const header = () => stripTerminalSequences(component.render(120)[1]!);
   try {
     if (scenario.name === "write_stdin") expect(header()).toContain("▸ write_stdin");
-    else expect(header()).toMatch(new RegExp(`^▸ ${scenario.running}(?: |…)`));
+    else {
+      const neutral = scenario.name === "apply_patch" ? "apply_patch" : scenario.running === "Running code" ? "Run code" : scenario.pending;
+      expect(header()).toMatch(new RegExp(`^▸ ${neutral}(?: |$)`));
+    }
     component.setArgsComplete();
     expect(header()).toMatch(new RegExp(`^▸ ${scenario.running}(?: |…)`));
     component.markExecutionStarted();
@@ -110,7 +146,8 @@ it.each(cases)("uses native lifecycle facts for $name / $settled without changin
     component.updateResult(receipt(), true);
     expect(header()).toMatch(new RegExp(`^▸ ${scenario.running}(?: |…)`));
     component.updateResult(scenario.name === "find" ? { ...receipt(), content: [] } : receipt());
-    expect(header()).toMatch(new RegExp(`^▸ ${scenario.settled}(?: |$)`));
+    const successful = scenario.name === "exec" ? "Run code" : scenario.settled;
+    expect(header()).toMatch(new RegExp(`^▸ ${successful}(?: |$)`));
     if (scenario.name === "exec_command") expect(header()).not.toContain("(exit ");
     if (scenario.name === "find") expect(header()).not.toContain("matches");
 
@@ -153,7 +190,7 @@ it("uses partial and final evidence when a host has no start flag, including par
   const release = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
   const header = () => stripTerminalSequences(component.render(120)[1]!);
   try {
-    expect(header()).toBe("▸ Editing a.txt (requested +1 -0)…");
+    expect(header()).toBe("▸ apply_patch");
     component.updateResult(receipt(), true);
     expect(header()).toBe("▸ Editing a.txt (requested +1 -0)…");
     component.updateResult({ ...receipt(true), details: { status: "partial_failure" } });
@@ -171,9 +208,9 @@ it.each([true, false])("labels only a compatible exec before streamed arguments 
   const dispose = attachTranscriptPresentation(root, {getTheme: () => theme, requestRender: vi.fn()});
   try {
     const row = () => stripTerminalSequences(component.render(100)[1]!);
-    expect(row()).toBe(compatible ? "▸ Running code…" : "▸ exec…");
+    expect(row()).toBe(compatible ? "▸ Run code" : "▸ exec");
     component.updateArgs({[field]: "return 1"});
-    expect(row()).toBe(compatible ? "▸ Running code…" : "▸ exec…");
+    expect(row()).toBe(compatible ? "▸ Run code" : "▸ exec");
     expect(dispose.targets()).toHaveLength(1);
     expect(def.execute).not.toHaveBeenCalled();
   } finally { dispose(); }
@@ -204,7 +241,8 @@ it("keeps group phase separate from mixed/all failures and recomputes it after m
   const release = attachTranscriptPresentation(root, { getTheme: () => ({ bold: text => theme.bold(text), fg }), requestRender: vi.fn() });
   const header = () => stripTerminalSequences(chat.render(120)[1]!);
   try {
-    expect(header()).toBe('▸ Reading a.txt · Searching "value"');
+    expect(header()).toBe("▸ Read (1 call) · Search (1 call)");
+    b.setArgsComplete();
     a.markExecutionStarted();
     expect(header()).toBe('▸ Reading a.txt · Searching "value"');
     a.updateResult(receipt(true)); b.markExecutionStarted();
@@ -215,7 +253,7 @@ it("keeps group phase separate from mixed/all failures and recomputes it after m
     expect(fg.mock.calls).toContainEqual(["error", "2 failed"]);
 
     const c = nativeTool({ name: grep.name, id: "c", args: { pattern: "other" }, definition: grep });
-    chat.addChild(c);
+    c.setArgsComplete(); chat.addChild(c);
     expect(header()).toBe("▸ Read (1 call) · Searching (2 calls) — 2 failed");
     c.markExecutionStarted();
     expect(header()).toBe("▸ Read (1 call) · Searching (2 calls) — 2 failed");

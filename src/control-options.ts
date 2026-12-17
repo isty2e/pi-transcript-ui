@@ -49,7 +49,7 @@ const bareScalars = new Map(["string", "number", "integer", "boolean"].map(type 
 
 export function inspectOption(field: unknown, key?: string, root?: unknown) {
   if (key !== INTENT_FIELD && isRecord(field) && typeof field.type === "string" &&
-      Object.getPrototypeOf(field) === Object.prototype && Object.getOwnPropertyNames(field).every(isTypeOrDescription)) {
+      Object.getPrototypeOf(field) === Object.prototype && Object.keys(field).every(isTypeOrDescription)) {
     const option = bareScalars.get(field.type);
     if (option) return option;
   }
@@ -78,7 +78,8 @@ function analyzeOption(field: unknown, key?: string, root?: unknown) {
       incomplete = true;
       return unknownShape;
     }
-    const keys = Object.getOwnPropertyNames(node);
+    // Live TypeBox schemas carry non-enumerable type markers absent from their JSON declaration.
+    const keys = Object.keys(node);
     let intent = key === INTENT_FIELD && typeof node.description === "string" &&
       node.description.trimStart().startsWith(INTENT_SCHEMA_MARKER);
     const direct = kind(node.type);
@@ -180,19 +181,46 @@ function analyzeOption(field: unknown, key?: string, root?: unknown) {
   const typed = (type: Scalar) => possible(type) && !(shape.types & ~(kinds[type] | kinds.null));
   const scalar = (type: Scalar) => supported && typed(type);
   return {possible, typed, scalar, incomplete, encoded, stringChoices, base64: shape.base64, intent: shape.intent, defaults,
-    accepts: (value: unknown) => supported && accepts(field, value)};
+    accepts: (value: unknown) => supported && matchesOption(field, value) === true,
+    contradicts: (value: unknown) => !incomplete && matchesOption(field, value, true) === false};
 }
 
-// Called only for a bounded, supported field. oneOf must match exactly one branch.
-function accepts(field: unknown, value: unknown): boolean {
+// A trace can disprove compatibility without supplying an option for display.
+// Keep container kinds and array lengths, never their contents, for later declarations.
+export function reportedOption(value: unknown) {
+  return Array.isArray(value) ? {arrayLength: value.length} : isRecord(value) ? {} : value;
+}
+
+// In a report, opaque constraints leave a possible match, not a definite one.
+// In particular, two possible matches do not disprove an exclusive choice.
+function matchesOption(field: unknown, value: unknown, reported = false): boolean | undefined {
   if (typeof field === "boolean") return field;
   if (!isRecord(field)) return false;
+  const container = reported && isRecord(value);
+  const arrayLength = container && typeof value.arrayLength === "number" ? value.arrayLength : undefined;
+  const actual = arrayLength === undefined ? valueKind(value) : kinds.array;
+  let uncertain = reported && Object.keys(field).some(key =>
+    key === "format" || !keywords.has(key) && key !== "minItems" && key !== "maxItems");
+
   if (field.type !== undefined) {
-    const actual = valueKind(value);
     const matches = (type: unknown) => kind(type) === actual && (type !== "integer" || Number.isInteger(value));
-    if (Array.isArray(field.type) ? !field.type.some(matches) : !matches(field.type)) return false;
+    if (Array.isArray(field.type) && field.type.length > 64) uncertain = true;
+    else if (Array.isArray(field.type) ? !field.type.some(matches) : !matches(field.type)) return false;
   }
-  if (field.const !== undefined && field.const !== value || Array.isArray(field.enum) && !field.enum.includes(value)) return false;
+  if (field.const !== undefined) {
+    if (container ? valueKind(field.const) !== actual : field.const !== value) return false;
+    if (container) uncertain = true;
+  }
+  if (Array.isArray(field.enum)) {
+    if (field.enum.length > 64) uncertain = true;
+    else if (container) {
+      if (!field.enum.some(choice => valueKind(choice) === actual)) return false;
+      uncertain = true;
+    } else if (!field.enum.includes(value)) return false;
+  }
+
+  if (arrayLength !== undefined && (typeof field.minItems === "number" && arrayLength < field.minItems ||
+      typeof field.maxItems === "number" && arrayLength > field.maxItems)) return false;
   if (typeof value === "number" && (!Number.isFinite(value) ||
       typeof field.minimum === "number" && value < field.minimum || typeof field.maximum === "number" && value > field.maximum ||
       typeof field.exclusiveMinimum === "number" && value <= field.exclusiveMinimum ||
@@ -203,14 +231,25 @@ function accepts(field: unknown, value: unknown): boolean {
     for (const _ of value) if (++length > max) return false;
     if (typeof field.minLength === "number" && length < field.minLength) return false;
   }
+
   for (const op of operators) {
     const branches = field[op];
     if (!Array.isArray(branches)) continue;
-    let count = 0;
-    for (const branch of branches) if (accepts(branch, value)) count++;
-    if (op === "allOf" ? count !== branches.length : op === "oneOf" ? count !== 1 : !count) return false;
+    let certain = 0, possible = 0;
+    for (const branch of branches) {
+      const match = matchesOption(branch, value, reported);
+      if (match === true) certain++;
+      if (match !== false) possible++;
+    }
+    if (op === "allOf") {
+      if (possible !== branches.length) return false;
+      if (certain !== branches.length) uncertain = true;
+    } else {
+      if (!possible || op === "oneOf" && certain > 1) return false;
+      if (!certain || op === "oneOf" && possible > 1) uncertain = true;
+    }
   }
-  return true;
+  return uncertain ? undefined : true;
 }
 
 function neutral(role: Control, value: unknown): boolean {

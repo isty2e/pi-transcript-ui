@@ -91,6 +91,7 @@ it("recomputes partial coverage for running/errors/missing patches, in-place upd
   const { chat, root } = tree();
   const def = { ...createEditToolDefinition("/tmp"), name: "external" };
   const a = component(def, "a"), b = component(def, "b"), c = component(def, "c");
+  b.markExecutionStarted();
   a.updateResult(result()); chat.addChild(a); chat.addChild(b); chat.addChild(c);
   const dispose = attach(root);
   try {

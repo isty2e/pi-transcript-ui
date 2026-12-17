@@ -38,7 +38,6 @@ async function runNestedActivity(failed: boolean, codeLayout?: CodeLayout,
       starts.push({id: event.toolCallId, parent: event.parentToolCallId, name: event.toolName});
       if (event.toolName === "read" && event.args.path === "c.txt") started();
       if (inspectWhileReading && event.parentToolCallId === "code" && event.toolName === "read" && event.args.path === "b.txt") {
-        startedRead();
         await resume;
       }
     });
@@ -133,6 +132,10 @@ async function runNestedActivity(failed: boolean, codeLayout?: CodeLayout,
   };
   host.draw();
   host.mode.subscribeToAgent();
+  const unsubscribe = session.subscribe(event => {
+    if (event.type === "tool_execution_update" && event.toolCallId === "code" &&
+        event.partialResult?.details?.calls?.some((row: {name: string}) => row.name === "read")) startedRead();
+  });
   const prompting = session.prompt("Run the fixture code invocation.");
   try {
     if (inspectWhileReading) {
@@ -140,6 +143,7 @@ async function runNestedActivity(failed: boolean, codeLayout?: CodeLayout,
       inspectWhileReading(host);
     }
   } finally {
+    unsubscribe();
     resumeRead();
     await prompting;
   }
@@ -261,6 +265,7 @@ it("does not group Code as an atomic execution while its first child is running"
     inspectWhileReading(host) {
       const rows = host.lines();
       expect(rows.join("\n")).not.toMatch(/\b(?:Run|Running|Ran) \d+ calls/);
+      expect(rows.join("\n")).toContain("Running code");
       expect(click(host, rows, /Running code/)?.handled).toBe(true);
       expect(host.lines().some(line => /Reading.*b\.txt/.test(line))).toBe(true);
     }});
@@ -445,6 +450,45 @@ function codeSettings(host: TestHost) {
   };
 }
 
+it("ignores unconfirmed Code arguments and a conflicting current registry on replay", async () => {
+  const host = await compactionFixture({code: true, codeLayout: "items", groupingStyle: "none"});
+  const parameters = {type: "object", required: ["code"], properties: {code: {type: "number"}}};
+  host.manager.appendMessage({role: "system", content: "", timestamp: 0,
+    toolsAdded: [{name: "codemode", description: "Not a program", parameters}]});
+
+  for (const stopReason of ["aborted", "length", "toolUse"] as const) {
+    const content = [{code: "return 1"}, {}].map((args, index) => ({
+      ...call(stopReason + index, "codemode", args), ...(stopReason === "toolUse" ? {argumentsError: "invalid argument"} : {}),
+    }));
+    host.manager.appendMessage({role: "assistant", content, api: "openai-codex-responses",
+      provider: "openai-codex", model: "fixture", usage: usage(), stopReason, timestamp: 1});
+  }
+  await host.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: null, newLeafId: host.manager.getLeafId()});
+  host.draw();
+  expect(host.lines().filter(line => line.includes("▸")).map(line => line.trim())).toEqual(Array(6).fill("▸ codemode"));
+});
+
+it("keeps nested section choices separate from bulk changes while hidden", async () => {
+  const {host} = await runNestedActivity(false, "items", {noGrouping: true, showCodeSections: true});
+  const change = codeSettings(host);
+  expect(click(host, host.lines(), /Ran code/)?.handled).toBe(true);
+  expect(click(host, host.lines(), /▸ Call$/)?.handled).toBe(true);
+  expect(click(host, host.lines(), /▸ Script output/)?.handled).toBe(true);
+  expect(host.render()).toContain("OUTER PRINT ONLY");
+
+  await change("Show", "Hide", "Call & script output");
+  host.mode.setToolsExpanded(true);
+  host.mode.setToolsExpanded(false);
+  expect(click(host, host.lines(), /Ran code/)?.handled).toBe(true);
+  expect(host.render()).not.toMatch(/▾ Call|Script output|OUTER PRINT ONLY/);
+
+  await change("Hide", "Show", "Call & script output");
+  const shown = host.render();
+  expect(shown).toContain("▾ Call");
+  expect(shown).toContain("OUTER PRINT ONLY");
+  expect(shown).not.toContain("FILE b");
+});
+
 it("restores promoted call and script folds independently after Original", async () => {
   const {host, starts, result} = await runNestedActivity(false, "flat", {noGrouping: true, showCodeSections: true});
   const count = starts.length;
@@ -464,14 +508,10 @@ it("restores promoted call and script folds independently after Original", async
   await change("Original", "Separate (flat)");
   checkFolds();
 
-  expect(click(host, host.lines(), /Script details — exec/)?.handled).toBe(true);
   await change("Show", "Hide", "Call & script output");
   expect(host.render()).not.toContain("Script details");
   await change("Hide", "Show", "Call & script output");
-  const shown = host.render();
-  expect(shown).toContain("Script details — exec");
-  expect(shown).not.toContain("INNER OUTPUT ONLY");
-  expect(shown).toContain("FILE b");
+  checkFolds();
 
   await change("Separate (flat)", "Original");
   const leaf = host.manager.getLeafId()!, runner = host.owner.session.extensionRunner;
@@ -482,16 +522,23 @@ it("restores promoted call and script folds independently after Original", async
   expect(starts).toHaveLength(count);
 });
 
-it("does not revive a native request changed before the first flat draw", async () => {
+it.each(["changed", "withdrawn"])("does not revive a native request %s before the first flat draw", async change => {
   const {host, result} = await runNestedActivity(false, "items", {onlyRead: true, noGrouping: true});
   const child = result.nestedCalls?.calls[0];
   if (!child?.arguments) throw new Error("Expected a recorded read request");
   const leaf = host.manager.getLeafId();
   const recheck = () => host.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
   const original = child.arguments;
-  Object.assign(child, {arguments: {path: "other.txt"}});
+  if (change === "changed") Object.assign(child, {arguments: {path: "other.txt"}});
+  else {
+    Reflect.deleteProperty(child, "arguments");
+    Object.assign(child, {argumentsBytes: 9000});
+    Object.assign(result.nestedCalls!, {complete: false});
+  }
   await recheck();
+  Reflect.deleteProperty(child, "argumentsBytes");
   Object.assign(child, {arguments: original});
+  Object.assign(result.nestedCalls!, {complete: true});
   await recheck();
 
   await codeSettings(host)("Separate (nested)", "Separate (flat)");
@@ -637,4 +684,35 @@ it("rechecks a saved result whose eligibility changed without a new message or c
   expect(rendered).not.toMatch(/Read(?: 3 files| \(3 calls)/);
   expect(rendered).not.toMatch(/Script details|OUTER PRINT ONLY/);
   expect(rendered).toMatch(/Code|codemode/i);
+});
+
+it("suspends a folded mixed group while Original exposes its direct members", async () => {
+  const {host} = await runNestedActivity(false, "flat", {showCodeSections: true});
+  const change = codeSettings(host);
+  const toggle = (row: RegExp) => expect(click(host, host.lines(), row)?.handled).toBe(true);
+  toggle(/Read 5 files/);
+  toggle(/Read .*?a\.txt/);
+  toggle(/Read .*?b\.txt/);
+  expect(host.render()).toContain("FILE b");
+  toggle(/Read 5 files/);
+
+  await change("Separate (flat)", "Original");
+  expect(host.render()).toContain("FILE a");
+  await change("Original", "Separate (flat)");
+  expect(host.render()).not.toMatch(/FILE [ab]/);
+  toggle(/Read 5 files/);
+  expect(host.render()).toContain("FILE a");
+  expect(host.render()).toContain("FILE b");
+});
+
+it("keeps one choice for a group that remains visible across layouts", async () => {
+  const {host} = await runNestedActivity(false, "flat", {commandsAround: true, printOnly: true, showCodeSections: false});
+  const change = codeSettings(host);
+  const group = /Ran 2 commands · Ran 1 script/;
+  expect(click(host, host.lines(), group)?.handled).toBe(true);
+  await change("Separate (flat)", "Original");
+  expect(host.render()).toContain("printf before");
+  expect(click(host, host.lines(), group)?.handled).toBe(true);
+  await change("Original", "Separate (flat)");
+  expect(host.render()).toMatch(/▸ Ran 2 commands · Ran 1 script/);
 });

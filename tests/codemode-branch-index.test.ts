@@ -213,11 +213,11 @@ it("checks the live delivery without walking the prefix on appends or display co
   m.appendCustomEntry("appended", {});
   const replacement = {...p, details: {codeMode: true}};
   entry.message = replacement;
-  const read = (raw: object) => index.observe(m)!.parameters("p", raw)!;
-  expect(read(p).size).toBe(0);
+  const read = (raw: object) => index.observe(m)!.parameters("p", raw);
+  expect(read(p)).toBeNull();
   expect(index.observe(m)!.parent("p")?.message).toBe(replacement);
-  expect(read(replacement).get("a")).toBe(a.parameters);
-  for (let i = 0; i < 5; i++) expect(read({...replacement}).size).toBe(0);
+  expect(read(replacement)?.get("a")).toBe(a.parameters);
+  for (let i = 0; i < 5; i++) expect(read({...replacement})).toBeNull();
   expect(entries.mock.calls.some(([id]) => id === start)).toBe(false);
   expect(branches).not.toHaveBeenCalled();
 });
@@ -271,7 +271,7 @@ it("keeps occurrence evidence separate from global ID ambiguity at generated pre
       const branch = index.observe(m)!;
       for (const row of prefix) {
         if (row.role !== "toolResult") continue;
-        const id = row.toolCallId, parameters = branch.parameters(id, row)!;
+        const id = row.toolCallId, parameters = branch.parameters(id, row);
         const requests = prefix.flatMap(item => item.role === "assistant"
           ? item.content.filter(block => block.type === "toolCall" && block.id === id) : []);
         const results = prefix.filter(item => item.role === "toolResult" && item.toolCallId === id);
@@ -280,11 +280,31 @@ it("keeps occurrence evidence separate from global ID ambiguity at generated pre
 
         const expected = row === first ? [a, b] : row === second || row === early ? [a]
           : row === wrong || (row === late && !prefix.includes(duplicate)) ? [a, c] : [];
-        expect([...parameters.keys()]).toEqual(expected.map(tool => tool.name));
-        for (const tool of expected) expect(parameters.get(tool.name)).toBe(tool.parameters);
+        if (!expected.length) {
+          expect(parameters).toBeNull();
+          continue;
+        }
+        const changed = row === second || row === early;
+        expect(parameters?.get("b")).toBe(changed ? null : row === first ? b.parameters : undefined);
+        expect(parameters?.size).toBe(expected.length + Number(changed));
+        for (const tool of expected) expect(parameters?.get(tool.name)).toBe(tool.parameters);
       }
     }
   }
+});
+
+it("keeps known absence on each independently matched occurrence of a reused ID", () => {
+  const m = SessionManager.inMemory("/tmp"), index = new CodeBranchIndex();
+  const first = result("p"), second = result("p");
+  for (const delivery of [first, second]) {
+    m.appendMessage(assistant(call("p")));
+    m.appendMessage(delivery);
+  }
+  const branch = index.observe(m)!;
+  expect(branch.parent("p")).toBeNull();
+  expect(branch.parameters("p", first)?.size).toBe(0);
+  expect(branch.parameters("p", second)?.size).toBe(0);
+  expect(branch.parameters("p", {...second})).toBeNull();
 });
 
 it("retains a pending call across a checkpoint but starts later calls from the checkpoint", () => {
@@ -407,7 +427,7 @@ it.each(["valid", "disqualified"])("resolves a later occurrence despite an unrea
     return read(id);
   });
   expect(branch.parameters("p", last)?.get("a")).toBe(a.parameters);
-  expect(branch.parameters("p", initial)?.size).toBe(earlier === "valid" ? undefined : 0);
+  expect(branch.parameters("p", initial)).toBe(earlier === "valid" ? undefined : null);
 });
 
 it("does not retrace broken links through the host or publish a partial append", () => {

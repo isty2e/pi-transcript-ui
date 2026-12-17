@@ -10,7 +10,7 @@ function fixture() {
   initTheme();
   const chat = new Container(), document = new Container(), root = new Container();
   document.addChild(new Container()); document.addChild(new Container()); document.addChild(chat); root.addChild(document);
-  const def: ToolDefinition = { name: "read", label: "Read", description: "fixture", parameters: { type: "object" }, execute: async () => ({ content: [], details: undefined }),
+  const def: ToolDefinition = { name: "read", label: "Read", description: "fixture", parameters: { type: "object", properties: {path: {type: "string"}}, required: ["path"] }, execute: async () => ({ content: [], details: undefined }),
     renderCall: (args) => new Text(`ORIGINAL ${String((args as { path: string }).path)}`, 0, 0), renderResult: () => new Text("ORIGINAL RESULT", 0, 0) };
   const attachment = attachTranscriptPresentation(root, { getTheme: () => ({ bold: (s) => s, fg: (_k, s) => s }), requestRender: vi.fn() });
   const members = ["first", "second", "third"].map((id) => {
@@ -188,4 +188,69 @@ it("routes native fullscreen clicks to patch bodies after late arguments regroup
     expect(lines().filter(Boolean)).toEqual([expect.stringMatching(/^▸ Edited \(2 calls;/)]);
     expect(definition.execute).not.toHaveBeenCalled();
   } finally { screen.stop(); dispose(); }
+});
+
+it("does not revive a press when a member is hidden and revealed before release", () => {
+  const h = fixture();
+  const screen = fullscreenInput(h.document);
+  try {
+    const group = h.attachment.targets()[0]!;
+    group.setExpanded(true);
+    const row = h.chat.render(100).findIndex(line => line.includes("first.txt"));
+    screen.clickLine(row, {afterPress() { group.setExpanded(false); group.setExpanded(true); }});
+    expect(h.members[0]!.expanded).toBe(false);
+    screen.clickLine(row);
+    expect(h.members[0]!.expanded).toBe(true);
+  } finally { screen.stop(); h.attachment(); }
+});
+
+it("does not restore a pressed header after the run splits and rejoins", () => {
+  const h = fixture();
+  const screen = fullscreenInput(h.document);
+  try {
+    const gap = new Text("Another response", 0, 0);
+    screen.clickLine(1, {afterPress() {
+      h.chat.children.splice(1, 0, gap);
+      expect(h.attachment.targets().map(t => t.kind)).toEqual(["item", "group"]);
+      h.chat.removeChild(gap);
+    }});
+    expect(h.attachment.targets().map(t => t.expanded)).toEqual([false]);
+    screen.clickLine(1);
+    expect(h.attachment.targets()[0]!.expanded).toBe(true);
+  } finally { screen.stop(); h.attachment(); }
+});
+
+it("lets Pi own each gesture and follows a surviving member through movement", () => {
+  const h = fixture();
+  try {
+    const group = h.attachment.targets()[0]!;
+    group.setExpanded(true);
+    const render = () => h.chat.render(100).findIndex(line => line.includes("first.txt"));
+    const mouse = (type: "press" | "release" | "drag" | "click", y: number) => ({
+      type, button: "left" as const, x: 1, y, screenX: 1, screenY: y, width: 100, height: 50,
+      shift: false, alt: false, ctrl: false,
+    });
+    const press = () => {
+      const y = render();
+      const capture = h.chat.handleMouse(mouse("press", y))?.target;
+      if (!capture) throw new Error("Expected a captured press");
+      return (type: "release" | "drag" | "click") => capture.component.handleMouse!(mouse(type, y));
+    };
+    const tool = h.members[0]!;
+    const drag = press();
+    drag("drag"); drag("release"); drag("click");
+    expect(tool.expanded).toBe(false);
+    press(); // Focus loss: Pi discards this target without sending an event.
+    h.chat.handleMouse(mouse("click", render()));
+    expect(tool.expanded).toBe(true);
+
+    const follow = press();
+    h.chat.children.unshift(new Text("earlier", 0, 0));
+    follow("release");
+    expect(tool.expanded).toBe(true);
+    follow("click");
+    expect(tool.expanded).toBe(false);
+    follow("click");
+    expect(tool.expanded).toBe(false);
+  } finally { h.attachment(); }
 });

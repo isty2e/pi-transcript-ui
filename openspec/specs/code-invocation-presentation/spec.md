@@ -99,7 +99,7 @@ Separate (flat) SHALL use only the current, linked evidence for each scope. When
 
 ### Requirement: Give supported code invocations one layout
 
-Separate (nested) and retained flat scopes SHALL keep identified calls inside the Code card where supported. Show SHALL provide separate Call and Script output sections where available; Hide SHALL omit them without moving calls. Each section SHALL have its own disclosure, and closing the parent SHALL preserve its children's choices. Call SHALL preserve the full selected call component, its controls and its code visibility policy.
+Separate (nested) and retained flat Code cards SHALL host identified calls where supported. Show SHALL offer separately foldable Call and Script output sections where available; Hide SHALL omit them without moving calls. Closing the parent SHALL preserve child choices. Call SHALL preserve the full selected component, controls and code visibility policy. Bulk expansion and collapse SHALL address each output in the active scope once, even when folded or not yet drawn.
 
 #### Scenario: Change the heading layout
 
@@ -115,6 +115,40 @@ Separate (nested) and retained flat scopes SHALL keep identified calls inside th
 
 - **WHEN** the selected renderer includes result content in its Call component
 - **THEN** the nested detail layout keeps that component intact and derives Script output separately; Original can show the whole selected renderer as one card
+
+#### Scenario: Bulk expansion addresses a Code scope
+
+- **WHEN** Pi applies bulk expansion to a mounted Code scope
+- **THEN** the original parent expands even when replaced in Separate (flat), so it is open on return to Original
+- **AND** Separate (nested) and retained separate cards also expand their independent sections, hosted calls and groups, including folded or not yet drawn items
+- **AND** Separate (flat) expands promoted outputs and their available script details and opens their containing groups, without creating another parent row
+- **AND** bulk collapse closes those outputs without folding group headers
+
+#### Scenario: Assign expansion before the first draw
+
+- **WHEN** the host assigns expansion to the mounted Code slot before its first draw, including on a standalone attachment without Pi's global command
+- **THEN** it addresses the same scope as after a draw with the same available outputs and layout
+- **AND** a deferred body uses the choice already made for its output, while an output that first becomes available later takes the current default
+- **AND** assigning the original card directly still affects only that card
+
+#### Scenario: A mounted card becomes a Code scope
+
+- **WHEN** a result or branch match establishes a separate Code scope after insertion, without replacing or drawing the card
+- **THEN** the next assignment to the same slot reaches the scope's currently eligible outputs
+- **AND** an earlier assignment to that slot while it addressed only the parent does not carry over to new children
+- **AND** if the card loses that scope, the slot again addresses only the parent and old controls cannot act on the former children
+- **AND** replacing the mount retires the old slot even if the replacement shows the same call
+
+#### Scenario: Opening a parent and expanding its scope are different actions
+
+- **WHEN** the user opens just the parent, or Pi assigns an expansion value to the native parent alone
+- **THEN** the child and section choices do not change
+- **AND** bulk actions in Original address only the original card; returning to a separate layout restores surviving independent choices
+
+#### Scenario: Hidden and folded sections
+
+- **WHEN** Pi changes bulk expansion with Call & script output set to Hide
+- **THEN** surviving sections omitted by Hide keep their choices when Show returns, unlike folded sections addressed while shown
 
 ### Requirement: Admit only supported invocations
 
@@ -172,7 +206,7 @@ Independent items for an unambiguously identified exec invocation SHALL follow t
 
 ### Requirement: Count only recorded activity
 
-Activity SHALL follow recorded order. Counts SHALL reflect current observations and distinguish empty, missing and incomplete records. Retained Code headings SHALL count evidenced child activities and use recorded-call counts for unknown kinds, incomplete evidence or limited width. Child and parent status SHALL remain separate. Every retained row and its group SHALL use the same admitted Code facts and omit output-line totals.
+Activity SHALL follow recorded order. Counts SHALL distinguish absent, empty and potentially partial lists. For known membership, retained Code headings SHALL count direct children by activity and include unknown kinds as other recorded calls. Uncertain membership or limited width allows a recorded total instead. Child and parent status SHALL remain separate. Every retained row and its group SHALL use the same admitted Code facts and omit output-line totals.
 
 #### Scenario: A script handles a child error
 
@@ -184,7 +218,7 @@ Activity SHALL follow recorded order. Counts SHALL reflect current observations 
 
 - **WHEN** a complete record contains no children
 - **THEN** the caption can say "no tool calls"
-- **AND** an absent record supplies no count, while an incomplete record identifies its count as recorded only
+- **AND** an absent record supplies no count, while a list that may omit calls identifies its count as recorded only
 
 #### Scenario: Child requests have known operations
 
@@ -201,6 +235,36 @@ Activity SHALL follow recorded order. Counts SHALL reflect current observations 
 
 - **WHEN** a result is admitted or withdrawn with no further update of the tool component
 - **THEN** the compact row and any containing group use the same current source
+
+#### Scenario: Only argument values are missing
+
+- **WHEN** Pi marks a record incomplete but all five direct command calls are accounted for and only argument details are missing
+- **THEN** at sufficient width the retained heading and an eligible flat group both count five commands
+- **AND** this holds whether one long request or the total size of earlier requests caused the omission
+
+#### Scenario: The same short request fits only one recording
+
+- **WHEN** Pi records five fixed launches twice and the short fifth request includes an undeclared option
+- **AND** only the size of earlier arguments changes, leaving room for that request in one recording but not the other
+- **THEN** the retained heading and an eligible flat group count five commands in both recordings
+- **AND** with the same reported outcomes they count the same failures; a target still requires an independently available command value
+
+#### Scenario: There could be additional calls
+
+- **WHEN** the recorder reaches its call limit with an incomplete record, or cannot account for a gap in the sequence
+- **THEN** without independent evidence of membership the scope is not flattened and any available count describes only recorded calls
+
+#### Scenario: A known call has an unknown operation
+
+- **WHEN** a recorded call lacks enough information to identify the operation
+- **THEN** the call contributes once to the recorded total, without taking its neighbor’s operation or the parent’s status
+- **AND** a wide heading for a known list containing one read, one command and one unclassified call can show “1 read, 1 command, 1 other recorded call”
+
+#### Scenario: An omitted selector affects only its own child
+
+- **WHEN** two direct calls in an exact inventory lack arguments, one declaration fixes a launch and the other allows inspection or launch
+- **THEN** the heading counts one command and one other recorded call, even if both traces show command text
+- **AND** in an otherwise identical recording where both declarations fix a launch, the heading counts two commands, still without access to either request
 
 ### Requirement: Retain verified child renderers
 
@@ -321,7 +385,7 @@ Children SHALL retain Pi's selected call and result bodies in place with their c
 
 ### Requirement: Label and bound saved evidence
 
-Without a verified body, the row SHALL use recorded status, retained previews or supported requested details rather than invent an actual result. Summaries SHALL prefer matched live input, then valid retained facts from the same parent and child, then complete values from a native argument preview only if retained input is absent. Call and result measurements SHALL remain distinct.
+Without a verified body, the row SHALL use recorded status, retained previews or supported requested details rather than invent an actual result. For request details, summaries SHALL prefer matched live input, then valid retained facts from the same parent and child, then complete values from a native argument preview only if retained input is absent. Call and result measurements SHALL remain distinct.
 
 #### Scenario: A recorded child request is incomplete
 
@@ -355,6 +419,12 @@ Without a verified body, the row SHALL use recorded status, retained previews or
 - **WHEN** a saved trace reports multiline text such as a patch but the child request was not retained
 - **THEN** the preview identifies it as reported input and displays the lines with any supplied omission markers
 - **AND** it does not present that text as a verified request or an applied change
+
+#### Scenario: A trace reports different or incomplete input
+
+- **WHEN** a recorded launch lacks retained arguments and a linked trace has no input, a shortened copy or different text
+- **THEN** the action and count stay the same and any displayed trace input remains labeled as reported
+- **AND** an unavailable or oversized reported-input preview does not by itself discard the call, its siblings or independently verified evidence
 
 ### Requirement: Preserve final Script output independently of tool bodies
 
@@ -437,3 +507,34 @@ A matching wait SHALL show only its own recorded calls, in place and in recorded
 - **WHEN** a linked wait delivers output, no new output, a failure or termination
 - **THEN** its own result or state remains inspectable without repeating earlier child results
 - **AND** a mismatched cell or an unrelated shell recovery does not supply continuation activity
+
+### Requirement: Keep known calls when only details expire
+
+An accounted loss of optional detail SHALL NOT hide independently established calls. Each replaced scope SHALL require its own verified order, links and outcome. Summary eligibility SHALL NOT grant access to a renderer, script output or late reply.
+
+#### Scenario: Argument omission and trace retention overlap
+
+- **WHEN** a settled delivery identifies 51 consecutive direct calls, Pi omitted some arguments, and the extension accounts for the one expired trace while the remaining 50 match
+- **THEN** each eligible call appears once in recorded order and the first can show its own status without the expired result
+- **AND** a missing preview does not move a later preview to the first call
+
+#### Scenario: Only an inner delivery loses a preview
+
+- **WHEN** a linked inner script has its own outcome and ordered direct children and its delivery accounts for a missing trace
+- **THEN** that scope uses its own membership and trace counts, not the root's totals
+- **AND** without the inner outcome the enclosing list alone cannot replace the script with its descendants or count descendants as direct children
+
+#### Scenario: The apparent shortfall does not explain a mismatch
+
+- **WHEN** a delivery reports dropped traces but the remaining traces claim a child twice or disagree with a recorded completion
+- **THEN** the affected scope keeps its aggregate presentation rather than attributing those traces to children
+
+#### Scenario: A continuation repeats an earlier trace
+
+- **WHEN** a wait repeats an earlier call's trace without recording that call in this delivery
+- **THEN** the repeated trace contributes no call to the wait and does not supply an argument omitted from the earlier record
+
+#### Scenario: A script loses both its command and its receipt
+
+- **WHEN** a nested script has a fixed declaration and a successful tool record but no linked script outcome
+- **THEN** its operation still counts as a script, but the settled row is neutral and no inner body or successful script outcome is inferred

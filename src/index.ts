@@ -182,8 +182,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
             onClear: () => reading?.reset(),
             codemode: codemodePresentation,
             showCodeSections: settings.display.showCodeSections,
-            resolveParameters: name => pi.getAllTools().find(tool => tool.name === name)?.parameters,
-            resolveIntent: id => settings.intent.enabled ? intents.resolve(id, settings.intent.maxLength) : undefined,
+            calls: intents.calls, intentPolicy: settings.intent,
             onUnsupported: (name, error) => ctx.ui.notify(`transcript-ui kept ${name} native: ${String(error)}`, "warning"),
             onCleanupIncomplete: (source, failure) => {
               const context = source.kind === "tool" ? source.toolName : "attachment";
@@ -259,6 +258,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     }
   });
   pi.on("before_agent_start", (event) => {
+    intents.resetRun();
     const purpose = runPurpose = {...runningProfile.settings.intent};
     const options = event.systemPromptOptions;
     if (options && "sections" in options && isRecord(options.sections)) {
@@ -279,7 +279,20 @@ export default function transcriptUi(pi: ExtensionAPI): void {
       notify(ctx, message, "warning");
     });
   });
-  pi.on("agent_settled", () => { runPurpose = undefined; });
+  pi.on("agent_settled", () => { runPurpose = undefined; intents.resetRun(); });
+  pi.on("message_start", ({message}) => {
+    if (message.role === "assistant") intents.start(message, pi.getAllTools());
+  });
+  pi.on("message_update", ({message, assistantMessageEvent}) => {
+    if (message.role === "assistant") intents.calls.update(message, assistantMessageEvent);
+  });
+  pi.on("tool_execution_start", event => intents.calls.execution(event));
+  pi.on("tool_execution_update", event => intents.calls.execution(event));
+  pi.on("tool_execution_end", event => {
+    if (intents.calls.awaitingExecution) intents.calls.execution(event,
+      {...event.result, isError: event.isError, durationMs: event.durationMs});
+  });
+  pi.on("turn_end", () => intents.calls.closeTurn());
   pi.on("message_end", (event) => {
     const message = intents.prepareMessage(event.message);
     return message === event.message ? undefined : { message: message as typeof event.message };
@@ -382,7 +395,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     nativeObservation = observeNativeMode(pi, commandHandler, (mode, original, args) => {
       if (hostIsQuitting(mode)) return undefined;
       codemode.captureMode(mode);
-      try { reading = observeReading(mode, reportNativeFailure); } catch (error) { reportNativeFailure(error); }
+      try { reading = observeReading(mode, reportNativeFailure, run => detach ? detach.bulk(run) : run()); } catch (error) { reportNativeFailure(error); }
       let attachment;
       try { attachment = compaction.attach(mode); } catch (error) { reportNativeFailure(error); }
       return attachment ? () => attachment.adoptSourceRender(args, () => Reflect.apply(original, mode, args)) : undefined;

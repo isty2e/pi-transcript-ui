@@ -26,7 +26,9 @@ function definition(key = "input", name = "apply_patch"): ToolDefinition {
   };
 }
 function tool(id: string, args: unknown = { input }, def = definition()) {
-  return nativeTool({ name: def.name, id, args, definition: def }) as unknown as NativeToolComponent;
+  const component = nativeTool({ name: def.name, id, args, definition: def });
+  component.setArgsComplete();
+  return component as unknown as NativeToolComponent;
 }
 
 it.each(["dark", "light"])("preserves native bodies, status and object identities in %s", themeName => {

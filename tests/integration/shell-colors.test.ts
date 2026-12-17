@@ -18,6 +18,7 @@ it.each([false, true].flatMap(grouped => ["running", "success", "error"].map(sta
       const { root, chat } = nativeTranscript();
       const tools = Array.from({ length: grouped ? 2 : 1 }, (_, i) => {
         const tool = nativeTool({ name: "bash", id: String(i), args, definition: createBashToolDefinition("/tmp") });
+        tool.markExecutionStarted();
         if (state !== "running") tool.updateResult({ content: [{ type: "text", text: "native output\nsecond line" }], isError: state === "error" });
         tool.setExpanded(true); chat.addChild(tool); return tool;
       });
@@ -77,6 +78,7 @@ it("keeps separator colors on folded command captions without overriding error e
   const {root, chat} = nativeTranscript();
   for (const id of ["ok", "error"]) {
     const tool = nativeTool({name: "bash", id, args: {command: `echo ${id} && pwd`}, definition: createBashToolDefinition("/tmp")});
+    tool.markExecutionStarted();
     tool.updateResult({content: [], isError: id === "error"});
     chat.addChild(tool);
   }
@@ -116,6 +118,7 @@ it("clears on missing input/removal and cannot recreate caches through inactive 
   const { root, chat } = nativeTranscript();
   const args = { command: 'echo "$HOME"' };
   const tool = nativeTool({ name: "bash", id: "1", args, definition: createBashToolDefinition("/tmp") });
+  tool.markExecutionStarted();
   chat.addChild(tool);
   let detach = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
   try {

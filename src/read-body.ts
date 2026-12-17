@@ -1,28 +1,66 @@
-import { isRecord } from "./intent.ts";
-import { supportedDirectSchema } from "./schema-capability.ts";
+import { INTENT_FIELD, isRecord } from "./intent.ts";
+import { displayMetadata, inspectOption } from "./control-options.ts";
+import { controlObject, supportedDirectSchema } from "./schema-capability.ts";
 
-export type FileRead = Readonly<{ kind: "native-compatible-read" }>;
+type ReadOption = "standard" | "explicit" | undefined;
+export interface ReadOptions {
+  readonly offset: ReadOption;
+  readonly limit: ReadOption;
+}
+export interface FileRead extends ReadOptions { readonly kind: "native-compatible-read" }
 export type ReadBodyCount = Readonly<{ lines: number; source: "truncation" | "body" | "limited-body" }>;
+export interface ReadRequest { readonly first: number | undefined; readonly maximum: number | undefined }
 
-/** Compatibility contract: native read's complete argument shape, never a name/path-only guess. */
-export function fileReadFor(parameters: unknown): FileRead | undefined {
+/** A named Read may offer fewer options than the full native body protocol. */
+export function readOptions(parameters: unknown): ReadOptions | undefined {
   try {
-    if (!supportedDirectSchema(parameters) || !isRecord(parameters) ||
-      parameters.type !== "object" || !isRecord(parameters.properties)) return undefined;
+    if (!supportedDirectSchema(parameters) || !controlObject(parameters)) return undefined;
+    const {properties, required} = parameters;
+    if (!required?.includes("path") || !Object.hasOwn(properties, "path") ||
+        !isRecord(properties.path) || properties.path.type !== "string") return undefined;
 
-    const fields = parameters.properties;
-    const names = Object.keys(fields);
-    if (names.length !== 3 || names.some(name => !["path", "offset", "limit"].includes(name)) ||
-      !Array.isArray(parameters.required) || parameters.required.length !== 1 ||
-      parameters.required[0] !== "path") return undefined;
-    if (!isRecord(fields.path) || fields.path.type !== "string" ||
-      !isRecord(fields.offset) || fields.offset.type !== "number" ||
-      !isRecord(fields.limit) || fields.limit.type !== "number") return undefined;
+    for (const key of required) if (!Object.hasOwn(properties, key) || key === "offset" || key === "limit") return undefined;
+    for (const [key, field] of Object.entries(properties)) {
+      if (key === "path") continue;
+      if (key === "offset" || key === "limit") {
+        if (!isRecord(field) || field.type !== "number") return undefined;
+      } else if (!displayMetadata(inspectOption(field, key, parameters), undefined)) return undefined;
+    }
+    const option = (key: "offset" | "limit"): ReadOption => {
+      const field = properties[key];
+      if (!isRecord(field)) return undefined;
+      return !Object.hasOwn(field, "default") || key === "offset" && field.default === 1 ? "standard" : "explicit";
+    };
+    return {offset: option("offset"), limit: option("limit")};
+  } catch { return undefined; }
+}
 
-    return Object.freeze({ kind: "native-compatible-read" });
-  } catch {
-    return undefined;
+export function fileReadFor(parameters: unknown): FileRead | undefined {
+  const options = readOptions(parameters);
+  return options?.offset && options.limit ? Object.freeze({kind: "native-compatible-read", ...options}) : undefined;
+}
+
+const stock: ReadOptions = {offset: "standard", limit: "standard"};
+
+export function historicalRead(args: Record<string, unknown> | undefined): ReadOptions | undefined {
+  if (!args || typeof args.path !== "string" || !Object.hasOwn(args, "path")) return undefined;
+  for (const [key, value] of Object.entries(args)) {
+    if (key === "path" || key === INTENT_FIELD && (value === null || typeof value === "string")) continue;
+    if ((key !== "offset" && key !== "limit") || !Number.isFinite(value)) return undefined;
   }
+  return stock;
+}
+
+function firstLine(options: ReadOptions, args: Record<string, unknown>, omitted: boolean): number | undefined {
+  if (!options.offset) return undefined;
+  if (whole(args.offset)) return Math.max(1, args.offset);
+  return omitted && options.offset === "standard" && !Object.hasOwn(args, "offset") ? 1 : undefined;
+}
+
+export function readRequest(options: ReadOptions, args: Record<string, unknown> | undefined, complete: boolean): ReadRequest {
+  const maximum = options.limit && whole(args?.limit) ? args.limit : undefined;
+  const first = args && firstLine(options, args, complete && maximum !== undefined);
+  return {first, maximum};
 }
 
 function bodyLines(text: string): number {
@@ -31,11 +69,13 @@ function bodyLines(text: string): number {
 
 const whole = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const limitNotice = /\n\n\[([1-9]\d*) more lines in file\. Use offset=(\d+) to continue\.\]$/;
+
 const automaticNotice = /(?:^|\n\n)\[Showing lines [^\n]*\]$|^\[Line \d+ is [^\n]+, exceeds [^\n]+ limit\. Use bash: [\s\S]*\]$/;
 
 type Truncation = readonly [body: string, lines: number, bytes: number, firstLineExceedsLimit: boolean,
   truncated: boolean, truncatedBy: "lines" | "bytes" | undefined];
-export type ReadBodyEvidence = readonly [text: string, start: number, limit: number | undefined, ...truncation: [] | Truncation];
+export type ReadBodyEvidence = readonly [text: string, start: number | undefined, limit: number | undefined, ...truncation: [] | Truncation];
 
 export function observeReadBody(
   capability: FileRead | undefined,
@@ -49,13 +89,17 @@ export function observeReadBody(
     const { offset, limit } = args;
     if ((offset !== undefined && !whole(offset)) || (limit !== undefined && !whole(limit))) return undefined;
 
-    const start = Math.max(1, offset ?? 1);
+    const start = firstLine(capability, args, true);
     if (!Array.isArray(result.content) || result.content.length !== 1) return undefined;
     const block = result.content[0];
     if (!isRecord(block) || block.type !== "text" || typeof block.text !== "string") return undefined;
     const text = block.text;
     const metadata = isRecord(result.details) ? result.details.truncation : undefined;
-    if (metadata === undefined) return [text, start, limit];
+    if (metadata === undefined) {
+      // With an implicit limit the suffix could be either file text or a generated notice.
+      if (limit === undefined && capability.limit === "explicit" && limitNotice.test(text)) return undefined;
+      return [text, start, limit];
+    }
     if (!isRecord(metadata)) return undefined;
     const {content, outputLines, outputBytes, totalLines, firstLineExceedsLimit, truncated, truncatedBy} = metadata;
     if (typeof content !== "string" || !whole(outputLines) || !whole(outputBytes) || !whole(totalLines) ||
@@ -84,11 +128,12 @@ export function measureReadBody(evidence: ReadBodyEvidence | undefined): ReadBod
         ? { lines: 0, source: "truncation" } : undefined;
     }
     if (!truncated) return text === body && bodyLines(text) === lines ? { lines, source: "truncation" } : undefined;
-    if (!by || lines === 0) return undefined;
+    if (!by || lines === 0 || start === undefined) return undefined;
 
     // Truncated output joins selected slots: its final blank selected line still counts.
     if (body.split("\n").length !== lines) return undefined;
-    const end = start + lines - 1;
+    const end = start + (lines - 1);
+    if (!Number.isSafeInteger(end + 1)) return undefined;
     const suffix = text.slice(body.length);
     const notice = /^\n\n\[Showing lines (\d+)-(\d+) of (\d+)( \([^\n]+ limit\))?\. Use offset=(\d+) to continue\.\]$/.exec(suffix);
     if (!text.startsWith(body) || !notice || Number(notice[1]) !== start ||
@@ -101,11 +146,11 @@ export function measureReadBody(evidence: ReadBodyEvidence | undefined): ReadBod
   // A missing automatic-truncation record cannot be reconstructed from a notice alone.
   if (automaticNotice.test(text)) return undefined;
   if (limit !== undefined && text.split("\n").length > limit && !(limit === 0 && text === "")) {
-    const footer = /\n\n\[([1-9]\d*) more lines in file\. Use offset=(\d+) to continue\.\]$/.exec(text);
-    if (!footer || Number(footer[2]) !== start + limit) return undefined;
+    const footer = limitNotice.exec(text);
+    if (!footer || start === undefined || !Number.isSafeInteger(start + limit) || Number(footer[2]) !== start + limit) return undefined;
     const body = text.slice(0, footer.index);
     if (limit === 0 ? body !== "" : body.split("\n").length !== limit) return undefined;
-    return { lines: bodyLines(body), source: "limited-body" };
+    return { lines: limit, source: "limited-body" };
   }
   return { lines: bodyLines(text), source: "body" };
 }

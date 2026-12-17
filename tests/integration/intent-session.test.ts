@@ -11,6 +11,7 @@ import { createAgentSession, DefaultResourceLoader, getPackageDir, initTheme, Mo
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import transcriptUi from "../../src/index.js";
 import { INTENT_ENTRY } from "../../src/intent-transport.js";
+import { compactionFixture, usage } from "./fixtures/compaction.js";
 import { nativeTool, nativeTranscript } from "./fixtures/native-components.js";
 
 it("preserves native arguments and saved purpose with no attached tool view", async () => {
@@ -121,6 +122,11 @@ it("preserves native arguments and saved purpose with no attached tool view", as
       ]}));
       expect(chat.render(120)).toEqual(fallback);
 
+      const stored = session.sessionManager.getBranch().flatMap(entry =>
+        entry.type === "message" && entry.message.role === "assistant" ? entry.message.content : [])
+        .find(part => part.type === "toolCall" && part.id === "call_9");
+      if (stored?.type !== "toolCall") throw new Error("Missing stored call");
+      native.updateArgs(stored.arguments);
       widgetHost = {children: root.children, requestRender() {}};
       await session.reload();
       expect(chat.render(120).map(stripTerminalSequences).join("\n")).toContain(purposeWithoutView);
@@ -134,3 +140,25 @@ it("preserves native arguments and saved purpose with no attached tool view", as
     vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true });
   }
 }, 30000);
+
+it("keeps the purpose and result on the successful retry across a replay and remount", async () => {
+  const f = await compactionFixture({extraTools: ["bash"]});
+  for (const stopReason of ["aborted", "toolUse"] as const) {
+    f.manager.appendCustomEntry(INTENT_ENTRY, [{toolCallId: "retry", text: stopReason === "aborted" ? "discarded purpose" : "retry purpose", source: "model"}]);
+    f.manager.appendMessage({role: "assistant", content: [{type: "toolCall", name: "bash", id: "retry", arguments: {command: "echo repeated"}}],
+      api: "openai-codex-responses", provider: "openai-codex", model: "fixture", usage: usage(), stopReason, timestamp: 1});
+  }
+  f.manager.appendMessage({role: "toolResult", toolCallId: "retry", toolName: "bash", isError: false, timestamp: 2,
+    content: [{type: "text", text: "RETRY OUTPUT"}]});
+  const leaf = f.manager.getLeafId();
+  await f.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: null, newLeafId: leaf});
+  for (const expanded of [false, true]) {
+    f.draw();
+    f.mode.setToolsExpanded(expanded);
+    const shown = f.render();
+    expect(shown).not.toContain("discarded purpose");
+    expect(shown.match(/retry purpose/g)).toHaveLength(1);
+    expect(shown.includes("RETRY OUTPUT")).toBe(expanded);
+  }
+  expect(f.manager.getLeafId()).toBe(leaf);
+});

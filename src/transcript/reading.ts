@@ -45,7 +45,7 @@ function supported(mode: unknown): mode is Mode {
 
 const movements = ["scrollBy", "scrollToStart", "scrollToEnd", "scrollTo"] as const;
 
-export function observeReading(host: unknown, report: (error: unknown) => void) {
+export function observeReading(host: unknown, report: (error: unknown) => void, assign: (run: () => void) => void = run => run()) {
   if (!supported(host)) return;
   const mode = host, chat = mode.chatContainer, document = mode.documentContainer;
   const methods = new NativeMethods(mode, ["setToolsExpanded", "switchTuiMode"]);
@@ -204,7 +204,7 @@ export function observeReading(host: unknown, report: (error: unknown) => void) 
     methods.install("setToolsExpanded", function (this: Mode, expanded: boolean) {
       if (this !== mode || expanded === this.toolOutputExpanded) return bulk.call(this, expanded);
       movement?.forget();
-      change(() => bulk.call(this, expanded));
+      change(() => assign(() => bulk.call(this, expanded)));
     });
 
     const switchMode = mode.switchTuiMode;

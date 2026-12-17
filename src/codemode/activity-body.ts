@@ -13,11 +13,12 @@ export interface CompletedBody extends MountedBody {
 }
 
 export interface CompletedInput {
+  readonly parameters: unknown;
   readonly name: string;
   readonly id: string;
   readonly args: unknown;
   readonly cwd: string | undefined;
-  readonly result: {content?: unknown; details?: unknown; isError: boolean; durationMs: number | undefined};
+  readonly result: {content?: unknown; details?: unknown; structuredContent?: unknown; isError: boolean; durationMs: number | undefined};
 }
 
 export interface BodyAttempt {
@@ -86,7 +87,7 @@ export function recoverActivityBody(options: ActivityBodyOptions): CompletedBody
   }
 
   const status = () => ready() && !current && next === options.mounts.length ? options.status() : undefined;
-  mount(); // Verified renderers can prepare even while the row is folded.
+  mount();
   return {
     get degraded() { return degraded; },
     get children() {

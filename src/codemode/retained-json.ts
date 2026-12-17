@@ -11,7 +11,7 @@ export function retainJson(value: unknown, budget: RetentionBudget): RetainedJso
 }
 
 /** Inspect a result without retaining it. Bound the structure, but borrow immutable string values. */
-export function inspectChildResult(value: unknown): Record<string, unknown> | undefined {
+export function inspectChildResult(value: unknown): Record<string, RetainedJson> | undefined {
   const copy = copyJson(value, {bytes: RETAINED_CHILD_BYTES}, "inspect");
   return isRecord(copy) ? copy : undefined;
 }

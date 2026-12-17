@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { CodeActivityCapture, readCodeActivity } from "../src/codemode/activity.js";
+import { recordedToolActivity } from "../src/tool-summary.ts";
+import { CodeActivityCapture, readCodeActivity, readSavedActivity, successfulDelivery } from "../src/codemode/activity.js";
 
 const chunk = (text: string) => ({type: "text", text});
 const call = (id: string, path: string) => ({id, name: "read", status: "ok", arguments: {path}});
@@ -75,6 +76,60 @@ it("projects the same recorded native call sequence when only the root outcome c
   expect(success?.outcome.isError).toBe(false);
 });
 
+it("keeps the recorded membership but rejects an unexplained missing request before first paint", () => {
+  const child = call("code/1", "a");
+  const inventory: {complete: boolean; calls: unknown[]} = {complete: true, calls: [child]};
+  const source = {...delivery([child]), nestedCalls: inventory};
+  const capture = new CodeActivityCapture("code");
+  capture.start("code", child.id, child.name, child.arguments, "/fixture");
+  capture.end("code", child.id, child.name, {content: [chunk("body")]}, false);
+  capture.finish(source, false);
+  capture.publish(source);
+
+  inventory.calls = [{id: child.id, name: child.name, status: child.status}];
+  const row = () => readCodeActivity("code", true, source, capture)?.publication?.rows[0];
+  expect(row()).toMatchObject({record: {id: child.id}, input: undefined});
+  inventory.calls = [child];
+  expect(row()?.input).toBeUndefined();
+});
+
+it("retires only the withdrawn nested request, even if identical arguments return", () => {
+  const mid = {id: "code/1", name: "exec", status: "ok", arguments: {code: "middle"}};
+  const first = call("code/1/1", "first.txt"), second = call("code/1/2", "second.txt");
+  const leaves = [first, second];
+  const source = delivery([mid]);
+  const capture = new CodeActivityCapture("code", () => undefined);
+  capture.start("code", mid.id, mid.name, mid.arguments, "/fixture");
+  const traces = leaves.map(({id, name, arguments: args}) => {
+    const result = {content: [chunk(args.path)]};
+    capture.start(mid.id, id, name, args, "/fixture");
+    capture.end(mid.id, id, name, result, false);
+    return {id, name, status: "done", nativeCallIds: [id], result};
+  });
+  capture.end("code", mid.id, mid.name, {content: [chunk("middle")],
+    details: {codeMode: true, status: "result", statusPrefix: false, cellId: "mid", traces}}, false);
+  const omitted = {id: first.id, name: "read", status: "ok", argumentsBytes: 9000};
+  const inventory = {complete: false, calls: [mid, omitted, second]};
+  const message = {...source, nestedCalls: inventory};
+  capture.finish(message, false);
+  capture.publish(message);
+
+  const read = () => readCodeActivity("code", true, message, capture)?.publication?.rows.map(row => row.input?.args);
+  const both = leaves.map(leaf => leaf.arguments);
+  expect(read()).toEqual(both);
+  expect(read()).toEqual(both);
+  inventory.calls[1] = first;
+  inventory.complete = true;
+  expect(read()).toEqual(both);
+
+  inventory.calls[1] = omitted;
+  inventory.complete = false;
+  expect(read()).toEqual([undefined, second.arguments]);
+  inventory.calls[1] = first;
+  inventory.complete = true;
+  expect(read()).toEqual([undefined, second.arguments]);
+});
+
 it("keeps deep witnessed activity without exposing output omitted by an enclosing delivery", () => {
   const middleCall = {id: "code/1", name: "exec", status: "ok", arguments: {code: "middle"}};
   const deepCall = {id: "code/1/1", name: "exec", status: "ok", arguments: {code: "deep"}};
@@ -110,6 +165,26 @@ it("keeps deep witnessed activity without exposing output omitted by an enclosin
   expect(saved?.scripts.find(script => script.id === deepCall.id)?.failure?.output?.content).toEqual(deep.content);
   expect(saved?.rows[0]?.preview?.content).toContainEqual(leafResult.content[0]);
 });
+
+it("does not unfold a recorded program against the declaration at execution", () => {
+  const child = {id: "p/1", name: "script_bridge", status: "ok", arguments: {code: "inner"}};
+  const leaf = call("p/1/1", "leaf.txt");
+  const result = {content: [chunk("inner")], details: {codeMode: true, cellId: "c", status: "result", statusPrefix: false,
+    traces: [{id: "t", name: leaf.name, status: "done", nativeCallIds: [leaf.id], result: {content: [chunk("leaf")]}}]}};
+  const source = {...delivery([child]), nestedCalls: {complete: true, calls: [child, leaf]}};
+  const capture = new CodeActivityCapture("p");
+  capture.start("p", child.id, child.name, child.arguments, "/fixture", {type: "object", required: ["code"],
+    properties: {code: {type: "string"}, dry_run: {type: "boolean", default: true}}});
+  capture.start(child.id, leaf.id, leaf.name, leaf.arguments, "/fixture");
+  capture.end(child.id, leaf.id, leaf.name, {content: [chunk("leaf")]}, false);
+  capture.end("p", child.id, child.name, result, false);
+  capture.finish(source, false);
+  capture.publish(source);
+
+  expect(readCodeActivity("p", true, source, capture, {declarations: new Map()})?.publication?.rows)
+    .toMatchObject([{record: {id: child.id}, groupingBoundary: true, code: undefined}]);
+});
+
 
 it("does not promote a nested wait through a contradictory declaration or a provisional witness", () => {
   const args = {cell_id: "c", terminate: null};
@@ -163,7 +238,7 @@ it("keeps a live veto when neither the recorder nor the capture retained the cel
   live.finish(message, false);
   live.publish(message);
 
-  expect(readCodeActivity("p", false, message, live, {key: "program:outer"})?.publication?.rows)
+  expect(readCodeActivity("p", false, message, live, {key: "program:outer", declarations: new Map()})?.publication?.rows)
     .toMatchObject([{record: {id, status: "ok"}, code: undefined, input: undefined}]);
 });
 
@@ -174,6 +249,134 @@ it("does not assume that a saved ordinary call accepting code was an exec cell",
   ]);
   expect(readCodeActivity("code", true, source, undefined)?.publication?.rows).toMatchObject([
     {record: {name: "python", status: "ok"}, groupingBoundary: false},
-    {record: {name: "exec", status: "running"}, groupingBoundary: false},
+    {record: {name: "exec", status: "ok"}, code: undefined, groupingBoundary: false},
   ]);
+});
+
+const execResult = (cellId: string, traces: unknown[], droppedTraceCount: number) => ({
+  content: [chunk("output")], details: {codeMode: true, cellId, status: "result", statusPrefix: false, traces, droppedTraceCount},
+});
+const omitted = (id: string, bytes = 9238) => ({id, name: "exec_command", status: "ok", argumentsBytes: bytes});
+
+it("keeps a fixed launch but rejects a failure that conflicts with the recorded size or declaration", () => {
+  const input = {cmd: "echo 한글", workdir: "src", extra: "note"};
+  const string = {type: "string"};
+  const parameters = {type: "object", properties: {cmd: {...string, minLength: 3}, workdir: string}, required: ["cmd", "workdir"]};
+  const read = (reported: unknown, {complete = false, bytes = Buffer.byteLength(JSON.stringify(reported)),
+      declaration = parameters}: {complete?: boolean; bytes?: number; declaration?: unknown} = {}) => {
+    const child = omitted("code/1", bytes);
+    const trace = {id: "trace", name: child.name, nativeCallIds: [child.id], status: "done", input: reported,
+      result: {content: [chunk("saved")], details: {failure_message: "unavailable"}}};
+    const source = {toolCallId: "code", nestedCalls: {complete, calls: [child]}, ...execResult("outer", [trace], 0)};
+    return readCodeActivity("code", false, source, undefined)?.publication?.rows.map(row =>
+      recordedToolActivity(child.name, undefined, declaration, undefined, row.preview?.shellReceipt));
+  };
+
+  const failed = [{activity: "Run", verdict: "error"}];
+  const unconfirmed = [{activity: "Run", verdict: undefined}];
+  expect(read(input)).toEqual(failed);
+  expect(read({cmd: ""}, {declaration: {type: "object", properties: {cmd: string}, required: ["cmd"]}})).toEqual(failed);
+
+  const report = (options: Record<string, unknown>, fields: Record<string, unknown>) =>
+    read({cmd: input.cmd, ...options}, {declaration: {type: "object", properties: {cmd: string, ...fields}, required: ["cmd"]}});
+  const patterned = {shell: {...string, pattern: "^/bin/"}};
+  expect(report({shell: "/bin/bash"}, patterned)).toEqual(failed);
+  expect(report({shell: 5}, patterned)).toEqual(unconfirmed);
+  expect(report({yield_time_ms: -1}, {yield_time_ms: {type: "number", minimum: -1}})).toEqual(failed);
+  expect(report({yield_time_ms: -1}, {yield_time_ms: {type: "number", minimum: 0}})).toEqual(unconfirmed);
+
+  const alternative = {shell: {oneOf: [patterned.shell, {...string, pattern: "^[a-z]"}]}};
+  expect(report({shell: "/bin/bash"}, alternative)).toEqual(failed);
+  const overlapping = {shell: {oneOf: [string, {...string, minLength: 3}, patterned.shell]}};
+  expect(report({shell: "/bin/bash"}, overlapping)).toEqual(unconfirmed);
+
+  const bounded = {shell: {anyOf: [{...patterned.shell, minLength: 3}, {type: "array", minItems: 1, items: string}]}};
+  expect(report({shell: "/"}, bounded)).toEqual(unconfirmed);
+  expect(report({shell: []}, bounded)).toEqual(unconfirmed);
+  expect(report({shell: []}, {shell: {enum: ["bash", "zsh"]}})).toEqual(unconfirmed);
+  expect(report({shell: ["bash"]}, bounded)).toEqual(failed);
+
+  expect(read(input, {bytes: JSON.stringify(input).length})).toEqual(unconfirmed);
+  expect(read(input, {complete: true})).toEqual(unconfirmed);
+  expect(read(input, {declaration: {...parameters, additionalProperties: false}})).toEqual(unconfirmed);
+  expect(read({session_id: 3})).toEqual(unconfirmed);
+  expect(read({cmd: input.cmd})).toEqual(unconfirmed);
+  expect(read({...input, cmd: "x"})).toEqual(unconfirmed);
+  expect(read({...input, workdir: 5})).toEqual(unconfirmed);
+});
+
+it.each([17, 18])("uses the historical role when a command and a session number occur together (report %i)", sessionId => {
+  const args = {cmd: "not a selector", session_id: 17, chars: "private input"};
+  const name = "exec_command", id = "code/1";
+  const launch = {type: "object", properties: {cmd: {type: "string"}}, required: ["cmd"]};
+  const session = {type: "object", properties: {session_id: {type: "number"}, chars: {type: "string"}}, required: ["session_id"]};
+  const trace = {id: "trace", name, nativeCallIds: [id], status: "done", input: args,
+    result: {content: [chunk("saved")], details: {failure_message: "unavailable", session_id: sessionId}}};
+
+  for (const retained of [true, false]) {
+    const child = retained ? {id, name, status: "ok", arguments: args} : omitted(id, Buffer.byteLength(JSON.stringify(args)));
+    const source = {toolCallId: "code", nestedCalls: {complete: retained, calls: [child]}, ...execResult("outer", [trace], 0)};
+    const preview = readCodeActivity("code", false, source, undefined)?.publication?.rows[0]?.preview;
+    const request = retained ? {args, complete: true, source: "recorded" as const} : undefined;
+    const describe = (declaration: unknown) => recordedToolActivity(name, request, declaration, undefined, preview?.shellReceipt);
+
+    expect(describe(launch)).toEqual({activity: "Run", verdict: "error"});
+    expect(describe(session).verdict).toBe(retained && sessionId === args.session_id ? "error" : undefined);
+    expect(preview?.content).toContainEqual(chunk("saved"));
+    expect(JSON.stringify(preview?.content)).not.toContain(args.chars);
+  }
+});
+
+it("keeps 51 calls despite an expired trace, a missing request and an oversized annotation", () => {
+  const calls = Array.from({length: 51}, (_, i) => i < 2 ? omitted("code/" + (i + 1)) : call("code/" + (i + 1), "file"));
+  const traces = calls.slice(1).map(({id, name}) => ({
+    id, name, status: "done", nativeCallIds: [id], result: {content: [chunk("saved result")]},
+    ...(id === "code/2" ? {input: {cmd: "x".repeat(140_000)}} : {}),
+  }));
+  const source = {toolCallId: "code", nestedCalls: {complete: false, calls}, ...execResult("outer", traces, 1)};
+  const deliveries: string[] = [];
+  const flat = readCodeActivity("code", false, source, undefined, {
+    declarations: new Map(),
+    savedChild(record, delivery) { if (delivery) deliveries.push(record.id!); return undefined; },
+  })?.publication;
+  expect(flat?.rows.map(row => row.record.id)).toEqual(calls.map(call => call.id));
+  expect(flat?.rows[1]?.preview?.content).toEqual([chunk("Saved preview"), chunk("saved result")]);
+  expect(deliveries).toEqual(calls.slice(1).map(call => call.id));
+  const retained = readSavedActivity("code", source, false);
+  expect(retained?.snapshot?.incomplete).toBe(false);
+  expect(retained?.snapshot?.records).toHaveLength(51);
+  expect(successfulDelivery("code", source, "program:outer")).toBe(true);
+
+  const present = {...source, ...execResult("outer", traces, 0)};
+  expect(readCodeActivity("code", false, present, undefined)).toBeUndefined();
+  for (const extra of [{...traces[0], id: "duplicate"}, {...traces[0], id: "wrong", status: "error", nativeCallIds: ["code/1"]}]) {
+    const conflicting = {...source, ...execResult("outer", [...traces, extra], 1)};
+    expect(readSavedActivity("code", conflicting, false)).toBeUndefined();
+  }
+});
+
+it("uses each inner script's own trace coverage, including aggregate-budget omissions", () => {
+  const args = {code: "inner"}, first = {id: "code/1", name: "exec", status: "ok", arguments: args};
+  const children = [omitted("code/1/1", 55), call("code/1/2", "child")];
+  const inner = [{id: "t", name: "read", nativeCallIds: ["code/1/2"], status: "done"}];
+  const read = (dropped: number) => readCodeActivity("code", false, {
+    toolCallId: "code", nestedCalls: {complete: false, calls: [first, ...children]},
+    ...execResult("outer", [{id: "p", name: "exec", status: "done", nativeCallIds: ["code/1"],
+      input: args, result: execResult("inner", inner, dropped)}], 0),
+  }, undefined)?.publication?.rows;
+  expect(read(1)?.map(row => row.record.id)).toEqual(["code/1/1", "code/1/2"]);
+  expect(read(0)?.map(row => row.record.id)).toEqual(["code/1"]);
+});
+
+it("does not infer complete membership from unexplained loss, unfinished calls or a full recorder", () => {
+  const first = omitted("code/1");
+  const view = (calls: unknown[]) => readCodeActivity("code", false, {
+    toolCallId: "code", nestedCalls: {complete: false, calls}, ...execResult("outer", [], calls.length),
+  }, undefined)?.publication;
+  expect(view([first])).toBeDefined();
+  for (const calls of [[first, {...first, id: "code/2", argumentsBytes: undefined}], [first, call("code/3", "gap")],
+    [first, {...first, id: "code/2", arguments: {cmd: "pwd"}}], [{...first, status: "unfinished"}],
+    Array.from({length: 256}, (_, i) => omitted("code/" + (i + 1)))]) {
+    expect(view(calls)).toBeUndefined();
+  }
 });

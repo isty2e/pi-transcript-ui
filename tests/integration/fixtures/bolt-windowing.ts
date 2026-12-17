@@ -235,10 +235,10 @@ async function checkReading(mode: ModeFixture, created: () => number, use: (name
   assert.equal(search.index.search, nativeLookup, "Closing search must restore the native operation");
 }
 
-async function checkWindowing(directory: string, scenario: TuiMode | "reading"): Promise<void> {
+async function checkWindowing(directory: string, scenario: TuiMode | "reading" | "reused"): Promise<void> {
   const installation = process.env.PI_TRANSCRIPT_UI_TEST_PACKAGE;
   assert.ok(installation, "Missing transcript package to load");
-  const initial = scenario === "reading" ? "fullscreen" : scenario;
+  const initial = scenario === "regular" ? "regular" : "fullscreen";
   mkdirSync(directory, { recursive: true });
   const manager = SessionManager.inMemory(directory);
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
@@ -247,19 +247,22 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
   const compactionEntryId = manager.appendCompaction(checkpoint, user, 42_123);
   const displayType = "codex-native-compaction-display";
   const detail = (content: string) => manager.appendCustomEntry(displayType, { compactionEntryId, content });
-  const appendRead = (i: number) => {
-    const id = "saved-" + i;
+  const appendRead = (i: number, id = "saved-" + i) => {
     manager.appendMessage({ role: "assistant", timestamp: 2, api: "openai-completions", provider: "fixture", model: "fixture",
-      usage, stopReason: "toolUse", content: [{ type: "toolCall", id, name: "read", arguments: { path: id + ".txt" } }] });
+      usage, stopReason: "toolUse", content: [{ type: "toolCall", id, name: "read", arguments: { path: "saved-" + i + ".txt" } }] });
     manager.appendMessage({ role: "toolResult", toolCallId: id, toolName: "read", timestamp: 3,
       content: [{ type: "text", text: "SAVED BODY " + i }], isError: false });
   };
-  for (let i = 0; i < 32; i++) appendRead(i);
+  if (scenario === "reused") {
+    appendRead(1, "same");
+    manager.appendMessage({role: "user", timestamp: 4, content: "Read another file"});
+    appendRead(2, "same");
+  } else for (let i = 0; i < 32; i++) appendRead(i);
   const savedReply: Parameters<AssistantMessageComponent["updateContent"]>[0] = {
     role: "assistant", timestamp: 4, api: "openai-completions", provider: "fixture", model: "fixture", usage, stopReason: "stop",
     content: [{ type: "text", text: "Saved prose before thinking" }, { type: "thinking", thinking: "Saved reasoning" }],
   };
-  const replyId = manager.appendMessage(savedReply);
+  const replyId = scenario === "reused" ? user : manager.appendMessage(savedReply);
   const modelRuntime = await ModelRuntime.create({ authPath: join(directory, "auth.json"), modelsPath: null,
     modelsStorePath: join(directory, "models"), refreshOnCreate: false });
   const services = await createAgentSessionServices({ cwd: directory, agentDir: directory, modelRuntime,
@@ -281,7 +284,7 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
   const terminal: Terminal = { columns: viewport.width, get rows() { return terminalRows; }, kittyProtocolActive: false,
     start(onInput) { input = onInput; }, stop() {}, drainInput: async () => {}, write(text) { writes?.push(text); }, moveBy() {}, hideCursor() {}, showCursor() {},
     clearLine() {}, clearFromCursor() {}, clearScreen() {}, setTitle() {}, setProgress() {}, setProgramStatus() {} };
-  const options = { terminal, tuiMode: initial };
+  const options = { terminal, tuiMode: initial } as const;
   const mode = new InteractiveMode(owner, options) as unknown as ModeFixture;
   mode.mountInteractiveTui(mode.renderer, [mode.documentContainer]);
   mode.isInitialized = true;
@@ -312,7 +315,10 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
       const copy = original.compactedCopy();
       chat.replaceMountedChild(index, copy);
       assert.notEqual(copy, original);
-      assert.equal(chat.mountedRows[index], copy);
+      const mounted = chat.mountedRows[index];
+      assert.notEqual(mounted, original);
+      assert.ok(mounted instanceof ToolExecutionComponent);
+      assert.equal(Reflect.get(mounted, "toolCallId"), Reflect.get(copy, "toolCallId"));
       return { original, copy };
     });
   };
@@ -337,6 +343,20 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading"):
     }
     writeFileSync(process.env.PI_TRANSCRIPT_UI_SETTINGS!, JSON.stringify({ version: 2, ...file }));
     await mode.bindCurrentSessionExtensions();
+
+    if (scenario === "reused") {
+      replay();
+      chat.completeNow();
+      const rows = draw().split("\n");
+      const first = rows.findIndex(row => row.includes("saved-1.txt"));
+      assert.ok(first >= 0 && click(rows.length, first)?.handled);
+      const before = draw();
+      assert.match(before, /▾ Read saved-1\.txt/);
+      assert.match(before, /▸ Read saved-2\.txt/);
+      assert.equal(relocateTools(before).length, 1);
+      assert.equal(draw(), before, "The copy must retain the earlier occurrence, not the last turn with the same ID");
+      return;
+    }
 
     const runner = session.extensionRunner!;
     const ctx = runner.createCommandContext(), control = runner.getCommand("transcript-ui");
@@ -697,6 +717,8 @@ export default function fixture(pi: ExtensionAPI): void {
       await checkWindowing(join(ctx.cwd, "fullscreen"), "fullscreen");
       await checkWindowing(join(ctx.cwd, "regular"), "regular");
       Markdown.prototype.render = render;
+      await checkWindowing(join(ctx.cwd, "reused"), "reused");
+
       await checkWindowing(join(ctx.cwd, "reading"), "reading");
       writeFileSync(output, JSON.stringify({ ok: true, version: VERSION, executed: 0 }));
     } catch (error) {

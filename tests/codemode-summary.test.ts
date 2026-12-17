@@ -23,7 +23,7 @@ it("reports unconfirmed final activity as unknown, unless a matched terminal rec
   const final = summarizeActivity(records, "settled");
   expect(final.calls).toMatchObject({running: 0, completionUnknown: 2, errors: 0});
   expect(joinLine(codemodeLine({summary: final, isError: false}))).toBe("▸ Ran code · 2 recorded calls");
-  expect(summarizeActivity(records, "settled", new Map([[0, false], [1, true]])).calls)
+  expect(summarizeActivity(records, "settled", record => ({activity: undefined, verdict: record.ordinal ? "error" : "ok"})).calls)
     .toMatchObject({running: 0, errors: 1});
   expect(records.map(record => record.status)).toEqual(["running", "running"]);
 });
@@ -37,6 +37,18 @@ it.each([undefined, null, false, {}, [null], [{}], [{ name: "read", status: "don
 
 it.each([null, undefined, {}, { code: null }, { code: 42 }, "tools.read({})"])("requires a native normalized code input: %j", args => {
   expect(codemodeSummary({ toolName: "codemode", args, result: { details: { calls: [] } }, phase: "settled" })).toBeUndefined();
+});
+
+it("distinguishes a fixed program from an absent or incompatible declaration", () => {
+  const input = {toolName: "codemode", phase: "settled", args: {code: "return 1"}, result: {details: {calls: []}}} as const;
+  const fixed = {type: "object", required: ["code"], properties: {code: {type: "string"}}};
+  const selectable = {...fixed, properties: {...fixed.properties, dry_run: {type: "boolean"}}};
+
+  expect(codemodeSummary({...input, parameters: fixed, args: undefined})?.calls?.total).toBe(0);
+  expect(codemodeSummary({...input, parameters: selectable})).toBeUndefined();
+  expect(codemodeSummary({...input, parameters: null})).toBeUndefined();
+  expect(codemodeSummary({...input, complete: false})).toBeUndefined();
+  expect(codemodeSummary({...input, args: {...input.args, cell_id: "earlier"}})).toBeUndefined();
 });
 
 it("does not recognize another tool from a code field or matching result text", () => {
@@ -66,7 +78,7 @@ it("retains child failure and purpose without echoing unclassified raw tool name
 it("keeps typed activities, incomplete evidence, and parent failure separate under width pressure", () => {
   const records = activityRecords([{name: "file", status: "ok"}, {name: "shell", status: "error"},
     {name: "file", status: "ok"}])!;
-  const summary = summarizeActivity(records, "settled", undefined, record => record.ordinal === 1 ? "Run" : "Read");
+  const summary = summarizeActivity(records, "settled", record => ({activity: record.ordinal === 1 ? "Run" : "Read", verdict: undefined}));
   const render = (width: number, isError = false, incomplete = false) =>
     joinLine(codemodeLine({summary: {...summary, incomplete}, isError, layout: {width}}));
 

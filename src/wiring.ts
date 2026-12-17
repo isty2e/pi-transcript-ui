@@ -1,20 +1,18 @@
 import type { Component } from "@earendil-works/pi-tui";
-import { recognizedToolOperation, type FileCapabilities } from "./classify.ts";
-import { relatedGroupingPolicy, type GroupingPolicy } from "./grouping-policy.ts";
+import { relatedGroupingPolicy, retainedCodeRole, type GroupingPolicy } from "./grouping-policy.ts";
 import { DEFAULT_DISPLAY_LIMITS } from "./display.ts";
-import { describeToolSchema, interpretToolSummary, toolSummaryLine } from "./tool-summary.ts";
+import { describeToolSchema, interpretToolSummary } from "./tool-summary.ts";
 import { disclosureMouse, type DisclosureControls, type DisclosureTarget } from "./navigation.ts";
 import type { CodemodePresentation, ItemToolkit } from "./codemode/view.ts";
-import { codemodeSummary } from "./codemode/summary.ts";
+import { nativeInvocation } from "./codemode/summary.ts";
 import { recordMountedParent, type CodemodeParent } from "./codemode/pi.ts";
 import { failureEmphasisKey, resolveAppearance, type TranscriptAppearance } from "./transcript-appearance.ts";
-import { requestDeclaration } from "./schema-capability.ts";
 import { attemptCleanup, combineCleanup, COMPLETE, reportSafely, type CleanupIncomplete, type CleanupOutcome } from "./transcript/hooks.ts";
 import { captureChat, messageWindow, orderedChat, type WindowedChat } from "./transcript/native-chat.ts";
 import { isTool, matchesToolId, type NativeToolComponent } from "./transcript/native-tool.ts";
 import { observeMessages, type AssistantPresentationHandoff } from "./transcript/messages.ts";
 import { transcriptOrder } from "./transcript/order.ts";
-import { transcriptGroups } from "./transcript/groups.ts";
+import { transcriptGroups, type HeaderChoices } from "./transcript/groups.ts";
 import { createSummaryRow, decorateTool, DisclosureGroup, livePathBase,
   type DecorationAttempt, type RowOptions, type ToolDecoration } from "./transcript/rows.ts";
 
@@ -36,6 +34,7 @@ export interface PresentationOptions extends RowOptions {
 export interface PresentationAttachment {
   (): void;
   replace(options: PresentationOptions): PresentationAttachment;
+  bulk(assign: () => void): void;
   targets(): readonly DisclosureTarget[];
   setAppearance(appearance: TranscriptAppearance): void;
 }
@@ -46,6 +45,8 @@ export function attachTranscriptPresentation(root: unknown, options: Presentatio
 }
 
 interface PresentationHandoff {
+  readonly choices: HeaderChoices;
+  readonly layout: string;
   readonly messages: AssistantPresentationHandoff;
   readonly window: WindowedChat | undefined;
 }
@@ -88,7 +89,9 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       else reportCleanup({ kind: "attachment" }, cleanup);
     },
   });
+  const layout = options.codemode?.runtime.requested() ?? "native";
   const groups = transcriptGroups({
+    layout, choices: handoff?.choices, lastLayout: handoff?.layout,
     options, policy, controls, decorations, showsActivity, appearance: () => appearance, readAssistantRole: messages.role,
   });
   const reconcileGroups = (current: readonly Component[] = order.sourceChildren(), published: ReadonlySet<Component> = order.publishedSources()) => {
@@ -102,32 +105,33 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     getTheme: () => options.getTheme(),
     get appearance() { return appearance; },
     showScriptSections: options.showCodeSections === true,
+    get limits() { return options.displayLimits ?? DEFAULT_DISPLAY_LIMITS; },
+    placementFailed() {
+      activityDirty = true;
+      chat.placementFailed();
+    },
     activityChanged(scope) {
       if (groups.needsPublication(scope)) activityDirty = true;
     },
-    describe(record, {input, request, parameters: schema, savedPoll}, parentFinal, activity, previousTarget) {
+    describe(record, {input, request, parameters: schema, savedShell}, parentFinal, activity, previousTarget) {
       const args = request?.args;
       const result = activity?.code
         ? input && record.status !== "running" ? {...input.result, isError: record.status === "error"} : undefined
         : input?.result;
       const {mutation, read, patchParser} = describeToolSchema(schema);
       const patch = request?.complete ? patchParser?.(args) : undefined;
-      const caps: FileCapabilities = { mutation, read, patch };
-      const nativeCode = !mutation && !read && !patch ? codemodeSummary({toolName: record.name, args, result,
+      const caps = { mutation, read, patch };
+      const nativeCode = !mutation && !read && !patch ? nativeInvocation({toolName: record.name, args, result, parameters: schema, complete: request?.complete === true,
         phase: record.status === "running" && !parentFinal && !result ? "running" : "settled"}) : undefined;
-      const summary = interpretToolSummary({toolName: record.name, request, result, savedPoll, parameters: schema, capabilities: caps, previousTarget,
+      const summary = interpretToolSummary({toolName: record.name, request, result, savedShell, parameters: schema, capabilities: caps, previousTarget,
         missingShell: options.missingShell,
-        code: activity?.code ?? (nativeCode ? {activity: nativeCode, outcome: undefined} : undefined), recordedDurationMs: record.durationMs,
+        code: activity?.code ?? nativeCode, recordedDurationMs: record.durationMs,
         pathBase: input && (read || mutation || record.name === "read") ? livePathBase(input.cwd) : undefined,
-        lifecycle: {kind: "activity", status: record.status, parentFinal}, preview: record.preview,
-        declaredAction: mutation?.action ?? (read ? "Read" : patchParser ? "Patch" : undefined)});
+        lifecycle: {kind: "activity", status: record.status, parentFinal}, preview: record.preview});
       const groupingRole = selectGroup(record.name, summary.knownOperation);
-      return { groupingRole, member: summary, patchRequest: patch, line(width, expanded) {
-        const layout = { limits: options.displayLimits ?? DEFAULT_DISPLAY_LIMITS, toolRow: { ...appearance.toolRows, expanded }, width };
-        const id = input?.id ?? record.id;
-        const intent = id ? options.resolveIntent?.(id) : undefined;
-        return toolSummaryLine(summary, { intent, layout });
-      } };
+      const id = input?.id ?? record.id;
+      const intent = id && !options.calls ? options.resolveIntent?.(id) : undefined;
+      return {groupingRole, member: summary, patchRequest: patch, intent};
     },
     group(key, members, parent, indent) {
       const header: DisclosureGroup = new DisclosureGroup(width => groups.render(key, members(), header.expanded, width, indent()),
@@ -162,22 +166,16 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     }
 
     let parameters: unknown;
-    let capability: FileCapabilities = { mutation: undefined, read: undefined };
-    let parsePatch: ReturnType<typeof describeToolSchema>["patchParser"];
     try {
-      parameters = options.resolveParameters?.(child.toolName) ?? child.toolDefinition?.parameters;
-      const {mutation, read, patchParser} = describeToolSchema(parameters);
-      parsePatch = patchParser;
-      capability = { mutation, read, get patch() { return parsePatch?.(child.args); } };
-    } catch {
-      // Opaque definitions retain native fallback.
-    }
+      const call = options.calls?.observation(child);
+      parameters = call ? call.parameters : structuredClone(options.calls ? child.toolDefinition?.parameters
+        : options.resolveParameters?.(child.toolName) ?? child.toolDefinition?.parameters);
+    } catch { parameters = null; }
     let codeBinding: CodemodeParent | undefined;
-    const family = requestDeclaration(child.toolName, parameters)?.kind;
     const readGroupingRole = () => {
-      const operation = family === "web" || family === "launch" ? decorated?.groupMember().knownOperation
-        : recognizedToolOperation(child.toolName, capability);
-      return selectGroup(child.toolName, operation ?? (codeBinding?.isCodeInvocation ? "script" : undefined));
+      const summary = decorated!.groupMember();
+      const role = selectGroup(child.toolName, summary.knownOperation);
+      return !codeBinding && summary.code?.calls?.total ? retainedCodeRole(role, false) : role;
     };
     const refresh = () => {
       if (!active || !groups.refresh(child, readGroupingRole)) return;
@@ -199,9 +197,11 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       binding.setProjection(scope);
       activityDirty = true;
     };
+    let stop: (() => void) | undefined;
     const failed = (error: unknown, cleanup: CleanupOutcome) => {
+      stop?.();
+      dirtyRoles.delete(refresh);
       declined.add(child);
-      parsePatch = undefined;
       const published = decorated !== undefined && decorations.get(child) === decorated;
       const outcomes = [cleanup, decorated ? unpublishTool(child, decorated) : COMPLETE];
       if (published) outcomes.push(attemptCleanup("group reconciliation", reconcileGroups));
@@ -212,12 +212,12 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     let attempt: DecorationAttempt;
     try {
       attempt = decorateTool(child, {
-        controls, options, parameters, family, capabilities: capability,
+        controls, options, parameters,
         appearance: () => appearance, copied: order.copied, onFailure: failed,
         onCodeChange: refresh,
         onUpdate() {
           attachCodeScope();
-          if (parsePatch || codeBinding || family === "launch" || family === "web") refresh();
+          refresh();
         },
       });
     }
@@ -236,12 +236,16 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       decorations.set(child, binding);
       attachCodeScope();
       groups.setRole(child, readGroupingRole());
+      if (options.codemode && canWrapDraw) order.expose(child, readPendingOrder);
+      stop = options.calls?.watchRequest(child.toolCallId, () => dirtyRoles.add(refresh));
       releases.set(child, () => {
-        parsePatch = undefined;
+        stop?.();
+        dirtyRoles.delete(refresh);
         return combineCleanup([binding.release(), unpublishTool(child, binding)]);
       });
     } catch (error) { failed(error, binding.release()); }
   };
+  const dirtyRoles = new Set<() => void>();
   const observeSafely = (child: Component) => {
     try { observe(child); }
     catch (error) {
@@ -259,9 +263,10 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   };
   const activityPending = () => options.codemode !== undefined && (activityDirty ||
     (showsActivity() ? publishedActivityRevision !== options.codemode.runtime.activityRevision : groups.hasPromoted));
+  let assigning = false;
   const readPendingOrder = (): void => {
     // A direct child read or disclosure action can precede the next chat draw.
-    if (!chat.drawing && (order.pending || activityPending())) project();
+    if (!chat.drawing && !reconciling && (order.pending || activityPending() || dirtyRoles.size || !assigning && order.changed())) project();
   };
   const publishActivity = () => {
     activityDirty = false;
@@ -281,7 +286,13 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     reconciling = true;
     roleChangedDuringProjection = false;
     try {
-      const change = order.reconcile(observeSafely, retireMissing, groups.withdraw);
+      const change = order.reconcile((child, insertion) => {
+        if (options.calls && isTool(child)) options.calls.bind(child, insertion);
+        observeSafely(child);
+      }, retireMissing, groups.withdraw);
+      order.projectMounts();
+      for (const refresh of dirtyRoles) refresh();
+      dirtyRoles.clear();
       if (change.kind === "append") {
         const {added} = change;
         if (code) {
@@ -324,9 +335,11 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const didMount = (child: Component) => {
     order.mounted();
     observeSafely(child);
+    order.projectMounts();
     if (!publishesOnDraw()) project();
   };
   const removed = (child: Component) => {
+    child = order.sourceOf(child);
     const binding = decorations.get(child);
     const source: CleanupSource = binding ? { kind: "tool", toolName: binding.toolName } : { kind: "attachment" };
     const cleanup = releaseChild(child);
@@ -372,7 +385,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       return mounted;
     }, () => reconciling || publishesOnDraw());
     chat.install({
-      active: () => active, mounted: didMount, slot: order.slot, removed, clear, project, prepare: order.prepare,
+      active: () => active, mounted: didMount, slot: order.slot, removed, clear, project,
       materialized: observeSafely,
       measure(child, width) {
         const height = messages.measure(child, width);
@@ -423,9 +436,16 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   }
 
   return Object.assign(() => { release(); }, {
+    bulk(assign: () => void) {
+      if (!active || assigning) return assign();
+      // Pi walks the current slots synchronously; check the list once for the entire command.
+      project();
+      assigning = true;
+      try { assign(); } finally { assigning = false; }
+    },
     replace(next: PresentationOptions): PresentationAttachment {
       if (!active) throw new Error("Cannot replace a detached transcript presentation");
-      const successor = { messages: messages.handoff(), window: messageWindow(container) };
+      const successor = { choices: groups.snapshot(), layout, messages: messages.handoff(), window: messageWindow(container) };
       const cleanup = release();
       return bindTranscriptPresentation(root, next, cleanup.kind === "complete" ? successor : undefined);
     },

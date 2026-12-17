@@ -12,7 +12,7 @@ function definition(name: "exec_command" | "write_stdin"): ToolDefinition {
   return {
     name, label: name, description: "Shell contract fixture",
     parameters: { type: "object", properties: { [key]: { type: key === "cmd" ? "string" : "number" },
-      chars: { type: "string" } }, required: [key] } as ToolDefinition["parameters"],
+      ...(name === "write_stdin" ? {chars: {type: "string"}} : {}) }, required: [key] } as ToolDefinition["parameters"],
     execute: vi.fn(async () => ({ content: [], details: {} })),
     renderCall: () => new Text("Native heading", 0, 0),
     renderResult: () => new Text("Original output", 0, 0),
@@ -36,6 +36,31 @@ it.each(["exec_command", "write_stdin"] as const)("keeps the original %s receipt
     expect(stripTerminalSequences(chat.render(120).join("\n")).trim()).toBe(`▸ ${name}`);
     tool.setExpanded(true);
     expect(chat.render(120).slice(-original.length)).toEqual(original);
+  } finally { dispose(); }
+});
+
+it("revises the poll caption without mistaking an unrelated failure for this call", () => {
+  initTheme("dark", false);
+  const {root, chat} = nativeTranscript();
+  const def = definition("write_stdin");
+  const tool = nativeTool({name: def.name, id: "poll", args: {session_id: 73}, definition: def});
+  chat.addChild(tool);
+  const dispose = attachTranscriptPresentation(root, {getTheme: () => theme, requestRender: vi.fn()});
+  try {
+    const result = {content: [], isError: false, details: {session_id: 73, output: ""},
+      structuredContent: {} as Record<string, unknown>};
+    const update = (report: Record<string, unknown>) => {
+      result.structuredContent = report;
+      tool.updateResult(result);
+      return stripTerminalSequences(chat.render(120).join("\n"));
+    };
+    expect(update({output: "different"})).toContain("Checked output");
+    expect(update({output: null})).toContain("No new output");
+    expect(update({sessionId: 5, failureMessage: "unrelated"})).toContain("Checked output");
+    expect(update({sessionId: 73, failure_message: "failed"})).toContain("Output check failed");
+    result.isError = true;
+    expect(update({output: ""})).toContain("Output check failed");
+    expect(def.execute).not.toHaveBeenCalled();
   } finally { dispose(); }
 });
 
@@ -174,6 +199,7 @@ it.each(["dark", "light"])("keeps the summary, complete Native body and folding 
       component.setArgsComplete();
       const tool = component as unknown as NativeToolComponent;
       const result = { content: [{ type: "text" as const, text: "receipt" }], isError: phase === "error" };
+      if (phase === "error") component.markExecutionStarted();
       if (phase !== "pending") tool.updateResult(result, phase === "partial");
       tool.setExpanded(true);
       const widths = [1, 5, 24, 80, 120];
@@ -246,10 +272,11 @@ it.each(["complete", "interrupted"])("waits for a confirmed omission before infe
   const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), missingShell: "zsh" });
   try {
     const header = () => stripTerminalSequences(tool.render(80).join("\n"));
-    expect(header()).toContain("echo ready […]");
+    expect(header()).toContain("Run command");
+    expect(header()).not.toContain("echo ready");
     if (end === "complete") tool.setArgsComplete();
     else tool.updateResult({ content: [{ type: "text", text: "Interrupted" }], isError: true });
-    expect(header()).toContain(end === "complete" ? "echo ready ↵ pwd" : "echo ready […]");
+    expect(header()).toContain(end === "complete" ? "echo ready ↵ pwd" : "Run command");
   } finally { dispose(); }
 });
 
@@ -318,7 +345,7 @@ it.each(["bash", "zsh"])("rechecks explicit %s preview evidence and Raw selectio
     expect(header()).toMatch(/&&.*\|\|.*\|/);
 
     fields.shell.type = "number"; tool.updateDisplay();
-    expect(header()).toBe(raw);
+    expect(header()).toMatch(/&&.*\|\|.*\|/);
     fields.shell.type = "string"; tool.updateDisplay();
     expect(header()).toMatch(/&&.*\|\|.*\|/);
     delete args.shell; tool.updateArgs(args);
@@ -350,7 +377,7 @@ it("reevaluates blank and multiline exec requests while retaining the full nativ
   const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
   try {
     const text = () => stripTerminalSequences(tool.render(120).join("\n"));
-    expect(text()).not.toMatch(/\b(?:Run|Running|Ran)\b/);
+    expect(text()).toContain("Ran […] (exit 0)");
     args.cmd = "cd repo\nrm -rf build\nnpm test"; tool.updateArgs(args);
     expect(text()).toContain("Ran cd repo […] (exit 0)");
     expect(text()).not.toContain("rm -rf build");
@@ -359,7 +386,7 @@ it("reevaluates blank and multiline exec requests while retaining the full nativ
     expect(text()).toContain("npm test");
     dispose.targets()[0]!.setExpanded(false);
     args.cmd = "\r\nnpm test"; tool.updateArgs(args);
-    expect(text()).not.toMatch(/\b(?:Run|Running|Ran)\b/);
+    expect(text()).toContain("Ran […] (exit 0)");
     expect(def.execute).not.toHaveBeenCalled();
   } finally { dispose(); }
 });
@@ -446,7 +473,7 @@ it("counts native calls, not protocol lines, under explicit shell grouping", () 
   } finally { dispose(); }
 });
 
-it.each(["exec_command", "write_stdin"] as const)("keeps incomplete required %s inputs on the generic row and group path", name => {
+it.each(["exec_command", "write_stdin"] as const)("only requires inputs needed for the %s operation on the row and group", name => {
   initTheme();
   const { root, chat } = nativeTranscript();
   const key = name === "exec_command" ? "workdir" : "chars";
@@ -482,15 +509,15 @@ it.each(["exec_command", "write_stdin"] as const)("keeps incomplete required %s 
       }
     };
 
-    check(false);
+    check(name === "exec_command");
     args[key] = name === "exec_command" ? "/tmp" : ""; tool.updateArgs(args);
     check(true);
     args[key] = undefined; tool.updateArgs(args);
-    check(false);
+    check(name === "exec_command");
     args[key] = name === "exec_command" ? "/tmp" : ""; tool.updateArgs(args);
     check(true);
     delete args[key]; tool.updateArgs(args);
-    check(false);
+    check(name === "exec_command");
 
     dispose.targets()[1]!.setExpanded(true);
     expect(tool.render(120).slice(-native.length)).toEqual(native);

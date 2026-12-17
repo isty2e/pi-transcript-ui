@@ -1,6 +1,6 @@
 import type { Component } from "@earendil-works/pi-tui";
 import type { CodemodeScope } from "../codemode/view.ts";
-import { hasMessageWindow, isRun, isWindowMessage, orderedChat, projectChatSlots, type ChatContainer } from "./native-chat.ts";
+import { chatTail, hasMessageWindow, isRun, isWindowMessage, orderedChat, projectChatSlots, type ChatContainer } from "./native-chat.ts";
 import { isTool, type NativeToolComponent } from "./native-tool.ts";
 import type { ToolCopy, ToolDecoration } from "./rows.ts";
 
@@ -27,6 +27,54 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
     if (!current) structureDirty = true;
   };
 
+  // Pi can assign expansion immediately after insertion, before either a
+  // result or a paint. Never replace that receiver when its scope changes.
+  const slots = new Map<Component, NativeToolComponent>();
+  function expose(source: NativeToolComponent, readOrder: () => void) {
+    if (slots.has(source)) return;
+    const active = () => slots.get(source) === slot;
+    const assign = (value: boolean) => {
+      if (!active()) return;
+      readOrder();
+      if (!active()) return;
+      const scope = scopes.get(source);
+      if (scope) scope.setExpanded(value);
+      else source.setExpanded(value);
+    };
+    // Retain Pi's prototype and run its methods with the real private-field receiver.
+    const slot: NativeToolComponent = new Proxy(source, {
+      get(target, key) {
+        if (key === "setExpanded") return assign;
+        const scope = active() && scopes.get(target);
+        if (scope && (key === "render" || key === "invalidate" || key === "handleMouse" ||
+            key === "setOutputPad" || key === "children") && (scope.hasPromotedActivity || scope.items)) {
+          const value = Reflect.get(scope, key);
+          return typeof value === "function" ? value.bind(scope) : value;
+        }
+        const value = Reflect.get(target, key);
+        return typeof value === "function" && key !== "constructor" ? value.bind(target) : value;
+      },
+    });
+    slots.set(source, slot);
+    sources.set(slot, source);
+    const tail = chatTail(container);
+    if (tail.at(-1) === source && orderPending) tail[tail.length - 1] = slot;
+    else pendingProjection = true;
+  }
+  let pendingProjection = false;
+  const projectMounts = () => {
+    if (!pendingProjection) return;
+    pendingProjection = false;
+    projectSlots(child => slots.get(child) ?? child);
+  };
+  const retire = (source: Component, restore: boolean) => {
+    const slot = slots.get(source);
+    if (!slot) return;
+    if (restore) projectSlots(child => child === slot ? source : child);
+    slots.delete(source);
+    sources.delete(slot);
+  };
+
   const emptySuffix: Component[] = [];
   const unpublishedSuffix = (children: readonly Component[]): Component[] | null => {
     const offset = observedChildren.length;
@@ -50,7 +98,7 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
 
   // Materialization already observes new cards. A nonempty run of deferred messages
   // still breaks adjacency regardless of how many physical slots Pi used for it.
-  function acceptWindow(current: readonly Component[], retireMissing: (present: ReadonlySet<Component>) => void) {
+  function sameWindowOrder(current: readonly Component[]) {
     if (structureDirty || !hasMessageWindow(container)) return false;
     const barrier = (child: Component) => isWindowMessage(child) || isRun(child);
     let i = 0, j = 0;
@@ -60,14 +108,22 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
         while (j < current.length && barrier(current[j]!)) j++;
       } else if (observedChildren[i++] !== current[j++]) return false;
     }
-    if (i !== observedChildren.length || j !== current.length) return false;
+    return i === observedChildren.length && j === current.length;
+  }
+
+  function acceptWindow(current: readonly Component[], retireMissing: (present: ReadonlySet<Component>) => void) {
+    if (!sameWindowOrder(current)) return false;
     observedChildren = current.slice();
+    insertion = current.findLast(child => !isTool(sourceOf(child)));
     retireMissing(publishedSources());
     structureDirty = false;
     return true;
   }
 
-  function reconcile(observe: (child: Component) => void, retireMissing: (present: ReadonlySet<Component>) => void,
+  // Only an ordered traversal can establish an insertion batch. Eager mounts,
+  // window materialization and compacted replacements can arrive out of order.
+  let insertion: Component | undefined;
+  function reconcile(observe: (child: Component, insertion?: Component) => void, retireMissing: (present: ReadonlySet<Component>) => void,
     withdraw: (parent: NativeToolComponent) => void): OrderChange {
     const children = orderedChat(container), suffix = unpublishedSuffix(children);
     orderPending = false;
@@ -75,7 +131,8 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
       // Keep physical slots in the snapshot, but expose only their sources for grouping.
       for (let index = 0; index < suffix.length; index++) {
         const slot = suffix[index]!, child = sourceOf(slot);
-        observe(child);
+        if (!isTool(child)) insertion = child;
+        observe(child, insertion);
         toolCopies.delete(child);
         observedChildren.push(slot);
         suffix[index] = child;
@@ -90,27 +147,33 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
     observedChildren = children.slice();
     const current = observedChildren.map(sourceOf), present = new Set(current);
     retireMissing(present);
+    for (const source of slots.keys()) if (!present.has(source) || !decorations.has(source)) retire(source, present.has(source));
     // This rebuild accounts for retired rows. A second rebuild would discard the first click on the new frame.
     structureDirty = false;
+    insertion = undefined;
     for (const child of current) {
-      observe(child);
+      if (!isTool(child)) insertion = child;
       const prior = toolCopies.get(child);
-      if (!prior) continue;
       toolCopies.delete(child);
       // A copy mounted alongside its source is a separate row, not a replacement.
-      if (present.has(prior.source) || !published.has(prior.source) || published.has(child) || !isTool(child)) continue;
+      if (!prior || present.has(prior.source) || !published.has(prior.source) || published.has(child) || !isTool(child)) {
+        observe(child, insertion);
+        continue;
+      }
+      prior.inherit?.();
+      observe(child);
       const binding = decorations.get(child);
       if (!binding) continue;
       binding.target.selectionKey = prior.selectionKey;
       binding.setGroup(prior.group);
+      binding.target.controlEpoch = prior.controlEpoch;
       published.delete(prior.source);
       published.add(child);
     }
     for (const scope of scopes.values()) {
       const parent = scope.original;
       if (present.has(parent) && decorations.has(parent)) continue;
-      if (children.includes(scope)) projectSlots(child => child === scope ? parent : child);
-      scopes.delete(parent); sources.delete(scope);
+      scopes.delete(parent);
       withdraw(parent);
     }
     return {kind: "rebuild", current, published};
@@ -118,12 +181,20 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
 
   const unproject = () => {
     if (sources.size) projectSlots(sourceOf);
+    slots.clear(); sources.clear(); scopes.clear();
   };
 
   return {
     reconcile, sourceOf, sourceChildren, publishedSources, unproject,
     windowMoved(retireMissing: (present: ReadonlySet<Component>) => void) {
       if (!orderPending && !structureDirty) acceptWindow(orderedChat(container), retireMissing);
+    },
+    changed() {
+      const current = orderedChat(container);
+      const changed = observedChildren.length !== current.length || current.some((child, i) => child !== observedChildren[i]);
+      // Pi-Bolt reads individual tools while its window of resident messages is moving.
+      // Retire old message bindings only when the enclosing layout has settled.
+      return changed && !sameWindowOrder(current);
     },
     get pending() { return orderPending || structureDirty; },
     mounted() { orderPending = true; },
@@ -133,21 +204,9 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
     scopes: () => scopes.values(),
     attach(scope: CodemodeScope) {
       scopes.set(scope.original, scope);
-      sources.set(scope, scope.original);
     },
-    slot(child: Component) {
-      const scope = scopes.get(child);
-      return scope && orderedChat(container).includes(scope) ? scope : child;
-    },
-    prepare(width: number) {
-      // New metadata can admit an unchanged parent without changing its group.
-      if (!scopes.size) return;
-      projectSlots(value => {
-        const source = sourceOf(value);
-        const scope = scopes.get(source);
-        return scope?.prepare(width) ? scope : source;
-      });
-    },
-    reset() { observedChildren = []; },
+    slot: (child: Component) => slots.get(child) ?? child,
+    expose, projectMounts,
+    reset() { observedChildren = []; insertion = undefined; },
   };
 }

@@ -1,15 +1,14 @@
 import { expect, it } from "vitest";
-import { toolPhase } from "../src/tool-phase.js";
+import { progress } from "../src/tool-phase.js";
 
 it.each([
-  [false, false, false, "pending"],
-  [false, true, false, "pending"],
-  [false, false, true, "running"],
-  [false, true, true, "running"],
-  [true, true, false, "running"],
-  [true, true, true, "running"],
-  [true, false, false, "settled"],
-  [true, false, true, "settled"],
-] as const)("projects result=%s partial=%s started=%s as %s", (hasResult, isPartial, executionStarted, expected) => {
-  expect(toolPhase({ hasResult, isPartial, executionStarted })).toBe(expected);
+  [{}, "unconfirmed", "unknown"],
+  [{activity: "pending"}, "pending", "running"],
+  [{activity: "running"}, "running", "running"],
+  [{closed: true, activity: "running"}, "settled", "unknown"],
+  [{closed: true, ending: "ok"}, "settled", "ok"],
+  [{activity: "running", ending: "error"}, "settled", "error"],
+  [{ending: "cancelled"}, "settled", "cancelled"],
+] as const)("settles attributable reports %j before any progress", (reports, phase, status) => {
+  expect(progress(reports)).toEqual({phase, status});
 });

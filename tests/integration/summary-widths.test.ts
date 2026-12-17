@@ -11,11 +11,12 @@ it.each([
   {grouped: false, rowMaxWidth: "auto"}, {grouped: true, rowMaxWidth: "auto"},
 ] as const)("fits $rowMaxWidth summaries on resize without altering native bodies (grouped=$grouped)", ({grouped, rowMaxWidth}) => {
   initTheme();
-  const definition: ToolDefinition = { name: "bash", label: "Bash", description: "fixture", parameters: { type: "object" },
+  const definition: ToolDefinition = { name: "bash", label: "Bash", description: "fixture", parameters: { type: "object", properties: {command: {type: "string"}}, required: ["command"] },
     execute: async () => ({ content: [], details: undefined }), renderCall: () => new Text("NATIVE CALL", 0, 0), renderResult: () => new Text("NATIVE RESULT", 0, 0) };
   const chat = new Container(), root = new Container(); root.addChild(chat);
   const tools = [0, 1].slice(0, grouped ? 2 : 1).map((id) => {
     const tool = new ToolExecutionComponent("bash", String(id), { command: "npm test -- " + "한글🧪".repeat(40) }, {}, definition, { requestRender: vi.fn() } as never, "/tmp");
+    tool.markExecutionStarted();
     tool.updateResult({ content: [{ type: "text", text: "a\nb" }], isError: id === 0 });
     tool.setExpanded(true); chat.addChild(tool); return tool;
   });
@@ -57,6 +58,7 @@ it("fits a custom group heading before the call count and failure status", () =>
   const completed = "Inspecting recorded command results ".repeat(3).trim();
   for (const isError of [false, true]) {
     const tool = nativeTool({name: "bash", id: String(isError), args: {command: "echo " + "x".repeat(135)}, definition: undefined});
+    tool.markExecutionStarted();
     tool.updateResult({content: [], isError});
     chat.addChild(tool);
   }

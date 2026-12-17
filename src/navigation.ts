@@ -4,6 +4,8 @@ import { fitStyledCaption } from "./caption-text.ts";
 export interface DisclosureTarget {
   readonly kind: "group" | "item";
   readonly selectionKey?: symbol;
+  readonly controlEpoch?: number;
+  readonly childEpoch?: number;
   readonly label: string;
   readonly expanded: boolean;
   readonly parent?: DisclosureTarget | undefined;
@@ -23,6 +25,7 @@ export function consumeMouse(event: TuiMouseEvent, onClick?: () => void) {
     render: () => [],
     invalidate() {},
     handleMouse(next) {
+      if (next.type === "drag") onClick = undefined;
       if (next.type === "click") {
         const finish = onClick;
         onClick = undefined;
@@ -39,22 +42,31 @@ export function consumeMouse(event: TuiMouseEvent, onClick?: () => void) {
 }
 
 export function disclosureMouse(getTargets: () => readonly DisclosureTarget[], requestRender: () => void) {
-  const toggle = (target: DisclosureTarget) => {
-    target.setExpanded(!target.expanded);
-    requestRender();
-  };
-
   return (event: TuiMouseEvent, pressed: DisclosureTarget) => {
-    if (event.button !== "left") return undefined;
-    if (event.type === "press") {
-      const key = pressed.selectionKey ?? pressed;
-      return consumeMouse(event, () => {
-        const current = getTargets().find(target => (target.selectionKey ?? target) === key);
-        if (current) toggle(current);
-      });
-    }
-    if (event.type === "click") { toggle(pressed); return { handled: true }; }
-    return undefined;
+    if (event.button !== "left" || event.type !== "press" && event.type !== "click") return undefined;
+    const key = pressed.selectionKey ?? pressed;
+    const epoch = pressed.controlEpoch;
+    const lineage: [symbol | DisclosureTarget, number | undefined, number | undefined][] = [];
+    for (let parent = pressed.parent; parent; parent = parent.parent)
+      lineage.push([parent.selectionKey ?? parent, parent.controlEpoch, parent.childEpoch]);
+
+    const activate = () => {
+      const matches = getTargets().filter(target => (target.selectionKey ?? target) === key);
+      if (matches.length !== 1) return;
+      const current = matches[0]!;
+      if (current.controlEpoch !== epoch) return;
+      let parent = current.parent;
+      for (const [ancestor, control, children] of lineage) {
+        if (!parent || (parent.selectionKey ?? parent) !== ancestor || parent.controlEpoch !== control || parent.childEpoch !== children) return;
+        parent = parent.parent;
+      }
+      if (parent) return;
+      current.setExpanded(!current.expanded);
+      requestRender();
+    };
+    if (event.type === "press") return consumeMouse(event, activate);
+    activate();
+    return { handled: true };
   };
 }
 
@@ -72,7 +84,8 @@ export class ToolNavigation {
         visited.add(ancestor); ancestor = ancestor.parent;
       }
       const key = this.selected?.selectionKey;
-      const replacement = key && targets.find(target => target.selectionKey === key);
+      const matches = key ? targets.filter(target => target.selectionKey === key) : [];
+      const replacement = matches.length === 1 ? matches[0] : undefined;
       this.selected = replacement ?? (ancestor && targets.includes(ancestor) ? ancestor : targets.at(-1));
     }
     return { targets, selected: this.selected, index: this.selected ? targets.indexOf(this.selected) : -1 };

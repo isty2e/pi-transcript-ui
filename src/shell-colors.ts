@@ -66,9 +66,27 @@ function projectColors(source: string, plan: CommandPreviewPlan, runs: readonly 
   return result + (current ? "\x1b[39m" : "");
 }
 
+// Pi's Bash grammar (also used for zsh) tries a function declaration at every
+// word character. On a plain line, isolated long words are never keywords.
+function highlightShell(source: string, shell: CompactShell): string {
+  const literal = "__PI_LONG_WORD__";
+  if (source.length >= 512 && !/[^\w ./+~:,@%=-]/.test(source) && !source.includes(literal)) {
+    const words: string[] = [];
+    const short = source.replace(/(?<!\S)\w{512,}(?!\S)/g, word => {
+      words.push(word);
+      return literal;
+    });
+    if (words.length) {
+      let i = 0;
+      const ansi = highlightCode(short, shell).join("\n").replaceAll(literal, () => words[i++] ?? literal);
+      if (stripTerminalSequences(ansi) === source) return ansi;
+    }
+  }
+  return highlightCode(source, shell).join("\n");
+}
+
 /** One row owns this cache; inactive callbacks must not repopulate it. */
-export function createCommandColorizer(highlight: (source: string, shell: CompactShell) => string =
-  (source, shell) => highlightCode(source, shell).join("\n")) {
+export function createCommandColorizer(highlight: (source: string, shell: CompactShell) => string = highlightShell) {
   let styles: { source: string; palette: string; runs: ColorRun[] } | undefined;
   let last: { source: string; palette: string; width: number; raw: string; result: string } | undefined;
   const clear = (): void => { styles = undefined; last = undefined; };

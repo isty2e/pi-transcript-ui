@@ -1,7 +1,6 @@
-import type { ToolDisplay } from "./display.ts";
+export type CaptionActivity = keyof typeof units;
+export type ToolActivity = CaptionActivity | "Patch";
 
-export type ToolActivity = Exclude<ToolDisplay["action"], "Use shell session">;
-export type CaptionActivity = Exclude<ToolActivity, "Patch">;
 export interface ActivityCounts {
   readonly total: number;
   readonly kinds: ReadonlyMap<ToolActivity | undefined, number>;
@@ -20,7 +19,7 @@ const units = {
   "Request stop": ["stop request", "stop requests"],
   "Browse web": ["web request", "web requests"],
   Code: ["script", "scripts"],
-} satisfies Record<CaptionActivity, readonly [string, string]>;
+} as const;
 
 export function captionActivity(activity: ToolActivity): CaptionActivity {
   return activity === "Patch" ? "Edit" : activity;
@@ -49,7 +48,10 @@ export function activityBreakdown({total, kinds}: ActivityCounts, fallback = "to
   }
 
   const labels: string[] = [];
-  for (const [kind, count] of displayed) labels.push(quantity(count, ...units[kind]));
+  for (const [kind, count] of displayed) {
+    const [one, many] = units[kind];
+    labels.push(quantity(count, one, many));
+  }
 
   const unknown = kinds.get(undefined);
   if (!labels.length) return quantity(total, fallback);

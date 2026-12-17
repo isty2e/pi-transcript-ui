@@ -27,12 +27,64 @@ When enabled, intent SHALL offer displaySummary on supported JSON object declara
 
 ### Requirement: Keep extension-owned purpose separate from tool data
 
-An accepted extension-owned purpose SHALL be removed from tool arguments and model-facing history. Saved display metadata SHALL be associated by call ID using the active session branch. A persistence failure SHALL be reported without undoing the display.
+The extension SHALL remove its own purpose field from the arguments sent to tools and replayed to models, even when it rejects the text. It SHALL accept usable purpose only from the call's effective arguments on normal assistant message completion. A persistence failure SHALL be reported without undoing the display. Restore SHALL match saved model metadata by call ID to its original, normally completed message on the active branch and exclude calls with argument errors.
 
 #### Scenario: User revisits a branch
 
 - **WHEN** a matched call and its saved purpose are restored from that branch with intent enabled
 - **THEN** the row can use the purpose without adding it to a later tool request
+
+#### Scenario: A call ends before the assistant message breaks off
+
+- **WHEN** the model supplies an extension-owned purpose and Pi aborts, reports an error or reaches its output limit before normal message completion
+- **THEN** no call in that message acquires or saves a purpose, even if its own argument stream ended
+- **AND** the display-only field stays out of tool data and subsequent model requests
+
+#### Scenario: Two calls finish in the same normal message
+
+- **WHEN** one call has a usable extension-owned purpose and the other has an argument parse error
+- **THEN** only the first acquires a purpose, even if the tool later rejects its request
+- **AND** neither hands an extension-owned field to Pi for validation
+- **AND** Pi's diagnostic can quote malformed input. The extension preserves that error and never uses the quotation as purpose.
+
+#### Scenario: The offered field is null
+
+- **WHEN** a normally completed call supplies null for the extension's required nullable field
+- **THEN** the extension removes the field without displaying or saving a purpose
+
+#### Scenario: A retry changes the declaration
+
+- **WHEN** a new request uses a tool-owned `displaySummary` instead of the field the extension offered on the earlier attempt
+- **THEN** the new argument remains tool data and supplies no purpose, even if the name and call ID recur
+
+#### Scenario: Another provider payload arrives during a response
+
+- **WHEN** the assistant is already streaming a response to an augmented request and Pi prepares another payload, such as a cache refresh
+- **THEN** the new payload cannot change which fields belong to that response or create a purpose record of its own
+
+#### Scenario: A legacy record belongs to an interrupted message
+
+- **WHEN** the active branch contains a saved purpose for an interrupted call followed by a normal retry with the same ID
+- **THEN** the old text appears on neither call and only the retry's own saved purpose can appear on the retry
+- **AND** unmatched or conflicting metadata supplies no purpose and reading the branch writes nothing
+
+#### Scenario: Two cards look identical after a retry
+
+- **WHEN** the interrupted call and its retry have the same tool name, call ID and arguments, and only the retry has an accepted purpose
+- **THEN** only the card linked to the retry can show that purpose
+- **AND** a card that cannot be attributed to either message shows neither message's purpose
+
+#### Scenario: Compaction keeps the call but omits its metadata from the rendered history
+
+- **WHEN** the first retained assistant message has a matching purpose entry just before it on the active branch
+- **THEN** its row can use the purpose even if the entry itself is outside the rendered range
+- **AND** looking up that entry brings back no earlier row and never crosses a different message, compaction or branch summary
+
+#### Scenario: Saving fails after acceptance
+
+- **WHEN** appending purpose metadata fails for a normally completed message
+- **THEN** the extension reports the failure, keeps the accepted text available for the current calls and still removes the display-only fields
+- **AND** after a reload only matching records present on the selected branch can supply purpose
 
 ### Requirement: Keep purpose transport independent of tool presentation
 

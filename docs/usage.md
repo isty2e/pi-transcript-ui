@@ -30,7 +30,7 @@ Run `/transcript-ui tools` or press **Ctrl+Shift+O**:
 
 If your terminal cannot distinguish the shortcut, use the slash command. For mouse disclosure, use [Pi's native fullscreen mode](compatibility.md#input-support).
 
-Pi's **Ctrl+O** remains its native bulk tool-output toggle. Bulk expand can open groups to reveal their outputs. Bulk collapse closes the member outputs without folding open group headers.
+Pi's **Ctrl+O** remains its native bulk tool-output toggle. Bulk expand can open groups to reveal their outputs. Bulk collapse closes the member outputs without folding open group headers. Opening a Code card by hand reveals its sections and keeps their individual choices. **Ctrl+O** reaches the outputs in the current layout, including those offscreen.
 
 ## Transcript notices
 
@@ -77,7 +77,7 @@ Shortening does not change the path sent to the tool or Read file counts. Differ
 
 ## Purpose text
 
-A short purpose may appear at the end of a row, after `—`. It is optional: the model may omit it when the command or path already explains the work. Missing purpose text leaves more room for the description. A tool's own `displaySummary` argument is not used as purpose.
+A short purpose may appear at the end of a row, after `—`. It is optional: the model may omit it when the command or path already explains the work. Missing purpose text leaves more room for the description. A tool's own `displaySummary` argument is not used as purpose. If a response is interrupted and Pi retries it, the new call doesn’t inherit the earlier purpose, even if the provider reuses the call ID.
 
 The purpose and its preceding `—` use the theme's `thinkingText` color, the same token as thinking blocks. Their appearance follows the selected theme; command and status colors remain separate.
 
@@ -95,7 +95,7 @@ Completed tense records that a call ended, not that it succeeded. Failed calls k
 
 ### Read
 
-Read counts describe returned text, not the full size of a file or the requested line limit.
+Read counts describe returned text, not the full size of a file or the requested line limit. When the call ends without a result body, the row can still describe the request. For example, `requested from line 50` gives a starting line without claiming how many lines came back.
 
 ```text
 Read 3 files (420 lines)
@@ -156,7 +156,9 @@ Requests can use LF or CRLF and are limited to 65,536 UTF-16 code units, 4,096 l
 
 ### Shell sessions
 
-Transcript UI recognizes `exec_command` and `write_stdin` from their declared inputs and the arguments in each call. A renamed tool can also qualify. For example, a required `cmd` string plus a `tty` switch can identify a shell command. A `cmd` field alone on an unfamiliar tool can’t.
+Transcript UI uses the tool declaration to recognize a shell launcher. It assumes that `bash`, `powershell` and `exec_command` with a fixed launch signature run commands. It can’t detect a mode switch the tool doesn’t declare. If the declaration offers an inspection mode, the row needs enough information to rule it out before counting a command.
+
+Transcript UI also recognizes launchers by their options. Even a renamed tool can qualify, for example if it requires a `cmd` string and offers a `tty` switch. A `cmd` field alone on an unfamiliar tool isn’t enough. For a tool with several actions, such as `write_stdin`, the arguments determine which action to show.
 
 ```text
 Ran npm test
@@ -169,7 +171,7 @@ Requested stop
 
 For `exec_command`, **Compact** recognizes a `shell` argument whose executable name is `bash`, `bash.exe`, `zsh` or `zsh.exe`. For example, `/opt/homebrew/bin/zsh` selects zsh syntax. Other values, including `pwsh` and `zsh -fc`, keep the raw first line.
 
-When a complete request omits `shell`, [Missing shell](settings.md#command-preview) defaults to the `SHELL` of the Pi process viewing the transcript, even for a saved session. If that value is unsupported or unset, you see the first line. Transcript UI waits for the full arguments before assuming a shell, so it won’t guess from a partial stream or truncated record. The preview does not tell you which executable the provider ran.
+When a complete request omits `shell`, [Missing shell](settings.md#command-preview) defaults to the `SHELL` of the Pi process viewing the transcript, even for a saved session. If that value is unsupported or unset, you see the first line. Transcript UI waits for the full arguments before assuming a shell, so it won’t guess from a partial stream or truncated record. The preview does not tell you which executable the provider ran. For example, a blank first line followed by `pwd` can appear as `↵ pwd` with Bash or zsh syntax. Raw shows `[…]` for the omitted remainder.
 
 For `write_stdin`, empty or omitted optional text checks for output. Nonempty text, even a space, sends input. The summary never repeats that input. A stop request says **Requested stop** even if the process had already exited. A known option set to `null` is inactive. An empty input string or a zero wait still conflicts with a stop. If the tool rejects the request, the row shows the failure.
 
@@ -217,7 +219,9 @@ Choose **Tools & groups → Tool calls in Codemode → Original** to open the wh
 
 With **Related activities**, adjacent Bash or PowerShell launches, compatible shell-session launches, and single-row Code calls can form a group such as **Ran 2 commands · Ran 1 script**. Each member opens independently. Checking output, sending input and requesting a stop do not count as launches.
 
-A retained Code card names the child activities it can identify. It uses `recorded calls` when their kinds are unknown or the record is incomplete. `No tool calls` means the record is empty; a missing count means it is unavailable. Child failures are tallied separately from a failure of the Code invocation itself.
+Pi can save a call without its arguments. If it kept five calls to a known shell launcher but only three command strings, the group still says **Ran 5 commands**. In **Activity**, the other two rows say **Ran command** and keep their recorded times. In **Call**, they show the tool name without parentheses. The count includes failed calls, even if the process never started.
+
+A retained Code card counts the child activities it can identify. If the list may be incomplete, it shows the number of `recorded calls`. Only a known empty list says `no tool calls`. A missing list has no count. Child failures are tallied separately from a failure of the Code invocation itself.
 
 In both **Separate** layouts, a command can finish just as the script yields. If a later wait supplies its missing result, the preview appears under the original command. The wait does not count that command again. If the records disagree about the command or its result, the preview stays unavailable until the conflict is resolved.
 

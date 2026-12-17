@@ -76,6 +76,7 @@ type ActivityKey = CaptionActivity | "Started" | ReturnType<typeof outputCaption
 interface ActivityPhrase {
   readonly verb: string;
   readonly subject?: DisplayTarget | string | undefined;
+  readonly fallback?: string;
   readonly calls?: string | undefined;
   readonly measure?: {readonly text: string; readonly change?: CountedChange | undefined} | undefined;
 }
@@ -90,7 +91,7 @@ function commonNonFileTarget(members: readonly GroupMemberSummary[]): DisplayTar
       case "path": return other?.kind === "path" && target.path === other.path;
       case "query": return other?.kind === "query" && target.query === other.query;
       case "command": return other?.kind === "command" && target.matches(other);
-      case "opaque-command": return other?.kind === "opaque-command" && target.command === other.command;
+      case "opaque-command": return other?.kind === "opaque-command" && !target.provisional && !other.provisional && target.command === other.command;
       default: return false;
     }
   }) ? target : undefined;
@@ -139,7 +140,7 @@ function activityPhrases(members: readonly GroupMemberSummary[]): ActivityPhrase
     }
     if (action === "Run" || action === "Started") {
       const target = group.length === 1 ? commonNonFileTarget(group) : undefined;
-      phrases.push({verb, subject: target ?? quantity(group.length, "command")});
+      phrases.push({verb, subject: target, fallback: quantity(group.length, "command")});
       continue;
     }
     if (action !== "Read" && action !== "Edit" && action !== "Write") {
@@ -184,11 +185,11 @@ function activityHeading(phrases: readonly ActivityPhrase[], marker: string, bod
   }
 
   let remaining = captionRoom(room, bare);
-  const subjects = phrases.map(({subject: available, calls}) => {
+  const subjects = phrases.map(({subject: available, calls, fallback}) => {
     const separator = typeof available === "object" && available.kind === "web" ? PHRASE_SEPARATOR : " ";
     const fitted = typeof available === "string" ? available
       : available ? targetText(available, limits, remaining - separator.length, "attached") : "";
-    const subject = fitted && fitted !== "…" ? fitted : undefined;
+    const subject = fitted.trim() && fitted !== "…" ? fitted : fallback;
     const text = subject ? separator + subject : calls ? ` (${calls})` : "";
     const size = visibleWidth(text);
     if (size > remaining) return {text: "", callCount: false};
