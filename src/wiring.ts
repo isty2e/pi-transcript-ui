@@ -76,6 +76,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   const controls: DisclosureControls = {
     readOrder: () => readPendingOrder(),
     requestRender: options.requestRender,
+    targets: () => chat.drawing || reconciling ? [] : targets(),
     disclose: disclosureMouse(targets, options.requestRender),
   };
   const messages = observeMessages(container, handoff?.messages, {
@@ -332,8 +333,8 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     return combineCleanup(outcomes);
   };
   // Bulk disclosure can address a newly mounted row before the next frame.
-  const didMount = (child: Component) => {
-    order.mounted();
+  const didMount = (child: Component, replacement?: () => Component | undefined) => {
+    order.mounted(child, replacement);
     observeSafely(child);
     order.projectMounts();
     if (!publishesOnDraw()) project();
@@ -359,7 +360,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
   };
 
   let releaseMountReader: (() => void) | undefined;
-  const release = () => {
+  const unmount = () => {
     if (!active) return COMPLETE;
     active = false;
     order.reset();
@@ -374,6 +375,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     reportCleanup({ kind: "attachment" }, cleanup);
     return cleanup;
   };
+  const release = () => chat.retireOutput(unmount);
   try {
     releaseMountReader = options.codemode?.runtime.observeCurrentMounts((ids, accepts) => {
       const mounted = new Map<string, NativeToolComponent | null>();
@@ -385,7 +387,7 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
       return mounted;
     }, () => reconciling || publishesOnDraw());
     chat.install({
-      active: () => active, mounted: didMount, slot: order.slot, removed, clear, project,
+      active: () => active, mounted: didMount, slot: order.slot, sourceOf: order.sourceOf, removed, clear, project,
       materialized: observeSafely,
       measure(child, width) {
         const height = messages.measure(child, width);
@@ -446,8 +448,10 @@ function bindTranscriptPresentation(root: unknown, options: PresentationOptions,
     replace(next: PresentationOptions): PresentationAttachment {
       if (!active) throw new Error("Cannot replace a detached transcript presentation");
       const successor = { choices: groups.snapshot(), layout, messages: messages.handoff(), window: messageWindow(container) };
-      const cleanup = release();
-      return bindTranscriptPresentation(root, next, cleanup.kind === "complete" ? successor : undefined);
+      return chat.retireOutput(() => {
+        const cleanup = unmount();
+        return bindTranscriptPresentation(root, next, cleanup.kind === "complete" ? successor : undefined);
+      });
     },
     setAppearance(next: TranscriptAppearance): void {
       const before = appearance.layout, after = next.layout;

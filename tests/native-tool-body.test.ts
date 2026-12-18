@@ -2,6 +2,7 @@ import {afterEach, describe, expect, it, vi} from "vitest";
 import {initTheme, ToolExecutionComponent, type ToolRenderers} from "@earendil-works/pi-coding-agent";
 import {Container, Spacer, Text, getCapabilities, setCapabilities, stripTerminalSequences, type Component} from "@earendil-works/pi-tui";
 import {png} from "./fixtures/png.js";
+import {recoverActivityBody} from "../src/codemode/activity-body.js";
 import {inlineNativeToolBody} from "../src/native-tool-body.js";
 
 initTheme();
@@ -62,20 +63,28 @@ describe("native tool body mounting", () => {
     expect(body.render(80)).toEqual(before);
   });
 
-  it("preserves unknown/replaced root chrome and refuses stale input until a new paint", () => {
-    const native = host(), body = inlineNativeToolBody(native, native);
-    body.render(80);
+  it("leaves stale wheels to Pi and keeps a rejected press off the replacement after repaint", () => {
+    const native = host({renderCall: () => new Text("FIRST\nSECOND", 0, 0)});
+    const body = inlineNativeToolBody(native, native);
+    const parent = new Container();
+    parent.addChild(body);
+    expect(parent.render(80).length).toBeGreaterThan(1);
     const clicked = vi.fn(), replacement: Component[] = [new Spacer(1), {
       render: () => ["FOREIGN"], invalidate() {}, handleMouse: clicked,
     }];
     native.children = replacement;
     expect(body.children).toBe(replacement);
-    body.handleMouse?.({type: "click", button: "left", x: 0, y: 1, width: 80, height: 2,
-      screenX: 0, screenY: 1, shift: false, alt: false, ctrl: false});
+    const point = {x: 0, y: 1, width: 80, height: 2, screenX: 0, screenY: 1, shift: false, alt: false, ctrl: false};
+    expect(body.handleMouse?.({...point, type: "wheel", button: "none", wheelDelta: -1})).toBeUndefined();
+    const click = {...point, type: "click", button: "left"} as const;
+    body.handleMouse?.(click);
+    const press = parent.handleMouse({...click, type: "press"});
+    expect(press?.handled).toBe(true);
+    expect(parent.render(80)).toEqual(["", "FOREIGN"]);
+    press!.target.component.handleMouse?.({...click, type: "release"});
+    press!.target.component.handleMouse?.(click);
     expect(clicked).not.toHaveBeenCalled();
-    expect(body.render(80)).toEqual(["", "FOREIGN"]);
-    body.handleMouse?.({type: "click", button: "left", x: 0, y: 1, width: 80, height: 2,
-      screenX: 0, screenY: 1, shift: false, alt: false, ctrl: false});
+    body.handleMouse?.(click);
     expect(clicked).toHaveBeenCalledOnce();
   });
 
@@ -115,5 +124,53 @@ describe("native tool body mounting", () => {
     native.updateResult({content: [], isError: false});
     const body = inlineNativeToolBody(native, native);
     expect(body.render(80)).toEqual([]); expect(body.children).toEqual([]);
+  });
+});
+
+describe("activity body mouse recovery", () => {
+  const point = {x: 0, y: 0, width: 80, height: 1, screenX: 0, screenY: 0, shift: false, alt: false, ctrl: false};
+  const wheel = {...point, type: "wheel", button: "none", wheelDelta: -2} as const;
+
+  function mounted(handleMouse: NonNullable<Component["handleMouse"]>) {
+    const fallback = vi.fn(() => ({handled: true}));
+    const body = recoverActivityBody({
+      mounts: [handleMouse, fallback].map(handler => () => ({
+        children: [], render: () => ["BODY"], invalidate() {}, setExpanded() {}, appearance() {}, handleMouse: handler,
+      })),
+      expanded: true, owned: () => true, status: () => undefined, invalidate() {}, selectionFailed: false,
+      appearance: {outputPad: 0, showImages: true, imageWidthCells: 80},
+    });
+    const parent = new Container();
+    parent.addChild(body);
+    parent.render(80);
+    return {body, parent, fallback};
+  }
+
+  it("allows viewport scrolling before delivery but not after a wheel handler fails", () => {
+    const handler = vi.fn(() => { throw Error("after scrolling"); });
+    const {body, parent, fallback} = mounted(handler);
+    body.suspend(true);
+    expect(parent.handleMouse(wheel)).toBeUndefined();
+    expect(handler).not.toHaveBeenCalled();
+    body.suspend(false);
+    expect(parent.handleMouse(wheel)?.handled).toBe(true);
+    expect(handler).toHaveBeenCalledOnce();
+    parent.render(80);
+    expect(fallback).not.toHaveBeenCalled();
+    expect(parent.handleMouse(wheel)?.handled).toBe(true);
+    expect(fallback).toHaveBeenCalledOnce();
+  });
+
+  it("does not complete a failed press on the fallback body", () => {
+    const {parent, fallback} = mounted(() => { throw Error("during press"); });
+    const click = {...point, type: "click", button: "left"} as const;
+    const press = parent.handleMouse({...click, type: "press"});
+    expect(press?.handled).toBe(true);
+    parent.render(80);
+    press!.target.component.handleMouse?.({...click, type: "release"});
+    press!.target.component.handleMouse?.(click);
+    expect(fallback).not.toHaveBeenCalled();
+    parent.handleMouse(click);
+    expect(fallback).toHaveBeenCalledOnce();
   });
 });

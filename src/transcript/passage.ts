@@ -79,7 +79,8 @@ function firstContent(paint: Paint, i: number, start: number, end: number): numb
   return undefined;
 }
 
-interface Layout {
+export interface PassageLayout {
+  readonly geometry?: readonly ReturnType<typeof messagePaint>[];
   readonly paint: Paint;
   readonly start: number;
   readonly documentHeight: number;
@@ -100,7 +101,7 @@ export function observePassageLayout(document: Component, chat: Component) {
     });
   }
 
-  function current(): Layout | undefined {
+  function current(): PassageLayout | undefined {
     if (flat && (flat.parent !== Reflect.get(document, "mouseLayout") || flat.inner !== Reflect.get(chat, "mouseLayout"))) return;
     const parent = flat ? flatPaint(flat.parent, flat.lines, 0, flat.lines.length) : lastPaint(document);
     if (!parent) return;
@@ -115,6 +116,15 @@ export function observePassageLayout(document: Component, chat: Component) {
 
   return {
     current,
+    snapshot(): Pick<PassageLayout, "paint" | "geometry"> | undefined {
+      // A later document sibling may measure chat at a different width before
+      // the document returns. Only its slot offset comes from the parent.
+      const paint = lastPaint(chat);
+      if (!paint || !("parts" in paint)) return;
+      const geometry = paint.children.map((child, i) => messagePaint(child, paint.width, height(paint, i)));
+      return {geometry, paint: {...paint, children: paint.children.slice(), parts: paint.parts.slice(),
+        ...(paint.heights && {heights: paint.heights.slice()}), ...(paint.offsets && {offsets: paint.offsets.slice()})}};
+    },
     reset() { flat = undefined; },
     release() {
       active = false;
@@ -145,7 +155,7 @@ export function* uniquePassageLines(paint: Paint, lines: readonly PassageLine[])
   }
 }
 
-export function capturePassage(frame: Layout | undefined, top: number, rows: number): Passage | undefined {
+export function capturePassage(frame: PassageLayout | undefined, top: number, rows: number): Passage | undefined {
   if (!frame) return;
   const { paint, start } = frame;
   const lines: PassageLine[] = [];
@@ -166,7 +176,7 @@ export function capturePassage(frame: Layout | undefined, top: number, rows: num
     if (h && y + h > top && readable(child)) {
       const line = firstContent(paint, i, Math.max(0, top - y), Math.min(h, bottom - y));
       if (line !== undefined) {
-        const geometry = messagePaint(child, paint.width, h);
+        const geometry = frame.geometry ? frame.geometry[i] : messagePaint(child, paint.width, h);
         const nativeLine = geometry ? nativeMessageLine(geometry, line) : line;
         if (nativeLine !== undefined) lines.push({ child, row: y + line - top, line, atStart: y >= top,
           nativeLine, innerWidth: paint.width - (geometry?.columns ?? 0) });
@@ -178,13 +188,13 @@ export function capturePassage(frame: Layout | undefined, top: number, rows: num
   return unique.length ? { width: paint.width, lines: unique } : undefined;
 }
 
-export function locatePassage(frame: Layout | undefined, passage: Passage, rows: number): number | undefined {
+export function locatePassage(frame: PassageLayout | undefined, passage: Passage, rows: number): number | undefined {
   if (!frame || frame.paint.width !== passage.width) return;
   const { paint, start } = frame;
   for (const {line: saved, index: i} of uniquePassageLines(paint, passage.lines)) {
     const h = height(paint, i);
     if (!h) continue;
-    const geometry = messagePaint(saved.child, paint.width, h);
+    const geometry = frame.geometry ? frame.geometry[i] : messagePaint(saved.child, paint.width, h);
     let line: number | undefined;
     if (saved.innerWidth === paint.width - (geometry?.columns ?? 0)) {
       line = saved.nativeLine - (geometry?.top ?? 0);

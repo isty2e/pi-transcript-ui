@@ -9,7 +9,7 @@ model {
       description 'A normalized observation scoped to the session and the exact Pi source passed to the mount call. Custom entries carry their recorded ID; custom messages are bound by the supplied object, without inferring a recorded ID. Heading, checkpoint link and renderer body are separate.'
     }
     noticeRow = projection 'Ordinary notice row' {
-      description 'A source heading and known status as an unboxed line in the original slot. Opening uses the original Pi component and its existing controls.'
+      description 'One mounted Pi component. Its requested expansion can differ from the visible card when the renderer folds itself. A source heading can replace the renderer’s folded caption. The body keeps its native controls. See input-reopen for individual and bulk commands in Pi-Bolt fullscreen.'
     }
     checkpointReference = fact 'Recorded checkpoint notice reference' {
       description 'The codex-native-compaction-display format supplies a compactionEntryId. The placement adapter resolves it against a mounted checkpoint in the same session; provider route is not part of the link.'

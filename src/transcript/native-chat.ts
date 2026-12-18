@@ -1,5 +1,6 @@
-import { Spacer, type Component } from "@earendil-works/pi-tui";
-import { boltMessageRendering } from "../bolt-message-render.ts";
+import { Container, Spacer, type Component } from "@earendil-works/pi-tui";
+import { boltMessageRendering, type BoltLiveLines } from "../bolt-message-render.ts";
+import { attachOutput } from "./pointer/screen.ts";
 import { isRecord } from "../intent.ts";
 import { consumeMouse } from "../navigation.ts";
 import { NativeMethods, propertyDescriptor } from "./hooks.ts";
@@ -34,6 +35,7 @@ export interface WindowedChat extends ChatContainer {
   readonly mountedChildren: Component[];
   readonly isHoldingBack: boolean;
   readonly childCount: number;
+  renderedChildHeight?(child: Component, index: number, width: number): number | undefined;
   addDeferredChild(create: Factory): void;
   materialize(row: Component | Factory): Component;
 }
@@ -236,11 +238,12 @@ export class UnsupportedTranscriptContainerError extends Error {
 
 interface ChatPresentation {
   active(): boolean;
-  mounted(child: Component): void;
+  mounted(child: Component, replacement?: () => Component | undefined): void;
   materialized(child: Component): void;
   measure(child: Component, width: number): number;
   windowMoved(): void;
   slot(child: Component): Component;
+  sourceOf(child: Component): Component;
   removed(child: Component): void;
   clear(nativeClear: () => void): void;
   project(): void;
@@ -277,74 +280,95 @@ export function captureChat(root: unknown, previous?: WindowedChat) {
   replays.get(container)?.release();
 
   const canWrapDraw = canWrapRender(container);
+  const host = canWrapDraw && supportsWindow(container) ? container : undefined;
   const originalAdd = container.addChild;
   const originalRemove = container.removeChild;
   const originalClear = container.clear;
   const originalRender = container.render;
   const originalMouse = container.handleMouse;
   const mouseDescriptor = propertyDescriptor(container, "handleMouse");
-  const methods = new NativeMethods(container, ["addChild", "addDeferredChild", "materialize",
+  const methods = new NativeMethods(container, ["addChild", "addDeferredChild", "materialize", "ensureRowsFromEnd",
     "replaceMountedChild", "removeChild", "clear", "render", "handleMouse"], true);
   const publishesOnDraw = (): boolean => canWrapDraw && Object.getOwnPropertyDescriptor(container, "render")?.value === render;
 
   let view: ChatPresentation;
   let drawing = false;
   let failedPlacement = 0;
-  let activityFrame = 0, paintedActivityFrame = -1;
-  // Keep the stable array returned by Pi-Bolt, not a second copy of the document.
-  let paintedChat: { width: number; lines: readonly string[]; relocated: boolean } | undefined;
+  let activityFrame = 0;
+  let paintedChat: ReturnType<typeof measure> | undefined;
+  let output: ReturnType<typeof attachOutput> | undefined;
 
-  function layout(this: ChatContainer, width: number) {
-    if (view.active()) view.project();
-    const wasDrawing = drawing;
+  // While Pi measures a popped prefix entry it is in neither list. A tool read
+  // must not reconcile that temporary absence as removal of the tool.
+  function preparing<T>(action: () => T): T {
+    const previous = drawing;
     drawing = true;
-    try {
-      const frame = activityFrame;
-      const host = windows.get(this)?.chat, before = host?.prefix.length;
-      const lines = originalRender.call(this, width);
-      if (host && before !== host.prefix.length && view.active()) view.windowMoved();
-      return { frame, lines };
-    } finally {
-      drawing = wasDrawing;
-    }
+    try { return action(); } finally { drawing = previous; }
+  }
+
+  function layout<T>(chat: ChatContainer, paint: (frame: number) => T): T {
+    // Each rejected shared Call retires one binding. Recompute any affected
+    // earlier headings before publishing the enclosing transcript.
+    let start: number, result: T;
+    do {
+      start = failedPlacement;
+      if (view.active()) view.project();
+      result = preparing(() => {
+        const window = windows.get(chat)?.chat, before = window?.prefix.length;
+        const output = paint(activityFrame);
+        if (window && before !== window.prefix.length && view.active()) view.windowMoved();
+        return output;
+      });
+    } while (start !== failedPlacement && view.active());
+    return result;
+  }
+
+  function measure(chat: ChatContainer, width: number) {
+    return layout(chat, frame => ({frame, width, lines: originalRender.call(chat, width),
+      first: host?.mountedRows[0], relocated: false}));
   }
 
   const render = function (this: ChatContainer, width: number): readonly string[] {
-    // Each rejected shared Call retires one binding. Recompute any affected
-    // earlier headings before publishing the enclosing transcript.
-    let start = failedPlacement;
-    let result = layout.call(this, width);
-    while (start !== failedPlacement && view.active()) {
-      start = failedPlacement;
-      result = layout.call(this, width);
-    }
-    const { frame, lines } = result;
-    paintedActivityFrame = frame;
-    if (view.active() && methods.has("replaceMountedChild")) paintedChat = { width, lines, relocated: false };
-    return lines;
+    const result = measure(this, width);
+    if (view.active() && methods.has("handleMouse")) paintedChat = result;
+    return result.lines;
   };
   const mouse: NonNullable<ChatContainer["handleMouse"]> = function (this: ChatContainer, event) {
-    // Pi hit-tests the last layout. A click can reach it after an idle copy but before the requested redraw.
-    const paint = paintedChat;
-    if (view.active() && paint?.relocated) {
+    if (!view.active() || !publishesOnDraw()) return originalMouse?.call(this, event);
+    let paint = paintedChat;
+    // Without its cached heights Pi-Bolt measures new children during hit testing. Query the
+    // first child of the paint, not today's first child, so an idle copy doesn't look like a reset.
+    if (!paint || paint.width !== event.width || (typeof host?.renderedChildHeight === "function" &&
+        (!paint.first || host.renderedChildHeight(paint.first, 0, paint.width) === undefined))) {
+      view.requestRender();
+      return consumeMouse(event);
+    }
+
+    // Pi hit-tests the last paint. Let each row check its own geometry: an append elsewhere
+    // must not steal a widget's wheel or force a synchronous chat layout on every movement.
+    if (event.type === "wheel" || event.type === "move") return originalMouse?.call(this, event);
+
+    if (paint.relocated) {
       const { width, lines } = paint;
-      const current = width === event.width ? layout.call(this, width) : undefined;
-      if (paint !== paintedChat || !current || current.lines.length !== lines.length || current.lines.some((line, i) => line !== lines[i])) {
+      const current = measure(this, width);
+      if (paint !== paintedChat || current.lines.length !== lines.length || current.lines.some((line, i) => line !== lines[i])) {
+        // The comparison replaced Pi's hit map without displaying the new rows.
+        if (paint === paintedChat) paintedChat = undefined;
         view.requestRender();
         return consumeMouse(event);
       }
-      paintedActivityFrame = current.frame;
-      paint.relocated = false;
+      paintedChat = paint = current;
     }
-    if (view.active() && view.tracksActivity()) {
+    if (view.tracksActivity()) {
       view.project();
-      if (paintedActivityFrame !== activityFrame) { view.requestRender(); return consumeMouse(event); }
+      if (paint.frame !== activityFrame) { view.requestRender(); return consumeMouse(event); }
     }
     return originalMouse?.call(this, event);
   };
 
   return {
     container, canWrapDraw, publishesOnDraw,
+    retireOutput<T>(run: () => T) { return output ? output.retire(run) : run(); },
     get drawing() { return drawing; },
     activityChanged() { activityFrame++; },
     placementFailed() { failedPlacement++; activityFrame++; },
@@ -352,9 +376,15 @@ export function captureChat(root: unknown, previous?: WindowedChat) {
       view = presentation;
       const replace = propertyDescriptor(container, "replaceMountedChild");
       const originalReplace: unknown = replace?.value;
-      const host = canWrapDraw && supportsWindow(container) ? container : undefined;
       if (host) {
         const defer = host.addDeferredChild, materialize = host.materialize;
+        const prepare = propertyDescriptor(host, "ensureRowsFromEnd");
+        const ensure: unknown = prepare?.value;
+        if (prepare?.writable && typeof ensure === "function" && !Object.hasOwn(host, "ensureRowsFromEnd")) {
+          methods.install("ensureRowsFromEnd", function (this: WindowedChat, ...args: unknown[]) {
+            return preparing(() => Reflect.apply(ensure, this, args));
+          });
+        }
         methods.install("addDeferredChild", function (this: WindowedChat, create: Factory) {
           const window = windows.get(this);
           if (!window || window.addingMessage) return defer.call(this, create);
@@ -391,11 +421,31 @@ export function captureChat(root: unknown, previous?: WindowedChat) {
         });
       });
       if (canWrapDraw) methods.install("render", render);
+      if (host && boltMessageRendering && originalRender === Container.prototype.render &&
+          Reflect.get(host, "renderShared") === Reflect.get(Container.prototype, "renderShared")) {
+        const live = Reflect.get(host, "renderLiveChildren");
+        if (typeof live === "function" && !Object.hasOwn(host, "renderLiveChildren")) {
+          const active = () => view.active() && publishesOnDraw();
+          output = attachOutput(host, active, width => layout(host, () => live.call(host, width) as BoltLiveLines), view.sourceOf);
+          boltMessageRendering.markLive(render, function (width) {
+            return this === host && active() ? output?.render(width) : undefined;
+          });
+        }
+      }
       if (observesToolCopies && replace?.writable && typeof originalReplace === "function") {
         methods.install("replaceMountedChild", function (this: ChatContainer, index: number, child: Component) {
+          const prior = host?.mountedRows[index];
           originalReplace.call(this, index, child);
           if (paintedChat) paintedChat.relocated = true;
-          if (view.active()) view.mounted(child);
+          if (view.active()) view.mounted(child, () => {
+            if (!prior || !host || this !== host) return;
+            const rows = host.mountedRows, source = view.sourceOf(prior);
+            const oldSlot = view.slot(source), newSlot = view.slot(child);
+            if (rows.indexOf(child) !== index || rows.lastIndexOf(child) !== index ||
+                rows.includes(source) || oldSlot !== source && rows.includes(oldSlot) ||
+                newSlot !== child && rows.includes(newSlot)) return;
+            return source;
+          });
         });
       }
       if ((watchActivity || methods.has("replaceMountedChild")) && mouseDescriptor && "value" in mouseDescriptor &&
@@ -403,6 +453,8 @@ export function captureChat(root: unknown, previous?: WindowedChat) {
     },
     release() {
       paintedChat = undefined;
+      output?.release();
+      output = undefined;
       windows.delete(container);
       return methods.release();
     },

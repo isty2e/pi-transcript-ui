@@ -2,6 +2,7 @@ import type { CompactionEntry } from "@earendil-works/pi-coding-agent";
 import { parseSkillBlock, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, type Component, type MarkdownTheme } from "@earendil-works/pi-tui";
 import { hasBlockGap, isNativeBlockSpacer, type BlockSpacing } from "../block-boundary.ts";
+import { boltMessageRendering } from "../bolt-message-render.ts";
 import { isRecord } from "../intent.ts";
 import { entryNotice, messageNotice, noticeEnrichment, type Notice } from "../notices/source.ts";
 import { OrdinaryNoticeView } from "../notices/pi.ts";
@@ -201,6 +202,10 @@ export class CompactionAttachment {
     try {
       const view = OrdinaryNoticeView.forNative(native, heading, {
         isMounted: row => this.active && this.mode.sessionManager.getSessionId() === notice.sessionId && this.has(row),
+        fullscreen: () => {
+          const screen = this.mode.renderer;
+          return this.active && boltMessageRendering && isRecord(screen) && screen.mode === "fullscreen" ? screen : undefined;
+        },
         blockSpacing: this.blockSpacing,
         outputPad: () => this.mode.outputPad,
         requestRender: () => this.mode.ui.requestRender(),

@@ -1,7 +1,10 @@
 import type { Component } from "@earendil-works/pi-tui";
 import type { CodemodeScope } from "../codemode/view.ts";
+import { consumeMouse } from "../navigation.ts";
 import { chatTail, hasMessageWindow, isRun, isWindowMessage, orderedChat, projectChatSlots, type ChatContainer } from "./native-chat.ts";
 import { isTool, type NativeToolComponent } from "./native-tool.ts";
+import { takeContentTransfer } from "./pointer/compaction.ts";
+import { bindSurface, guard } from "./pointer/target.ts";
 import type { ToolCopy, ToolDecoration } from "./rows.ts";
 
 type OrderChange =
@@ -42,21 +45,32 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
       else source.setExpanded(value);
     };
     // Retain Pi's prototype and run its methods with the real private-field receiver.
+    let rendered: Component = source;
     const slot: NativeToolComponent = new Proxy(source, {
       get(target, key) {
         if (key === "setExpanded") return assign;
-        const scope = active() && scopes.get(target);
-        if (scope && (key === "render" || key === "invalidate" || key === "handleMouse" ||
-            key === "setOutputPad" || key === "children") && (scope.hasPromotedActivity || scope.items)) {
-          const value = Reflect.get(scope, key);
-          return typeof value === "function" ? value.bind(scope) : value;
-        }
-        const value = Reflect.get(target, key);
-        return typeof value === "function" && key !== "constructor" ? value.bind(target) : value;
+        const mounted = active();
+        // Pi's last paint can still contain a retired slot after its native tool was restored.
+        if (key === "handleMouse" && !mounted) return consumeMouse;
+        const scope = mounted && scopes.get(target);
+        const owner = scope && (key === "render" || key === "invalidate" || key === "handleMouse" ||
+          key === "setOutputPad" || key === "children") && (scope.hasPromotedActivity || scope.items) ? scope : target;
+        const value = Reflect.get(owner, key);
+        if (key === "render" && scope) return (width: number) => {
+          const lines = value.call(owner, width);
+          rendered = owner;
+          return lines;
+        };
+        return typeof value === "function" && key !== "constructor" ? value.bind(owner) : value;
       },
     });
     slots.set(source, slot);
     sources.set(slot, source);
+    bindSurface(slot, (width, height, capture) => {
+      const scope = scopes.get(source);
+      const owner = scope && rendered === scope ? scope : source;
+      return guard(capture.component(owner, width, height), () => active() && scopes.get(source) === scope, owner === source);
+    });
     const tail = chatTail(container);
     if (tail.at(-1) === source && orderPending) tail[tail.length - 1] = slot;
     else pendingProjection = true;
@@ -167,6 +181,7 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
       binding.target.selectionKey = prior.selectionKey;
       binding.setGroup(prior.group);
       binding.target.controlEpoch = prior.controlEpoch;
+      binding.target.childEpoch = prior.childEpoch;
       published.delete(prior.source);
       published.add(child);
     }
@@ -197,7 +212,17 @@ export function transcriptOrder(container: ChatContainer, decorations: ReadonlyM
       return changed && !sameWindowOrder(current);
     },
     get pending() { return orderPending || structureDirty; },
-    mounted() { orderPending = true; },
+    mounted(child: Component, replacement?: () => Component | undefined) {
+      orderPending = true;
+      // Only the first mount can establish succession. An append and removal
+      // can both happen before the next reconciliation sees the copy.
+      const tool = toolCopies.get(child);
+      const transfer = takeContentTransfer(child);
+      if (!tool && !transfer) return;
+      const previous = replacement?.();
+      if (tool && tool.source !== previous) toolCopies.delete(child);
+      if (previous) transfer?.(previous);
+    },
     invalidate() { structureDirty = true; },
     copied(copy: NativeToolComponent, prior: ToolCopy) { toolCopies.set(copy, prior); },
     scopeOf: (child: Component) => scopes.get(child),

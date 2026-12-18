@@ -16,6 +16,7 @@ likec4 start architecture
 | Code invocation domain | Ordered activity, parent identity, admitted terminal evidence, saved previews and Script output. |
 | Tool summary and grouping domain | Request provenance, result evidence, measurement and disclosure. |
 | Session decoration and settings domain | Checkpoints, purpose records and configuration. |
+| Fullscreen input: owners and handoffs | How Pi-Bolt routes a wheel or click, who receives release and what survives compaction. |
 | Lifecycle views | Follow a verified child, a saved preview, or an interactive attachment through its owners. |
 
 The component views distinguish public Pi APIs from host-internal seams and from observed records or flags. The domain views describe facts and projections, not additional processes, services, or session records.

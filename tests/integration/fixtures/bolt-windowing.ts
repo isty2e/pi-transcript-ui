@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AgentSessionRuntime, AssistantMessageComponent, InteractiveMode, ModelRuntime, SessionManager, SettingsManager, ToolExecutionComponent, VERSION,
+import { AgentSessionRuntime, AssistantMessageComponent, CustomMessageComponent, InteractiveMode, ModelRuntime,
+  SessionManager, SettingsManager, ToolExecutionComponent, VERSION,
   createAgentSessionFromServices, createAgentSessionServices, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Markdown, Text, stripTerminalSequences, type Component, type Terminal } from "@earendil-works/pi-tui";
+import { Box, Container, Markdown, MouseRegion, Text, TruncatedText, stripTerminalSequences, type Component,
+  type MouseRegionHandler, type Terminal } from "@earendil-works/pi-tui";
 import { compareSearchIndex } from "../../fixtures/search-index.js";
 import { defaultSettings, singleProfileSettings } from "../../../src/settings.js";
 
@@ -16,6 +18,7 @@ interface WindowedChat extends Component {
   followEnd(): void;
   clear(): void;
   addChild(child: Component): void;
+  removeChild(child: Component): void;
   addDeferredChild(create: () => Component): void;
   replaceMountedChild(index: number, child: Component): void;
 }
@@ -26,12 +29,14 @@ interface CompactableReply extends AssistantMessageComponent {
 }
 interface CompactableTool extends Component {
   readonly expanded: boolean;
+  setExpanded(expanded: boolean): void;
   compact(): boolean;
+  isCompacted?(): boolean;
   compactedCopy(): CompactableTool;
 }
 interface ModeFixture {
   readonly renderer: unknown;
-  readonly transcriptScrollView: { scrollToEnd(): void; scrollBy(lines: number): void };
+  readonly transcriptScrollView: { readonly scrollTop: number; scrollToEnd(): void; scrollBy(lines: number): void };
   toggleThinkingBlockVisibility(): void;
   readonly ui: { getFocusedComponent(): Component | null };
   handleEvent(event: Record<string, unknown>): Promise<void> | undefined;
@@ -49,6 +54,506 @@ interface ModeFixture {
 
 const viewport = { width: 100, height: 30 };
 const checkpoint = "Saved checkpoint summary";
+
+interface PointerScreen {
+  start(): void;
+  showOverlay(component: Component, options: {anchor: "top-right"; width: number}): {hide(): void};
+  renderNow(): void;
+  getScreenLines(): string[];
+  setWheelScrollLines(lines: number): void;
+  isFollowingOutput: boolean;
+  scrollToTop(): void;
+  resetTextSelection(): void;
+  selectionPressActive: boolean;
+  selectionAnchor?: object;
+  mousePressTarget?: object;
+  mouseCapture?: object;
+  lastComponentClick?: {timestamp: number};
+  lastClick?: {timestamp: number};
+  requestRender(): void;
+  getFocusedComponent(): Component | null;
+  setCopyOnSelect(enabled: boolean): void;
+  copySelection(text: string): Promise<boolean>;
+  openUrl(url: string): void;
+}
+
+function checkGestures(chat: WindowedChat, screen: PointerScreen, input: (data: string) => void) {
+  const history: string[] = [], copies: string[] = [], urls: string[] = [];
+  const {copySelection, openUrl} = screen;
+  screen.copySelection = async text => { copies.push(text); return true; };
+  screen.openUrl = url => { urls.push(url); };
+  screen.setCopyOnSelect(true);
+  const show = (body: Component) => {
+    chat.clear();
+    screen.resetTextSelection();
+    chat.addChild(body);
+    chat.addChild(new Text("Next selection", 0, 0));
+    screen.requestRender();
+    screen.renderNow();
+    const y = screen.getScreenLines().findIndex(line => line.includes("Action")) + 1;
+    assert.ok(y > 0);
+    return (end: "M" | "m", button = 0, dy = 0) => input("\x1b[<" + button + ";5;" + (y + dy) + end);
+  };
+  const label = () => new Text("Action label", 0, 0);
+  const button = (name: string) => new MouseRegion(label(), event => {
+    history.push(name + ":" + event.type);
+    return event.type === "click" ? {handled: true} : undefined;
+  });
+
+  try {
+    // Same screen and same newly inserted child. Only an accepted press
+    // lets the original parent finish without competing with the new child.
+    for (const direct of [true, false]) {
+      for (const interactive of [true, false]) {
+        const body = new Container();
+        body.addChild(interactive ? button("old") : label());
+        const send = show(new MouseRegion(body, event => {
+          history.push("parent:" + event.type);
+          return direct || event.type === "click" ? {handled: true} : undefined;
+        }));
+        send("M");
+        assert.equal(!!screen.mousePressTarget, direct);
+        assert.equal(screen.selectionPressActive, !direct);
+        history.length = 0;
+        body.clear();
+        body.addChild(button("new"));
+        screen.requestRender();
+        screen.renderNow();
+        send("m");
+        assert.deepEqual(history.splice(0), !direct ? [] :
+          interactive ? ["parent:release"] : ["parent:release", "parent:click"]);
+        assert.ok(!screen.mousePressTarget && !screen.selectionPressActive);
+      }
+    }
+
+    // The parent accepts the press, but its child claims the click. Direct
+    // dispatch must notify and focus inside the parent, not above it.
+    const stack = (name: string) => Object.assign(new Container(), {
+      handleInput() {}, onChildMouseHandled() { history.push(name); },
+    });
+    const inner = stack("inner"), outer = stack("outer");
+    inner.addChild(new MouseRegion(label(), event => event.type === "click" ? {focus: true} : undefined));
+    outer.addChild(new MouseRegion(inner, () => ({handled: true})));
+    const nested = show(outer);
+    nested("M"); nested("m");
+    assert.deepEqual(history.splice(0), ["outer", "inner"]);
+    assert.equal(screen.getFocusedComponent(), inner);
+
+    const self: Component = {render: () => ["Action"], invalidate() {}, handleMouse(event) {
+      if (event.type !== "press") history.push([event.type, event.x, event.y, event.width, event.height].join(":"));
+      return {handled: true, target: {component: self, originX: 2, originY: event.screenY, width: 18, height: 1}};
+    }};
+    const point = show(self);
+    point("M"); point("m");
+    assert.deepEqual(history.splice(0), ["release:2:0:18:1", "click:2:0:18:1"]);
+
+    const focus: Component = {render: () => [], invalidate() {}, handleInput() {}, handleMouse(event) {
+      if (event.type === "release" && fail) throw new Error("Release failed");
+      history.push([event.type, event.x, event.y, event.clickCount].join(":"));
+      return {handled: true};
+    }};
+    let fail = true;
+    const send = show(new MouseRegion(label(), event => ({
+      handled: true, capture: true, focus: true,
+      target: {component: focus, originX: 2, originY: event.screenY, width: 18, height: 1},
+    })));
+    send("M");
+    assert.equal(screen.getFocusedComponent(), focus);
+    send("m");
+    assert.equal(history.length, 0);
+    assert.ok(!screen.mousePressTarget && !screen.mouseCapture);
+    fail = false;
+    send("M"); send("m");
+    // Keep this pair inside Pi's double-click interval regardless of host load.
+    assert.ok(screen.lastComponentClick);
+    screen.lastComponentClick.timestamp = Infinity;
+    send("M"); send("m");
+    assert.deepEqual(history.splice(0), ["release:2:0:", "click:2:0:1", "release:2:0:", "click:2:0:2"]);
+    send("M"); send("M", 32, 1); send("m");
+    assert.deepEqual(history.splice(0), ["drag:2:1:", "release:2:0:"]);
+
+    for (const direct of [false, true]) {
+      const pair = new Container();
+      pair.addChild(new MouseRegion(label(), event => {
+        history.push("A:" + event.type);
+        return direct ? {handled: true} : undefined;
+      }));
+      pair.addChild(new MouseRegion(label(), event => {
+        history.push("B:" + event.type);
+        return {capture: event.type === "wheel", handled: true};
+      }));
+      const act = show(pair);
+      act("M");
+      act("M", 64, 1);
+      assert.ok(screen.mouseCapture && !screen.selectionPressActive);
+      act("m");
+      assert.deepEqual(history.splice(0), ["A:press", "B:wheel", "B:release"]);
+      assert.ok(!screen.mousePressTarget && !screen.mouseCapture);
+    }
+
+    // A secondary button that Pi ignores cannot retire the left selection.
+    const secondary = show(button("left"));
+    secondary("M");
+    const anchor = screen.selectionAnchor;
+    secondary("M", 2, 1); secondary("m", 2, 1);
+    assert.ok(screen.selectionPressActive && anchor === screen.selectionAnchor);
+    secondary("m");
+    assert.deepEqual(history.splice(0), ["left:press", "left:release", "left:click"]);
+
+    // A wheel can take the next release before Pi installs the press,
+    // including when an older click is still on the stack.
+    for (const {insideClick, wheelOn, capture, secondary} of [
+      {insideClick: false, wheelOn: "focus", capture: false},
+      {insideClick: false, wheelOn: "focus", capture: true},
+      {insideClick: true, wheelOn: "press", capture: true},
+      {insideClick: true, wheelOn: "press", capture: true, secondary: true},
+      {insideClick: true, wheelOn: "focus", capture: true},
+    ]) {
+      const pair = new Container();
+      const first = Object.assign(new MouseRegion(label(), event => {
+        history.push("old:" + event.type);
+        if (event.type === "press" && wheelOn === "press") {
+          // Pi ignores the right button on the text below the controls.
+          if (secondary) { act("M", 2, 3); act("m", 2, 3); }
+          act("M", 64, 1);
+        }
+        return {handled: true, focus: wheelOn === "focus", capture};
+      }), {handleInput() {}});
+      let focused = false;
+      Object.defineProperty(first, "focused", {get: () => focused, set(value) {
+        if (value && !focused) { focused = true; act("M", 64, 1); }
+      }});
+      pair.addChild(first);
+      pair.addChild(new MouseRegion(label(), event => {
+        history.push("new:" + event.type);
+        return {handled: true, capture: event.type === "wheel"};
+      }));
+      if (insideClick) pair.addChild(new MouseRegion(label(), event => {
+        if (event.type !== "click") return;
+        act("M");
+        return {handled: true};
+      }));
+      const act = show(pair);
+      if (insideClick) { act("M", 0, 2); act("m", 0, 2); }
+      else act("M");
+      assert.ok(screen.mouseCapture && !screen.selectionPressActive);
+      act("m");
+      assert.deepEqual(history.splice(0), ["old:press", "new:wheel", "new:release"]);
+      assert.ok(!screen.mouseCapture && !screen.mousePressTarget);
+    }
+
+    // Release can arrive before Pi installs a selection, target or capture.
+    for (const releaseOn of ["press", "focus"]) {
+      const code = releaseOn === "press" ? 0 : 2;
+      const region = Object.assign(new MouseRegion(label(), event => {
+        history.push(event.type);
+        if (event.type !== "press") return;
+        if (releaseOn === "focus") return {handled: true, focus: true, capture: true};
+        act("m", code);
+      }), {handleInput() {}});
+      let released = false;
+      Object.defineProperty(region, "focused", {set(value) {
+        if (value && !released) { released = true; history.push("focus"); act("m", code); }
+      }});
+      const act = show(region);
+      act("M", code);
+      assert.deepEqual(history.splice(0), releaseOn === "press" ? ["press"] : ["press", "focus"]);
+      assert.ok(!screen.selectionPressActive && !screen.mousePressTarget && !screen.mouseCapture, releaseOn);
+    }
+
+    // Before Pi finishes the old release its selection is still active.
+    // Releasing the new press over the old cell must not fire it again.
+    const overlap = new Container();
+    let started = false;
+    overlap.addChild(new MouseRegion(label(), event => {
+      history.push("old:" + event.type);
+      if (event.type === "release" && !started) {
+        started = true;
+        overlapInput("M", 0, 1);
+      }
+      return undefined;
+    }));
+    overlap.addChild(new MouseRegion(label(), event => {
+      history.push("new:" + event.type);
+      if (event.type === "press") overlapInput("m");
+      return undefined;
+    }));
+    const overlapInput = show(overlap);
+    overlapInput("M"); overlapInput("m");
+    assert.deepEqual(history.splice(0), ["old:press", "old:release", "new:press"]);
+    assert.ok(!screen.selectionPressActive && !screen.mousePressTarget);
+
+    const overlay = (handler: MouseRegionHandler) => {
+      const region = new MouseRegion(new Text("Overlay", 0, 0), handler);
+      const pane = screen.showOverlay(region, {anchor: "top-right", width: 12});
+      screen.renderNow();
+      const lines = screen.getScreenLines().map(line => stripTerminalSequences(line));
+      const row = lines.findIndex(line => line.includes("Overlay"));
+      assert.ok(row >= 0);
+      const point = "\x1b[<0;" + (lines[row]!.indexOf("Overlay") + 1) + ";" + (row + 1);
+      return {hide: () => pane.hide(), send: (end: "M" | "m") => input(point + end)};
+    };
+
+    // Both the press and its interruption stay on the overlay. The
+    // selection they cancel is the only link to the transcript.
+    for (const interrupt of ["release", "blur"]) {
+      const left = show(button("left"));
+      left("M");
+      assert.ok(screen.selectionPressActive);
+      const pane = overlay(event => {
+        if (event.type !== "press") return;
+        if (interrupt === "release") { pane.send("m"); return; }
+        input("\x1b[O");
+        return {handled: true, capture: true};
+      });
+      pane.send("M");
+      assert.deepEqual(history.splice(0), ["left:press"]);
+      assert.ok(!screen.selectionPressActive && !screen.mousePressTarget && !screen.mouseCapture, interrupt);
+      pane.hide();
+    }
+
+    // A closing native overlay can start a new transcript gesture. Pi can
+    // still try to start, finish or clear selection for the old event.
+    for (const exit of ["press", "release", "click"]) {
+      const act = show(new MouseRegion(label(), event => {
+        history.push(event.type);
+        if (event.type === "wheel") return {capture: true, handled: true};
+        if (event.type === "click") return {handled: true};
+      }));
+      const pane = overlay(event => {
+        if (event.type !== exit) return;
+        pane.hide();
+        screen.renderNow();
+        if (exit === "press") { act("M", 64); act("m"); }
+        else act("M");
+        if (exit === "click") return {handled: true};
+      });
+      pane.send("M");
+      if (exit !== "press") { pane.send("m"); act("m"); }
+      assert.deepEqual(history.splice(0), exit === "press" ? ["wheel", "release"] : ["press", "release", "click"], exit);
+      assert.ok(!screen.selectionPressActive && !screen.mousePressTarget && !screen.mouseCapture, exit);
+    }
+
+    // Blur cancels work in progress. A fresh press after blur still has
+    // its own release, even when Pi finishes an older direct release next.
+    for (const [order, expected] of [
+      ["press then blur", ["press", "blur"]],
+      ["blur", ["blur"]],
+      ["blur then press", ["blur", "press", "release", "click"]],
+    ] as const) {
+      const pair = new Container();
+      const first = Object.assign(new MouseRegion(label(), event => {
+        if (order === "press then blur") {
+          if (event.type !== "click") return;
+          act("M", 0, 1);
+        } else if (event.type !== "release") return {handled: true};
+        history.push("blur");
+        input("\x1b[O");
+        if (order === "blur then press") act("M", 0, 1);
+        return {handled: true, focus: true, capture: true};
+      }), {handleInput() {}});
+      pair.addChild(first);
+      pair.addChild(new MouseRegion(label(), event => {
+        history.push(event.type);
+        return {handled: true};
+      }));
+      const act = show(pair);
+      act("M"); act("m");
+      assert.notEqual(screen.getFocusedComponent(), first, order);
+      assert.ok(!screen.mouseCapture, order);
+      if (order !== "blur") act("m", 0, 1);
+      assert.deepEqual(history.splice(0), expected, order);
+      assert.ok(!screen.mousePressTarget && !screen.mouseCapture);
+    }
+
+    // A click starts C. A wheel then takes capture B. B survives the
+    // outer click only if C still owes a release.
+    for (const stillDown of [false, true]) {
+      const body = new Container();
+      body.addChild(new MouseRegion(label(), event => {
+        if (event.type !== "click") return;
+        act("M", 0, 1);
+        assert.ok(screen.selectionPressActive);
+        if (!stillDown) act("m", 0, 1);
+        act("M", 64, 2);
+        return {handled: true};
+      }));
+      body.addChild(new Text("Selection C", 0, 0));
+      body.addChild(new MouseRegion(label(), event => {
+        history.push("B:" + event.type);
+        return {handled: true, capture: event.type === "wheel"};
+      }));
+      const act = show(body);
+      act("M"); act("m");
+      assert.equal(!!screen.mouseCapture, stillDown);
+      assert.ok(!screen.selectionPressActive);
+      if (stillDown) act("m", 0, 1);
+      assert.deepEqual(history.splice(0), stillDown ? ["B:wheel", "B:release"] : ["B:wheel"]);
+      assert.ok(!screen.mouseCapture && !screen.mousePressTarget);
+    }
+
+    for (const interrupt of ["drag", "release", "click", "claim", "reenter", "none"]) {
+      const act = show(new MouseRegion(label(), event => {
+        history.push(event.type);
+        if (event.type === interrupt) throw new Error("Failed " + interrupt);
+        if (event.type === "release" && interrupt === "claim") return {handled: true, render: false};
+        if (event.type === "click" && interrupt === "reenter") act("M", 0, 1);
+        return event.type === "click" ? {handled: true} : undefined;
+      }));
+      act("M");
+      if (interrupt === "drag") act("M", 32);
+      act("m");
+      const click = ["click", "reenter", "none"].includes(interrupt);
+      assert.deepEqual(history.splice(0), ["press", interrupt === "drag" ? "drag" : "release", ...(click ? ["click"] : [])]);
+      assert.equal(screen.selectionPressActive, interrupt === "reenter");
+      if (interrupt !== "reenter") act("M", 0, 1);
+      assert.ok(screen.selectionPressActive);
+      act("M", 32);
+      act("m");
+      assert.ok(copies.pop()?.includes("Next"), "The next selection must finish and copy");
+      assert.equal(copies.length, 0);
+    }
+
+    const hit = show(new MouseRegion(label(), event => {
+      if (event.type === "press") hit("M", 0, 1);
+      return {handled: true};
+    }));
+    hit("M");
+    assert.ok(screen.selectionPressActive && !screen.mousePressTarget);
+    hit("m", 0, 1);
+    assert.ok(!screen.selectionPressActive && !screen.mousePressTarget);
+    const select = show(label());
+    select("M"); select("m");
+    assert.ok(screen.lastClick);
+    screen.lastClick.timestamp = Infinity;
+    select("M"); select("m");
+    assert.deepEqual(copies.splice(0), ["Action"]);
+
+    const link = new Text("\x1b]8;;https://example.invalid/\x07Action link\x1b]8;;\x07", 0, 0);
+    const follow = show(new MouseRegion(link, event => {
+      history.push(event.type);
+      return undefined;
+    }));
+    follow("M"); follow("m");
+    assert.deepEqual(urls, ["https://example.invalid/"]);
+    assert.deepEqual(history, ["press", "release"]);
+  } finally {
+    screen.copySelection = copySelection;
+    screen.openUrl = openUrl;
+    screen.setCopyOnSelect(false);
+    screen.resetTextSelection();
+  }
+}
+
+function checkComposition(chat: WindowedChat, screen: PointerScreen, input: (data: string) => void) {
+  const actions: string[] = [];
+  const tail = new Text("Tail", 0, 0);
+  const press = () => {
+    const y = screen.getScreenLines().findIndex(line => line.includes("Action")) + 1;
+    assert.ok(y > 0);
+    for (const end of ["M", "m"]) input("\x1b[<0;7;" + y + end);
+  };
+  const refresh = () => { screen.requestRender(); screen.renderNow(); };
+  const panel = new Container();
+  panel.addChild(new MouseRegion(new Text("Action " + "x".repeat(73), 0, 0), event => {
+    if (event.type === "click") actions.push("height:" + event.height);
+    return {handled: true};
+  }));
+  chat.clear();
+  chat.addChild(panel);
+  chat.addChild(tail);
+  refresh();
+  assert.ok(panel.render(70).length > 1);
+  press();
+  tail.setText("New tail");
+  refresh();
+  press();
+  assert.deepEqual(actions.splice(0), ["height:1", "height:1"]);
+
+  // A render can replace a button without changing the parent's live lines.
+  let sequence = 0;
+  const buttons = new Container();
+  const action = new MouseRegion({
+    render() {
+      const id = ++sequence;
+      Reflect.set(action, "onMouse", (event: {type: string}) => {
+        if (event.type === "click") actions.push("button:" + id);
+        return {handled: true};
+      });
+      return ["Action"];
+    },
+    invalidate() {},
+  }, () => undefined);
+  buttons.addChild(action);
+  chat.clear();
+  chat.addChild(new MouseRegion(buttons, () => undefined));
+  chat.addChild(tail);
+  refresh();
+  const old = sequence;
+  buttons.render(70);
+  press();
+  assert.equal(actions.length, 0, "A standalone render cannot publish the replacement");
+  refresh();
+  assert.ok(sequence > old);
+  const painted = sequence;
+  press();
+  assert.deepEqual(actions.splice(0), ["button:" + painted]);
+  assert.equal(sequence, painted, "Targeting must not render the button");
+
+  // Custom placement cannot borrow Container's recursive hit test. A
+  // passive subtree still leaves the outer action available.
+  class Custom extends Container {
+    override render(width: number) { return [...super.render(width)].reverse(); }
+  }
+  const custom = new Custom();
+  custom.addChild(new Text("Action", 0, 0));
+  chat.clear();
+  chat.addChild(new MouseRegion(custom, event => {
+    if (event.type === "press") return;
+    actions.push("outer:" + event.type);
+    return {handled: event.type !== "release"};
+  }));
+  refresh();
+  press();
+  assert.deepEqual(actions.splice(0), ["outer:release", "outer:click"]);
+  custom.addChild(new MouseRegion(new Text("Action", 0, 0), event => {
+    actions.push("inner:" + event.type);
+    return {handled: true};
+  }));
+  refresh();
+  press();
+  const first = screen.getScreenLines().findIndex(line => line.includes("Action")) + 1;
+  input("\x1b[<64;7;" + first + "M");
+  assert.deepEqual(actions.splice(0), ["outer:wheel"]);
+
+  // Own children shadow Pi's internal list; neither a thrown notification
+  // nor a retired button takes away the independent region's wheel claim.
+  const stack = new Container(), box = new Box(2, 1);
+  const dispatch = new MouseRegion(new Text("Action", 0, 0), event => {
+    actions.push("child:" + event.type);
+    return undefined;
+  });
+  Object.defineProperty(box, "children", {value: [dispatch], configurable: true});
+  const region = new MouseRegion(box, event => {
+    actions.push([event.type, event.x, event.y].join(":"));
+    return {handled: true};
+  });
+  Object.defineProperty(stack, "children", {value: [region], configurable: true});
+  Object.assign(stack, {onChildMouseHandled() { actions.push("notified"); throw new Error("Notification failed"); }});
+  chat.clear();
+  chat.addChild(stack);
+  refresh();
+  const at = screen.getScreenLines().findIndex(line => line.includes("Action")) + 1;
+  assert.ok(at > 0);
+  const wheel = "\x1b[<64;7;" + at + "M";
+  input(wheel);
+  box.children[0] = new MouseRegion(new Text("Action", 0, 0), () => {
+    actions.push("replacement");
+    return {handled: true};
+  });
+  input(wheel);
+  assert.deepEqual(actions, ["child:wheel", "wheel:6:1", "notified", "wheel:6:1", "notified"]);
+}
 
 async function checkReading(mode: ModeFixture, created: () => number, use: (name: string) => Promise<void>) {
   const chat = mode.chatContainer;
@@ -235,7 +740,170 @@ async function checkReading(mode: ModeFixture, created: () => number, use: (name
   assert.equal(search.index.search, nativeLookup, "Closing search must restore the native operation");
 }
 
-async function checkWindowing(directory: string, scenario: TuiMode | "reading" | "reused"): Promise<void> {
+function noticeCases() {
+  const builds: string[] = [], clicks: string[] = [];
+  let onClose: (() => void) | undefined;
+  let activation: "decline" | "handle" | "expose" = "decline";
+  let supply: "normal" | "folded" | "no body" | "withdrawn" = "normal";
+
+  function card(id: string, expanded: boolean) {
+    builds.push(id + (expanded ? ":open" : ":close"));
+    if (!expanded) onClose?.();
+    if (supply === "withdrawn" || (expanded && supply === "no body")) return;
+
+    const box = new Box(1, 1);
+    let open = expanded && supply !== "folded";
+    const update = () => {
+      box.clear();
+      box.addChild(new TruncatedText((open ? "Body " : "Notice ") + id, 0, 0));
+    };
+    update();
+    return new MouseRegion(box, event => {
+      if (id === "hidden" && event.type === "press") return {handled: true};
+      if (event.type !== "click") return;
+      clicks.push(id + (open ? ":body" : ":caption"));
+      if (!open && activation === "handle") return {handled: true};
+      if (!open && activation === "decline") return;
+      open = !open;
+      update();
+      if (!open) return {handled: true};
+    });
+  }
+
+  function register(api: ExtensionAPI) {
+    api.registerEntryRenderer<string>("fixture-notice", (entry, {expanded}) => card(entry.data!, expanded));
+    api.registerEntryRenderer("vm-binding-status", (_, {expanded}) => card("hidden", expanded));
+    api.registerMessageRenderer("fixture-message", (_, {expanded}) => card("message", expanded));
+  }
+
+  function check(mode: ModeFixture, manager: SessionManager, screen: PointerScreen, input: (data: string) => void) {
+    const chat = mode.chatContainer;
+    const lines = () => screen.getScreenLines().map(line => stripTerminalSequences(line).trim());
+    const click = (label: string) => {
+      const y = lines().indexOf(label) + 1;
+      assert.ok(y > 0, "Missing " + label + " in " + lines().filter(Boolean).join(" / "));
+      if (screen.lastClick) screen.lastClick.timestamp = 0;
+      input("\x1b[<0;6;" + y + "M");
+      input("\x1b[<0;6;" + y + "m");
+      screen.renderNow();
+    };
+    const show = (...ids: string[]) => {
+      chat.clear();
+      mode.setToolsExpanded(false);
+      supply = "normal";
+      for (const id of ids) {
+        if (id === "message") manager.appendCustomMessageEntry("fixture-message", "Stored message", true);
+        else if (id === "source") manager.appendCustomEntry("vm-binding-status",
+          {protocol: 1, id, title: "Binding report", content: "details"});
+        else manager.appendCustomEntry("fixture-notice", id);
+      }
+      mode.renderSessionEntries(manager.buildContextEntries().slice(-ids.length));
+      mode.transcriptScrollView.scrollToEnd();
+      screen.renderNow();
+      builds.length = clicks.length = 0;
+    };
+    const foldLocally = () => {
+      show("A", "B");
+      mode.setToolsExpanded(true);
+      screen.renderNow();
+      click("Body A");
+      assert.deepEqual(clicks.splice(0), ["A:body"]);
+      assert.ok(lines().includes("Notice A") && lines().includes("Body B"));
+      builds.length = 0;
+    };
+
+    for (const action of ["decline", "handle", "expose"] as const) {
+      foldLocally();
+      activation = action;
+      click("Notice A");
+      assert.deepEqual(clicks.splice(0), ["A:caption"]);
+      assert.deepEqual(builds.splice(0), action === "decline" ? ["A:close", "A:open"] : []);
+      assert.ok(lines().includes(action === "handle" ? "Notice A" : "Body A") && lines().includes("Body B"));
+      if (action === "decline") {
+        click("▾ Notice A");
+        assert.deepEqual(builds, ["A:close"]);
+        assert.ok(lines().includes("Notice A") && lines().includes("Body B"));
+      }
+    }
+
+    // Bulk Open can repeat the same one-line body that a local action already exposed.
+    show("A");
+    activation = "expose";
+    click("Notice A");
+    assert.ok(lines().includes("Body A"));
+    assert.deepEqual(builds, []);
+    mode.setToolsExpanded(true);
+    screen.renderNow();
+    click("Body A");
+    activation = "decline";
+    click("Notice A");
+    assert.deepEqual(builds, ["A:open", "A:close", "A:open"]);
+
+    show("message", "B");
+    click("Notice message");
+    click("Body message");
+    builds.length = 0;
+    // Pi ignores repeated requests. A renderer trace alone cannot distinguish one from no request.
+    const setter = CustomMessageComponent.prototype.setExpanded, requests: boolean[] = [];
+    CustomMessageComponent.prototype.setExpanded = function (value) {
+      requests.push(value);
+      setter.call(this, value);
+    };
+    try { mode.setToolsExpanded(true); }
+    finally { CustomMessageComponent.prototype.setExpanded = setter; }
+    screen.renderNow();
+    assert.deepEqual(requests, [true]);
+    assert.deepEqual(builds, ["B:open"]);
+    assert.ok(lines().includes("Notice message") && lines().includes("Body B"));
+
+    for (const interrupt of ["replace", "collapse"]) {
+      foldLocally();
+      onClose = () => {
+        onClose = undefined;
+        if (interrupt === "collapse") mode.setToolsExpanded(false);
+        else { chat.clear(); chat.addChild(new Text("Replacement", 0, 0)); }
+      };
+      click("Notice A");
+      assert.deepEqual(builds, interrupt === "collapse" ? ["A:close", "B:close"] : ["A:close"]);
+      assert.ok(lines().includes(interrupt === "collapse" ? "Notice A" : "Replacement"));
+      if (interrupt === "collapse") {
+        click("Notice A");
+        assert.ok(lines().includes("Body A") && lines().includes("Notice B"));
+      }
+    }
+
+    show("source");
+    click("▸ Binding report");
+    assert.deepEqual(clicks, [], "The replacement heading must not activate hidden renderer controls");
+    assert.ok(lines().includes("Body hidden"));
+
+    for (const response of ["folded", "no body", "withdrawn"] as const) {
+      foldLocally();
+      const compact = lines().indexOf("Notice A");
+      supply = response;
+      click("Notice A");
+      assert.deepEqual(builds, response === "folded" ? ["A:close", "A:open"] : ["A:close", "A:open", "A:close"]);
+      assert.deepEqual(lines().filter(line => line.includes("Notice A")), response === "withdrawn" ? [] : ["Notice A"]);
+      if (response !== "withdrawn") {
+        assert.equal(lines().indexOf("Notice A"), compact + 1, "Keep the native card padding");
+        activation = "expose";
+        click("Notice A");
+        assert.ok(lines().includes("Body A"), "The current native card must keep its controls");
+        activation = "decline";
+      }
+      assert.ok(lines().includes("Body B"));
+    }
+    show("message");
+    supply = "withdrawn";
+    mode.setToolsExpanded(true);
+    screen.renderNow();
+    assert.deepEqual(builds, ["message:open", "message:close"]);
+    assert.ok(lines().includes("Stored message") && !lines().includes("Notice message"));
+  }
+  return {register, check};
+}
+
+async function checkWindowing(directory: string, scenario: TuiMode | "reading" | "reused" | "wheel" | "notices"): Promise<void> {
   const installation = process.env.PI_TRANSCRIPT_UI_TEST_PACKAGE;
   assert.ok(installation, "Missing transcript package to load");
   const initial = scenario === "regular" ? "regular" : "fullscreen";
@@ -263,6 +931,8 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading" |
     content: [{ type: "text", text: "Saved prose before thinking" }, { type: "thinking", thinking: "Saved reasoning" }],
   };
   const replyId = scenario === "reused" ? user : manager.appendMessage(savedReply);
+  const list = new Container();
+  const notices = scenario === "notices" ? noticeCases() : undefined;
   const modelRuntime = await ModelRuntime.create({ authPath: join(directory, "auth.json"), modelsPath: null,
     modelsStorePath: join(directory, "models"), refreshOnCreate: false });
   const services = await createAgentSessionServices({ cwd: directory, agentDir: directory, modelRuntime,
@@ -270,6 +940,11 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading" |
       ...(scenario === "reading" ? { fullscreenScrollbar: "always" as const } : {}) }),
     resourceLoaderOptions: { noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
       extensionFactories: [(api: ExtensionAPI) => {
+        notices?.register(api);
+        if (scenario === "wheel") api.registerTool({name: "innerlist", label: "List", description: "Display only",
+          parameters: {type: "object", properties: {}},
+          execute: async () => { throw Error("Unexpected execution"); },
+          renderCall: () => new Text("List", 0, 0), renderResult: () => list});
         api.registerEntryRenderer<{content: string}>(displayType, (entry, {expanded}) =>
           new Text(expanded ? entry.data!.content : "Standalone detail", 0, 0));
       }],
@@ -277,7 +952,8 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading" |
   const model = { id: "fixture", name: "fixture", model: "fixture", provider: "fixture", api: "openai-completions" as const,
     baseUrl: "http://127.0.0.1:1", reasoning: false, input: ["text" as const], contextWindow: 10_000, maxTokens: 100,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
-  const { session } = await createAgentSessionFromServices({ services, sessionManager: manager, model, tools: ["read"] });
+  const { session } = await createAgentSessionFromServices({ services, sessionManager: manager, model,
+    tools: scenario === "wheel" ? ["read", "innerlist"] : ["read"] });
   const owner = new AgentSessionRuntime(session, services, async () => { throw Error("Unexpected session replacement"); });
   let writes: string[] | undefined;
   let input: ((data: string) => void) | undefined, terminalRows = viewport.height;
@@ -308,7 +984,8 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading" |
     for (const [index, row] of chat.mountedRows.entries()) {
       if (!(row instanceof ToolExecutionComponent)) continue;
       const original = row as unknown as CompactableTool;
-      if (original.compact()) moves.push({ index, original });
+      // A relocated member can still be compacted when the whole group moves.
+      if (original.isCompacted?.() || original.compact()) moves.push({ index, original });
     }
     if (before !== undefined) assert.equal(draw(), before, "In-place compaction changed the tool layout");
     return moves.map(({ index, original }) => {
@@ -343,6 +1020,432 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading" |
     }
     writeFileSync(process.env.PI_TRANSCRIPT_UI_SETTINGS!, JSON.stringify({ version: 2, ...file }));
     await mode.bindCurrentSessionExtensions();
+
+    if (notices) {
+      const screen = mode.renderer as PointerScreen;
+      mode.renderSessionEntries([]);
+      screen.start();
+      assert.ok(input);
+      notices.check(mode, manager, screen, input);
+      return;
+    }
+
+    if (scenario === "wheel") {
+      const screen = mode.renderer as PointerScreen;
+      mode.renderSessionEntries([]);
+      chat.clear();
+      const passage = new Container(), lines = new Text(Array.from({length: 100}, (_, i) => "Passage " + i).join("\n"), 0, 0);
+      passage.addChild(lines);
+      chat.addChild(passage);
+      screen.start();
+      screen.setWheelScrollLines(1);
+      screen.renderNow();
+      const first = () => Number(stripTerminalSequences(screen.getScreenLines()[0]!).match(/Passage (\d+)/)?.[1]);
+      const before = first();
+      assert.ok(before > 3 && screen.isFollowingOutput && input);
+      const tool = {toolName: "read", toolCallId: "reading", args: {path: "reading.txt"}};
+      await mode.handleEvent({type: "tool_execution_start", ...tool});
+      const up = "\x1b[<64;10;8M";
+      input(up);
+      assert.ok(!screen.isFollowingOutput, "The first wheel must leave follow mode before repaint");
+      input(up);
+      screen.renderNow();
+      assert.equal(first(), before - 2, "Both wheels must move the passage while the tool is starting");
+      const result = {content: [{type: "text", text: "Result"}]};
+      await mode.handleEvent({type: "tool_execution_end", ...tool, isError: false, result});
+      screen.renderNow();
+
+      // Identical text, different input owner. Measuring for a hit is not a paint.
+      const received: string[] = [];
+      passage.clear();
+      passage.addChild(new MouseRegion(lines, event => {
+        if (event.type !== "wheel" && event.type !== "click") return undefined;
+        received.push(event.type);
+        return {handled: true};
+      }));
+      chat.invalidate();
+      input(up);
+      input(up);
+      input("\x1b[<0;10;8M");
+      input("\x1b[<0;10;8m");
+      assert.deepEqual(received, [], "Scroll preparation must not give an unseen widget the next wheel or click");
+      // Start a separate gesture: the previous press selected text at this cell.
+      screen.resetTextSelection();
+      screen.renderNow();
+      assert.equal(first(), before - 4);
+      input(up);
+      chat.invalidate();
+      input(up);
+      input("\x1b[<0;10;8M");
+      input("\x1b[<0;10;8m");
+      assert.deepEqual(received, ["wheel", "wheel", "click"], "Invalidating the same widget must preserve its input");
+
+      let broken = true, delivered = 0;
+      const fail: NonNullable<Component["handleMouse"]> = () => {
+        delivered++;
+        throw new Error("Failed after delivery");
+      };
+      passage.clear();
+      passage.addChild({
+        render: width => lines.render(width), invalidate() {},
+        get handleMouse() {
+          if (broken) throw new Error("Cannot resolve receiver");
+          return fail;
+        },
+      });
+      screen.renderNow();
+      const scroll = mode.transcriptScrollView, top = scroll.scrollTop;
+      input(up);
+      assert.equal(scroll.scrollTop, top - 1, "A failed lookup must leave the wheel to Pi");
+      broken = false;
+      chat.invalidate();
+      screen.renderNow();
+      input(up);
+      assert.equal(delivered, 1);
+      assert.equal(scroll.scrollTop, top - 1, "A failed delivery must not scroll a second time");
+
+      const row = (index = 0) => chat.mountedRows.filter(child => child instanceof ToolExecutionComponent)[index] as unknown as CompactableTool;
+      const position = (label: string) => screen.getScreenLines().findIndex(line => line.includes(label)) + 1;
+      const read = async (id: string, path: string) => {
+        const next = {...tool, toolCallId: id, args: {path}};
+        await mode.handleEvent({type: "tool_execution_start", ...next});
+        await mode.handleEvent({type: "tool_execution_end", ...next, isError: false, result});
+      };
+      const left = (y: number, end: "M" | "m") => input!("\x1b[<0;7;" + y + end);
+      chat.clear();
+      const prefix = new Text("one\ntwo\nthree\nfour\nfive\nsix\nseven\neight", 0, 0);
+      chat.addChild(prefix);
+      await read("next", "reading.txt");
+      chat.addChild(lines);
+      screen.renderNow();
+      screen.scrollToTop();
+      screen.renderNow();
+      const y = position("reading.txt") - 4;
+      assert.ok(y > 0 && !row().expanded);
+      left(y, "M");
+      prefix.setText("one\ntwo\nthree\nfour");
+      screen.renderNow();
+      assert.equal(position("reading.txt"), y);
+      left(y, "m");
+      assert.equal(row().expanded, false, "Finishing a selection must not open a tool that moved under it");
+      left(y, "M");
+      left(y, "m");
+      assert.ok(row().expanded);
+      screen.renderNow();
+      assert.ok(row().compact());
+      const index = chat.mountedRows.indexOf(row());
+      const body = position("Result");
+      assert.ok(body > y);
+      chat.replaceMountedChild(index, row().compactedCopy());
+      input(up);
+      left(body, "M");
+      left(body, "m");
+      assert.equal(row().expanded, false, "An unchanged compacted result must respond to its first click");
+
+      row().setExpanded(true);
+      screen.renderNow();
+      const resultY = position("Result");
+      assert.ok(resultY > 0);
+      chat.render(viewport.width - 9);
+      assert.ok(row().compact());
+      left(resultY, "M"); left(resultY, "m");
+      assert.equal(row().expanded, false, "Storage width does not change the displayed fold command");
+
+      for (const moves of [false, true]) {
+        row().setExpanded(true);
+        screen.resetTextSelection();
+        screen.renderNow();
+        const at = position("Result");
+        assert.ok(at > 0);
+        left(at, "M");
+        prefix.setText(moves ? "one" : "new\ntwo\nthree\nfour");
+        screen.renderNow();
+        assert.equal(position("Result") !== at, moves);
+        prefix.setText("one\ntwo\nthree\nfour");
+        screen.renderNow();
+        assert.equal(position("Result"), at);
+        assert.ok(row().compact());
+        left(at, "m");
+        assert.equal(row().isCompacted?.(), moves, "Only a surviving document point can restore content");
+        assert.equal(row().expanded, moves);
+      }
+
+      // A renderer can swap a passive result for a button while the tool is
+      // compacted. The displayed fold command must not redispatch into it.
+      for (const displayed of ["native fold", "inner button", "rebound region"]) {
+        chat.clear();
+        await read("swap-" + displayed, "swap.txt");
+        const current = row();
+        const definition = Reflect.get(current, "toolDefinition");
+        let renders = 0, clicks = 0, replaced = false;
+        Reflect.set(current, "toolDefinition", {...definition, renderResult: () => {
+          renders++;
+          const label = new Text("Button result", 0, 0);
+          return replaced || displayed === "inner button" ? new MouseRegion(label, event => {
+            if (event.type === "click") clicks++;
+            return {handled: true};
+          }) : label;
+        }});
+        current.setExpanded(true);
+        if (displayed === "rebound region") {
+          const result = Reflect.get(current, "contentBox").children.at(-1);
+          assert.ok(result instanceof MouseRegion);
+          Reflect.set(result, "onMouse", () => { clicks++; return {handled: true}; });
+        }
+        screen.requestRender();
+        screen.renderNow();
+        const at = position("Button result");
+        assert.ok(at > 0 && current.compact());
+        replaced = true;
+        renders = 0;
+        screen.resetTextSelection();
+        left(at, "M"); left(at, "m");
+        assert.equal(renders, 1, "Restore or fold, never both");
+        assert.equal(clicks, 0);
+        assert.ok(!current.isCompacted?.());
+        assert.equal(current.expanded, displayed !== "native fold", "Only a displayed native fold transfers");
+      }
+
+      for (const timing of ["before", "after", "unchanged", "in place", "separate mount"] as const) {
+        chat.clear();
+        await read("first-" + timing, "first.txt");
+        chat.addChild(new Text("separate", 0, 0));
+        await read("later-" + timing, "later.txt");
+        row().setExpanded(true);
+        chat.addChild(lines);
+        screen.renderNow();
+        screen.scrollToTop();
+        screen.renderNow();
+        assert.ok(row().compact() && chat.mountedRows[0] === row());
+        screen.renderNow();
+        const later = position("later.txt"), first = position("first.txt");
+        assert.ok(later > first && first > 0 && !row(1).expanded);
+        if (timing === "separate mount") {
+          left(first, "M");
+          const copy = row().compactedCopy();
+          chat.addChild(copy);
+          chat.removeChild(copy);
+          chat.replaceMountedChild(0, copy);
+          left(first, "m");
+          assert.ok(copy.expanded, "A separate mount cannot take a header click");
+          continue;
+        }
+        if (timing === "after") left(later, "M");
+        if (timing !== "in place") chat.replaceMountedChild(0, row().compactedCopy());
+        if (timing === "unchanged") {
+          input(up);
+          left(first, "M");
+          left(first, "m");
+          assert.equal(row().expanded, false, "A copied first header must respond immediately after a wheel");
+          continue;
+        }
+        row().setExpanded(false);
+        if (timing !== "after") left(later, "M");
+        else screen.renderNow();
+        left(later, "m");
+        assert.equal(row(1).expanded, true, "The displayed header still owns the click after a preceding fold");
+        screen.renderNow();
+        assert.ok(position("later.txt") > 0 && position("later.txt") < later);
+      }
+
+      // Count native changes independently of the final value. Two requests
+      // to open an already-open row must not call a renderer a second time.
+      chat.clear();
+      const setter = ToolExecutionComponent.prototype.setExpanded;
+      const calls: boolean[] = [];
+      ToolExecutionComponent.prototype.setExpanded = function (value) {
+        calls.push(value);
+        return setter.call(this, value);
+      };
+      try {
+        await read("command", "command.txt");
+        chat.addChild(lines);
+        screen.renderNow();
+        screen.scrollToTop();
+        screen.renderNow();
+        const at = position("command.txt");
+        assert.ok(at > 0 && !row().expanded);
+        calls.length = 0;
+        const click = () => { left(at, "M"); left(at, "m"); };
+        click();
+        click();
+        assert.deepEqual(calls, [true]);
+        screen.renderNow();
+        assert.equal(position("command.txt"), at);
+        click();
+        assert.deepEqual(calls, [true, false]);
+        screen.renderNow();
+        mode.setToolsExpanded(true);
+        calls.length = 0;
+        click();
+        assert.deepEqual(calls, []);
+        assert.ok(row().expanded);
+        screen.renderNow();
+        left(at, "M");
+        mode.setToolsExpanded(false);
+        calls.length = 0;
+        left(at, "m");
+        assert.deepEqual(calls, []);
+        assert.ok(!row().expanded);
+      } finally {
+        ToolExecutionComponent.prototype.setExpanded = setter;
+      }
+
+      for (const duringPress of [false, true]) {
+        chat.clear();
+        const paintedLabel = new Text("Painted", 0, 0);
+        const actions: string[] = [];
+        const overlap = () => {
+          const write = terminal.write;
+          let entered = false;
+          terminal.write = data => {
+            write(data);
+            if (!entered) { entered = true; screen.renderNow(); }
+          };
+          paintedLabel.setText("Painted again");
+          try { screen.renderNow(); } finally { terminal.write = write; }
+          assert.ok(entered);
+        };
+        chat.addChild(new MouseRegion(paintedLabel, event => {
+          actions.push(event.type);
+          if (duringPress && actions.length === 1) overlap();
+          return {handled: true};
+        }));
+        screen.renderNow();
+        const at = position("Painted");
+        assert.ok(at);
+        left(at, "M");
+        if (!duringPress) overlap();
+        left(at, "m");
+        writes = [];
+        screen.renderNow();
+        assert.ok(stripTerminalSequences(writes.join("")).includes("Painted again"),
+          "Recovery writes the content even if Pi remembers the same lines");
+        writes = undefined;
+        assert.equal(position("Painted again"), at);
+        left(at, "M"); left(at, "m");
+        assert.deepEqual(actions, ["press", "release", "press", "release", "click"],
+          "Overlapping draws revoke activation but preserve release and recover on repaint");
+      }
+
+      checkGestures(chat, screen, input);
+      checkComposition(chat, screen, input);
+
+      chat.clear();
+      const events: string[] = [];
+      const widget = (name: string) => new MouseRegion(new Text("List item", 0, 0), event => {
+        if (event.type === "wheel" || event.type === "move") {
+          events.push(name + ":" + event.type + ":" + event.y);
+          return {handled: true};
+        }
+        return undefined;
+      });
+      list.addChild(widget("A"));
+      const pending = {toolName: "innerlist", toolCallId: "list", args: {}};
+      const update = (text: string) => mode.handleEvent({type: "tool_execution_update", ...pending,
+        partialResult: {content: [{type: "text", text}]}});
+      await mode.handleEvent({type: "tool_execution_start", ...pending});
+      await update("first");
+      row().setExpanded(true);
+      screen.renderNow();
+      const item = screen.getScreenLines().findIndex(line => line.includes("List item")) + 1;
+      assert.ok(item > 0);
+      const point = (button: number) => input!("\x1b[<" + button + ";7;" + item + "M");
+      point(64);
+      await update("second");
+      point(64);
+      point(35);
+      list.clear();
+      list.addChild(widget("B"));
+      await update("third");
+      point(64);
+      point(35);
+      assert.deepEqual(events, ["A:wheel:0", "A:wheel:0", "A:move:0"]);
+      screen.renderNow();
+      point(64);
+      assert.equal(events.at(-1), "B:wheel:0");
+
+      // The tool renders again, but Pi can reuse the result inside its shell.
+      events.length = 0;
+      list.render(70);
+      screen.requestRender();
+      screen.renderNow();
+      point(64);
+      assert.deepEqual(events, ["B:wheel:0"]);
+
+      let nativeWidth = 0;
+      for (const timing of ["before", "during", "separate mount"]) {
+        replay();
+        mode.transcriptScrollView.scrollToEnd();
+        screen.renderNow();
+        const label = position("Thinking...");
+        const replyIndex = chat.mountedRows.findLastIndex(row => row instanceof AssistantMessageComponent);
+        const reply = chat.mountedRows[replyIndex] as CompactableReply;
+        assert.ok(label > 0);
+        nativeWidth = Reflect.get(reply, "lastRendered").width;
+        if (timing !== "before") {
+          left(label, "M");
+          chat.render(viewport.width - 9);
+        }
+        assert.ok(reply.compact());
+        const copy = reply.compactedCopy();
+        if (timing === "separate mount") {
+          chat.addChild(copy);
+          chat.removeChild(copy);
+        }
+        chat.replaceMountedChild(replyIndex, copy);
+        if (timing === "before") {
+          screen.requestRender();
+          screen.renderNow();
+          left(label, "M");
+        }
+        left(label, "m");
+        if (timing === "separate mount") {
+          assert.ok(copy.isCompacted(), "Mounting the copy separately breaks its claim to the original press");
+          continue;
+        }
+        screen.renderNow();
+        assert.ok(!copy.isCompacted() && position("Saved reasoning") > 0, "A compacted reply restores on the first click");
+      }
+
+      chat.clear();
+      const cold = new AssistantMessageComponent(savedReply, true) as CompactableReply;
+      Reflect.get(cold, "renderLive").call(cold, nativeWidth);
+      assert.ok(cold.compact());
+      chat.addChild(cold);
+      screen.requestRender();
+      screen.renderNow();
+      const coldLabel = position("Thinking...");
+      assert.ok(coldLabel && cold.isCompacted());
+      left(coldLabel, "M"); left(coldLabel, "m");
+      screen.renderNow();
+      assert.ok(!cold.isCompacted() && position("Thinking..."), "An unobserved reply restores without clicking new controls");
+      screen.resetTextSelection(); // Start a new click, not Pi’s word selection.
+      left(position("Thinking..."), "M"); left(position("Thinking..."), "m");
+      screen.renderNow();
+      assert.ok(position("Saved reasoning"), "A fresh click operates the newly displayed control");
+
+      for (let i = 0; i < 80; i++) manager.appendMessage({role: "user", timestamp: 5, content: "Question " + i});
+      replay();
+      let wheels = 0;
+      chat.addChild(new MouseRegion(new Text("Scroll here", 0, 0), event => {
+        if (event.type === "wheel") {
+          wheels++;
+          return {handled: true};
+        }
+        return undefined;
+      }));
+      mode.transcriptScrollView.scrollToEnd();
+      screen.renderNow();
+      const where = position("Scroll here");
+      assert.ok(where > 0);
+      const over = "\x1b[<64;7;" + where + "M";
+      input(over);
+      chat.ensureRowsFromEnd(viewport.height, viewport.height);
+      input(over);
+      assert.equal(wheels, 2, "Repacking older messages must not retire the displayed widget");
+      return;
+    }
 
     if (scenario === "reused") {
       replay();
@@ -599,12 +1702,12 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading" |
     const y = header(/saved-1\.txt/);
     assert.equal(relocateTools().length, 2);
     mode.setToolsExpanded(false);
-    const rejected = press(y);
+    const close = press(y);
     screen.renderNow();
     assert.match(lines()[y]!, /saved-\d+\.txt/);
     assert.notEqual(header(/saved-1\.txt/), y);
-    rejected();
-    assert.ok(!draw().includes("SAVED BODY"), "A rejected press must not click another tool after redraw");
+    close();
+    assert.ok(!draw().includes("SAVED BODY"), "Do not undo bulk close or open the new occupant");
 
     mode.setToolsExpanded(true);
     const expanded = draw();
@@ -718,7 +1821,8 @@ export default function fixture(pi: ExtensionAPI): void {
       await checkWindowing(join(ctx.cwd, "regular"), "regular");
       Markdown.prototype.render = render;
       await checkWindowing(join(ctx.cwd, "reused"), "reused");
-
+      await checkWindowing(join(ctx.cwd, "wheel"), "wheel");
+      await checkWindowing(join(ctx.cwd, "notices"), "notices");
       await checkWindowing(join(ctx.cwd, "reading"), "reading");
       writeFileSync(output, JSON.stringify({ ok: true, version: VERSION, executed: 0 }));
     } catch (error) {

@@ -36,6 +36,17 @@ model {
       description 'An attachment-local reference to a row, its parent and its expansion actions. A native tool and its compacted replacement share a selection key, not a control. The key neither identifies an execution nor selects a renderer. Keyboard navigation can enter a group or fall back to a visible ancestor or another target. A captured click follows a surviving disclosure and its enclosing headers through movement or a verified copy. Split, merge, hiding or reattachment retires the capture.'
     }
 
+    displayed = projection 'Displayed interaction' {
+      description 'The last successful primary draw maps each cell to an ordered route through the displayed children, regions and controls. It fixes their local geometry and the fold state offered by each header. Measurement cannot publish a new receiver. A live owner can withdraw its own role before delivery.'
+    }
+    press = fact 'Press origin' {
+      description 'The press records the original participants and their replies. A fold command requests the opposite of the displayed state. Repeating it before repaint does not repeat a satisfied setter. An accepted press and a press that Pi turned into selection have different delivery paths.'
+    }
+
+    continuation = projection 'Gesture continuation' {
+      description 'Pi selects a direct target record or a selection anchor. That determines who can receive release. Only the original press can allow one click. Taking capture on a wheel does not transfer that permission. A verified compacted replacement can restore the same native content.'
+    }
+
     request -> operation 'Resolves request-dependent operations'
     operation -> toolSummary 'Supplies the action independently of target availability'
     toolSummary -> classification 'Supplies the grouping operation, if any, before text fitting'
@@ -49,5 +60,9 @@ model {
     toolSummary -> group 'Contributes compatible counts and coverage'
     toolSummary -> disclosure 'Can appear as an individual row'
     group -> disclosure 'Adds an independent header target'
+    disclosure -> displayed 'Identifies a header independently of its position'
+    displayed -> press 'Supplies the original interaction before any further movement'
+    press -> continuation 'Limits the participants and supplies one chance to activate'
+    continuation -> disclosure 'Checks the current target and its exposed ancestors before applying the original request'
   }
 }

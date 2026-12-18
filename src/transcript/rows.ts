@@ -18,6 +18,7 @@ import type { CallHistory } from "./calls.ts";
 import { progress, type ToolPhase, type Reports } from "../tool-phase.ts";
 import { type TranscriptAppearance } from "../transcript-appearance.ts";
 import { captureTool, type NativeToolComponent } from "./native-tool.ts";
+import { bindSurface, detail, disclosure, guard, stack } from "./pointer/target.ts";
 import { reportSafely, attemptCleanup, combineCleanup, type CleanupOutcome, type CleanupIncomplete } from "./hooks.ts";
 
 export interface RowOptions {
@@ -90,7 +91,15 @@ export class DisclosureGroup extends SummaryLines implements GroupRow {
   protected open = false;
   constructor(read: (width: number) => readonly string[],
     private readonly controls: DisclosureControls, layout: SummaryLayout,
-    private readonly getParent?: () => DisclosureTarget) { super(read, layout); }
+    private readonly getParent?: () => DisclosureTarget) {
+    super(read, layout);
+    bindSurface(this, () => disclosure(this, this, controls, this.displayed));
+  }
+  private displayed = false;
+  override render(width: number) {
+    this.displayed = this.expanded;
+    return super.render(width);
+  }
   get parent(): DisclosureTarget | undefined { return this.getParent?.(); }
   get expanded(): boolean { return this.open; }
   setExpanded(value: boolean): void {
@@ -142,7 +151,8 @@ export type ToolDecoration = {
   groupMember(): ToolSummary;
   release(): CleanupOutcome;
 };
-export type ToolCopy = { readonly source: NativeToolComponent; readonly group: ToolGroup | null; readonly selectionKey: symbol; readonly controlEpoch: number; readonly inherit?: (() => void) | undefined };
+export type ToolCopy = { readonly source: NativeToolComponent; readonly group: ToolGroup | null;
+  readonly selectionKey: symbol; readonly controlEpoch: number; readonly childEpoch: number; readonly inherit?: (() => void) | undefined };
 export type DecorationAttempt = { kind: "decorated"; binding: ToolDecoration } |
   { kind: "native"; error: unknown } | { kind: "cleanup-incomplete"; error: unknown; cleanup: CleanupIncomplete };
 
@@ -277,11 +287,12 @@ export function decorateTool(tool: NativeToolComponent, context: ToolRowContext)
   };
   const displayedChildren = () => projection?.items ? projection.parentChildren(projectedChildren) : projectedChildren();
 
-  let painted: {width: number; pad: number | undefined; spacing: string; rows: Component[]; heights: number[]} | undefined;
+  let painted: {width: number; expanded: boolean; pad: number | undefined; spacing: string; rows: Component[]; heights: number[]} | undefined;
   const paint = (width: number, rows: Component[]) => {
     const pad = options.outputPad?.(), spacing = appearance().layout.blockSpacing;
+    const expanded = target.expanded;
     const rendered = rows.map(child => child.render(width));
-    painted = {width, pad, spacing, rows, heights: rendered.map(lines => lines.length)};
+    painted = {width, expanded, pad, spacing, rows, heights: rendered.map(lines => lines.length)};
     return rendered.flat();
   };
   const render: NativeToolComponent["render"] = function (width) {
@@ -315,6 +326,19 @@ export function decorateTool(tool: NativeToolComponent, context: ToolRowContext)
     return undefined;
   };
 
+  const unbind = bindSurface(tool, (width, _height, capture) => {
+    const frame = painted;
+    if (!frame || frame.width !== width) return () => undefined;
+    const heading = target.parent;
+    const rows = stack(frame.rows, frame.heights, (child, _index, height) => {
+      if (child === row) return disclosure(row, target, controls, frame.expanded);
+      const inner = capture.component(child, width, height);
+      if (child === body || child === inlineBody) return detail(target, inner, controls);
+      return child === group ? guard(inner, () => target.parent === heading, true) : inner;
+    });
+    return guard(rows, () => native.active, true);
+  });
+
   function detachCode(): void {
     if (codeParent?.onSummaryChange !== codeChanged) return;
     codeParent.onSummaryChange = () => {};
@@ -322,6 +346,7 @@ export function decorateTool(tool: NativeToolComponent, context: ToolRowContext)
   }
 
   function release(): CleanupOutcome {
+    unbind();
     detachCode();
     commandTarget = undefined;
     options.calls?.release(tool);
@@ -331,7 +356,8 @@ export function decorateTool(tool: NativeToolComponent, context: ToolRowContext)
   try {
     native.install({
       children: displayedChildren, render, handleMouse: mouse, dirty: dirtySummary,
-      copied: copy => copied(copy, { source: tool, group, selectionKey: target.selectionKey, controlEpoch: target.controlEpoch, inherit: options.calls?.copyWitness(tool, copy) }),
+      copied: copy => copied(copy, {source: tool, group, selectionKey: target.selectionKey,
+        controlEpoch: target.controlEpoch, childEpoch: target.childEpoch, inherit: options.calls?.copyWitness(tool, copy)}),
       invalidated: () => projection?.changed(),
       displayChanged() {
         try { onUpdate(); projection?.changed(); }

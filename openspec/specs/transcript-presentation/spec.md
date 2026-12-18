@@ -225,13 +225,13 @@ Groups and members SHALL have separate expansion states, even after native row r
 #### Scenario: A fullscreen click arrives before the replacement rows are drawn
 
 - **WHEN** Pi-Bolt replaces compacted rows and the user clicks a header before the next draw
-- **THEN** if the transcript is unchanged, the click controls the replacement at that position
-- **AND** if the layout changed, the old coordinates do not toggle a control in the new layout
+- **THEN** the press selects the displayed header even if its next position has changed
+- **AND** the same surviving disclosure acts on the mounted replacement, never on an unseen occupant
 
 #### Scenario: A tool or group moves between press and release
 
 - **WHEN** the user presses a tool or group header and Pi-Bolt replaces the tool rows before completing the click
-- **THEN** the click toggles the same visible disclosure once on the mounted rows
+- **THEN** the click requests the state offered by the pressed header on the surviving disclosure, at most once
 - **AND** a rejected press or a disclosure that is no longer visible cannot toggle another control after a redraw
 
 #### Scenario: A disclosure changes before a click finishes
@@ -257,7 +257,8 @@ Regular Pi SHALL support keyboard disclosure. Pi's native fullscreen SHALL suppo
 #### Scenario: Click a header in Pi native fullscreen
 
 - **WHEN** the user clicks a visible group or item header in Pi native fullscreen
-- **THEN** that header changes its own fold, and renderer-owned controls remain in their native bodies
+- **THEN** that header controls its own fold, and renderer-owned controls remain in their native bodies
+- **AND** on Pi-Bolt a Transcript UI header requests the opposite of its displayed fold state, leaving an already satisfied request unchanged
 
 ### Requirement: Compact supported ordinary transcript notices in place
 
@@ -284,7 +285,7 @@ Opening a compact ordinary notice SHALL show the body Pi's selected renderer pro
 
 #### Scenario: The reader opens a folded notice
 
-- **WHEN** the reader activates the folded line
+- **WHEN** the reader activates the folded line and the renderer supplies an expanded body
 - **THEN** the Pi-rendered expanded body is available without opening a second collapsed card
 
 #### Scenario: Pi opens a notice whose folded renderer leaves the click unhandled
@@ -296,12 +297,35 @@ Opening a compact ordinary notice SHALL show the body Pi's selected renderer pro
 #### Scenario: The renderer provides no expanded content
 
 - **WHEN** an individual or bulk expansion requests the body of a mounted notice with a native folded card, and the renderer provides no expanded content
-- **THEN** the notice keeps its native folded card in the same position
+- **THEN** the notice keeps its native folded card in the same position unless that card also becomes unavailable in Pi-Bolt fullscreen
+
+#### Scenario: The renderer also withdraws the folded card in Pi-Bolt fullscreen
+
+- **WHEN** an individual or bulk expansion yields no body and the renderer no longer supplies the folded card
+- **THEN** Transcript UI leaves that row to Pi's native presentation without restoring an old title or its controls
 
 #### Scenario: The renderer folds its own body
 
 - **WHEN** the renderer handles a body interaction that restores its folded line
 - **THEN** the transcript returns to a single folded line without an open header over a second folded card
+
+#### Scenario: The reader reopens one notice in Pi-Bolt fullscreen
+
+- **WHEN** the reader activates a line the renderer folded while Pi still considers that notice open
+- **AND** the renderer has not handled the activation and the same notice still needs opening
+- **THEN** Transcript UI asks Pi to close just that notice and then reopen it once
+- **AND** if the notice is replaced or a newer command intervenes during close, the original request stops without reopening it
+- **AND** the expanded body, if supplied, has its native controls and a matching collapse action
+
+#### Scenario: A renderer handles reopening in Pi-Bolt fullscreen
+
+- **WHEN** the renderer handles the activation of its folded line or the body is already open before Transcript UI acts
+- **THEN** Transcript UI does not close or reopen the notice again
+
+#### Scenario: Bulk expansion after a renderer folds its own body in Pi-Bolt fullscreen
+
+- **WHEN** Pi sends a bulk expand while it still considers the folded notice open
+- **THEN** Transcript UI passes the request through without first closing the notice
 
 ### Requirement: Keep unsupported surfaces native
 
@@ -394,6 +418,133 @@ On stock Pi and Pi-Bolt, Transcript UI SHALL preserve the result of each support
 
 - **WHEN** the reader moves to the previous prompt on a host that lays out the entire transcript
 - **THEN** the native action still reaches the same prompt with the configured message styling and tool controls
+
+### Requirement: Route each Pi-Bolt fullscreen wheel against the displayed transcript
+
+In Pi-Bolt's primary fullscreen transcript, Transcript UI SHALL offer each wheel event to surviving displayed widgets under the pointer, innermost first. A claim or delivery failure ends dispatch. Otherwise Pi scrolls. Transcript UI SHALL respect a custom renderer's mouse handler without guessing child positions. It SHALL NOT delay, combine or replay events, or force layout to route wheel or pointer motion.
+
+#### Scenario: An agent appends output between two wheel events
+
+- **WHEN** the reader scrolls over earlier text and a new message or tool arrives before the second event and the next draw
+- **THEN** Pi receives both events in order and applies the second movement from the result of the first, subject to its own acceleration and scroll limits
+
+#### Scenario: A widget survives a result update
+
+- **WHEN** an expanded result redraws its surrounding card or invalidates its layout without replacing the displayed inner widget
+- **THEN** the widget can still handle a wheel before repaint, at its displayed coordinates
+- **AND** a subsequent wheel it declines goes to Pi, while an event it handled or failed during delivery is not retried
+
+#### Scenario: Measuring an unseen replacement between events
+
+- **WHEN** Pi measures a replacement under the pointer while preparing the first scroll, even if it draws the same text
+- **THEN** the replacement cannot receive the next event until displayed
+- **AND** after the new screen is drawn the displayed replacement gets first refusal
+
+#### Scenario: Scrolling without changing content
+
+- **WHEN** Pi shows a different part of the same document without redrawing its contents
+- **THEN** widgets receive input at their newly displayed positions, including when earlier history was loaded between scrolls
+
+#### Scenario: A custom layout places interactive descendants
+
+- **WHEN** the renderer supplies its own mouse handler
+- **THEN** it receives the event as one widget and owns its internal routing
+- **AND** if it instead inherits recursive dispatch without a supported layout, Transcript UI skips the unverified descendants and can still offer a wheel to an independent enclosing handler
+
+#### Scenario: Two terminal draws overlap
+
+- **WHEN** another draw begins before the first one finishes
+- **THEN** neither draw authorizes transcript actions and the next full repaint can restore routing
+
+### Requirement: Keep Pi-Bolt fullscreen gestures with their original controls
+
+In Pi-Bolt's primary fullscreen transcript, a click SHALL belong to its press and use the displayed geometry and order of surviving controls. Transcript UI headers SHALL request the opposite of the displayed fold state. A compacted row SHALL keep an identifiable native action or restore only the same content. No other control may inherit the click. Preserve native selection, links and click-only controls.
+
+#### Scenario: A preceding tool changes before or after a press
+
+- **WHEN** an earlier row folds in place or through a compacted copy before press or release
+- **THEN** the still-displayed header remains clickable at its displayed location while its owner and enclosing controls survive
+- **AND** a different control now measured at that location cannot receive the click
+
+#### Scenario: The same header receives two clicks
+
+- **WHEN** the reader clicks a closed header twice without a draw between clicks
+- **THEN** the first click opens it and the second asks for the same state without calling the setter again
+- **AND** if Pi displays the open header before the second press, the second click closes it
+
+#### Scenario: Another input satisfies the request
+
+- **WHEN** a bulk action has already opened a still-displayed closed member before press or release
+- **THEN** the click leaves it open without changing the keyboard or native renderer actions
+
+#### Scenario: A child leaves its region
+
+- **WHEN** a child declines a press, the region takes it and the child disappears before release
+- **THEN** the surviving region can receive release but neither the region nor a replacement may take that child's click
+- **AND** replacing only a passive label does not prevent the region from completing its click
+
+#### Scenario: Another control takes capture
+
+- **WHEN** a wheel installs a different capture during a component press or pending text selection
+- **THEN** the new capture can receive release without inheriting a click or leaving a pending selection
+- **AND** a wheel handled without capture does not cancel the gesture
+
+#### Scenario: A callback fails during a selection gesture
+
+- **WHEN** a participant claims or throws on first drag, release or synthetic click
+- **THEN** Pi cannot also copy or follow a link for that gesture
+- **AND** the next selection remains usable, even when started by the callback
+
+#### Scenario: A copy keeps the same control in place
+
+- **WHEN** Pi replaces a tool with its compacted copy and measures the chat during a scroll before repaint
+- **THEN** the first click on the unchanged header works, even if unrelated text has changed
+
+#### Scenario: A compacted copy first appears as a separate row
+
+- **WHEN** Pi adds the copy alongside the original, removes it and then puts it in the original slot before the next draw
+- **THEN** the copy cannot take a pending click on the original header or body
+
+#### Scenario: A control moves under a selection press
+
+- **WHEN** a reader presses on text and a redraw moves a tool into that position before release
+- **THEN** Pi can finish selection without opening that tool
+- **AND** an uninterrupted press and release on the same click-only control still activates it
+
+#### Scenario: The active fullscreen attachment changes
+
+- **WHEN** the presentation is reattached, the transcript is cleared or a new screen replaces the old one
+- **THEN** a previous press or earlier screen cannot grant input to a new control
+- **AND** a refused mode change keeps the current screen usable
+
+#### Scenario: A native result or Thinking block is compacted
+
+- **WHEN** the reader clicks a displayed native fold region and the same content was compacted before or during the press
+- **THEN** the first click requests the displayed tool command once or toggles the corresponding Thinking block
+- **AND** an intervening measurement at another width does not change what was displayed
+
+#### Scenario: A compacted row lacks a known action
+
+- **WHEN** the first observation was already compacted or the original point had no transferable action
+- **THEN** the click can restore the content but cannot activate a renderer button, an enclosing fold or a newly revealed control
+- **AND** a new click after repaint uses the new display
+
+#### Scenario: Content changes during an outstanding click
+
+- **WHEN** a content draw moves the original content away from the pressed document cell or its owner stops exposing it
+- **THEN** moving it back does not restore that press's permission
+- **AND** an unrelated update or a pan that preserves the content point does not by itself revoke permission
+
+#### Scenario: An unverified layout obscures a click
+
+- **WHEN** custom placement with inherited recursive mouse dispatch leaves the recipient unknown
+- **THEN** no transcript action, including an enclosing action or restoration, can use that press, while native text selection and links remain available
+
+#### Scenario: Input overlaps a pending gesture
+
+- **WHEN** a secondary button leaves Pi's primary selection intact
+- **THEN** the original selection retains its own click and release
+- **AND** when a newer input takes over during dispatch or focus, the older turn cannot overwrite its target, deliver an extra click or clear the newer selection
 
 ### Requirement: Preserve the host’s whole-transcript search
 

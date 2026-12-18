@@ -14,12 +14,15 @@ export interface DisclosureTarget {
 
 export interface DisclosureControls {
   readOrder(): void;
+  targets(): readonly DisclosureTarget[];
   requestRender(): void;
   disclose: ReturnType<typeof disclosureMouse>;
 }
 
-// Pi sends release and click directly to the press target, even after a redraw.
+// Only a widget that received a wheel can consume it. Pi scrolls on an unhandled wheel.
+// A rejected press still needs a target: Pi sends release and click there even after a redraw.
 export function consumeMouse(event: TuiMouseEvent, onClick?: () => void) {
+  if (event.type === "wheel") return undefined;
   if (event.type !== "press") return { handled: true };
   const component: Component = {
     render: () => [],
@@ -41,26 +44,37 @@ export function consumeMouse(event: TuiMouseEvent, onClick?: () => void) {
   } satisfies NonNullable<ReturnType<Container["handleMouse"]>>;
 }
 
+export function disclosurePath(target: DisclosureTarget) {
+  const path: (symbol | DisclosureTarget | number | undefined)[] = [target.selectionKey ?? target, target.controlEpoch];
+  for (let parent = target.parent; parent; parent = parent.parent)
+    path.push(parent.selectionKey ?? parent, parent.controlEpoch, parent.childEpoch);
+  return path;
+}
+
+export function ownsDisclosure(target: DisclosureTarget, path: ReturnType<typeof disclosurePath>) {
+  if ((target.selectionKey ?? target) !== path[0] || target.controlEpoch !== path[1]) return false;
+  let i = 2;
+  for (let parent = target.parent; parent; parent = parent.parent) {
+    if ((parent.selectionKey ?? parent) !== path[i++] || parent.controlEpoch !== path[i++] ||
+        parent.childEpoch !== path[i++] || !parent.expanded) return false;
+  }
+  return path.length === i;
+}
+
+export function resolveDisclosure(targets: readonly DisclosureTarget[], path: ReturnType<typeof disclosurePath>) {
+  const matches = targets.filter(target => (target.selectionKey ?? target) === path[0]);
+  const current = matches.length === 1 ? matches[0] : undefined;
+  return current && ownsDisclosure(current, path) ? current : undefined;
+}
+
 export function disclosureMouse(getTargets: () => readonly DisclosureTarget[], requestRender: () => void) {
   return (event: TuiMouseEvent, pressed: DisclosureTarget) => {
     if (event.button !== "left" || event.type !== "press" && event.type !== "click") return undefined;
-    const key = pressed.selectionKey ?? pressed;
-    const epoch = pressed.controlEpoch;
-    const lineage: [symbol | DisclosureTarget, number | undefined, number | undefined][] = [];
-    for (let parent = pressed.parent; parent; parent = parent.parent)
-      lineage.push([parent.selectionKey ?? parent, parent.controlEpoch, parent.childEpoch]);
+    const path = disclosurePath(pressed);
 
     const activate = () => {
-      const matches = getTargets().filter(target => (target.selectionKey ?? target) === key);
-      if (matches.length !== 1) return;
-      const current = matches[0]!;
-      if (current.controlEpoch !== epoch) return;
-      let parent = current.parent;
-      for (const [ancestor, control, children] of lineage) {
-        if (!parent || (parent.selectionKey ?? parent) !== ancestor || parent.controlEpoch !== control || parent.childEpoch !== children) return;
-        parent = parent.parent;
-      }
-      if (parent) return;
+      const current = resolveDisclosure(getTargets(), path);
+      if (!current) return;
       current.setExpanded(!current.expanded);
       requestRender();
     };

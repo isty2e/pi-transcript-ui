@@ -3,6 +3,7 @@ import { adjacentRuns, transferHeaders, GROUP_BARRIER } from "../adjacent-runs.t
 import { BlockBoundary } from "../block-boundary.ts";
 import { captionIndent, captionText } from "../caption-text.ts";
 import { consumeMouse, type DisclosureControls, type DisclosureTarget } from "../navigation.ts";
+import { bindSurface, detail, disclosure, guard, stack } from "../transcript/pointer/target.ts";
 import type { GroupingKey, ToolGroupingRole } from "../grouping-policy.ts";
 import type { GroupMemberSummary } from "../group-summary.ts";
 import { failureEmphasisKey, type TranscriptAppearance } from "../transcript-appearance.ts";
@@ -82,17 +83,37 @@ interface ScriptSection {
   readonly script?: CodeActivityScript;
 }
 
+interface DetailFrame {
+  expanded: boolean;
+  width: number;
+  children: Component[];
+  heights: number[];
+  lines: string[];
+}
+
+function bindDetail(row: DisclosureTarget & Component, scope: CodemodeScope,
+  paint: () => DetailFrame | undefined, live: () => boolean) {
+  bindSurface(row, (width, _height, capture) => {
+    const frame = paint();
+    if (!frame || frame.width !== width) return () => undefined;
+    return guard(stack(frame.children, frame.heights, (child, i, height) =>
+      i === 0 ? disclosure(child, row, scope.toolkit, frame.expanded) : detail(row, capture.component(child, width, height))),
+    () => live() && scope.isAttached);
+  });
+}
+
 class SectionRow implements Component, DisclosureTarget {
   readonly kind = "item" as const;
   expanded: boolean;
   private headerValue: ReturnType<ItemToolkit["row"]>;
   private live = true;
-  private published: { width: number; children: Component[]; heights: number[]; lines: string[] } | undefined;
+  private published: DetailFrame | undefined;
   private body: CompletedBody | undefined;
 
   constructor(private readonly scope: CodemodeScope, private role: "source" | "output" | ScriptSection, expanded: boolean) {
     this.expanded = expanded;
     this.headerValue = this.makeHeader();
+    bindDetail(this, scope, () => this.published, () => this.live);
   }
   childEpoch = 0;
   get controlEpoch() { return this.flat?.anchor.controlEpoch ?? 0; }
@@ -149,7 +170,7 @@ class SectionRow implements Component, DisclosureTarget {
     return new Text(this.failedScript ? "Script failure details unavailable" : "Script details unavailable", 0, 0);
   }
   prepare(width: number, commit = true): string[] {
-    const flat = this.flat;
+    const flat = this.flat, expanded = this.expanded;
     const children: Component[] = [this.headerValue];
     let rendered: (readonly string[])[];
     try {
@@ -167,7 +188,7 @@ class SectionRow implements Component, DisclosureTarget {
       rendered = children.map(child => child.render(width));
     }
     const lines = rendered.flat();
-    if (commit) this.published = { width, children, heights: rendered.map(part => part.length), lines };
+    if (commit) this.published = { expanded, width, children, heights: rendered.map(part => part.length), lines };
     return lines;
   }
   render(width: number): string[] {
@@ -207,6 +228,7 @@ class ItemRow implements PromotedToolRow {
   group: GroupRow | undefined;
   firstInGroup = false;
   controlEpoch = 0;
+  childEpoch = 0;
   section: SectionRow | undefined;
   expanded: boolean;
   description: ItemDescription | undefined;
@@ -219,11 +241,12 @@ class ItemRow implements PromotedToolRow {
   private outputCaption = "Script output";
   private outputPreview = "";
   private live = true;
-  private published: { width: number; children: Component[]; lines: string[] } | undefined;
+  private published: DetailFrame | undefined;
 
   constructor(readonly scope: CodemodeScope, readonly serial: number, expanded: boolean, public activity?: CodeActivityRow, readonly foldKey = Symbol()) {
     this.expanded = expanded;
     this.headerValue = this.makeHeader();
+    bindDetail(this, scope, () => this.published, () => this.live);
   }
   private makeHeader(): ReturnType<ItemToolkit["row"]> {
     const scope = this.scope;
@@ -313,6 +336,7 @@ class ItemRow implements PromotedToolRow {
   setExpanded(value: boolean): void {
     if (this.activity) this.scope.toolkit.readOrder();
     if (!this.live || !this.scope.isAttached) return;
+    if (this.expanded && !value) this.childEpoch++;
     this.expanded = value; this.body?.setExpanded(value);
     if (value && this.group && !this.group.expanded) this.group.setExpanded(true);
     if (value && this.section && !this.section.expanded) this.section.setExpanded(true);
@@ -359,9 +383,10 @@ class ItemRow implements PromotedToolRow {
   prepare(width: number, commit = true): string[] {
     if (!this.live) return [];
     const content = this.content();
-    const children = [this.header, ...(content ? [content] : [])];
-    const lines = children.flatMap(child => child.render(width));
-    if (commit) this.published = {width, children, lines};
+    const children = [this.header, ...(content ? [content] : [])], expanded = this.expanded;
+    const rendered = children.map(child => child.render(width));
+    const lines = rendered.flat();
+    if (commit) this.published = {expanded, width, children, heights: rendered.map(part => part.length), lines};
     return lines;
   }
   render(width: number): string[] {
@@ -464,6 +489,17 @@ export class CodemodeScope implements Component, CodemodeProjection {
       handleMouse: event => this.current(event.width)
         ? this.sourceSlot?.handleMouse?.(event) : (this.toolkit.requestRender(), consumeMouse(event)),
     };
+    bindSurface(this.sourceBody, (width, height, capture) => {
+      const source = this.sourceSlot;
+      if (!source) return () => undefined;
+      return guard(capture.component(source, width, height), () => this.attached && this.sourceSlot === source);
+    });
+    bindSurface(this, (width, height, capture) => {
+      const frame = this.frame;
+      if (!frame || frame.width !== width) return capture.component(this.original, width, height);
+      const rows = stack(frame.children, frame.heights, (child, _index, h) => capture.component(child, width, h));
+      return guard(rows, () => this.attached && !this.fault);
+    });
   }
   get original(): NativeToolComponent { return this.binding.parent; }
   get hasPromotedActivity(): boolean { return this.activitySource !== undefined; }

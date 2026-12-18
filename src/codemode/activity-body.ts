@@ -1,6 +1,8 @@
 import type { Component } from "@earendil-works/pi-tui";
 import type { NativeToolAppearance as Appearance } from "../transcript/native-tool.ts";
 import type { NativeToolBody } from "../native-tool-body.ts";
+import { consumeMouse } from "../navigation.ts";
+import { bindSurface, guard } from "../transcript/pointer/target.ts";
 
 export interface MountedBody extends NativeToolBody {
   setExpanded(value: boolean): void;
@@ -88,7 +90,7 @@ export function recoverActivityBody(options: ActivityBodyOptions): CompletedBody
 
   const status = () => ready() && !current && next === options.mounts.length ? options.status() : undefined;
   mount();
-  return {
+  const completed: CompletedBody = {
     get degraded() { return degraded; },
     get children() {
       const children = use(body => body.children);
@@ -104,8 +106,17 @@ export function recoverActivityBody(options: ActivityBodyOptions): CompletedBody
     },
     handleMouse(event) {
       const target = current;
-      const result = use(body => body.handleMouse?.(event));
-      return current === target && ready() ? result : {handled: true};
+      let dispatched = false;
+      const result = use(body => {
+        const handler = body.handleMouse;
+        if (!handler) return undefined;
+        dispatched = true;
+        return handler.call(body, event);
+      });
+      if (current === target && ready()) return result;
+      // The handler may have scrolled before failing or losing ownership.
+      if (dispatched && event.type === "wheel") return {handled: true};
+      return consumeMouse(event);
     },
     invalidate: () => { use(body => body.invalidate()); },
     setExpanded(value) { expanded = value; use(body => body.setExpanded(value)); },
@@ -113,4 +124,22 @@ export function recoverActivityBody(options: ActivityBodyOptions): CompletedBody
     suspend(value) { if (life !== "disposed") life = value ? "suspended" : "active"; },
     dispose() { life = "disposed"; current = undefined; },
   };
+  bindSurface(completed, (width, height, capture) => {
+    const attempt = current;
+    if (!attempt?.body) return () => undefined;
+    const inner = guard(capture.component(attempt.body, width, height), () => current === attempt && ready());
+    return event => {
+      const hit = inner(event);
+      return hit && {...hit, roles: hit.roles.map(role => ({
+        ...role, path: [attempt, ...role.path],
+        failed() { reject(attempt, true); },
+        invoke(local) {
+          const result = role.invoke(local);
+          if (current !== attempt || !ready()) return {handled: true};
+          return result;
+        },
+      }))};
+    };
+  });
+  return completed;
 }

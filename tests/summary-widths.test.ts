@@ -73,6 +73,30 @@ it("clips CJK, combining characters and emoji at grapheme boundaries", () => {
   expect(visibleWidth(colored)).toBeLessThanOrEqual(5);
 });
 
+it("keeps provisional commands and styled captions intact when grapheme lookups miss", () => {
+  const command = "\u094c\u0301echo 👩‍💻\npwd";
+  const summary = interpretToolSummary({toolName: "bash", request: undefined, result: undefined,
+    parameters: {type: "object", properties: {command: {type: "string"}}, required: ["command"]},
+    capabilities: {read: undefined, mutation: undefined}, provisional: {command}, lifecycle: {kind: "native", phase: "unconfirmed"}});
+  const render = (width: number) => joinLine(toolSummaryLine(summary, {layout: {width}}));
+  const full = render(80);
+  expect(full).toContain("\u094c\u0301echo 👩‍💻 […]");
+  const exact = visibleWidth(full);
+  const narrow = render(exact - 1);
+  const segments = Object.getPrototypeOf(new Intl.Segmenter().segment(""));
+  const lookup = vi.spyOn(segments, "containing").mockReturnValue(undefined);
+  try {
+    expect(render(exact)).toBe(full);
+    expect(render(exact - 1)).toBe(narrow);
+    expect(visibleWidth(narrow)).toBeLessThan(exact);
+
+    const red = "\x1b[31m", reset = "\x1b[0m";
+    expect(fitStyledCaption("e" + red + "\u0301👩" + reset + "\u200d💻!", 20)).toBe("e\u0301" + red + "👩‍💻" + reset + "!");
+  } finally {
+    lookup.mockRestore();
+  }
+});
+
 it("keeps a joined emoji in its starting color and applies pending styles to the next character", () => {
   const red = "\x1b[31m", reset = "\x1b[0m", blue = "\x1b[34m";
   const line = red + "👩" + reset + "\u200d" + blue + "💻x" + reset;

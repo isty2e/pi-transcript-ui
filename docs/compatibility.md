@@ -58,7 +58,7 @@ When Pi-Bolt compacts the transcript, open outputs stay open, folded groups stay
 
 A click follows the header you pressed. Transcript UI cancels the click if you switch Code layouts or if a different call or Script output section replaces the one you pressed.
 
-The tests cover opening a saved transcript in fullscreen, changing spacing while scrolled up and switching modes on Pi-Bolt 1.4.0 (Pi 1.7.0), 1.4.1 (Pi 1.9.0) and 1.4.9 (Pi 1.10.0) on `darwin-arm64-jit`.
+The tests cover opening a saved transcript in fullscreen, changing spacing while scrolled up and switching modes on Pi-Bolt 1.4.0 (Pi 1.7.0), 1.4.1 (Pi 1.9.0), 1.4.9 and 1.5.0 (both Pi 1.10.0) on `darwin-arm64-jit`.
 
 ## PiG
 
@@ -110,6 +110,10 @@ If you installed a local checkout, make sure the directory still exists at the i
 ### Clicking a row does nothing
 
 In regular mode, use `/transcript-ui tools`. For mouse disclosure, use [native fullscreen](#input-support).
+
+Pi-Bolt can compact an older row to save memory. The first click still works if Transcript UI can identify the original tool fold control or **Thinking** label at that spot. If the row was already compacted when Transcript UI first saw it, the first click restores the content. Click again once the control appears.
+
+A custom renderer that arranges its own buttons needs to handle mouse input itself. Transcript UI won't guess which button you pressed or toggle the surrounding card instead.
 
 ### Commands or counts are cut off
 
