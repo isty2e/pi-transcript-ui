@@ -1,0 +1,55 @@
+model {
+  extend transcript {
+    routes = component 'Displayed routes' {
+      description '''
+        pointer/screen.ts publishes the primary document chosen by a completed draw. pointer/target.ts
+        records occurrences and translates displayed cells. Share one classification with pointer/frame.ts
+        when checking whether Pi can reuse a subtree. See input-publish and input-descent.
+
+        Use an explicit adapter or verify Pi’s Container, Box or MouseRegion composition and its
+        placements. Check effective render and mouse methods, including renderShared, live dispatch
+        and renderLiveChildren. A custom mouse handler gets one call at the displayed coordinates.
+        Inheriting recursive dispatch does not establish where a renderer put its children.
+
+        pointer/compaction.ts keeps native content and any displayed action beside the widget route.
+        The tool adapter applies a fold directly. The reply adapter can recover one Thinking slot.
+        Both can restore the content alone. Neither sends the event back through the rebuilt tree.
+        Keep this separate from the checkpoint and notice adapter.
+      '''
+    }
+
+    gestures = component 'Gesture decisions' {
+      description '''
+        pointer/gesture.ts tracks the original press, Pi’s delivery channel and the right to activate.
+        A press may give a target its release without giving it a click. Spend a click before invoking
+        the first participant. Only a decline on this click lets another original participant act.
+
+        Check ownership around callbacks the bridge invokes, including validity checks and notifications.
+        On takeover, stop the old work and protect the next gesture at the existing Pi calls. Pi still
+        resolves focus, starts selection, counts clicks and decides when to draw. See input-apply.
+      '''
+    }
+  }
+
+  mountedRenderer = component 'Selected renderer instance' {
+    description '''
+      Pi’s chosen component, including third-party controls. It owns private layout, local state and the meaning of
+      its callback. The adapter can check a public binding and translate coordinates, not certify its internal action.
+      A visible caption can delegate to its own callback. A heading drawn in its place offers only the
+      adapter’s fold action. A body and a replacement instance are distinct recipients.
+    '''
+  }
+
+  transcript.pointer -> transcript.routes 'Publish a draw or look up a displayed path'
+  transcript.pointer -> transcript.gestures 'Report press entry, dispatch results and actual capture changes'
+  transcript.native -> transcript.routes 'Identify native action spans in the output that Pi can compact'
+  transcript.mountedOrder -> transcript.routes 'Authorize an in-place handoff on the first mount of a native copy'
+  transcript.routes -> transcript.gestures 'Supply displayed roles, local cells, stops and any restoration offer'
+  transcript.pointer -> transcript.native 'Apply the displayed tool command or restore the body with at most one Thinking action'
+  transcript.gestures -> transcript.pointer 'Choose the next offer, click permission and cleanup owner'
+  transcript.pointer -> mountedRenderer 'Deliver each phase once per eligible occurrence'
+  pi.tui -> mountedRenderer 'Build the selected component with the requested expansion'
+  transcript.pointer -> transcript.rows 'Resolve a surviving tool or group and apply its command'
+  transcript.pointer -> transcript.code.items 'Recheck the exposed Code section and attempt'
+  transcript.pointer -> transcript.compaction 'Ask the checkpoint or notice owner to fulfil the request'
+}

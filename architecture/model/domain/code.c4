@@ -103,7 +103,7 @@ model {
     bodyAdapter = projection 'Pi body adapter' {
       description '''
         NativeCodeBodies builds the body from inputs authorized by CodemodeParent. A verified child keeps the call and result bodies Pi selects, including the structured report Pi omits from its result callback. For a saved exec child, the call renderer can use the retained request; the preview and Script output remain native text and media.
-        A child body failure revokes only that body. The adapter tries Pi\'s generic display of the matched input when available, then the recorded request, preview or status. A retired body cannot update the row.
+        A child body failure revokes only that body. The adapter tries Pi\'s generic display of the matched input when available, then the recorded request, preview or status. A retired body cannot update the row. Failure to find a receiver can leave the wheel to Pi. A failure inside the handler stops delivery, even if a later draw can install a fallback.
         For inline child layout, the adapter reads the public renderShell option through Pi\'s private toolDefinition and checks private selfRenderHeight after rendering. Those checks distinguish Pi\'s leading separator from renderer and image spacing and align the exposed children and pointer coordinates.
         Recheck rendered lines and pointer ranges, including image-only bodies, when a supported host changes this seam.
       '''
@@ -113,7 +113,7 @@ model {
         CodemodeScope publishes Call, ordered activity and Script output beneath the existing parent. Call keeps the selected call component, whose content can overlap with independently supplied Script output. Original keeps the whole parent renderer.
         The scope can publish a replacement child body without losing healthy siblings or their folds. Shared projection or parent failures still select Original.
         Section and row disclosure, Pi\'s normal expansion flag and renderer-local controls have distinct owners. A parent fold preserves member choices; Pi\'s bulk action forwards normal expansion without operating local renderer controls.
-        A press uses the painted header. Navigation and click completion use the current visible rows and their parents, even before the next draw. Call, Script output, output parts and group headers have disclosure roles, not tool identities.
+        In Pi-Bolt fullscreen a press fixes the request from the displayed header. At activation, check that the item still belongs to the same exposed section. Keyboard navigation uses the current visible targets. Call, Script output, output parts and group headers have disclosure roles, not tool identities.
         Group keys are local to the scope. Child folds follow disclosure keys through reorder. Renderer reuse also requires current matching evidence.
         A single output and the members of a multipart output follow the delivery key. The multipart header belongs to the invocation.
         The scope retains nested folds even on replayed cards. Leaving flat layout retires controls. On return, the scope restores choices once using the same disclosure keys it uses to match visible rows.

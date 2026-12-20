@@ -9,6 +9,9 @@ import { boltMessageRendering, messageChildren, type BoltLiveLines } from "../bo
 import { BoltAssistantSpacing, assistantSpacing, spaceThinking } from "../assistant-spacing.ts";
 import { followWindowCopy, isWindowMessage, messageFactory, orderedChat, type ChatContainer, type Factory } from "./native-chat.ts";
 import { NativeMethods, COMPLETE, attemptCleanup, combineCleanup, restoreDescriptor, restoreIfOwned, type CleanupOutcome } from "./hooks.ts";
+import { bindSurface, guard, type Surface } from "./pointer/target.ts";
+import { producingMessage } from "./pointer/frame.ts";
+import { bindRestore, contentChanged, noteCopy, noteReply, restorable } from "./pointer/compaction.ts";
 
 interface NativeAssistantComponent extends Component {
   updateContent(...args: unknown[]): unknown;
@@ -210,8 +213,13 @@ function bindMessageAppearance(message: NativeMessage, appearance: () => Transcr
     return lines;
   };
 
+  // A native render may replace a control without changing a line. Reuse its
+  // captured children only while Pi reuses that render without calling it.
+  let interactions: Surface | undefined;
   let frame: { source: BoltLiveLines; revision: number; marker: string | undefined; compact: boolean; width: number; styled: BoltLiveLines } | undefined;
   const live = bolt && assistant && function (this: Component, width: number): BoltLiveLines | undefined {
+    producingMessage(component);
+    interactions = undefined;
     if (this !== component || !compatible()) {
       frame = undefined;
       paints.delete(component);
@@ -220,6 +228,7 @@ function bindMessageAppearance(message: NativeMessage, appearance: () => Transcr
     const layout = gutter(width);
     const innerWidth = width - (layout?.columns ?? 0);
     const source = bolt.renderLive.call(component, innerWidth);
+    noteReply(assistant, innerWidth, source);
     const compact = !hasBlockGap(appearance().layout.blockSpacing);
     if (frame?.source === source && frame.revision === source.revision &&
         frame.marker === layout?.marker && frame.compact === compact && frame.width === width)
@@ -240,6 +249,8 @@ function bindMessageAppearance(message: NativeMessage, appearance: () => Transcr
       const result = live.call(this, width);
       return result ? result.lines : Reflect.apply(active ? prototype.render : render, this, [width]);
     }
+    if (boltMessageRendering) producingMessage(component);
+    interactions = undefined;
     if (this !== component || !compatible()) {
       paints.delete(component);
       return Reflect.apply(active ? prototype.render : render, this, [width]);
@@ -262,7 +273,24 @@ function bindMessageAppearance(message: NativeMessage, appearance: () => Transcr
   };
   const ownRender = { value: paint, writable: true, configurable: true, enumerable: false };
   const ownMouse = { value: handleMouse, writable: true, configurable: true, enumerable: false };
+
+  const unbind = bindSurface(component, (width, height, capture) => {
+    const layout = paints.get(component);
+    if (!layout || layout.width !== width || layout.height !== height) return () => undefined;
+    if (interactions) return interactions;
+    const innerWidth = width - layout.columns;
+    const rows = capture.container(component, innerWidth);
+    const native = bolt && assistant ? restorable(component, rows) : rows;
+    return interactions = guard(event => {
+      const y = nativeMessageLine(layout, event.y);
+      if (event.x < layout.columns || y === undefined) return;
+      const local = {...event, x: event.x - layout.columns, width: innerWidth, y, height: layout.nativeHeight};
+      return native(local);
+    }, compatible, true);
+  });
   const release = () => {
+    unbind();
+    interactions = undefined;
     active = false;
     decoration = undefined;
     frame = undefined;
@@ -349,6 +377,7 @@ export function observeMessages(container: ChatContainer, handoff: AssistantPres
     const { assistant, bolt } = message;
     if (!assistant || !bolt || !isAssistant(child) || child.isStreaming || child.hasToolCalls) return;
     const live = bolt.renderLive.call(assistant, inner);
+    noteReply(assistant, inner, live);
     const facts = spacing.fromLive(assistant, inner, live);
     return messageLayout(message, appearance, live.lines, width, columns, facts).height;
   }
@@ -389,9 +418,11 @@ export function observeMessages(container: ChatContainer, handoff: AssistantPres
     const original = child.updateContent;
     const methods = new NativeMethods(child, ["updateContent"]);
     let observing = true;
+    let unbindRestore: (() => void) | undefined;
     const update: typeof original = function (this: NativeAssistantComponent, ...args) {
       if (!context.active() || !observing) return original.apply(this, args);
       const previous = assistantObservations.get(child)?.role;
+      if (bolt) contentChanged(this, args[0]);
       const result = original.apply(this, args);
       try {
         if (context.active() && observing && previous !== readAssistantRole(child)) context.regroup();
@@ -400,6 +431,7 @@ export function observeMessages(container: ChatContainer, handoff: AssistantPres
     };
     const release = () => {
       observing = false;
+      unbindRestore?.();
       assistantObservations.delete(child);
       return methods.release();
     };
@@ -411,6 +443,7 @@ export function observeMessages(container: ChatContainer, handoff: AssistantPres
           try {
             if (isAssistant(copy) && bolt.isCompacted.call(copy)) {
               followWindowCopy(child, copy);
+              noteCopy(child, copy);
               spacing.followCopy(child, copy);
               if (bolt.isCompacted.call(child) && readAssistantRole(child) === GROUP_BRIDGE) pendingAssistantBridges.add(copy);
             }
@@ -420,6 +453,14 @@ export function observeMessages(container: ChatContainer, handoff: AssistantPres
       } : undefined;
     try {
       methods.install("updateContent", update, !bolt);
+      if (bolt && original === assistantPrototype?.updateContent && child.invalidate === assistantPrototype.invalidate) {
+        unbindRestore = bindRestore(child, {
+          kind: "reply",
+          valid: () => observing && context.active() && methods.owns("updateContent") &&
+            child.invalidate === assistantPrototype.invalidate && messageLooks.get(child)?.ownsRender() === true,
+          restore: () => child.invalidate(),
+        });
+      }
       if (followCopy) methods.install("compactedCopy", followCopy);
       assistantObservations.set(child, { update, role: assistantGroupingRole(child, messageLooks.get(child)?.ownsRender(), prior) });
       return release;

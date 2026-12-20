@@ -2,6 +2,8 @@ import type { ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { Box, Text, type Component } from "@earendil-works/pi-tui";
 import { isRecord } from "../intent.ts";
 import { inlineNativeToolBody } from "../native-tool-body.ts";
+import { bindSurface, guard } from "../transcript/pointer/target.ts";
+import { consumeMouse } from "../navigation.ts";
 import type { NativeToolComponent, NativeToolAppearance as Appearance, DisplayTool } from "../transcript/native-tool.ts";
 import type { RetainedChildRequest, SavedActivityPreview } from "./model.ts";
 import { inspectChildResult, RETAINED_CHILD_BYTES, retainJson } from "./retained-json.ts";
@@ -183,9 +185,9 @@ export class NativeCodeBodies {
       get children() { return host.children; }, render: width => host.render(width),
       handleMouse: event => host.handleMouse?.(event), invalidate: () => host.invalidate(),
     }, source.kind === "text" ? undefined : source.inlineOutput);
-    return {
+    const mounted: MountedBody = {
       get children() { return options.active() ? body.children : []; }, render: width => options.active() ? body.render(width) : [],
-      handleMouse: event => options.active() ? body.handleMouse?.(event) : { handled: true },
+      handleMouse: event => options.active() ? body.handleMouse?.(event) : consumeMouse(event),
       invalidate: () => body.invalidate(),
       setExpanded(value) {
         if (!options.active()) return;
@@ -200,5 +202,7 @@ export class NativeCodeBodies {
         if (options.active() && Reflect.get(host, "outputPad") !== value.outputPad) host.setOutputPad(value.outputPad);
       },
     };
+    bindSurface(mounted, (width, height, capture) => guard(capture.component(body, width, height), options.active));
+    return mounted;
   }
 }

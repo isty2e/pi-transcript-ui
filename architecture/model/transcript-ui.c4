@@ -13,13 +13,16 @@ model {
       description 'Attaches controls, draws tool summaries and owns adjacent group folds. Requests each Code contribution before grouping. Keeps Code cards with live evidence or detail controls mounted. Navigation and completed clicks use visible disclosure targets. Sources: src/wiring.ts, src/transcript/rows.ts, src/transcript/groups.ts and src/navigation.ts.'
     }
     native = component 'Native transcript bindings' {
-      description 'Attaches and restores owned chat, tool and message hooks. Reuses the last decoration of an unchanged mounted message after native render. On Pi-Bolt, paint and offscreen measurement use the same layout. Height-only reads skip decoration and input hooks. Tools and possible grouping bridges stay resident. Reports native copies and mounts separately, follows deferred replies through idle compaction and checks hit testing against the painted layout after relocation. Pi owns scrolling, tool bodies and idle compaction. Sources: src/transcript/native-chat.ts, native-tool.ts, messages.ts and hooks.ts, plus src/native-tool-body.ts, src/message-appearance.ts, src/assistant-spacing.ts and src/bolt-message-render.ts.'
+      description 'Attaches and restores owned chat, tool and message hooks. Reuses the last decoration of an unchanged mounted message after native render. On Pi-Bolt, paint and offscreen measurement use the same layout. Height-only reads skip decoration and hit testing but record native actions in the output Pi can compact. Tools and possible grouping bridges stay resident. Reports native copies and mounts separately and follows deferred replies through idle compaction. Keeps the last complete order while Pi measures entries between lists. Sources: src/transcript/native-chat.ts, native-tool.ts, messages.ts and hooks.ts, plus src/native-tool-body.ts, src/message-appearance.ts, src/assistant-spacing.ts and src/bolt-message-render.ts.'
+    }
+    pointer = component 'Displayed transcript input' {
+      description 'Pairs chat contributions with the primary output chosen by a successful Pi-Bolt draw. Publishes that frame for input, withdraws it on overlapping draws and requests a full repaint. Applies gesture decisions at Pi’s dispatch and cleanup calls. Source: src/transcript/pointer/screen.ts and gesture.ts.'
     }
     reading = component 'Fullscreen reading and search' {
       description 'Keeps the current passage across layout and mode changes. On Pi-Bolt, measures outwards from the resident passage, translates scroll and selection coordinates and reuses exact heights within one layout. Independently, a compatible native search can delegate matching over complete rendered lines. Each search revision maps ordered hits to cells on demand. Pi owns input, selection, reveal and highlighting. Sources: src/transcript/reading.ts, passage.ts, window-reflow.ts, window-movement.ts, native-search.ts and search-index.ts.'
     }
     mountedOrder = component 'Mounted transcript order' {
-      description 'Resolves projected slots in complete chat order. Loading or unloading consecutive messages preserves grouping when the same boundaries still separate the same tools. Distinguishes verified appends from rebuilds and transfers disclosure identity only when a mounted copy replaces a published source. Source: src/transcript/order.ts.'
+      description 'Resolves projected slots in complete chat order. Loading or unloading consecutive messages preserves grouping when the same boundaries still separate the same tools. Distinguishes verified appends from rebuilds and checks succession on the first mount of a copy. Disclosure identity also requires replacement of the published source at reconciliation. Source: src/transcript/order.ts.'
     }
     grouping = component 'Adjacent tool membership' {
       description 'Resolves rules and fallback keys from normalized tool facts. Computes local runs from keys and boundary roles without owning mounted components, bodies or folds. Source: src/grouping-policy.ts and src/adjacent-runs.ts.'
@@ -84,6 +87,15 @@ model {
     integration -> intent 'Routes prompt, provider, message and session hooks'
 
     integration -> reading 'Scopes reading to the native session and brackets applied profile changes'
+    reading -> pointer 'Binds the real fullscreen renderer and signals primary layout before passage adjustment'
+    native -> pointer 'Supplies live output and component geometry'
+    native -> mountedOrder 'Reports appends and replacements before the next draw'
+    mountedOrder -> pointer 'Identifies the displayed owner behind a projected slot'
+    rows -> pointer 'Maps displayed headings and bodies to their disclosure identities'
+    code.items -> pointer 'Exposes the displayed Code sections and child controls'
+    code.bodies -> pointer 'Keeps renderer fallback and failure local to the mounted attempt'
+    compaction -> pointer 'Supplies checkpoint folds, delegated notice captions and their separate open or fold actions'
+    pointer -[hostSeam]-> pi.tui 'Guards direct targets and pending selection; leaves scrolling, selection and focus to Pi'
     reading -> native 'Reads the active window and message geometry, measures deferred messages and supplies known heights for repeat jumps'
     reading -[hostSeam]-> pi.tui 'Observes layout and movement, restores the passage and binds only newly opened searches on a compatible primary transcript'
 

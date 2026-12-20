@@ -50,7 +50,8 @@ export function attachedWidth(text: string): number {
 // A narrower join cannot buy columns beyond a field’s own limit.
 export function captionJoinExtra(text: string): number {
   if (!text || text.charCodeAt(0) < 128) return 0;
-  const first = graphemes.segment(text).containing(0)!.segment;
+  const clusters = graphemes.segment(text);
+  const first = clusters.containing(0)?.segment ?? clusters[Symbol.iterator]().next().value?.segment ?? text;
   return Math.max(0, attachedWidth(first) - visibleWidth(first));
 }
 
@@ -81,6 +82,7 @@ export function fitStyledCaption(line: string, width: number): string {
 
   const kept = clipped ? stripTerminalSequences(fitted).length - ellipsis.length : plain.length;
   let clusters: Intl.Segments | undefined;
+  let scan: Intl.SegmentIterator<Intl.SegmentData> | undefined;
   let painted = "", cursor = 0, styleLength = 0;
   for (const code of line.matchAll(style)) {
     const at = code.index - styleLength;
@@ -91,7 +93,13 @@ export function fitStyledCaption(line: string, width: number): string {
     let end = Math.max(cursor, at);
     if (at > cursor && at < kept && (plain.charCodeAt(at - 1) >= 128 || plain.charCodeAt(at) >= 128)) {
       clusters ??= graphemes.segment(plain.slice(0, kept));
-      const left = clusters.containing(at - 1)!;
+      let left = clusters.containing(at - 1);
+      if (!left) {
+        // An in-range lookup can miss on Pi-Bolt. Style offsets advance, so one scan covers all misses.
+        scan ??= clusters[Symbol.iterator]();
+        do { left = scan.next().value; } while (left && left.index + left.segment.length < at);
+        if (!left) return fitted;
+      }
       end = left.index + left.segment.length;
     }
     painted += plain.slice(cursor, end) + code[0];

@@ -1,0 +1,165 @@
+model {
+  inputDomain = domainModel 'Fullscreen input state' {
+    description '''
+      In-memory details of toolsDomain.displayed, press and continuation. The screen bridge observes Pi,
+      the gesture rules decide what may run, and only the bridge changes Pi’s input records.
+      Many draws and turns share one binding. A press retains its route, never a history of frames.
+    '''
+
+    binding = fact 'Presentation binding' {
+      description '''
+        One live pairing of primary screen, document and chat with an attachOutput source. A new source
+        gets a new identity even with the same objects. The bridge distinguishes replacing (no source yet),
+        bound (waiting for a draw or displaying one) and detached (Pi owns new input). Retire before cleanup.
+        Restyling in place keeps the source. reading.ts owns the passage independently of input.
+      '''
+    }
+
+    route = projection 'Ordered candidates' {
+      description '''
+        A route is a child-first sequence for one displayed cell. A participant records its occurrence,
+        receiver, handler or control key, required ancestors and local rectangle in terminal cells.
+        Check the saved slot first. A move requires a unique occurrence under the same owner. Repeated
+        instances need a slot or role witness. Neither matching dimensions nor matching text identifies one.
+
+        A passive child contributes nothing. An unresolved branch contributes a stop marker, not a
+        callback. Keep the marker ahead of enclosing roles through every transform and cache. It blocks
+        presses and clicks through that branch. Wheels can still reach an independent enclosing handler.
+        A later draw cannot add candidates to a press. See input-descent.
+      '''
+    }
+
+    restoration = projection 'Native content and optional action' {
+      description '''
+        Keep the original content point beside the widget route. A verified compacted owner can
+        restore that content without any widget. Activation also needs one displayed action:
+        SetExpanded with a fixed value from a native tool region, or Thinking with the exact reply
+        child slot and visibility. A renderer button never transfers. A stop bars the entire offer.
+
+        New arguments, a result update or a reply update retire the content key. Remeasuring does
+        not. A verified in-place copy can continue the same occurrence and key. At publication and
+        delivery match the binding, occurrence, key, exposed ancestry, native cell and displayed width.
+        The action also needs the same slot and displayed state. A press can lose the action alone
+        or the whole offer. Neither can return. See input-native-roles and input-restore.
+      '''
+    }
+
+    turn = fact 'Input turn' {
+      description '''
+        One handleMouseEvent invocation. Record the press branch before calling out: fresh if neither
+        direct target nor capture exists, otherwise directed to the incumbent. A press to an incumbent
+        revokes its click without starting a new origin. Keep the branch through cleanup.
+
+        A fresh press is provisional until it claims delivery, starts selection or loses to a takeover.
+        A pending selection belongs to the press that actually started it. A separate input that
+        leaves Pi’s selection intact cannot borrow its offers or end it. See input-selection.
+
+        Each fresh press gets a distinct origin, even at the same cell. While a transcript callback runs,
+        a newer press or actual capture takeover can revoke its remaining work. Returning to an empty
+        screen state does not revive it. Wheels bypass this entry. Observe installation at apply, not
+        from the presence of a nested call. See input-displace and input-reentry.
+      '''
+    }
+
+    command = projection 'Header command' {
+      description '''
+        Optional on left press: control path and SetOpen(boolean), opposite to the displayed fold. A caption
+        with a delegate reserves Open, but only that delegate declining click can authorize an adapter call.
+        Never resample the operand at release. Check satisfaction separately from eligibility to act.
+        Bulk and keyboard retain their own commands.
+      '''
+    }
+
+    entitlement = fact 'Activation right' {
+      description '''
+        At most one activation per origin. Arm the accepted action or, for an actual selection,
+        the matching participants and any native alternative. Drag, displacement, uncertainty or
+        retirement revoke it. Spending or revocation is final. A rebuild alone cannot activate a control.
+        The ordered replies limit who may act: declining press is not declining click. A selection can continue
+        after click is lost, and a target can still be due a release. See input-selection and input-release.
+      '''
+    }
+
+    delivery = fact 'Pi delivery channel' {
+      description '''
+        Keep the direct press record and point, installed capture and selection separately. Pi can deliver to a
+        capture without a point. A direct release saves its target before dispatch. For each retained transcript
+        record keep the original bounds, issuer, recipient and handler, including explicit forwarded targets.
+        Validate both ends. A fresh record may reuse the role’s counter, never its permission.
+
+        Keep the press token through Pi’s click decision. Bind a selection to its view and anchor or
+        initial range object. Pi can swap range ends, move rows or clear selectionPressActive before a
+        synthetic click. Neither the coordinates nor the flag identify the owner.
+
+        Keep one outstanding release per screen. A fresh press reserves it with its button and
+        token if it is free. A direct press or new selection replaces the previous owner. An ignored
+        press can interrupt a callback without taking the release. Drop an unused reservation on
+        return unless a capture took it. Cancelling selection or clearing the point does not release
+        the capture. A takeover never inherits a click. Renewal keeps the original rights.
+
+        On the release that ends this channel, move its token to the ending turn before dispatch.
+        A later press can then owe a separate release. Reset or blur retires outstanding delivery.
+        See input-displace and input-release.
+      '''
+    }
+
+    outcome = fact 'Participant outcome' {
+      description '''
+        A lost role cannot pass its press or click to a parent. A stale interactive press blocks selection.
+        Verified compaction can retire a widget without losing the content offer. Once selection starts,
+        a missing role still allows native completion. See input-descent and input-restore.
+        After entry: decline, claim (including focus, capture or a forwarded target), or uncertain effect.
+        A throw can follow an effect. Do not retry. A notification failure cannot undo a claim.
+      '''
+    }
+
+    completion = projection 'Native completion' {
+      description '''
+        Use the original branch and the surviving origin to decide whether to return a claim, protect
+        a newer selection or retire a particular target. Compare records before changing them. Never
+        restore a whole screen snapshot or replace Pi’s focus and selection algorithms.
+        Pi counts component clicks by receiver identity. Supply an inert key per role and binding.
+        At click dispatch save the record Pi just counted. On failure clear lastComponentClick only
+        if it is still that record. Keep the inert key. Pi counts selection clicks separately.
+      '''
+    }
+
+    notice = projection 'Notice presentation' {
+      description '''
+        Track one mounted OrdinaryNoticeView and its native instance in the current binding. Keep Pi’s
+        requested expansion (boolean), current supply (recognized folded card, body, absent or uncertain)
+        and displayed role (adapter button, delegated caption or native content) distinct.
+        A folded line helps classify the public presentation. It proves neither identity nor private state.
+
+        A source heading is a button even if the hidden card could handle clicks. A displayed renderer
+        caption needs its original region, callback and presentation to invoke the delegate. A rebuild
+        retires them even with identical text. Checking for an already exposed body needs the original mount,
+        not a still-visible header. Retire old actions before changing the native output. Each setter belongs
+        to one transition. Replacement or a newer command cancels remaining steps, not an entered Pi call.
+        Keep the folded reference through an intermediate Close. Do not expose it as a new action.
+        A body opened by an individual adapter command gets a matching Close on this mount.
+      '''
+    }
+  }
+
+  inputDomain.binding -> toolsDomain.displayed 'Scopes publication'
+  toolsDomain.displayed -> inputDomain.route 'Fixes occurrences and geometry'
+  inputDomain.route -> toolsDomain.press 'Limits candidates and fixes their order'
+  inputDomain.route -> inputDomain.restoration 'A stop rules out a live offer'
+  inputDomain.restoration -> toolsDomain.press 'May reserve one native alternative on left press'
+  inputDomain.binding -> inputDomain.turn 'Restricts transcript effects'
+  inputDomain.turn -> toolsDomain.press 'Starts or continues one origin'
+  toolsDomain.press -> inputDomain.command 'May fix a desired state'
+  toolsDomain.press -> inputDomain.entitlement 'Allows at most one click'
+  inputDomain.delivery -> toolsDomain.continuation 'Determines who receives release'
+  inputDomain.entitlement -> toolsDomain.continuation 'Limits who can activate'
+  inputDomain.outcome -> inputDomain.completion 'Distinguishes failure from refusal'
+  inputDomain.turn -> inputDomain.completion 'Identifies the original branch and any supersession'
+  toolsDomain.continuation -> inputDomain.completion 'Restricts native effects'
+  sessionDomain.noticeRow -> inputDomain.notice 'Owns one mounted presentation'
+  inputDomain.notice -> inputDomain.command 'Offers open or close'
+  sessionDomain.checkpointRow -> inputDomain.command 'Offers its own fold'
+  toolsDomain.disclosure -> inputDomain.command 'Supplies control path and ancestry'
+  transcript.compaction -> inputDomain.notice 'Checks current content before opening'
+  transcript.gestures -> inputDomain.command 'Fixes the request on press'
+}

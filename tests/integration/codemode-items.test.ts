@@ -490,6 +490,37 @@ it.each(["items", "flat"] as const)("resizes a failed Code child without clippin
 });
 
 describe("inline native body framing", () => {
+  it.each(["direct", "nested"])("routes wheels to a painted %s tool across appends, but not after removal", kind => {
+    const scroll = vi.fn().mockReturnValueOnce({handled: true});
+    const h = fixture({layout: "flat", expanded: true, child: {
+      renderResult: () => new MouseRegion(new Text("LIST", 0, 0), scroll),
+    }});
+    const tool = kind === "nested" ? h.parent : h.tool("read", "list", {path: "list.txt"});
+    if (kind === "nested") {
+      h.start(); h.nestedStart("p/1"); h.nestedEnd("p/1");
+      h.parent.updateResult(result([call("p/1")]), false);
+    } else {
+      h.chat.addChild(tool);
+      tool.setExpanded(true);
+      tool.updateResult({content: [], isError: false});
+    }
+    const lines = h.render().split("\n");
+    const y = lines.findIndex(line => line.trim() === "LIST");
+    expect(y).toBeGreaterThanOrEqual(0);
+    const wheel = {type: "wheel", button: "none", wheelDelta: -3, x: 4, y, width: 100, height: lines.length,
+      screenX: 4, screenY: y, shift: false, alt: false, ctrl: false} as const;
+
+    h.chat.addChild(new Text("Later activity", 0, 0));
+    expect(h.chat.handleMouse(wheel)?.handled).toBe(true);
+    expect(scroll).toHaveBeenCalledWith(expect.objectContaining({wheelDelta: -3}));
+    // At its boundary the list declines the next wheel, so Pi may scroll the transcript.
+    expect(h.chat.handleMouse(wheel)).toBeUndefined();
+    expect(scroll).toHaveBeenCalledTimes(2);
+    h.chat.removeChild(tool);
+    expect(h.chat.handleMouse(wheel)).toBeUndefined();
+    expect(scroll).toHaveBeenCalledTimes(2);
+  });
+
   it("retains the complete native card spacing in Codemode Original mode", () => {
     const h = fixture({expanded: true, layout: "native"});
     h.parent.updateResult(result([], "OUTPUT"), false);
@@ -2633,8 +2664,10 @@ describe("independent native codemode items", () => {
     expect(firstFrame).toContain("OLD-FRAME"); expect(firstFrame).not.toContain("NEW-SECOND-LINE");
     const scope = h.chat.children[0]!, target = h.targets()[2]!;
     const y = firstFrame.split("\n").findIndex(line => line.includes("OLD-FRAME"));
-    expect(scope.handleMouse?.({ type: "click", button: "left", x: 0, y, width: 100, height: firstFrame.split("\n").length,
-      screenX: 0, screenY: 0, shift: false, alt: false, ctrl: false })).toEqual({ handled: true });
+    const point = {x: 0, y, width: 100, height: firstFrame.split("\n").length,
+      screenX: 0, screenY: y, shift: false, alt: false, ctrl: false};
+    expect(scope.handleMouse?.({ ...point, type: "wheel", button: "none", wheelDelta: -1 })).toBeUndefined();
+    expect(scope.handleMouse?.({ ...point, type: "click", button: "left" })).toEqual({ handled: true });
     expect(clicked).not.toHaveBeenCalled(); expect(target.expanded).toBe(true);
     const refreshed = h.render();
     expect(refreshed).toContain("NEW-FRAME"); expect(refreshed).toContain("NEW-SECOND-LINE");

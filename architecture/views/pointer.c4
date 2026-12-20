@@ -1,0 +1,801 @@
+views {
+  view input-owners {
+    title 'Fullscreen input: owners and handoffs'
+    description '''
+      Reading owns the passage. Displayed transcript input
+      bridges Pi’s draw and input calls in pointer/screen.ts. Displayed routes checks the composition in
+      frame.ts and target.ts. Gesture decisions in gesture.ts determine what may run. For compacted tools
+      and replies, follow input-native-roles from composition to input-restore at click. See input-apply for
+      the host assumptions. Leave incompatible screens native.
+    '''
+    include transcript.reading, transcript.native, transcript.pointer, pi.tui
+    include transcript.routes, transcript.gestures, mountedRenderer
+    exclude transcript.reading -> transcript.native, transcript.native -> pi.tui, transcript.reading -> pi.tui
+    style transcript.routes, transcript.gestures { color green }
+    style mountedRenderer { color secondary }
+  }
+
+  view input-rights of toolsDomain {
+    title 'What can survive from press to release?'
+    description '''
+      Compare the press origin with the delivery channel and activation right.
+      A release can still be due after activation is lost. A command can already be satisfied when a click survives.
+    '''
+    include toolsDomain.displayed, toolsDomain.press, toolsDomain.continuation
+    include inputDomain.binding, inputDomain.route, inputDomain.restoration, inputDomain.turn, inputDomain.entitlement
+    include inputDomain.delivery, inputDomain.outcome, inputDomain.completion, inputDomain.command
+    style inputDomain.* { color green }
+    autoLayout TopBottom 70 54
+  }
+
+  view input-controls {
+    title 'Who supplies and fulfils a header command?'
+    description '''
+      Tool and Code disclosure, checkpoint disclosure and the ordinary notice adapter each own their state.
+      Only a visible renderer caption delegates. A replacement heading is an adapter button. This adds no notices or
+      checkpoints to keyboard tool navigation.
+    '''
+    include transcript.rows, transcript.code.items, transcript.compaction, transcript.pointer, transcript.gestures
+    include toolsDomain.disclosure, sessionDomain.checkpointRow, sessionDomain.noticeRow, inputDomain.command, inputDomain.notice
+    exclude transcript.rows <-> transcript.code.items
+    style transcript.gestures, inputDomain.* { color green }
+  }
+
+  dynamic view input-publish {
+    title 'Which composition can receive the next event?'
+    description '''
+        Count doRender entries on the same screen, including calls between sources. History, resize and
+        search can lay out a document several times in one draw. Only the selected output matters.
+        Measuring outside a draw can spoil reuse but cannot replace the displayed route.
+
+        A nested draw can finish during composition or terminal output. Pi can remember the outer
+        frame even when the last write differs. Do not infer a winner from call order. The screen
+        owns depth and overlap through the outer exit, across replacement and detach. A binding
+        owns its repair request. Overlap during that repair is another unpublishable frame.
+        Report and detach on that second failure, whatever the cause. Never charge the next binding.
+
+        An ordinary redraw can skip all writes. Only actual overlap needs requestRender(true).
+        It clears currentLayout and previousScreen immediately. Finish release cleanup even if Pi
+        now misses a click, link or copy. Never replay it. This assumes the nesting ends.
+        Restore draw scope on failure and propagate the original error.
+      '''
+    variant sequence
+
+    pi.tui -> transcript.pointer 'Enter doRender. Record depth before checking the source'
+    alt {
+      when 'Another draw is already running on this screen' {
+        transcript.pointer -> transcript.routes 'Immediately withdraw hits and invalidate all competing candidates'
+        transcript.pointer -> transcript.gestures 'Revoke pending activation. Preserve release and selection cleanup'
+        transcript.pointer -> pi.tui 'Let Pi finish drawing. No overlapping call can publish or reuse a candidate'
+      }
+      when 'No active source' {
+        transcript.pointer -> pi.tui 'Draw natively. Still track nesting until exit'
+      }
+      when 'Content draw' {
+        transcript.pointer -> transcript.routes 'Check skippable subtrees. Notify Pi of changed bindings'
+        pi.tui -> transcript.native 'Compose via renderLiveChildren. Record deliveries per call'
+        transcript.native -> transcript.routes 'Supply slots, transforms and source owners'
+        transcript.routes -> transcript.pointer 'Match unique slot, live object, array, revision, width and offsets'
+        transcript.reading -> transcript.pointer 'Select at primary layout. A new production replaces the candidate'
+      }
+      else 'Pan with intact output' {
+        transcript.pointer -> transcript.routes 'Reuse the document without measuring or walking children'
+      }
+    }
+    pi.tui -> transcript.pointer 'Restore scope and depth on every exit, even on early return or throw'
+    opt 'Outermost exit on this screen' {
+      alt {
+        when 'Draws overlapped' {
+          opt 'The original binding is still current' {
+            transcript.pointer -> transcript.routes 'Mark repair pending. If this was its repair, report and detach it instead'
+          }
+          opt 'The screen is still running in fullscreen, even with no binding left' {
+            transcript.pointer -> pi.tui 'Request one full repaint for the whole overlap. No second request on detach'
+          }
+        }
+        when 'No original binding survives' {
+          transcript.pointer -> transcript.routes 'Drop only the retired candidate. Leave the new binding alone'
+        }
+        when 'Uninterrupted no-op with the same intact displayed frame' {
+          transcript.pointer -> transcript.routes 'Keep the map and repair state. A pending measurement still invalidates reuse'
+        }
+        when 'Uninterrupted successful draw with matching source, selected output, final cache entry and box' {
+          transcript.pointer -> transcript.routes 'Publish intervals with the primary box and clip. Clear repair state'
+          opt 'New document content while a selection has an unspent offer' {
+            transcript.pointer -> transcript.gestures 'Compare just the original document point after Pi’s rebase. A pan alone needs no lookup'
+          }
+          opt 'A later measurement disturbed the buffer' {
+            transcript.pointer -> transcript.routes 'Keep the displayed hits but require fresh content before reuse'
+          }
+        }
+        when 'A repair failed or could not match this binding’s document' {
+          transcript.pointer -> pi.tui 'Report and detach this binding. Request one native draw if the screen is still live'
+        }
+        else 'Failure or unmatched output on the same binding' {
+          transcript.pointer -> transcript.routes 'Withhold the map, revoke activation and disallow reuse of that output'
+          transcript.pointer -> pi.tui 'Mark repair pending. Request fresh content on the same live binding'
+        }
+      }
+    }
+  }
+
+  dynamic view input-descent {
+    title 'Can this cell reach an enclosing control?'
+    description '''
+        HStack and VStack inherit Container.handleMouse but lay out their own columns, gaps and rows.
+        Recursive dispatch can send a right-hand click to a left-hand button. Even identical terminal
+        bytes, widths and heights cannot prove placement. A wrapper can swap two identical Retry lines
+        belonging to different tasks. Do not infer a hit from the wrapper’s output or its base-class cache.
+
+        For inherited dispatch, frame.ts can prove the absence of receivers without proving placement.
+        Follow the lists Pi’s recursive handler can visit, both cached and current. Check data properties
+        without invoking getters, visibility predicates or render. A region callback counts as a receiver.
+        An adapter, unknown source, cycle or unreadable edge also defeats the proof. On Pi-Bolt 1.5.0,
+        Text, Markdown and ExpandableText have no mouse handler. A handler that usually declines still
+        counts. Check at composition and in frame.ts before reuse on a content draw. No scan on wheels or pans.
+
+        A stop survives wrapping, clipping, guards and route caching. It has no callback or validity
+        test to skip. An empty route would let MouseRegion take the click. For wheels, prefer an
+        independent enclosing receiver over guessing which child should scroll. A known interactive
+        target lost before press is different: declining could press a link or outer control underneath.
+        Blocking that press also costs the reader a drag until the next draw.
+
+        Custom layouts with buttons need their own mouse handler or a supported composition.
+        That includes stacks and styling-only overrides whose buttons relied on inherited dispatch.
+        Revisit a layout adapter if a supported renderer needs it and Pi exposes reliable placement.
+      '''
+    variant sequence
+
+    transcript.native -> transcript.routes 'At composition classify each displayed occurrence, not the class name'
+    alt {
+      when 'Explicit adapter or known Pi composition with selected child placements' {
+        transcript.routes -> transcript.gestures 'Keep children first, then the region callback and enclosing roles. Skip recursive dispatch'
+      }
+      when 'Renderer supplies its own mouse handler' {
+        transcript.routes -> transcript.gestures 'Keep one receiver, its handler and displayed bounds. Leave private hits to it'
+      }
+      when 'No handler, or inherited dispatch provably reaches no receiver' {
+        transcript.routes -> transcript.gestures 'Contribute no role. Keep the enclosing region even on a text-only stack'
+      }
+      else 'Unverified recursion or unreadable binding at composition' {
+        transcript.routes -> transcript.gestures 'Stop before enclosing roles. Report this layout once per binding'
+      }
+    }
+    pi.tui -> transcript.pointer 'Deliver an event inside the primary document'
+    transcript.pointer -> transcript.routes 'Check publication and locate the displayed path'
+    alt {
+      when 'Bound but no trusted map, including initial draw or recovery' {
+        transcript.pointer -> pi.tui 'Decline without recursive dispatch. Allow Pi scrolling, selection and links'
+      }
+      when 'Wheel or hover at a stop or missing role' {
+        transcript.gestures -> transcript.pointer 'Try the next independent displayed parent, then leave to Pi'
+      }
+      when 'Press reaches a stop' {
+        transcript.pointer -> pi.tui 'Allow native text and links. No parent press, click, restoration or later promotion'
+      }
+      when 'Left press with a matching content offer, now compacted or displayed compacted' {
+        transcript.pointer -> transcript.gestures 'Use only the content alternative in input-restore. Let Pi start selection'
+      }
+      when 'A known role was otherwise lost or its lookup failed before press dispatch' {
+        transcript.pointer -> pi.tui 'Claim with an inert target and request fresh content. No click-through'
+      }
+      when 'Eligible role, including a parent around passive text' {
+        opt 'Pi recreated a result wrapper' {
+          transcript.routes -> transcript.pointer 'Require a witnessed update in the same tool slot around the same child'
+          transcript.pointer -> transcript.gestures 'Resolve the current callback and bind it to the current region'
+        }
+        transcript.gestures -> transcript.pointer 'Offer once. Recheck before advancing to another role'
+      }
+      else 'No role on this path' {
+        transcript.pointer -> pi.tui 'Leave native text, links and scrolling available'
+      }
+    }
+    opt 'Pi starts selection without a participant or restoration offer, including at a stop' {
+      transcript.pointer -> transcript.gestures 'Track the selection for cleanup only. A later draw cannot grant a click'
+    }
+  }
+
+  dynamic view input-wheel {
+    title 'A wheel arrives before repaint'
+    description '''
+        Pi parses and accelerates each wheel. The document receives the wheel without a handleMouseEvent
+        turn. Never queue deltas, measure, rebuild order or force a draw to find a hit.
+        Binary-search nonempty intervals at each level. A moved occurrence can require a unique sibling scan.
+        A throw consumes this event. Report a repeated fault once per binding and role. On the next wheel
+        check eligibility again. A widget that always throws can still prevent scrolling over it.
+      '''
+    variant sequence
+
+    pi.tui -> transcript.pointer 'No overlay took this wheel; the primary document is hit'
+    transcript.pointer -> transcript.routes 'Find the displayed path, not the last measured child'
+    loop 'Child first; try the next independent parent only on a skip or decline' {
+      transcript.routes -> transcript.gestures 'Recheck this occurrence, handler and exposed ancestors'
+      opt 'Still eligible' {
+        transcript.gestures -> transcript.pointer 'Deliver at the recorded local point'
+        transcript.pointer -> mountedRenderer 'Offer this wheel once'
+        transcript.pointer <- mountedRenderer 'Decline, claim or fail after entry'
+        transcript.pointer -> transcript.gestures 'Report outcome even if the call changed the parent'
+      }
+    }
+    alt {
+      when 'All eligible recipients declined or none survived' {
+        transcript.pointer -> pi.tui 'Leave this delta to routeWheel from the current scroll position'
+      }
+      when 'Claim' {
+        transcript.pointer -> pi.tui 'Notify and apply as in input-apply. Check takeover as in input-displace'
+      }
+      else 'Interrupted or uncertain after entry' {
+        transcript.pointer -> pi.tui 'Consume without retry, synthetic capture or native scrolling'
+      }
+    }
+  }
+
+  dynamic view input-header {
+    title 'A folded header moves between press and release'
+    description '''
+        Transcript UI directly claims left press on its own fold buttons, including checkpoints, source headings
+        and notice Close. Drag or a changed pointer cell cancels activation. Buttons do not start selection.
+        Two taps can open then close a redrawn button rather than select a word. A checkpoint or notice needs
+        the same mounted control, including the current checkpoint view.
+        Only tool, group and Code keys use navigation.ts and verified succession. See input-notice for captions.
+      '''
+    variant sequence
+
+    operator -> pi.tui 'Press the closed group at row 14'
+    pi.tui -> transcript.pointer 'Begin a fresh press before asking any participant'
+    transcript.pointer -> transcript.routes 'Read the displayed control path and closed state'
+    transcript.routes -> transcript.gestures 'Offer SetOpen(true), not Toggle'
+    transcript.pointer -> transcript.rows 'Resolve exactly one exposed control in navigation.ts'
+    transcript.gestures -> transcript.pointer 'Admit the original route and fixed request'
+    transcript.pointer -> pi.tui 'Claim with a fresh guarded target, inert count key and real focus recipient'
+    transcript.rows -> pi.tui 'An earlier row folds; redraw this group at row 8'
+    operator -> pi.tui 'Release without moving at row 14'
+    pi.tui -> transcript.pointer 'Dispatch release to the saved target, then a click if eligible'
+    transcript.pointer -> transcript.gestures 'Spend this press once before dispatching the click'
+    transcript.pointer -> transcript.rows 'Resolve key, control epoch and full exposed ancestry again'
+    alt {
+      when 'Same control or verified mounted successor' {
+        transcript.rows -> pi.tui 'Open if closed; a satisfied request needs no setter'
+      }
+      else 'Hidden, split, replaced or ambiguous' {
+        transcript.pointer -> pi.tui 'Consume without activation; no hit on the new row 14'
+      }
+    }
+  }
+
+  dynamic view input-notice {
+    title 'Who handles a click on a renderer caption?'
+    description '''
+        Dispatch follows the line the reader sees. If the adapter substitutes a source heading, never call
+        the hidden region, even on press. A letter in the heading could occupy its invisible Retry control.
+        Use input-header instead. Only the renderer’s own displayed line can map back to its original card.
+        Keep the same columns, width and horizontal padding. Restore the caption row and card height from
+        vertical padding. If that mapping is unavailable, keep the native presentation.
+
+        A fresh press on a stale caption whose delegate has already gone is inert. A selection that already
+        started keeps its request. Only the same binding, mounted view and native instance can satisfy it.
+        Check satisfaction outside the delegate loop, before rejecting a missing header or a changed
+        prefix. Satisfaction never authorizes a call.
+
+        Pi can copy a range after a one-line pan. On a second tap it can select a word without clicking, or send
+        a click at the first cell. Only Pi’s actual click can settle the pending Open. Taking press directly
+        would change drag, link and release handling.
+      '''
+    variant sequence
+
+    pi.tui -> transcript.pointer 'Fresh left press on a valid delegated caption'
+    transcript.pointer -> transcript.gestures 'Record the mounted pair and Open separately from the delegate route'
+    transcript.pointer -> mountedRenderer 'Offer press at the translated card cell'
+    transcript.pointer <- mountedRenderer 'Decline. A claim stays direct and never offers adapter Open'
+    transcript.pointer -> pi.tui 'If selection starts, keep both the original route and the request'
+    alt {
+      when 'First drag or release claimed, interrupted or failed' {
+        transcript.pointer -> pi.tui 'Cancel only this selection. No click, URL or copy'
+      }
+      when 'Pi follows a link or finishes a range without a click' {
+        transcript.gestures -> transcript.pointer 'No adapter action'
+      }
+      else 'Pi sends a synthetic click to the transcript for this selection' {
+        pi.tui -> transcript.pointer 'Spend permission. Check the original mount and delegate independently'
+        alt {
+          when 'The original caption, prefix, bounds and local point survive' {
+            transcript.pointer -> mountedRenderer 'Offer click first, including to a click-only handler'
+            alt {
+              when 'Claim, interruption or uncertain effect' {
+                transcript.pointer -> pi.tui 'Stop without also opening'
+              }
+              else 'Genuine decline' {
+                transcript.pointer -> transcript.compaction 'Recheck the mount and body. Act only if the original role still qualifies'
+              }
+            }
+          }
+          when 'Delegate retired but the same mounted pair now exposes a body' {
+            transcript.pointer -> pi.tui 'Consume the satisfied request without a setter, even if the header is gone'
+          }
+          else 'Other mismatch or lost delegate' {
+            transcript.pointer -> pi.tui 'No substitution or promotion. Leave native completion to Pi'
+          }
+        }
+      }
+    }
+  }
+
+  dynamic view input-apply {
+    title 'Which effects belong to Transcript UI?'
+    description '''
+        Pi-Bolt 1.5.0 sends ordinary terminal sequences one at a time. No draw is required between them.
+        Observe input at handleMouseEvent, dispatchMouseToTarget and applyMouseDispatchResult.
+        Guard the fallback to handleSelectionMouseEvent and the two cleanup calls, clearTextSelection
+        and clearComponentMouseGesture. The document supplies displayed routes. Pi owns input parsing,
+        native focus, selection and click counts.
+
+        Guard every call out, including validity checks and notifications. A nested press interrupts
+        suspended transcript delivery. An installed takeover also interrupts it, even when no press
+        ran. This is distinct from ending a pending selection between calls. See input-selection.
+
+        Pi may call setFocus before writing capture. Protect the result of nested input visible at
+        these hooks. Do not intercept focus setters or roll back focus. This protects a later capture,
+        not arbitrary changes to Pi internals. In particular, a native callback outside the bridge
+        that edits slots directly or injects input halfway through selection setup is outside this model.
+        Check methods and writable records at attachment and call order in integration tests.
+      '''
+    variant sequence
+
+    pi.tui -> transcript.pointer 'Offer a document event or dispatch to a retained target'
+    transcript.pointer -> transcript.gestures 'Before calling out save the pending origin, point and target or selection witness, and prior capture'
+    transcript.pointer -> transcript.gestures 'Check the binding, original scope and phase before each offer'
+    transcript.pointer -> mountedRenderer 'Call the surviving receiver once'
+    transcript.pointer <- mountedRenderer 'Return or throw'
+    transcript.pointer -> transcript.gestures 'Check whether this call still owns its result'
+    opt 'Still current and claimed' {
+      loop 'From the child outwards, stopping at the accepted target boundary' {
+        transcript.pointer -> mountedRenderer 'Notify once. Report a notification fault without undoing the claim'
+        transcript.pointer -> transcript.gestures 'Recheck before promoting focus or notifying the next owner'
+      }
+    }
+    alt {
+      when 'Interrupted or handler failed after entry' {
+        transcript.gestures -> transcript.pointer 'Stop the old route. Report faults, not displacement. Do not retry'
+        transcript.pointer -> pi.tui 'Consume without focus or capture. Protect the new owner as in input-reentry'
+      }
+      when 'Current decline' {
+        transcript.gestures -> transcript.pointer 'Try the next eligible original role or leave this event to Pi'
+      }
+      else 'Current claim' {
+        transcript.pointer -> pi.tui 'Return the real focus recipient. Guard the target on press or capture'
+      }
+    }
+    opt 'Pi applies a result, including a wheel or a capture from outside the document' {
+      pi.tui -> transcript.pointer 'Match the result to its delivery. For a native source use the pending records at apply entry'
+      transcript.pointer -> transcript.gestures 'Guard transcript calls and takeovers involving the transcript. Leave wholly native interactions to Pi'
+      transcript.pointer -> pi.tui 'Call the original once. Remember displacement separately from the surviving capture slot'
+      opt 'A nested wheel takes capture B while Pi sets focus for A' {
+        transcript.pointer -> transcript.gestures 'Mark A displaced immediately. Keep B even if A also requested capture'
+      }
+      pi.tui -> transcript.pointer 'Check whether Pi installed this exact capture, including on failure'
+      alt {
+        when 'The applying call was displaced or retired' {
+          opt 'Pi wrote this call’s own capture late' {
+            transcript.pointer -> pi.tui 'Replace only that assignment with the surviving slot'
+          }
+          transcript.pointer -> pi.tui 'Protect against a late clear or fresh press assignment even without a capture request. See input-reentry'
+        }
+        else 'The call still owns its result' {
+          transcript.pointer -> transcript.gestures 'Check installation against the saved origin as in input-displace'
+        }
+      }
+      opt 'Another apply is still on the stack' {
+        transcript.pointer -> transcript.gestures 'Propagate displacement and the latest slot in finally on input and apply exit. An empty slot does not undo displacement'
+      }
+    }
+  }
+
+  dynamic view input-displace {
+    title 'A wheel takes capture while A is down'
+    description '''
+        Pi routes a wheel independently of the pressed target. A wheel does not pass through
+        handleMouseEvent. Its result does pass through applyMouseDispatchResult. Observe capture
+        there for every source. The same takeover rule applies to a drag or motion. Check both directions:
+        a transcript capture can also replace a native target. For a takeover, the former or new
+        record or the pending origin must belong to the transcript. The other side can be native.
+        Include presses without a route and selections made at stops or without a map.
+        Compare the records from input-apply with the ones still pending. Never cancel a completed
+        selection or a new anchor created by the callback.
+
+        A renewal within one continuation keeps that continuation. An independent wheel is not a
+        renewal, even on the same component. Compare pressing B directly with pressing A and giving
+        B capture: B can receive release in both cases, but only the first can give B a click. Blocking
+        just the callback is too late. Pi can count it and treat the next real click on B as a double-click.
+      '''
+    variant sequence
+
+    operator -> pi.tui 'Press A in the transcript or on a native overlay that closes on press'
+    pi.tui -> transcript.pointer 'Identify the direct target and point, or the selection Pi actually started'
+    operator -> pi.tui 'Wheel over B in the transcript as soon as it is visible'
+    pi.tui -> transcript.pointer 'Dispatch the wheel independently as in input-wheel. Apply B’s claim as in input-apply'
+    alt {
+      when 'No capture installed and no other interruption' {
+        transcript.gestures -> transcript.pointer 'Keep A’s remaining permission, even if B handled the wheel'
+      }
+      when 'A newer press superseded this interaction' {
+        transcript.gestures -> transcript.pointer 'Leave that press and its capture alone'
+      }
+      else 'B took over the pending release' {
+        transcript.pointer -> transcript.gestures 'Stop A’s remaining offers, including suspended calls. Give B the release token only'
+        alt {
+          when 'A has a direct target' {
+            transcript.pointer -> pi.tui 'Clear the point only if both target and point still match A, before Pi counts'
+          }
+          else 'A has a pending selection' {
+            transcript.pointer -> pi.tui 'Cancel only A’s active selection, URL, autoscroll and word sequence. Repaint'
+          }
+        }
+        operator -> pi.tui 'Release at the original cell'
+        pi.tui -> transcript.pointer 'Deliver release to the surviving capture. No inherited click'
+      }
+    }
+  }
+
+  dynamic view input-reentry {
+    title 'A callback starts another input before returning'
+    description '''
+        A fresh press can be interrupted before Pi has installed either a target or an anchor.
+        At entry record whether Pi took the fresh branch. Testing the slots after the callback
+        would mistake the new target for a pre-existing one. Keep the origin until that call unwinds.
+        Mere recursion is not cancellation: a wheel that takes no capture leaves the press alone.
+        If the button is released before Pi installs the press, interrupt the press even when
+        the release arrived inside focus. A new left release cannot reuse the previous selection
+        while its own release callback is still running.
+      '''
+    variant sequence
+
+    pi.tui -> transcript.pointer 'Begin fresh press A with no incumbent target or capture'
+    transcript.pointer -> transcript.gestures 'Reserve the release for A if free, before any callback'
+    transcript.pointer -> mountedRenderer 'Offer A at the displayed point'
+    alt {
+      when 'A’s handler starts a new press B' {
+        mountedRenderer -> pi.tui 'Send B before returning'
+        pi.tui -> transcript.pointer 'Enter handleMouseEvent for B'
+        transcript.pointer -> transcript.gestures 'Interrupt A. B can replace the release owner, but an ignored B cannot'
+      }
+      else 'A’s handler sends a wheel that installs capture B' {
+        mountedRenderer -> pi.tui 'Send a wheel during A'
+        pi.tui -> transcript.pointer 'Observe the installed capture in input-apply'
+        transcript.pointer -> transcript.gestures 'Bind B to A’s release before interrupting A. Give B no click'
+      }
+    }
+    transcript.pointer <- mountedRenderer 'A declines, claims or throws'
+    transcript.gestures -> transcript.pointer 'Do not continue A, even if B has already finished'
+    transcript.pointer -> pi.tui 'Return an inert claim. A cannot fall through and begin a text selection'
+    pi.tui -> transcript.pointer 'On the fresh branch Pi will clear text and assign the old press'
+    transcript.pointer -> transcript.gestures 'Guard A’s late clear. Save the latest target, point and motion, even if empty'
+    transcript.pointer -> pi.tui 'On unwind replace only the tuple Pi wrote for A. Leave B’s capture and selection alone'
+  }
+
+  dynamic view input-release {
+    title 'Who can click after a direct release?'
+    description '''
+        Pi saves the target before release and checks the press point before counting a click.
+        A handled release alone does not suppress a direct click. Keep Pi’s movement and button tests.
+        Only the accepted scope can receive it. A child declining press need not decline click.
+
+        With a direct target or capture, Pi ends delivery on any release and has already chosen
+        its recipient at entry. A takeover cannot redirect that release. Without either record,
+        end a reserved press on the matching button or a buttonless release. For a pending
+        selection see input-selection. A press sent to an incumbent target is not fresh.
+
+        A new capture takes the outstanding release, including a reservation made before dispatch.
+        If none is pending, use the innermost release in progress. With neither, leave the capture’s
+        lifetime to Pi.
+
+        During selection click A, press C can send a wheel from its handler, from focus or after
+        starting selection. The capture survives A until C’s release, even if an ignored right
+        press interrupted C before the wheel. If C already released before the wheel, A clears
+        the capture on exit, even after a failure.
+
+        Only a direct release calls clearComponentMouseGesture after its dispatch and focus return.
+        A clear inside either callback or on the selection path cancels pending input. Compare the
+        calling turn, since an inner release can finish inside an outer callback.
+      '''
+    variant sequence
+
+    pi.tui -> transcript.pointer 'Dispatch release to the saved target record'
+    transcript.pointer -> transcript.gestures 'Recover the original scope and transform, not just the counter key'
+    transcript.pointer -> mountedRenderer 'Deliver release within that scope, even to a surviving parent whose child is gone'
+    transcript.pointer -> transcript.gestures 'Recheck after the callback. Observe any installed capture as in input-apply'
+    alt {
+      when 'A newer press owns the point' {
+        transcript.pointer -> pi.tui 'Hide it only for the old click test. Restore it on cleanup or unwind'
+      }
+      when 'Movement, loss of a required participant, failure, takeover or no click right' {
+        transcript.pointer -> pi.tui 'Disarm the matching press point. Do not promote a replacement or parent'
+      }
+      else 'Pi permits click and the original right survives' {
+        pi.tui -> transcript.pointer 'Count and offer one click on the saved target'
+        transcript.pointer -> transcript.gestures 'Spend before dispatch. Check the original child before the parent'
+        opt 'The click fails or is displaced after counting' {
+          transcript.pointer -> pi.tui 'Retire only the record saved at dispatch entry. Keep a newer click on the same role'
+        }
+      }
+    }
+    pi.tui -> transcript.pointer 'Enter clearComponentMouseGesture or unwind after failure'
+    transcript.pointer -> transcript.gestures 'Match press and capture separately even on interruption'
+    transcript.pointer -> pi.tui 'Clear only records due to end here. Never synthesize a second release'
+  }
+
+  dynamic view input-selection {
+    title 'A click-only widget leaves the press to Pi'
+    description '''
+        A decline is not a selection. At press exit keep the original candidates only if Pi started
+        a selection in this view for the same origin. Leave range, URL and word counting to Pi.
+        Check what Pi actually installed at press exit. Even a left press on the scroll-to-end
+        indicator can leave the old selection intact. A new range or anchor, even at the same
+        coordinates, cannot inherit the old click. Interrupting a callback is a separate decision.
+
+        With no direct target or capture, Pi-Bolt 1.5.0 handles left input and a buttonless release
+        for selection. Only those events may advance or finish that selection. Pi drops selectionPressActive
+        before deciding whether to send a click. Compare the press token and anchor or initial range
+        through that decision. Do not turn a buttonless release into a left click.
+
+        Record ownership at input entry. An overlay can cancel a pending transcript selection
+        without ever calling the document. Its late result cannot start another gesture.
+
+        A native overlay can start a transcript gesture, close and decline. Before Pi falls back
+        to handleSelectionMouseEvent, stop a displaced press or a drag or release about to affect
+        a different anchor. A capture may already have ended. Do not wait for the old press to
+        overwrite the new selection. Protect a new anchor from a handled overlay click’s late clear too.
+
+        For each offer match the original interactive prefix and displayed local point and bounds.
+        A first drag may move within the path. A stop marker cannot act as a decline. A text-only route
+        cannot acquire an action on a later draw. Check a reserved content offer independently of missing
+        widgets. Only input-restore can use it, and only on a synthetic left click. A selection that
+        Pi has already extended never authorizes this alternative.
+      '''
+    variant sequence
+
+    pi.tui -> transcript.pointer 'Offer a fresh left press at the displayed cell'
+    transcript.pointer -> mountedRenderer 'Offer the press to a click-only control'
+    transcript.pointer <- mountedRenderer 'Decline'
+    transcript.pointer -> pi.tui 'Let Pi start selection'
+    pi.tui -> transcript.pointer 'Return from handleMouseEvent'
+    transcript.pointer -> transcript.gestures 'Bind the surviving selection to the press and actual anchor'
+    opt 'A middle or right button intervenes while left selection is pending' {
+      pi.tui -> transcript.pointer 'Route the separate press normally. Never offer that button’s release to the left selection'
+      alt {
+        when 'Pi installs a new direct press, takes capture, or clears selection' {
+          transcript.pointer -> transcript.gestures 'Retire the old selection. On takeover preserve release only as in input-displace'
+        }
+        else 'Pi keeps the same active anchor or initial range' {
+          transcript.pointer -> transcript.gestures 'Keep the original selection and its remaining rights, including cleanup on a later takeover'
+        }
+      }
+    }
+    pi.tui -> transcript.pointer 'First selection drag or matching release'
+    transcript.pointer -> transcript.gestures 'Check the anchor and prefix before each offer. Recheck after each call'
+    opt 'A role is missing before entry' {
+      transcript.gestures -> transcript.pointer 'Stop there. No promotion. Pi may still finish selection'
+    }
+    alt {
+      when 'A participant claims, throws or is interrupted during delivery' {
+        transcript.pointer -> pi.tui 'Stop copy and links. Cancel only the old selection and word count. Repaint'
+      }
+      when 'Pi extends a selection, opens a link or finishes without a click' {
+        transcript.gestures -> transcript.pointer 'No activation. Leave native completion to Pi'
+      }
+      else 'Pi offers a synthetic click' {
+        pi.tui -> transcript.pointer 'Check the prefix again after release callbacks'
+        transcript.pointer -> transcript.gestures 'Choose restoration or ordinary delivery. Spend once before either path calls out'
+        alt {
+          when 'Text, a missing action or a genuine decline, with no takeover' {
+            transcript.pointer -> pi.tui 'Allow native completion, including copy. No replacement action'
+          }
+          else 'Handled, interrupted or failed inside transcript delivery' {
+            transcript.pointer -> pi.tui 'Consume to stop copy. Reset only a failed or displaced sequence'
+            pi.tui -> transcript.pointer 'Pi clears selection after applying the result'
+            transcript.pointer -> pi.tui 'Protect a newer anchor from that clear. Repaint removal of the old highlight'
+          }
+        }
+      }
+    }
+    opt 'Exiting raw release, including early return or exception' {
+      transcript.pointer -> transcript.gestures 'Finish only the ending gesture’s capture as in input-release'
+    }
+  }
+
+  dynamic view input-native-roles {
+    title 'Which native actions did the displayed lines offer?'
+    description '''
+        Keep small native action spans with the output Pi can compact: rectangles, slots and state,
+        not widgets, callbacks or another copy of the lines. A tool name, builtin flag or renderer
+        comparison cannot prove the action. A tool can inherit the native renderers or acquire a
+        button without changing its name or text. Classify the actual composition as in input-descent.
+
+        Verify Pi’s render, mouse and update bindings. Pi-Bolt 1.4.9 rebuilds the default tool’s
+        regions on each update. Version 1.5.0 can reuse them. Both place the call first, then the
+        optional result. Record the native regions, children and callbacks at attachment and after
+        each native display update. Check those slots against the actual rendered stack.
+
+        Rely on Pi owning its private slots and callbacks, not on a region’s class alone. Avoid
+        getters that thaw the row. Unknown action evidence permits restoration alone on a verified
+        body. Incompatible owners or an unresolved live branch offer neither.
+
+        Keep one current span map per owner. A new production replaces that map, even on a spacing
+        cache hit or identical text. A measurement at another width changes what Pi can compact,
+        not the content key or a displayed offer. Only input-publish binds spans to displayed cells.
+
+        An idle timer can compact a row while extensions reload. If the first display lacks evidence
+        of its original controls, a click restores the body only. Controls need a fresh press after
+        repaint. Do not thaw rows in advance or delay compaction while a button is down.
+
+        Keep the original document column, even when Pi extends selection to a word or line.
+        Use the rebased row of its anchor or initial range in the primary view. A viewport pan
+        alone changes neither. At delivery Pi must still offer a click at that document point,
+        and the displayed path must still match. A different point never borrows the offer.
+      '''
+    variant sequence
+
+    pi.tui -> transcript.native 'Produce native lines at the inner width. Record before decoration or slicing'
+    alt {
+      when 'Tool body in native-tool.ts and native-tool-body.ts' {
+        transcript.native -> transcript.routes 'Read stack and Box placements or the fallback region. Match Pi’s call, result or fallback slot'
+        transcript.native -> transcript.routes 'For a completed result reserve a fold only over a wholly passive region child'
+        transcript.native -> transcript.routes 'Pair at most two spans and displayed expansion with the current lastRendered.lines and width'
+      }
+      else 'Assistant reply in messages.ts and assistant-spacing.ts' {
+        transcript.native -> transcript.routes 'Observe renderLive returns in both live and measure. Use readBlocks geometry before spacing reuse'
+        transcript.native -> transcript.routes 'Count all child slots. Keep only native Thinking regions over passive Text or Markdown'
+        transcript.native -> transcript.routes 'Pair slots, visibility and spans with the current live array, revision and width'
+      }
+    }
+    opt 'Pi compacts before a later publication' {
+      alt {
+        when 'Tool' {
+          transcript.native -> transcript.routes 'At onCompact match compacted.lines and width to the observed output. Pi cleared lastRendered'
+        }
+        else 'Reply' {
+          transcript.native -> transcript.routes 'Match compacted.live, its revision and width. Do not reuse an old revision'
+        }
+      }
+      opt 'Pi copies the row with fresh arrays' {
+        transcript.native -> transcript.routes 'At noteCopy pair the source content and compacted output with the copy’s own output'
+        transcript.native -> transcript.mountedOrder 'Report the first mount, even when it lasts less than one frame'
+        transcript.mountedOrder -> transcript.native 'For a candidate copy, check who left this slot and who is still mounted'
+        transcript.mountedOrder -> transcript.routes 'Transfer at replaceContent only for a unique replacement with both outputs intact. A separate mount ends the claim'
+      }
+      transcript.routes -> transcript.routes 'On missing or ambiguous production keep no spans for that output'
+    }
+    transcript.routes -> transcript.pointer 'Translate inline and reply offsets. Exclude gutters and added gaps'
+    transcript.pointer -> transcript.gestures 'A left press can reserve the content and at most one displayed action. A stop bars both'
+    opt 'A later frame is published before click' {
+      transcript.pointer -> transcript.gestures 'Match that document point to the same occurrence or verified successor, key, exposure, native cell and displayed width'
+      alt {
+        when 'Content no longer matches, is hidden, or the path has a stop' {
+          transcript.gestures -> transcript.gestures 'Retire the entire alternative for this press'
+        }
+        when 'Only the action, slot or displayed state changed, or proof disappeared' {
+          transcript.gestures -> transcript.gestures 'Keep at most a content restore. No new control or return to an earlier action'
+        }
+        else 'Same offer, including an unrelated streaming redraw' {
+          transcript.gestures -> transcript.gestures 'Keep the original offer. Draw serials and offscreen measurements are not grounds for revocation'
+        }
+      }
+    }
+  }
+
+  dynamic view input-restore {
+    title 'Apply the displayed fold or recover one Thinking control'
+    description '''
+        Pi’s compacted handleMouse thaws and hit-tests in one call. That can press a new button
+        or toggle Thinking under a former line of prose. Never replay into the new tree. The same
+        first click can still operate an observed native control whether Pi compacts before press
+        or while the button is down. A child declining press never reserves its enclosing fold.
+
+        All three native tool slots use createResultRegion. Its left click on a result calls
+        setExpanded. Save the opposite of the displayed expansion. The setter itself thaws and
+        rebuilds on change. An extra updateDisplay would run the renderer twice. A button or fallback
+        created by the setter cannot veto the displayed command or receive this click. Pi owns its
+        internal renderer fallback. A failure escaping the call is not a decline.
+
+        Match widths between displays, not against storage. If Pi measures at 91 columns and compacts
+        while the reader still sees 100, the 100-column offer still applies to the same content.
+        Neither operation below uses stored row coordinates. Only a new publication can expose
+        the 91-column layout. A live region keeps its own callback, subject to the same exposure checks.
+
+        Thinking instead needs Pi’s run-specific callback. Markdown height can change and a blank
+        label can omit a run. Compare the exact child slot under the same completed message, label,
+        visibility settings and overrides. Do not count visible labels or write the override map.
+        invalidate calls updateContent. Retire the old content key normally. Only the invoking turn
+        may follow that one synchronous update with the exact pre-call lastMessage on the same mount.
+        Pi copies the message and override map. Across a verified copy use the transferred key and
+        compare visibility by value. Completed content must change through host updates.
+
+        Recheck binding, owner, exposure, selection and interruption around every call. Never follow
+        another update or cross a publication during a rebuild to activate or copy. A successful action
+        can itself hide the body or update the reply. Notify only surviving original enclosing edges
+        outside the body, starting with its parent, as in input-apply. No newly built descendant gets
+        a notification. Request a content draw for changes. Never repeat an entered operation.
+      '''
+    variant sequence
+
+    pi.tui -> transcript.pointer 'Start selection on a live or compacted body. See input-native-roles'
+    transcript.pointer -> transcript.gestures 'Bind only to the actual selection. Never transfer to a direct target'
+    pi.tui -> transcript.pointer 'Offer a synthetic left click after release and link handling'
+    transcript.pointer -> transcript.gestures 'Check the right and displayed offer again. Require the current, compatible owner of that same content'
+    alt {
+      when 'Selection or click right lost' {
+        transcript.gestures -> transcript.pointer 'No activation. Finish as in input-selection'
+      }
+      when 'No matching content offer or no longer compacted' {
+        transcript.gestures -> transcript.pointer 'No restoration. Only independently surviving original participants can act'
+      }
+      else 'The same owner or verified successor is compacted' {
+        transcript.gestures -> transcript.pointer 'Spend once. Check compaction immediately before entry. No later widget route'
+        transcript.pointer -> transcript.native 'Use the displayed width and cell, not a later measurement. Never index into the stored lines'
+        alt {
+          when 'A native tool fold was reserved and survives' {
+            transcript.pointer -> transcript.native 'Use the mounted setter as a live region would. If already satisfied, do nothing'
+            transcript.native -> pi.tui 'On change call setExpanded once with the saved value. No preliminary rebuild'
+          }
+          else 'Content alone or a Thinking candidate' {
+            transcript.pointer -> transcript.native 'Restore once: updateDisplay in native tool scope or invalidate on the reply'
+            transcript.native -> transcript.pointer 'Check completion and the one expected reply update. Recheck before any action'
+            opt 'Uninterrupted with the reserved Thinking slot and visibility still verified' {
+              transcript.pointer -> pi.tui 'Call only that current region’s onMouse once with its own receiver and the saved local click'
+            }
+          }
+        }
+        alt {
+          when 'Failed, interrupted or uncertain after entry' {
+            transcript.pointer -> pi.tui 'Consume without retry or copy. Protect newer input and repaint as in input-apply'
+          }
+          when 'Fold applied or satisfied, or Thinking claimed' {
+            transcript.pointer -> pi.tui 'Complete the claim as in input-selection. No copy'
+          }
+          else 'Restored without an action or a genuine decline, with the same display and selection' {
+            transcript.pointer -> pi.tui 'Request a content draw. Let Pi finish selection, including word or line copy'
+          }
+        }
+      }
+    }
+  }
+
+  dynamic view input-rebind {
+    title 'Preserve reading position without carrying a press into a new presentation'
+    description '''
+        src/index.ts chooses setAppearance or replace. Refusal before retirement keeps the binding.
+        Clear, replay and screen loss retire old input. Pi cancels gestures on blur, even inside a callback. See input-release.
+        Keep guards through the last active transcript turn. Remove only hooks still owned.
+      '''
+    variant sequence
+
+    pi.tui -> transcript.pointer 'Start a press on a mounted checkpoint'
+    transcript.integration -> transcript.reading 'Keep the passage through the profile change'
+    alt {
+      when 'Restyle in place' {
+        transcript.integration -> transcript.rows 'setAppearance keeps the source'
+        pi.tui -> transcript.pointer 'Allow completion if the same control survives'
+      }
+      else 'Replace the presentation' {
+        transcript.integration -> transcript.rows 'Begin release in wiring.ts before unprojection or cleanup callbacks'
+        transcript.rows -> transcript.native 'Retire the old output source now, not at the end of chat.release'
+        transcript.native -> transcript.pointer 'Invalidate its pending draw, displayed map and input binding'
+        transcript.pointer -> transcript.gestures 'Retire every old right, including suspended turns'
+        transcript.pointer -> pi.tui 'Cancel matching pending input only; preserve completed selection'
+        transcript.gestures -> transcript.pointer 'Block new transcript actions during cleanup, including reentry'
+        alt {
+          when 'New source attaches' {
+            transcript.rows -> transcript.native 'Bind a fresh source, even with the same components'
+            transcript.native -> transcript.pointer 'Wait for a successful draw before transcript actions. See input-descent'
+            pi.tui -> transcript.pointer 'Release at the same checkpoint after repaint'
+            transcript.gestures -> transcript.pointer 'No activation from the old press'
+          }
+          else 'Permanent detach or replacement fails after retirement' {
+            transcript.native -> transcript.pointer 'End replacement without reviving the old source'
+            transcript.pointer -> pi.tui 'Return future presses to native dispatch, not a permanent waiting state'
+          }
+        }
+      }
+    }
+    transcript.reading -> pi.tui 'Restore the passage if still applicable'
+  }
+}

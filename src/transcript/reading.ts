@@ -5,6 +5,7 @@ import { NativeMethods, reportSafely, type CleanupOutcome } from "./hooks.ts";
 import { messageWindow } from "./native-chat.ts";
 import { observeSearch } from "./native-search.ts";
 import { capturePassage, locatePassage, observePassageLayout, type Passage } from "./passage.ts";
+import { observePointer } from "./pointer/screen.ts";
 import { observeWindow } from "./window-movement.ts";
 import { prepareReturn, projectWindow } from "./window-reflow.ts";
 
@@ -52,6 +53,7 @@ export function observeReading(host: unknown, report: (error: unknown) => void, 
   const layout = observePassageLayout(document, chat);
   let viewMethods: NativeMethods | undefined;
   let releaseSearch: ReturnType<typeof observeSearch>;
+  let pointer: ReturnType<typeof observePointer>;
   let movement: ReturnType<typeof observeWindow>;
   let view: ScrollView | undefined;
   let alive = true;
@@ -68,14 +70,18 @@ export function observeReading(host: unknown, report: (error: unknown) => void, 
     if (result.kind === "cleanup-incomplete") reportSafely(() => report(result.failures[0]!.error));
   }
 
-  function bindSearch() {
+  function bindScreen() {
     const screen = mode.renderer, scroll = mode.transcriptScrollView;
     if (screen.mode !== "fullscreen" || !scroll) return;
     // The host can render queued search frames while draining input on shutdown.
     releaseSearch = observeSearch(screen, () => primaryTranscript(screen, scroll), release, report);
+    if (view === scroll) pointer = observePointer(screen, scroll, document, chat,
+      () => current() && primaryTranscript(screen, scroll), release, report, layout.snapshot);
   }
 
   function releaseScreen(handover: boolean) {
+    pointer?.dispose();
+    pointer = undefined;
     releaseSearch?.(handover);
     releaseSearch = undefined;
     if (movement) release(movement.release());
@@ -134,7 +140,7 @@ export function observeReading(host: unknown, report: (error: unknown) => void, 
   function capture() {
     const screen = mode.renderer;
     if (!view || !available(screen, view) || view.isFollowingEnd) return reset();
-    passage ??= capturePassage(layout.current(), view.scrollTop, screen.terminal.rows);
+    passage ??= capturePassage(pointer?.displayed() ?? layout.current(), view.scrollTop, screen.terminal.rows);
   }
 
   function change(action: () => void) {
@@ -170,6 +176,7 @@ export function observeReading(host: unknown, report: (error: unknown) => void, 
 
     const update = scroll.updateLayout;
     hooks.install("updateLayout", function (this: ScrollView, ...args: Parameters<ScrollView["updateLayout"]>) {
+      const selected = view === this ? pointer?.layout(args[0]) : undefined;
       const following = this.isFollowingEnd, rows = this.viewportHeight;
       const result = update.apply(this, args);
       if (view === this && !movement && messageWindow(chat)?.isHoldingBack) observe(bindWindow);
@@ -179,7 +186,7 @@ export function observeReading(host: unknown, report: (error: unknown) => void, 
         if (pending) {
           // Pi-Bolt also reports estimated heights while shifting the resident window.
           if (changing && Reflect.get(chat, "isHoldingBack")) return;
-          const frame = layout.current();
+          const frame = selected ?? layout.current();
           if (changing && frame?.documentHeight !== args[0]) return;
           const top = locatePassage(frame, passage, screen.terminal.rows);
           if (!changing) pending = false;
@@ -199,7 +206,7 @@ export function observeReading(host: unknown, report: (error: unknown) => void, 
 
   try {
     bindView();
-    observe(bindSearch);
+    observe(bindScreen);
     const bulk = mode.setToolsExpanded;
     methods.install("setToolsExpanded", function (this: Mode, expanded: boolean) {
       if (this !== mode || expanded === this.toolOutputExpanded) return bulk.call(this, expanded);
@@ -211,14 +218,15 @@ export function observeReading(host: unknown, report: (error: unknown) => void, 
     methods.install("switchTuiMode", function (this: Mode, ...args: Parameters<Mode["switchTuiMode"]>) {
       const target = args[0];
       if (this !== mode || target === mode.renderer.mode) return switchMode.apply(this, args);
-      if (!current() || args[2] === false) {
-        releaseScreen(args[2] !== false);
+      if (!current()) {
+        releaseScreen(true);
         reset();
         return switchMode.apply(this, args);
       }
 
       let window: ReturnType<typeof prepareReturn>;
       observe(() => {
+        if (args[2] === false) return;
         if (target === "regular") capture();
         else if (passage && view && !view.isFollowingEnd) {
           const { columns, rows } = mode.renderer.terminal;
@@ -232,10 +240,11 @@ export function observeReading(host: unknown, report: (error: unknown) => void, 
       if (switched) observe(() => {
         releaseScreen(false);
         pending = false;
+        if (args[2] === false) reset();
         if (!current() || mode.renderer.mode !== target) return reset();
         if (target === "regular") return;
         bindView();
-        observe(bindSearch);
+        observe(bindScreen);
         if (!passage || !view || view.isFollowingEnd) return reset();
         if (window) passage = window.resume(startLocal);
         pending = !!passage;
@@ -249,7 +258,7 @@ export function observeReading(host: unknown, report: (error: unknown) => void, 
   }
 
   return {
-    reset() { reset(); layout.reset(); movement?.reset(); },
+    reset() { reset(); layout.reset(); movement?.reset(); pointer?.reset(); },
     dispose,
     apply(previous: TranscriptAppearance, next: TranscriptAppearance, apply: () => void) {
       if (!current() || mode.renderer.mode !== "fullscreen") return apply();

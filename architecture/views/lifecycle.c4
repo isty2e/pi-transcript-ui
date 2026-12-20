@@ -49,6 +49,97 @@ views {
     transcript.code.bodies -> pi.tui 'Use the native text/media surface with a local display definition'
   }
 
+  dynamic view fullscreen-wheel {
+    title 'Two wheel events before the next Pi-Bolt draw'
+    description 'Here the first widget declines the wheel and a replacement arrives before the second event. Pi retains its own scroll position, acceleration and limits.'
+    variant sequence
+
+    transcript.reading -> transcript.pointer 'Bind the active fullscreen renderer, primary view, document and chat'
+    pi.tui -> transcript.native 'Prepare incremental chat output during a draw'
+    transcript.native -> transcript.pointer 'Supply intervals and ordered bindings during document composition'
+    transcript.reading -> transcript.pointer 'Select the matching document output before passage adjustment'
+    pi.tui -> transcript.pointer 'Finish the draw: select the primary document and its screen coordinates'
+    operator -> pi.tui 'Wheel once'
+    pi.tui -> transcript.pointer 'Hit-test the displayed interval and offer the event to its active widget'
+    transcript.pointer -> pi.tui 'Widget declined: apply native scrolling'
+    pi.tui -> transcript.native 'Prepare the next interval; measure a replacement without displaying it'
+    operator -> pi.tui 'Wheel again before redraw'
+    pi.tui -> transcript.pointer 'Skip the retired child and check its displayed parent, which also declines'
+    transcript.pointer -> pi.tui 'Continue scrolling from the first result without contacting the unseen widget'
+  }
+
+  dynamic view fullscreen-gestures {
+    title 'Direct target and text selection in Pi-Bolt fullscreen'
+    description 'A new capture may take release, but never acquires a click. A failure after invocation stops delivery. A failed release also cancels the matching pending selection.'
+    variant sequence
+
+    operator -> pi.tui 'Press a closed header'
+    pi.tui -> transcript.pointer 'Route the press through the displayed document'
+    transcript.rows -> transcript.pointer 'Confirm the exposed control and the displayed request to open'
+    transcript.pointer -> pi.tui 'Return a guarded target with the real focus recipient'
+    operator -> pi.tui 'Release after another action has opened the row'
+    pi.tui -> transcript.pointer 'Send release and click directly to the saved target record'
+    transcript.pointer -> transcript.rows 'Recheck ancestry and consume the satisfied request without setting it again'
+    operator -> pi.tui 'Press a click-only widget'
+    pi.tui -> transcript.pointer 'Keep the original decliners if Pi starts selection'
+    operator -> pi.tui 'Release over the same widget'
+    pi.tui -> transcript.pointer 'Dispatch release, then a synthetic click if Pi permits it'
+    transcript.pointer -> pi.tui 'Only matching participants can claim the click and suppress copying'
+  }
+
+  dynamic view input-reopen {
+    title 'Reopen one notice in Pi-Bolt fullscreen'
+    description '''
+      OrdinaryNoticeView in src/notices/pi.ts tracks both the expansion Pi requested and the card the
+      renderer supplies. A renderer can return to its folded caption without changing Pi’s request.
+      Repeating Open then has no effect. Closing and reopening the row may reset local renderer state.
+
+      A caption identifies a presentation, not a row. Invalidate old actions before changing the native
+      component. Keep the original folded reference until the command finishes. A newer command, even a
+      bulk request with the same value, supersedes the sequence. Never transfer a pending Open to a new row.
+    '''
+    variant sequence
+
+    alt {
+      when 'Individual click' {
+        pi.tui -> transcript.pointer 'Route the click on the displayed line'
+        transcript.pointer -> transcript.compaction 'Only a visible renderer caption offers its callback first. A source heading bypasses it'
+        transcript.compaction -> pi.tui 'If unhandled, check that the same row still needs the displayed action'
+      }
+      else 'Bulk output command' {
+        pi.tui -> transcript.compaction 'Pass the requested value to each mounted row'
+      }
+    }
+    alt {
+      when 'Renderer handled the click or the individual request is satisfied' {
+        transcript.compaction -> transcript.pointer 'No further action'
+      }
+      when 'Close or unchanged bulk value' {
+        transcript.compaction -> pi.tui 'Forward the value once'
+      }
+      else 'Open required' {
+        opt 'Individual reopen after the renderer folded itself' {
+          transcript.compaction -> pi.tui 'Close only this notice without exposing intermediate controls'
+          transcript.compaction <- pi.tui 'Continue only on the same screen, mount and command with Pi now requesting closed'
+        }
+        transcript.compaction -> pi.tui 'Request open once'
+        transcript.compaction <- pi.tui 'Check ownership and inspect the current custom output'
+        alt {
+          when 'Body supplied, including a Pi entry error box' {
+            transcript.compaction -> pi.tui 'Keep native controls. Pair an individual Open with a Close heading'
+          }
+          when 'Same folded caption supplied immediately' {
+            transcript.compaction -> pi.tui 'Keep the native card with its padding. Leave the open request in place'
+          }
+          else 'No custom output from a previously folded card' {
+            transcript.compaction -> pi.tui 'Request closed once to recover the native card'
+            transcript.compaction <- pi.tui 'Use current output only. Without a card an entry may vanish or a message may show its stored text'
+          }
+        }
+      }
+    }
+  }
+
   dynamic view attachment-lifecycle {
     title 'Attach, reconfigure and detach transcript presentation'
     description 'One attachment follows the chat across display modes. Native-mode discovery for reading position, Code, checkpoints and notices is separate from widget attachment. Overlapping session replacements share one cleanup and wait for an already submitted settings swap. The same TUI receives a single outcome without retaining the retired context or writing to Pi history.'
@@ -73,6 +164,7 @@ views {
     transcript.native -> transcript.rows 'Report the native copy'
     transcript.rows -> transcript.mountedOrder 'Remember the source, selection key and group'
     pi.tui -> transcript.native 'Mount the copy in place of the source'
+    transcript.native -> transcript.mountedOrder 'Check that the first mount replaces the source rather than adding a second row'
     transcript.native -> transcript.rows 'Report the replacement immediately'
     transcript.rows -> transcript.native 'Bind controls on mount, before the next draw'
     operator -> transcript.rows 'Toggle the selected tool before the next draw'

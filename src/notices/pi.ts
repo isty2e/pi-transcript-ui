@@ -2,6 +2,7 @@ import { Box, Container, MouseRegion, TruncatedText, stripTerminalSequences, vis
   type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { BlockBoundary, isNativeBlockSpacer, type BlockSpacing } from "../block-boundary.ts";
 import { captionText, paintCaption } from "../caption-text.ts";
+import { bindSurface, guard, leaf, type Handler, type Surface } from "../transcript/pointer/target.ts";
 import { isRecord } from "../intent.ts";
 import type { NoticeHeading } from "./source.ts";
 import { fitNoticeTitle, type PaintNoticeTitle } from "./title.ts";
@@ -84,6 +85,7 @@ function titleLine({title, status}: NoticeHeading, open: boolean, width: number,
 
 interface NoticeHost {
   isMounted(view: OrdinaryNoticeView): boolean;
+  fullscreen(): object | undefined;
   blockSpacing(): BlockSpacing;
   outputPad(): number | undefined;
   requestRender(): void;
@@ -96,6 +98,9 @@ export class OrdinaryNoticeView extends Container {
   private caption: RendererCaption | undefined;
   private closeHeading: NoticeHeading | undefined;
   private showHeader = false;
+  private actionEpoch = 0;
+  private transition: {superseded: boolean} | undefined;
+  private displayedHeader: (() => Surface) | undefined;
   private readonly header: MouseRegion;
   private readonly boundary: BlockBoundary;
 
@@ -115,20 +120,52 @@ export class OrdinaryNoticeView extends Container {
       render: width => this.renderHeader(width),
       invalidate() {},
     }, event => this.activateHeader(event));
+    bindSurface(this.header, () => this.displayedHeader?.() ?? (() => undefined));
+    bindSurface(this, (width, _height, capture) => {
+      const epoch = this.actionEpoch;
+      return capture.container(this, width, {capture: (child, _, height) =>
+        child === this.header ? undefined : guard(capture.component(child, width, height),
+          () => epoch === this.actionEpoch && this.host.isMounted(this))});
+    });
     this.rebuild(body);
+  }
+
+  private headerActions(caption: RendererCaption | undefined, expanded: boolean, epoch: number): Surface {
+    const desired = !!caption || !expanded;
+    const visible = () => epoch === this.actionEpoch && this.showHeader && this.host.isMounted(this) &&
+      this.caption?.region === caption?.region;
+    const fold = guard(leaf(this.header, event => {
+      if (event.type !== "click" || event.button !== "left") return;
+      this.applyFold(desired, "header", caption);
+      this.host.requestRender();
+      return {handled: true};
+    }, [this.header, epoch, caption?.region]), visible);
+    if (!caption || this.heading) return fold;
+
+    // The compact line is passive. Give the renderer its own callback, not
+    // a second descent into a possibly different card.
+    const {region, paddingY} = caption;
+    const callback = Reflect.get(region, "onMouse") as Handler;
+    const delegate = guard(leaf(region, callback, [region, callback, epoch]), () =>
+      visible() && this.native.customComponent === region && Reflect.get(region, "onMouse") === callback &&
+      outputCard(region)?.caption?.line === caption.line);
+    return event => ({roles: [...(delegate({...event, y: paddingY, height: 2 * paddingY + 1})?.roles ?? []),
+      ...(fold(event)?.roles ?? [])]});
   }
 
   private renderHeader(width: number): readonly string[] {
     const caption = this.caption, heading = this.heading ?? this.closeHeading;
+    const expanded = this.native._expanded, epoch = this.actionEpoch;
+    this.displayedHeader = () => this.headerActions(caption, expanded, epoch);
     if (heading) return paintCaption(width, this.host.outputPad(),
       columns => [titleLine(heading, !caption && this.native._expanded, columns, this.host.paintTitle)]);
     return caption && width > 0 ? paintCaption(width, caption.paddingX, columns => caption.line.render(columns)) : [];
   }
 
   private activateHeader(event: TuiMouseEvent) {
-    if (!this.showHeader || !this.host.isMounted(this)) return undefined;
+    if (this.transition || !this.showHeader || !this.host.isMounted(this)) return undefined;
     const caption = this.caption;
-    if (caption) {
+    if (caption && (!this.heading || !this.host.fullscreen())) {
       const result = caption.region.handleMouse({ ...event, y: caption.paddingY, height: 2 * caption.paddingY + 1 });
       if (result !== undefined) {
         if (result.handled) this.host.requestRender();
@@ -136,28 +173,72 @@ export class OrdinaryNoticeView extends Container {
       }
     }
     if (event.type !== "click" || event.button !== "left") return undefined;
-    if (!this.native._expanded) {
-      this.closeHeading = this.heading ?? (caption && {title: captionText(caption.text.split("\n", 1)[0]!).trim()});
-    }
-    this.setExpanded(caption ? true : !this.native._expanded);
+    this.applyFold(caption ? true : !this.native._expanded, "header", caption);
     this.host.requestRender();
     return { handled: true };
   }
 
   setExpanded(value: boolean): void {
-    const changed = this.native._expanded !== value;
-    const opening = value && !this.native._expanded && this.native.customComponent !== undefined;
-    const previousCaption = opening ? outputCard(separateNoticeBody(this.native))?.caption : undefined;
-    this.native.setExpanded(value);
+    this.applyFold(value, "bulk");
+  }
 
-    // Declining an open can remove an entry or replace a message with Pi's default box.
-    const nextCaption = previousCaption ? outputCard(separateNoticeBody(this.native))?.caption : undefined;
-    if (opening && (this.native.customComponent === undefined || (nextCaption && nextCaption.text === previousCaption?.text)) &&
-        this.host.isMounted(this)) {
-      this.nativeOnly = true;
-      this.native.setExpanded(false);
+  private applyFold(value: boolean, origin: "bulk" | "header", caption?: RendererCaption): void {
+    const screen = this.host.fullscreen();
+    if (screen && !this.host.isMounted(this)) return;
+    const currentCaption = () => outputCard(separateNoticeBody(this.native))?.caption;
+    const changed = this.native._expanded !== value;
+    const fullscreenHeader = screen !== undefined && origin === "header";
+    const reopen = fullscreenHeader && value && !changed && caption !== undefined;
+    if (fullscreenHeader) {
+      // A declining delegate may already have exposed the body in the same region.
+      const before = currentCaption();
+      if (caption && (before?.region !== caption.region || before.text !== caption.text)) return;
+      if (!value && before && before.text === this.foldedText) return;
+      if (!changed && !reopen) return;
     }
-    this.rebuild(separateNoticeBody(this.native), changed && !value);
+
+    // Even a bulk command that Pi ignores supersedes an in-flight reopen.
+    const parent = this.transition;
+    if (parent) parent.superseded = true;
+    if (!changed && !reopen) {
+      this.native.setExpanded(value);
+      if (!parent) this.rebuild();
+      return;
+    }
+
+    // The last visible line can be a body the renderer opened locally, not the folded reference.
+    const foldedText = screen ? this.foldedText : value ? currentCaption()?.text : undefined;
+    const hadCard = this.native.customComponent !== undefined;
+    const command = {superseded: false};
+    this.transition = command;
+    const current = (requested: boolean) => !command.superseded && this.native._expanded === requested &&
+      this.host.fullscreen() === screen && this.host.isMounted(this);
+    this.actionEpoch++;
+    this.closeHeading = undefined;
+    try {
+      // Pi ignores a repeated true. Keep the original caption across this private close.
+      if (reopen) {
+        this.native.setExpanded(false);
+        if (!current(false)) return;
+      }
+      this.native.setExpanded(value);
+      if (!value || !hadCard || !current(true)) return;
+
+      const missing = this.native.customComponent === undefined;
+      if (missing || (foldedText !== undefined && currentCaption()?.text === foldedText)) {
+        // Pi-Bolt can keep an immediately supplied folded card without another build.
+        if (missing || !screen) {
+          this.native.setExpanded(false);
+          if (!current(false)) return;
+        }
+        this.nativeOnly = true;
+      } else if (origin === "header") {
+        this.closeHeading = this.heading ?? (caption && {title: captionText(caption.text.split("\n", 1)[0]!).trim()});
+      }
+    } finally {
+      this.transition = parent;
+      if (!parent) this.rebuild(separateNoticeBody(this.native), !this.native._expanded);
+    }
   }
 
   setOutputPad(padding: number): void {
@@ -171,6 +252,7 @@ export class OrdinaryNoticeView extends Container {
   }
 
   override render(width: number): readonly string[] {
+    if (this.transition) return [];
     const padding = this.host.outputPad();
     // Some Pi hosts only forward the setting to specific native classes during a stream.
     if (typeof padding === "number" && typeof this.native.outputPad === "number" && padding !== this.native.outputPad &&
@@ -180,6 +262,7 @@ export class OrdinaryNoticeView extends Container {
   }
 
   private rebuild(body = separateNoticeBody(this.native), foldedByHost = false): void {
+    if (this.transition) return;
     const card = outputCard(body);
     const openedHere = body !== undefined && this.closeHeading !== undefined && this.native._expanded;
     // A body opened by this header does not need the folded card's shape.
@@ -192,6 +275,7 @@ export class OrdinaryNoticeView extends Container {
     if (!openedHere || this.nativeOnly || this.caption) this.closeHeading = undefined;
     const sourceHeader = !this.nativeOnly && !supplied && this.foldedText === undefined && this.heading !== undefined;
     this.showHeader = this.caption !== undefined || sourceHeader || this.closeHeading !== undefined;
+    if (!this.showHeader) this.displayedHeader = undefined;
 
     const rows: Component[] = this.showHeader ? [this.header] : [];
     if (!this.caption && (!sourceHeader || this.native._expanded)) rows.push(body ?? this.native);

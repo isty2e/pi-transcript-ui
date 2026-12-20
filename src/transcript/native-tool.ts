@@ -1,7 +1,9 @@
 import * as Pi from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
 import { isRecord } from "../intent.ts";
-import { inlineNativeToolBody } from "../native-tool-body.ts";
+import { inlineNativeToolBody, toolActions } from "../native-tool-body.ts";
+import { bindRestore, contentChanged, noteCompaction, noteCopy, noteProduction } from "./pointer/compaction.ts";
+import { noteShellUpdate } from "./pointer/target.ts";
 import { NativeMethods, combineCleanup, propertyDescriptor, restoreDescriptor, restoreIfOwned, type CleanupOutcome } from "./hooks.ts";
 
 /** Structural boundary for the actual Pi instance, not a locally imported class. */
@@ -77,6 +79,7 @@ export const observesToolCopies = typeof nativeToolCopy === "function";
 interface NativeChildrenAccess {
   readonly enumerable: boolean;
   read(): Component[];
+  inspect(): Component[];
   write(children: Component[]): void;
   restoreIfOwned(get: () => Component[], set: (children: Component[]) => void): CleanupOutcome;
 }
@@ -102,7 +105,7 @@ function captureNativeChildren(tool: NativeToolComponent): NativeChildrenAccess 
     if (!inherited?.get || !inherited.set) throw new TypeError("Unsupported tool children descriptor");
     const get = inherited.get, set = inherited.set;
     read = () => get.call(tool) as Component[];
-    if (!Array.isArray(read())) throw new TypeError("Unsupported native children collection");
+    if (!Array.isArray(Reflect.get(tool, "childList") ?? read())) throw new TypeError("Unsupported native children collection");
     enumerable = inherited.enumerable ?? false;
     write = children => { set.call(tool, children); };
     restore = () => restoreDescriptor(tool, "children", undefined);
@@ -110,6 +113,7 @@ function captureNativeChildren(tool: NativeToolComponent): NativeChildrenAccess 
 
   return {
     enumerable, read, write,
+    inspect: own ? read : () => Reflect.get(tool, "childList") ?? read(),
     restoreIfOwned(get, set) {
       return restoreIfOwned(tool, "children", { configurable: true, enumerable, get, set }, restore);
     },
@@ -156,20 +160,32 @@ export function captureTool(tool: NativeToolComponent) {
   const originalClear = tool.clear;
   const methods = new NativeMethods(tool, methodKeys);
 
-  const body: Component & { readonly children: Component[] } = {
-    get children() { return children.read(); },
-    render: (width) => native(() => originalRender.call(tool, width)),
+  const body = {
+    get children() { return children.inspect(); }, inspect: children.inspect,
+    render: (width: number) => native(() => {
+      const lines = originalRender.call(tool, width);
+      if (restorable) noteProduction(tool, width, () => toolActions(tool, width));
+      return lines;
+    }),
     invalidate: () => native(() => originalInvalidate.call(tool)),
     handleMouse: (event) => native(() => originalMouse?.call(tool, event)),
-  };
+  } satisfies Component & { readonly children: Component[]; inspect(): Component[] };
   const inlineBody = inlineNativeToolBody(tool, body);
   const nativeTool = Reflect.getPrototypeOf(tool) === toolPrototype;
+  const restorable = nativeTool && observesToolCopies && originalRender === toolPrototype.render &&
+    originalMouse === toolPrototype.handleMouse && originalUpdate === Reflect.get(toolPrototype, "updateDisplay") &&
+    originalExpanded === toolPrototype.setExpanded &&
+    ["renderShared", "renderSharedLines", "createResultRegion"].every(key => !Object.hasOwn(tool, key));
   const observeCompaction = () => {
-    if (nativeTool && typeof isToolCompacted === "function" && isToolCompacted.call(tool)) inlineBody.onCompact();
+    if (nativeTool && typeof isToolCompacted === "function" && isToolCompacted.call(tool)) {
+      noteCompaction(tool);
+      inlineBody.onCompact();
+    }
   };
   observeCompaction();
 
   let presentation: ToolPresentation;
+  let unbindRestore: (() => void) | undefined;
   const childrenGet = () => nativeDepth > 0 || !active ? children.read() : presentation.children();
   const childrenSet = (next: Component[]) => children.write(next);
   const replacements = {
@@ -184,14 +200,17 @@ export function captureTool(tool: NativeToolComponent) {
     updateDisplay() {
       presentation.dirty();
       native(() => originalUpdate.call(tool));
+      if (active && nativeTool && observesToolCopies) noteShellUpdate(tool);
       if (active && !nativeDepth) presentation.displayChanged();
     },
     updateArgs(args: unknown) {
+      contentChanged(tool);
       presentation.dirty();
       native(() => originalArgs.call(tool, args));
       if (active) presentation.dataChanged();
     },
     updateResult(result: unknown, partial?: boolean) {
+      contentChanged(tool);
       presentation.dirty();
       native(() => originalResult.call(tool, result, partial));
       if (active) presentation.dataChanged();
@@ -215,6 +234,16 @@ export function captureTool(tool: NativeToolComponent) {
       presentation = view;
       Object.defineProperty(tool, "children", { configurable: true, enumerable: children.enumerable, get: childrenGet, set: childrenSet });
       for (const key of methodKeys) methods.install(key, replacements[key]);
+      if (restorable) {
+        noteShellUpdate(tool);
+        unbindRestore = bindRestore(tool, {
+          kind: "tool",
+          valid: () => active && methods.owns("render") && methods.owns("handleMouse") && methods.owns("setExpanded") &&
+            methods.owns("updateDisplay") && methods.owns("updateArgs") && methods.owns("updateResult"),
+          restore: () => native(() => tool.updateDisplay()),
+          fold: value => tool.setExpanded(value),
+        });
+      }
 
       if (typeof nativeToolCopy === "function" && nativeTool &&
           !Object.hasOwn(tool, "compactedCopy") && Reflect.get(tool, "compactedCopy") === nativeToolCopy) {
@@ -222,6 +251,7 @@ export function captureTool(tool: NativeToolComponent) {
           const copy: NativeToolComponent = nativeToolCopy.call(this);
           if (active && this === tool && copy !== tool) {
             methods.restoreCopy(copy);
+            noteCopy(tool, copy);
             view.copied(copy);
           }
           return copy;
@@ -239,6 +269,7 @@ export function captureTool(tool: NativeToolComponent) {
     },
     release(): CleanupOutcome {
       active = false;
+      unbindRestore?.();
       return combineCleanup([methods.release(), children.restoreIfOwned(childrenGet, childrenSet)]);
     },
   };

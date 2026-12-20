@@ -14,7 +14,7 @@ interface AssistantSpacing {
 const NONE: AssistantSpacing = {leading: 0, beforeThinking: []};
 
 // Read Pi's painted child geometry without rendering its content a second time.
-function readBlocks(content: Container, width: number): { child: unknown; height: unknown }[] | undefined {
+export function readBlocks(content: Container, width: number): { child: unknown; height: unknown }[] | undefined {
   const snapshot: unknown = Reflect.get(content, boltMessageRendering ? "rendered" : "childLines");
   if (isRecord(snapshot) && snapshot.width === width && Array.isArray(snapshot.children)) {
     const heights = boltMessageRendering ? snapshot.heights
@@ -30,7 +30,7 @@ function readBlocks(content: Container, width: number): { child: unknown; height
   return undefined;
 }
 
-function isThinking(child: Component): boolean {
+export function isThinking(child: Component): boolean {
   if (Reflect.getPrototypeOf(child) !== MouseRegion.prototype || child.render !== regionRender) return false;
   const inner: unknown = Reflect.get(child, "child");
   if (!(inner instanceof Markdown) && !(inner instanceof Text)) return false;

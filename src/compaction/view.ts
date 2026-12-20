@@ -1,5 +1,6 @@
 import { Container, MouseRegion, type Component } from "@earendil-works/pi-tui";
 import { BlockBoundary, type BlockSpacing } from "../block-boundary.ts";
+import { bindSurface, guard, leaf } from "../transcript/pointer/target.ts";
 import { paintCaption } from "../caption-text.ts";
 import { fitNoticeTitle, type PaintNoticeTitle } from "../notices/title.ts";
 
@@ -19,6 +20,7 @@ export interface CompactionViewInput {
 
 export class CompactionView extends Container {
   private open: boolean;
+  private bodyEpoch = 0;
   private readonly header: MouseRegion;
   private readonly boundary: BlockBoundary;
 
@@ -27,8 +29,10 @@ export class CompactionView extends Container {
     this.open = input.initialExpanded;
     this.boundary = new BlockBoundary(() => input.blockSpacing());
     const label = `Compacted from ${input.tokensBefore.toLocaleString("en-US")} tokens`;
+    let displayed = this.open;
     this.header = new MouseRegion({
       render: width => {
+        displayed = this.open;
         const warning = input.hasRouteMismatch() ? " · ⚠ Current model cannot reuse checkpoint" : "";
         return paintCaption(width, input.outputPad?.(),
           columns => [fitNoticeTitle({prefix: this.open ? "▾ " : "▸ ", title: label, suffix: warning}, columns, input.paintTitle)]);
@@ -39,12 +43,27 @@ export class CompactionView extends Container {
       if (input.canInteract(this)) this.setExpanded(!this.open);
       return { handled: true };
     });
+    bindSurface(this.header, () => {
+      const desired = !displayed;
+      return guard(leaf(this.header, event => {
+        if (event.type !== "click" || event.button !== "left") return;
+        if (this.open !== desired) this.setExpanded(desired);
+        return {handled: true};
+      }, [this.header]), () => input.canInteract(this));
+    });
+    bindSurface(this, (width, _height, capture) => {
+      const epoch = this.bodyEpoch;
+      return capture.container(this, width, {capture: (child, _, height) =>
+        child === this.header ? undefined : guard(capture.component(child, width, height),
+          () => this.open && epoch === this.bodyEpoch && input.canInteract(this))});
+    });
     this.rebuild();
   }
 
   get expanded(): boolean { return this.open; }
 
   setExpanded(value: boolean): void {
+    if (this.open && !value) this.bodyEpoch++;
     this.open = value;
     this.rebuild();
     this.input.onChange(this, value);
