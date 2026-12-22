@@ -1,11 +1,18 @@
 import * as Pi from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
 import { isRecord } from "../intent.ts";
-import { NativeMethods } from "./hooks.ts";
+import { NativeMethods, propertyDescriptor } from "./hooks.ts";
 import { messagePaint, nativeMessageLine } from "./messages.ts";
 
+const identities = new WeakMap<Component, symbol>();
+export function passageOwner(child: Component): symbol {
+  let owner = identities.get(child);
+  if (!owner) identities.set(child, owner = Symbol());
+  return owner;
+}
+
 export interface PassageLine {
-  readonly child: Component;
+  readonly owner: symbol;
   readonly row: number;
   readonly line: number;
   readonly atStart: boolean;
@@ -14,80 +21,88 @@ export interface PassageLine {
 }
 
 export interface Passage {
-  readonly width: number;
   readonly lines: readonly PassageLine[];
 }
 
-type Paint = {
+interface Paint {
   readonly width: number;
-  readonly children: readonly Component[];
+  readonly children: readonly symbol[];
+  readonly positions: ReadonlyMap<symbol, number>;
   readonly total: number;
-} & (
-  | { readonly parts: readonly (readonly string[])[]; readonly offsets?: readonly number[]; readonly heights?: readonly number[] }
-  | { readonly lines: readonly string[]; readonly base: number; readonly offsets: readonly number[]; readonly heights: readonly number[] }
-);
-
-// Read the last layout, never the mutable children getter (which can unwindow the chat).
-export function lastPaint(container: Component): Paint | undefined {
-  const frame: unknown = Reflect.get(container, "rendered") ?? Reflect.get(container, "childLines");
-  if (!isRecord(frame) || typeof frame.width !== "number" || !Array.isArray(frame.children)) return;
-  const { width, children, parts, arrays, offsets, heights, live } = frame;
-  if (Array.isArray(parts) && parts.length === children.length && Array.isArray(frame.lines))
-    return { width, children, parts, total: frame.lines.length };
-  if (Array.isArray(arrays) && Array.isArray(heights) && Array.isArray(offsets) && isRecord(live) &&
-      Array.isArray(live.lines) && heights.length === children.length && offsets.length >= children.length)
-    return { width, children, parts: arrays, heights, offsets, total: live.lines.length };
-  return undefined;
+  readonly offsets: readonly number[];
+  readonly heights: readonly number[];
 }
 
-// Older Pi records only the component and height of each child. Index the flat
-// document on demand rather than copying its lines or rendering a child again.
-function flatPaint(frame: unknown, lines: readonly string[], base: number, total: number): Paint | undefined {
-  if (!isRecord(frame) || typeof frame.width !== "number" || !Array.isArray(frame.children)) return;
-  const children: Component[] = [], offsets: number[] = [], heights: number[] = [];
-  let y = 0;
-  for (const entry of frame.children) {
-    if (typeof entry?.component?.render !== "function" || !Number.isSafeInteger(entry.height) || entry.height < 0) return;
-    children.push(entry.component);
-    offsets.push(y);
-    heights.push(entry.height);
-    y += entry.height;
-  }
-  if (y !== total) return;
-  return { width: frame.width, children, heights, offsets, total, lines, base };
-}
-
-function height(paint: Paint, i: number): number {
-  return "parts" in paint ? paint.heights?.[i] ?? paint.parts[i]!.length : paint.heights[i]!;
-}
-
-function offset(paint: Paint, i: number): number {
-  if (paint.offsets) return paint.offsets[i]!;
-  let y = 0;
-  for (let j = 0; j < i; j++) y += height(paint, j);
-  return y;
-}
-
-function firstContent(paint: Paint, i: number, start: number, end: number): number | undefined {
-  const lines = "parts" in paint ? paint.parts[i] : paint.lines;
-  if (!lines) return;
-  const base = "parts" in paint ? 0 : paint.base + paint.offsets[i]!;
-  for (let j = start; j < end; j++) {
-    const line = lines[base + j];
-    if (typeof line === "string" && stripTerminalSequences(line).trim()) return j;
-  }
-  return undefined;
+interface Readable {
+  readonly lines: readonly string[];
+  readonly geometry: ReturnType<typeof messagePaint>;
 }
 
 export interface PassageLayout {
-  readonly geometry?: readonly ReturnType<typeof messagePaint>[];
   readonly paint: Paint;
+  readonly readable: ReadonlyMap<number, Readable>;
   readonly start: number;
   readonly documentHeight: number;
 }
 
+function readable(child: Component): boolean {
+  return !!Pi.UserMessageComponent && child instanceof Pi.UserMessageComponent ||
+    !!Pi.AssistantMessageComponent && child instanceof Pi.AssistantMessageComponent ||
+    typeof propertyDescriptor(child, "setExpanded")?.value === "function";
+}
+
+// Record duplicates even for a zero-height occurrence: it can be visible on the next draw.
+function place(positions: Map<symbol, number>, owner: symbol, index: number) {
+  positions.set(owner, positions.has(owner) ? -1 : index);
+}
+
+export function mountedPositions(slots: readonly Component[]) {
+  const positions = new Map<symbol, number>();
+  for (const [index, child] of slots.entries()) place(positions, passageOwner(child), index);
+  return positions;
+}
+
+// Only the adapter sees Pi's three layouts. The mutable children getter can unwindow the chat.
+function observePaint(frame: unknown, content?: Map<number, Readable>, flat?: {
+  lines: readonly string[]; base: number; total: number;
+}): Paint | undefined {
+  if (!isRecord(frame)) return;
+  const {width, children, parts, heights, offsets, live} = frame;
+  if (typeof width !== "number" || !Array.isArray(children)) return;
+  const lines = flat ? flat.lines : isRecord(live) ? live.lines : frame.lines;
+  if (!Array.isArray(lines)) return;
+  if (!flat && (isRecord(live) ? !Array.isArray(heights) || heights.length !== children.length ||
+      !Array.isArray(offsets) : !Array.isArray(parts) || parts.length !== children.length)) return;
+  const total = flat?.total ?? lines.length;
+  const owners: symbol[] = [], starts: number[] = [], sizes: number[] = [];
+  const positions = new Map<symbol, number>();
+  let y = 0;
+  for (const [i, entry] of children.entries()) {
+    const child = flat ? entry?.component : entry;
+    const h = flat ? entry?.height : Array.isArray(heights) ? heights[i] : Array.isArray(parts) ? parts[i]?.length : undefined;
+    if (typeof child !== "object" || child === null || !Number.isSafeInteger(h) || h < 0 || Array.isArray(offsets) && offsets[i] !== y) return;
+    const owner = passageOwner(child);
+    place(positions, owner, i);
+    owners.push(owner);
+    starts.push(y);
+    sizes.push(h);
+    if (content && h && readable(child)) {
+      const start = (flat?.base ?? 0) + y;
+      content.set(i, {lines: lines.slice(start, start + h), geometry: messagePaint(child, width, h)});
+    }
+    y += h;
+  }
+  if (y !== total) return;
+  return {width, children: owners, positions, offsets: starts, heights: sizes, total};
+}
+
+export function lastPaint(container: Component, content?: Map<number, Readable>): Paint | undefined {
+  return observePaint(Reflect.get(container, "rendered") ?? Reflect.get(container, "childLines"), content);
+}
+
 export function observePassageLayout(document: Component, chat: Component) {
   const methods = new NativeMethods(document, ["render"]);
+  const owner = passageOwner(chat);
   let active = true;
   let flat: { parent: unknown; inner: unknown; lines: readonly string[] } | undefined;
   if ("mouseLayout" in document && "mouseLayout" in chat && !("rendered" in document || "childLines" in document)
@@ -103,27 +118,24 @@ export function observePassageLayout(document: Component, chat: Component) {
 
   function current(): PassageLayout | undefined {
     if (flat && (flat.parent !== Reflect.get(document, "mouseLayout") || flat.inner !== Reflect.get(chat, "mouseLayout"))) return;
-    const parent = flat ? flatPaint(flat.parent, flat.lines, 0, flat.lines.length) : lastPaint(document);
+    const parent = flat ? observePaint(flat.parent, undefined, {lines: flat.lines, base: 0, total: flat.lines.length}) : lastPaint(document);
     if (!parent) return;
-    const at = parent.children.indexOf(chat);
-    if (at < 0 || parent.children.lastIndexOf(chat) !== at) return;
-
-    const start = offset(parent, at);
-    const paint = flat ? flatPaint(flat.inner, flat.lines, start, height(parent, at)) : lastPaint(chat);
-    if (!paint || paint.width !== parent.width) return;
-    return { paint, start, documentHeight: parent.total };
+    const at = parent.positions.get(owner);
+    if (at === undefined || at < 0) return;
+    const start = parent.offsets[at]!, total = parent.heights[at]!;
+    const readable = new Map<number, Readable>();
+    const paint = flat ? observePaint(flat.inner, readable, {lines: flat.lines, base: start, total}) : lastPaint(chat, readable);
+    if (!paint || paint.width !== parent.width || paint.total !== total) return;
+    return { paint, readable, start, documentHeight: parent.total };
   }
 
   return {
     current,
-    snapshot(): Pick<PassageLayout, "paint" | "geometry"> | undefined {
-      // A later document sibling may measure chat at a different width before
-      // the document returns. Only its slot offset comes from the parent.
-      const paint = lastPaint(chat);
-      if (!paint || !("parts" in paint)) return;
-      const geometry = paint.children.map((child, i) => messagePaint(child, paint.width, height(paint, i)));
-      return {geometry, paint: {...paint, children: paint.children.slice(), parts: paint.parts.slice(),
-        ...(paint.heights && {heights: paint.heights.slice()}), ...(paint.offsets && {offsets: paint.offsets.slice()})}};
+    snapshot() {
+      // A later sibling may measure chat again before the document returns.
+      const readable = new Map<number, Readable>();
+      const paint = lastPaint(chat, readable);
+      return paint && {paint, readable};
     },
     reset() { flat = undefined; },
     release() {
@@ -134,75 +146,61 @@ export function observePassageLayout(document: Component, chat: Component) {
   };
 }
 
-function readable(child: Component): boolean {
-  return !!Pi.UserMessageComponent && child instanceof Pi.UserMessageComponent ||
-    !!Pi.AssistantMessageComponent && child instanceof Pi.AssistantMessageComponent ||
-    typeof Reflect.get(child, "setExpanded") === "function";
+// Check identity on both sides of a transition. A duplicate can disappear during reflow.
+export function* uniquePassageLines(positions: ReadonlyMap<symbol, number>, lines: readonly PassageLine[]) {
+  for (const line of lines) {
+    const index = positions.get(line.owner);
+    if (index !== undefined && index >= 0) yield { line, index };
+  }
 }
 
-// Check identity on both sides of a transition. A duplicate can disappear during reflow.
-export function* uniquePassageLines(paint: Paint, lines: readonly PassageLine[]) {
-  if (!lines.length) return;
-  const positions = new Map(lines.map(({ child }) => [child, -1]));
-  for (let i = 0; i < paint.children.length; i++) {
-    const child = paint.children[i]!, position = positions.get(child);
-    if (position === -1) positions.set(child, i);
-    else if (position !== undefined) positions.delete(child);
-  }
-  for (const line of lines) {
-    const index = positions.get(line.child);
-    if (index !== undefined && index >= 0) yield { line, index };
+function firstContent(lines: readonly string[], start: number, end: number): number | undefined {
+  for (let j = start; j < end; j++) {
+    const line = lines[j];
+    if (typeof line === "string" && stripTerminalSequences(line).trim()) return j;
   }
 }
 
 export function capturePassage(frame: PassageLayout | undefined, top: number, rows: number): Passage | undefined {
   if (!frame) return;
-  const { paint, start } = frame;
+  const {paint, start, readable} = frame;
   const lines: PassageLine[] = [];
-  let i = 0, y = start;
-  if (paint.offsets) {
-    let hi = paint.children.length;
-    while (i < hi) {
-      const mid = (i + hi) >>> 1;
-      if (start + paint.offsets[mid]! + height(paint, mid) <= top) i = mid + 1;
-      else hi = mid;
-    }
-    y += paint.offsets[i] ?? 0;
+  let i = 0, hi = paint.children.length;
+  while (i < hi) {
+    const mid = (i + hi) >>> 1;
+    if (start + paint.offsets[mid]! + paint.heights[mid]! <= top) i = mid + 1;
+    else hi = mid;
   }
-
   const bottom = top + rows;
-  for (; i < paint.children.length && y < bottom; i++) {
-    const child = paint.children[i]!, h = height(paint, i);
-    if (h && y + h > top && readable(child)) {
-      const line = firstContent(paint, i, Math.max(0, top - y), Math.min(h, bottom - y));
-      if (line !== undefined) {
-        const geometry = frame.geometry ? frame.geometry[i] : messagePaint(child, paint.width, h);
-        const nativeLine = geometry ? nativeMessageLine(geometry, line) : line;
-        if (nativeLine !== undefined) lines.push({ child, row: y + line - top, line, atStart: y >= top,
-          nativeLine, innerWidth: paint.width - (geometry?.columns ?? 0) });
-      }
-    }
-    y += h;
+  for (; i < paint.children.length; i++) {
+    const y = start + paint.offsets[i]!;
+    if (y >= bottom) break;
+    const entry = readable.get(i);
+    if (!entry || paint.positions.get(paint.children[i]!) !== i) continue;
+    const line = firstContent(entry.lines, Math.max(0, top - y), Math.min(entry.lines.length, bottom - y));
+    if (line === undefined) continue;
+    const {geometry} = entry;
+    const nativeLine = geometry ? nativeMessageLine(geometry, line) : line;
+    if (nativeLine !== undefined) lines.push({owner: paint.children[i]!, row: y + line - top, line,
+      atStart: y >= top, nativeLine, innerWidth: paint.width - (geometry?.columns ?? 0)});
   }
-  const unique = Array.from(uniquePassageLines(paint, lines), match => match.line);
-  return unique.length ? { width: paint.width, lines: unique } : undefined;
+  return lines.length ? {lines} : undefined;
 }
 
 export function locatePassage(frame: PassageLayout | undefined, passage: Passage, rows: number): number | undefined {
-  if (!frame || frame.paint.width !== passage.width) return;
-  const { paint, start } = frame;
-  for (const {line: saved, index: i} of uniquePassageLines(paint, passage.lines)) {
-    const h = height(paint, i);
-    if (!h) continue;
-    const geometry = frame.geometry ? frame.geometry[i] : messagePaint(saved.child, paint.width, h);
+  if (!frame) return;
+  const {paint, start, readable} = frame;
+  for (const {line: saved, index: i} of uniquePassageLines(paint.positions, passage.lines)) {
+    const entry = readable.get(i);
+    if (!entry) continue;
+    const {geometry, lines} = entry;
     let line: number | undefined;
     if (saved.innerWidth === paint.width - (geometry?.columns ?? 0)) {
       line = saved.nativeLine - (geometry?.top ?? 0);
       for (const gap of geometry?.gaps ?? []) if (gap <= saved.nativeLine) line++;
     }
-    if (line === undefined || line < 0 || line >= h || !geometry && saved.atStart)
-      line = saved.atStart ? firstContent(paint, i, 0, Math.min(h, rows)) : Math.min(saved.line, h - 1);
-    if (line !== undefined) return start + offset(paint, i) + line - saved.row;
+    if (line === undefined || line < 0 || line >= lines.length || !geometry && saved.atStart)
+      line = saved.atStart ? firstContent(lines, 0, Math.min(lines.length, rows)) : Math.min(saved.line, lines.length - 1);
+    if (line !== undefined) return start + paint.offsets[i]! + line - saved.row;
   }
-  return undefined;
 }

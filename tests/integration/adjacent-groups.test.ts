@@ -216,6 +216,7 @@ it("counts observed text but not a restored relative path against the viewer's d
     expect(render(chat)).toContain("Read same (0 lines)");
 
     recorded.content[0]!.text = "first\nsecond";
+    a.updateResult(recorded);
     expect(render(chat, 100)).toContain("Read (2 calls; 3 lines)");
     expect(render(chat, 100)).toContain("Read same (2 lines)");
 
@@ -238,6 +239,26 @@ it.each(["aborted", "unfinished"])("does not assume the viewer's directory for %
     expect(rendered).toMatch(/Read(?:ing)? \(2 calls;/);
     expect(rendered).toContain("1 line from 1 read");
   } finally { detach(); }
+});
+
+it("rechecks a middle insertion, equal-length array changes and reported rewrites before paint", () => {
+  const {chat, attach} = fixture();
+  for (const path of ["a", "b", "c", "d"]) chat.addChild(tool(path));
+  const view = attach();
+  try {
+    const split = () => expect(render(chat).match(/Read 2 files/g)).toHaveLength(2);
+    expect(render(chat)).toContain("Read 4 files");
+    const barrier = new Text("inserted", 0, 0);
+    chat.children.splice(2, 0, barrier);
+    split();
+    chat.children = chat.children.with(2, assistant());
+    expect(render(chat)).toContain("Read 4 files");
+    chat.children[2] = barrier;
+    view.orderChanged();
+    split();
+    chat.removeChild(barrier);
+    expect(render(chat)).toContain("Read 4 files");
+  } finally { view(); }
 });
 
 it("keeps the folded run during a rebuild, and reads a native middle insertion before drawing", () => {

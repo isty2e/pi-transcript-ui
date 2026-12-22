@@ -2,38 +2,60 @@ model {
   toolsDomain = domainModel 'Tool summary and grouping domain' {
     description 'The evidence interpreted in direct tool rows and Code activity rows. Neither a renderer body nor a display label is source evidence.'
 
+    activePath = fact 'Active session path' {
+      description 'Pi selects a path of session entries. An append preserves earlier positions but can add a reply or a rival claim. Failure to read the path does not prove owner loss.'
+    }
+    occurrence = fact 'Call occurrence' {
+      description 'One request position in an attempt and its enclosing scope, even without execution or a mounted card. A retry occupies another position even if the ID, name and arguments match.'
+    }
+    mounts = fact 'Mounted transcript order' {
+      description 'The complete order of native sources, including offscreen positions. A card can appear or move without a new session entry. Its position alone cannot identify a call.'
+    }
+    association = projection 'Card-to-call association' {
+      description 'Match insertion evidence against current records and deliveries. Each direct card can match at most one call. Several cards may match it. Conflicting evidence blocks a match.'
+    }
     request = fact 'Selected request evidence' {
-      description 'An occurrence can have a provisional preview before it has an effective request. Only the effective request supplies confirmed arguments. Relative Read paths use a base only when it is known to apply to the call. A partial preview cannot turn omitted values into defaults. Shell and web summaries interpret declared options after optional null removal without changing the arguments used for trace matching.'
+      description 'An occurrence can have a provisional preview before it has an effective request. Acceptance fixes the submitted facts by value. A matching active record takes over from the delivery, even offscreen. A detached display copy cannot change them. Relative Read paths use a base only when it is known to apply to the call. A partial preview cannot turn omitted values into defaults. An inherited or accessor shell establishes neither a preview syntax nor omission. Shell and web summaries interpret declared options after optional null removal without changing the arguments used for trace matching.'
     }
     result = fact 'Supplied result and lifecycle' {
       description '''
         Result content, details, structured content, error and final time are separate from request inputs. Dispatch, reported activity, closure and a reported ending are independent. Closure can end a running indication without confirming success.
+        A one-time result keeps report facts for later requests. A linked stored result takes precedence over a provisional report. Pi owns the ordinary expanded body. A supplied block list establishes presence even if a block cannot be read. A failed lookup establishes neither presence nor absence. Only established absence permits a requested range in place of a returned count.
         Shell reports contribute equally. A call diagnostic uses its own target. Output and process claims require agreement on session identity across reports.
       '''
     }
     operation = fact 'Recognized operation' {
-      description 'A fixed declaration can identify an operation without its target. A tool with several modes needs a request that selects one. File operations take precedence, patches require a recognized request, and search and list use Pi conventions. Recognized web requests form one operation regardless of the number of searches or page actions. Shell launches and Code executions are separate operations; a Code scope with separately browsable calls is not an atomic execution member.'
+      description 'A fixed declaration can identify an operation without its target. A tool with several modes needs a request that selects one. A compatible patch declaration identifies an Edit even without arguments. Its request can supply targets independently of measured changes. Search and list use Pi conventions. Recognized web requests form one operation regardless of the number of searches or page actions. Shell launches and Code executions are separate operations; a Code scope with separately browsable calls is not an atomic execution member.'
     }
     classification = fact 'Grouping admission' {
-      description 'The attached policy uses the exact tool name, recognized operation and settings. An exclusion, first matching rule or fallback chooses a key or a barrier.'
+      description 'Grouping needs the exact tool name, recognized operation and settings, not a fitted label or a complete result. An exclusion, first matching rule or fallback chooses a key or a barrier.'
     }
-    ordering = fact 'Local order and boundary roles' {
-      description 'The transcript adapter supplies the complete chat order, including barriers and recognized empty, completed tool-only responses. Code supplies sibling order inside one invocation. The adapters do not discover tools inside opaque transcript entries.'
+    ordering = projection 'Local grouping order' {
+      description 'A Code slot in the transcript can supply its own row or promoted items. Within an invocation, Code supplies sibling order. Neither adapter searches opaque entries.'
+    }
+    boundary = projection 'Message boundary role' {
+      description 'A completed tool-only reply bridges calls only with evidence of an empty native body. Pi-Bolt can compact a rebuilt reply before the next check. BoltReplyLayouts records whether the frame had any blocks alongside its spacing, including through a verified copy. An empty body alone does not establish a bridge. An ordinary draw can reuse a completed reply’s role until Pi updates or invalidates the reply or rebuilds the chat.'
     }
     metrics = fact 'Measured and requested quantities' {
-      description 'Returned Read text, successful Write input size and applied result diff are separate measurements. Generic output distinguishes text, image and unavailable output. A known zero is not an absent measurement. Requested quantities describe inputs, not application.'
+      description 'Returned Read text, successful Write input size and applied result diff are separate measurements. Generic output distinguishes text, image and unavailable output. A known zero is not an absent measurement. Keep an applied subtotal with its coverage even when every request has a count. Only in the absence of any applied measurement can a complete requested count fill that slot.'
     }
     toolSummary = projection 'Tool summary' {
-      description 'ToolSummary normalizes the operation, target, outcome and measurements independently. The same operation supplies the activity unit and, where applicable, a grouping key. Rows and folded previews fit the target last. A missing command or a narrow column cannot change the unit.'
+      description 'ToolSummary normalizes the operation, target, outcome and measurements independently. The same operation supplies the activity unit and grouping decision. If placement needs the request, reuse that interpretation when completing the summary. A placement check can retire changed inputs but cannot renew comparisons or supply a new label. Resolve a process receipt once per observation. Rows, grouping, navigation, activity counts and folded previews consume those same facts. A body can be present without a measurable line count. Fitting cannot turn a partial count into a total. A missing command or a narrow column cannot change the unit.'
+    }
+    reuse = projection 'Installed summary reuse' {
+      description '''
+        Rows, menus and groups read installed contributions. A card or record update marks affected copies for refresh. Their call ID selects candidates; it cannot merge calls or disclosure choices.
+        Reuse covers display facts only. It neither transfers disclosure nor authorizes a body or a click.
+      '''
     }
     runs = projection 'Adjacent runs' {
       description 'A common rule joins neighboring members with the same key. A transparent boundary passes without becoming a member; any other intervening item ends the run. A run can contain one member.'
     }
     group = projection 'Adjacent tool group' {
-      description 'Each adapter owns the header fold for a run of multiple members. Pi owns native tool expansion; Code owns its projected item folds. One heading renderer uses the selected caption format: Activity projects each action and its evidence; Call counts activities. Neither changes membership or disclosure.'
+      description 'Keep one ordered item per display for previews and controls. Count each verified call once per group, including its failures and measurements. Coexisting displays have independent folds. Each adapter owns the header fold for a run of multiple members. Pi owns native tool expansion; Code owns its projected item folds. The clock survives settings changes. Each assignment gets its order before receiver lookup. A later choice for the same member supersedes the earlier setter. The member carries a single pending reveal across layouts. Header order and the last group close follow their own surface, including a surviving singleton. An open member can request reveal before placement. The next publication honors that request unless the enclosing fold has a newer close. A verified successor inherits the choice and its order, but grouping needs the new card’s own classification. One heading renderer uses the selected caption format: Activity projects each action and its evidence; Call counts activities. A heading uses one observation of all its contributors, including hidden direct calls and Code children. Removing and reinserting a card ends its membership in the old observation. The same selection supplies the fold and previews. A label read during bulk assignment does not transfer disclosure.'
     }
     disclosure = projection 'Disclosure target' {
-      description 'An attachment-local reference to a row, its parent and its expansion actions. A native tool and its compacted replacement share a selection key, not a control. The key neither identifies an execution nor selects a renderer. Keyboard navigation can enter a group or fall back to a visible ancestor or another target. A captured click follows a surviving disclosure and its enclosing headers through movement or a verified copy. Split, merge, hiding or reattachment retires the capture.'
+      description 'An attachment-local reference to a row, its parent and its expansion actions. A native tool and its compacted replacement share a selection key, not a control. The key neither identifies an execution nor selects a renderer. Keyboard navigation can enter a group or fall back to a visible ancestor or another target. The menu fits its window from the placement plan before the final order check. Only the current widget and render can commit the cursor. An interrupted menu read omits the list and count and keeps the cursor. Only a confirmed empty result clears the selection. A captured click follows a surviving disclosure and its enclosing headers through movement or a verified copy. Split, merge, hiding or reattachment retires the capture.'
     }
 
     displayed = projection 'Displayed interaction' {
@@ -47,15 +69,27 @@ model {
       description 'Pi selects a direct target record or a selection anchor. That determines who can receive release. Only the original press can allow one click. Taking capture on a wheel does not transfer that permission. A verified compacted replacement can restore the same native content.'
     }
 
+    activePath -> occurrence 'Supplies recorded positions'
+    activePath -> association 'Can introduce a competing claim'
+    occurrence -> association 'Can appear on several cards'
+    mounts -> association 'Identifies the cards to match'
+    mounts -> ordering 'Orders the native slots'
+    mounts -> boundary 'Supplies messages to classify'
+    occurrence -> request 'Can acquire a recorded request'
+    occurrence -> result 'Can receive a reply separately'
     request -> operation 'Resolves request-dependent operations'
     operation -> toolSummary 'Supplies the action independently of target availability'
-    toolSummary -> classification 'Supplies the grouping operation, if any, before text fitting'
+    operation -> classification 'Can determine membership before the full summary is needed'
     request -> toolSummary 'Provides target and, where supported, requested quantities'
     result -> toolSummary 'Provides phase and outcome independently of input'
     result -> metrics 'Provides measurable outcome evidence'
     metrics -> toolSummary 'Keeps metric availability and kind in the summary'
+    association -> reuse 'Identifies the call to check for this card'
+    toolSummary -> reuse 'Supplies the value installed for that occurrence'
     classification -> runs 'Supplies a membership key or barrier for each call'
     ordering -> runs 'Supplies the local sequence'
+    boundary -> runs 'Bridges or separates calls'
+    association -> group 'Lets the heading count verified copies once'
     runs -> group 'The local adapter presents runs with multiple members'
     toolSummary -> group 'Contributes compatible counts and coverage'
     toolSummary -> disclosure 'Can appear as an individual row'

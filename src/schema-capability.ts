@@ -99,16 +99,25 @@ interface ShellDeclaration {
   closed: boolean;
 }
 
-export type RequestDeclaration = {kind: "web" | "conflict"} | ShellDeclaration;
+export type RequestDeclaration = {kind: "web" | "unresolved-session"} | ShellDeclaration;
+
+export function isShellSessionTool(name: string): boolean {
+  return name === "exec_command" || name === "write_stdin";
+}
+
+const webActions = ["search_query", "image_query", "open", "click", "find"] as const;
 
 /** A declaration can justify withholding input even when no action can be attributed. */
-export function requestDeclaration(name: string, parameters: unknown): RequestDeclaration | undefined {
+export function requestDeclaration(name: string, {source: parameters, controls}: ParameterSchema): RequestDeclaration | undefined {
+  const namedWeb = name === "web.run" || name === "web_run" || name === "web__run";
+  const historical = isShellSessionTool(name) ? {kind: "unresolved-session"} as const
+    : namedWeb ? {kind: "web"} as const : undefined;
   try {
-    if (!isRecord(parameters) || !isRecord(parameters.properties)) return undefined;
+    if (!isRecord(parameters) || !isRecord(parameters.properties)) return historical;
     const fields = parameters.properties;
     const compound = (Object.hasOwn(fields, "search_query") || Object.hasOwn(fields, "image_query")) &&
       Object.hasOwn(fields, "open") && Object.hasOwn(fields, "click") && Object.hasOwn(fields, "find") &&
-      ["search_query", "image_query", "open", "click", "find"].some(key =>
+      webActions.some(key =>
         Object.hasOwn(fields, key) && directObject(optionShape(fields[key], "array")?.node.items));
     const required = parameters.required;
     if (Array.isArray(required) && required.length <= 64 &&
@@ -118,13 +127,17 @@ export function requestDeclaration(name: string, parameters: unknown): RequestDe
       const session = sessionEvidence(required, options);
       const launch = required.includes("cmd") && declaresLaunch(name, options);
       if (session || launch) {
-        if (compound || session === "conflict" || session && launch || !controlObject(parameters)) return {kind: "conflict"};
+        if (compound || session === "conflict" || session && launch || !controls) return {kind: "unresolved-session"};
         return {kind: session ? "session" : "launch", fields: options, schema: {properties: fields, required},
           closed: parameters.additionalProperties === false};
       }
     }
-    if (compound || name === "web.run" || name === "web_run" || name === "web__run") return {kind: "web"};
-  } catch { /* An unreadable declaration is not evidence. */ }
+    if (historical?.kind === "unresolved-session" &&
+        ["cmd", "session_id", "sessionId", "chars", "chars_b64", "binary"].some(key => Object.hasOwn(fields, key))) return historical;
+    if (compound || namedWeb && webActions.some(key => Object.hasOwn(fields, key))) return {kind: "web"};
+  } catch {
+    return historical;
+  }
 }
 
 // Only a declared choice needs selector evidence. Validation of unrelated
@@ -179,17 +192,25 @@ export function launchReportGuard(input: Record<string, unknown>) {
 }
 
 export function fixedScript(name: string, parameters: unknown): boolean {
-  if ((name !== "exec" && name !== "codemode") || !controlObject(parameters) || !supportedDirectSchema(parameters)) return false;
+  return scriptInterface(name, () => parameterSchema(parameters)).fixed;
+}
 
-  const {properties, required} = parameters;
-  if (!required?.includes("code") || !required.every(key => Object.hasOwn(properties, key))) return false;
-  return Object.entries(properties).every(([key, field]) => key === "code"
-    ? isRecord(field) && field.type === "string"
-    : displayMetadata(inspectOption(field, key, parameters), undefined));
+export function scriptInterface(name: string, read: () => ParameterSchema) {
+  if (name !== "exec" && name !== "codemode") return {fixed: false, nativeInput: false};
+  const {direct, controls} = read();
+  if (!controls) return {fixed: false, nativeInput: name === "codemode"};
+  const {properties, required} = controls;
+  if (!Object.hasOwn(properties, "code")) return {fixed: false, nativeInput: false};
+  const code = properties.code;
+  const fixed = !!direct && !!required?.includes("code") && required.every(key => Object.hasOwn(properties, key)) &&
+    isRecord(code) && code.type === "string" && Object.entries(properties).every(([key, field]) =>
+      key === "code" || displayMetadata(inspectOption(field, key, controls), undefined));
+  const nativeInput = name === "codemode" && (fixed || inspectOption(code, "code", controls).possible("string"));
+  return {fixed, nativeInput};
 }
 
 export function nativeScript(name: string, parameters: unknown, args: unknown, complete: boolean,
-  fixed = fixedScript(name, parameters)): boolean {
+  fixed: boolean): boolean {
   if (name !== "codemode") return false;
   if (parameters !== undefined) return fixed;
   return complete && isRecord(args) && typeof args.code === "string" && Object.hasOwn(args, "code") &&
@@ -198,27 +219,28 @@ export function nativeScript(name: string, parameters: unknown, args: unknown, c
 
 const exploreOptions = {path: "string", limit: "number"} as const;
 const conventional = {
-  bash: {command: "string", timeout: "number"},
-  powershell: {command: "string", timeout: "number"},
-  grep: {...exploreOptions, pattern: "string", glob: "string", ignoreCase: "boolean", literal: "boolean", context: "number"},
-  find: {...exploreOptions, pattern: "string"},
-  ls: exploreOptions,
+  bash: {operation: "run", options: {command: "string", timeout: "number"}},
+  powershell: {operation: "run", options: {command: "string", timeout: "number"}},
+  grep: {operation: "content-search", options: {...exploreOptions, pattern: "string", glob: "string", ignoreCase: "boolean", literal: "boolean", context: "number"}},
+  find: {operation: "path-search", options: {...exploreOptions, pattern: "string"}},
+  ls: {operation: "list", options: exploreOptions},
 } as const;
 
 /** Compile once per declaration. Only absence permits the historical shape rule. */
-export function conventionalOperation(name: string, parameters: unknown) {
+export function conventionalOperation(name: string, {source, controls: parameters}: ParameterSchema) {
   if (!Object.hasOwn(conventional, name)) return undefined;
-  const options: Readonly<Record<string, string>> = conventional[name as keyof typeof conventional];
-  const launch = name === "bash" || name === "powershell";
-  const target = launch ? "command" : name === "ls" ? undefined : "pattern";
-  if (parameters === undefined) return (args: Record<string, unknown>, complete: boolean) =>
+  const {operation, options: fieldsByName} = conventional[name as keyof typeof conventional];
+  const options: Readonly<Record<string, string>> = fieldsByName;
+  const launch = operation === "run";
+  const target = launch ? "command" : operation === "list" ? undefined : "pattern";
+  if (source === undefined) return {operation, selected: (args: Record<string, unknown>, complete: boolean) =>
     complete && (!target || Object.hasOwn(args, target)) && Object.entries(args).every(([key, value]) =>
-      Object.hasOwn(options, key) && typeof value === options[key] && (typeof value !== "number" || Number.isFinite(value)));
-  if (!controlObject(parameters)) return undefined;
+      Object.hasOwn(options, key) && typeof value === options[key] && (typeof value !== "number" || Number.isFinite(value)))};
+  if (!parameters) return undefined;
   const required = parameters.required ?? [];
   const fields = inspectControls(parameters);
-  if (launch) return (args: Record<string, unknown>, complete: boolean) =>
-    selectsLaunch(fields, required, "command", args, complete);
+  if (launch) return fields.get("command")?.possible("string") ? {operation, selected: (args: Record<string, unknown>, complete: boolean) =>
+    selectsLaunch(fields, required, "command", args, complete)} : undefined;
 
   if (target && !required.includes(target) || required.some(key => !fields.has(key)) ||
       !fields.has(target ?? "path") || required.some(key => key !== target && !fields.get(key)?.intent)) return undefined;
@@ -227,15 +249,19 @@ export function conventionalOperation(name: string, parameters: unknown) {
     if (!Object.hasOwn(options, key) || !option.scalar(options[key] as "string" | "number" | "boolean") ||
         option.encoded || option.accepts(null) || key === "path" && option.defaults.some(value => value !== ".")) return undefined;
   }
-  return () => true;
+  return {operation, selected: () => true};
 }
 
 const objectKeywords = new Set([...keywords, "$defs"]);
 
+function parameterObject(schema: unknown): schema is Record<string, unknown> & {properties: Record<string, unknown>} {
+  return isRecord(schema) && schema.type === "object" && isRecord(schema.properties);
+}
+
 export function directObject(schema: unknown): schema is {
   properties: Record<string, unknown>; required?: string[]; additionalProperties?: boolean; $defs?: unknown;
 } {
-  return directSchemaNode(schema, objectKeywords) && schema.type === "object" && isRecord(schema.properties);
+  return directSchemaNode(schema, objectKeywords) && parameterObject(schema);
 }
 
 /** A known option can have one concrete shape plus an explicit inactive null. */
@@ -266,11 +292,24 @@ const controlKeys = new Set(["type", "properties", "required", "additionalProper
 export function controlObject(schema: unknown): schema is {
   properties: Record<string, unknown>; required?: string[]; additionalProperties?: boolean;
 } {
-  return directSchemaNode(schema, controlKeys) && schema.type === "object" && isRecord(schema.properties);
+  return directSchemaNode(schema, controlKeys) && parameterObject(schema);
 }
 
-/** Shared bounded direct-schema gate; does not resolve references or compositions. */
-export function supportedDirectSchema(parameters: unknown): boolean {
+// A usable option list need not have a fully understood subtree, and a
+// supported file declaration need not satisfy the narrower control-key set.
+export function parameterSchema(source: unknown) {
+  const direct = directParameters(source);
+  try {
+    return {source, direct, controls: controlObject(source) ? source : undefined};
+  } catch {
+    return {source, direct, controls: undefined};
+  }
+}
+
+export type ParameterSchema = ReturnType<typeof parameterSchema>;
+
+/** Bounded direct object; no references, compositions or unknown validation keywords. */
+export function directParameters(parameters: unknown) {
   try {
     let remaining = 128;
     const supported = (schema: unknown, depth: number): boolean => {
@@ -278,6 +317,6 @@ export function supportedDirectSchema(parameters: unknown): boolean {
       if (isRecord(schema.properties) && !Object.values(schema.properties).every(field => supported(field, depth + 1))) return false;
       return schema.items === undefined || supported(schema.items, depth + 1);
     };
-    return supported(parameters, 0);
-  } catch { return false; }
+    return supported(parameters, 0) && parameterObject(parameters) ? parameters : undefined;
+  } catch { return undefined; }
 }

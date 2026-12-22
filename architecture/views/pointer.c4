@@ -33,11 +33,13 @@ views {
     description '''
       Tool and Code disclosure, checkpoint disclosure and the ordinary notice adapter each own their state.
       Only a visible renderer caption delegates. A replacement heading is an adapter button. This adds no notices or
-      checkpoints to keyboard tool navigation.
+      checkpoints to keyboard tool navigation. The navigator indexes the visible order once, follows a unique
+      successor or exposed ancestor, and fits only the requested slice of labels.
     '''
     include transcript.rows, transcript.code.items, transcript.compaction, transcript.pointer, transcript.gestures
     include toolsDomain.disclosure, sessionDomain.checkpointRow, sessionDomain.noticeRow, inputDomain.command, inputDomain.notice
     exclude transcript.rows <-> transcript.code.items
+    exclude transcript.compaction -> transcript.rows
     style transcript.gestures, inputDomain.* { color green }
   }
 
@@ -46,7 +48,8 @@ views {
     description '''
         Count doRender entries on the same screen, including calls between sources. History, resize and
         search can lay out a document several times in one draw. Only the selected output matters.
-        Measuring outside a draw can spoil reuse but cannot replace the displayed route.
+        Measuring outside a draw can spoil reuse but cannot replace the displayed route. Reading can
+        use the selected layout’s offsets and readable lines before the final screen accepts input.
 
         A nested draw can finish during composition or terminal output. Pi can remember the outer
         frame even when the last write differs. Do not infer a winner from call order. The screen
@@ -209,7 +212,7 @@ views {
     pi.tui -> transcript.pointer 'No overlay took this wheel; the primary document is hit'
     transcript.pointer -> transcript.routes 'Find the displayed path, not the last measured child'
     loop 'Child first; try the next independent parent only on a skip or decline' {
-      transcript.routes -> transcript.gestures 'Recheck this occurrence, handler and exposed ancestors'
+      transcript.routes -> transcript.gestures 'Check the local occurrence and exposure. Bind the surviving handler to its receiver'
       opt 'Still eligible' {
         transcript.gestures -> transcript.pointer 'Deliver at the recorded local point'
         transcript.pointer -> mountedRenderer 'Offer this wheel once'
@@ -245,14 +248,14 @@ views {
     pi.tui -> transcript.pointer 'Begin a fresh press before asking any participant'
     transcript.pointer -> transcript.routes 'Read the displayed control path and closed state'
     transcript.routes -> transcript.gestures 'Offer SetOpen(true), not Toggle'
-    transcript.pointer -> transcript.rows 'Resolve exactly one exposed control in navigation.ts'
+    transcript.pointer -> transcript.rows 'Check the exposed control against the installed grouping'
     transcript.gestures -> transcript.pointer 'Admit the original route and fixed request'
     transcript.pointer -> pi.tui 'Claim with a fresh guarded target, inert count key and real focus recipient'
     transcript.rows -> pi.tui 'An earlier row folds; redraw this group at row 8'
     operator -> pi.tui 'Release without moving at row 14'
     pi.tui -> transcript.pointer 'Dispatch release to the saved target, then a click if eligible'
     transcript.pointer -> transcript.gestures 'Spend this press once before dispatching the click'
-    transcript.pointer -> transcript.rows 'Resolve key, control epoch and full exposed ancestry again'
+    transcript.pointer -> transcript.rows 'Resolve the key, control epoch and exposed ancestry in the current command scope'
     alt {
       when 'Same control or verified mounted successor' {
         transcript.rows -> pi.tui 'Open if closed; a satisfied request needs no setter'

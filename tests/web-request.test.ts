@@ -1,8 +1,14 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import * as options from "../src/control-options.js";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { joinLine } from "../src/display.js";
 import { interpretToolSummary, toolSummaryLine } from "../src/tool-summary.js";
-import { webRequest } from "../src/web-request.js";
+
+function webRequest(parameters: unknown, args: unknown) {
+  const {target} = interpretToolSummary({toolName: "web_run", parameters, request: {args, complete: true, source: "recorded"},
+    result: undefined, lifecycle: {kind: "native", phase: "running"}});
+  return target.kind === "web" ? target.request : undefined;
+}
 
 const string = {type: "string"};
 const number = {type: "number"};
@@ -42,8 +48,20 @@ it("counts integer link IDs and qualifies empty sections without a matching decl
   }
   const row = interpretToolSummary({toolName: "browse", parameters: {...schema, properties: {...properties, click}},
     request: {args, complete: true, source: "recorded"}, result: undefined,
-    capabilities: {read: undefined, mutation: undefined}, lifecycle: {kind: "native", phase: "settled"}});
-  expect(row.knownOperation).toBe("web");
+    lifecycle: {kind: "native", phase: "settled"}});
+  expect(row.operation).toBe("web");
+});
+
+it("uses the same declared section to select web mode and interpret its items", () => {
+  const click = section({ref_id: string, id: number});
+  const inspect = vi.spyOn(options, "inspectControls");
+  try {
+    const row = interpretToolSummary({toolName: "web_run", parameters: {type: "object", properties: {click}},
+      request: {args: {click: [{ref_id: "r", id: 0}]}, complete: true, source: "recorded"}, result: undefined,
+      lifecycle: {kind: "native", phase: "settled"}});
+    expect(row).toMatchObject({operation: "web", target: {kind: "web", request: {actions: [{kind: "click", count: 1}]}}});
+    expect(inspect.mock.calls.filter(([fields]) => fields === click.items)).toHaveLength(1);
+  } finally { inspect.mockRestore(); }
 });
 
 it("counts active sections through nullable options without dropping other inputs", () => {
@@ -110,7 +128,7 @@ it("fits qualified requests on one line and withholds unfinished Code previews",
   const args = {search_query: [{q: "검색\n예시 🧪"}], video_query: [{q: "unrecognized"}]};
   const row = (complete: boolean) => interpretToolSummary({toolName: "web_run", parameters: schema,
     request: {args, complete, source: "preview"}, preview: JSON.stringify(args), result: undefined,
-    capabilities: {read: undefined, mutation: undefined}, lifecycle: {kind: "activity", status: "ok", parentFinal: true}});
+    lifecycle: {kind: "activity", status: "ok", parentFinal: true}});
   expect(joinLine(toolSummaryLine(row(false)))).toBe("▸ web_run");
 
   const summary = row(true);
@@ -164,8 +182,8 @@ it("keeps partial web coverage when a non-session option shares a shell field na
   }};
   const row = interpretToolSummary({toolName: "web_run", parameters,
     request: {args: {search_query: [q], session_id: 7}, complete: true, source: "recorded"}, result: undefined,
-    capabilities: {read: undefined, mutation: undefined}, lifecycle: {kind: "native", phase: "settled"}});
-  expect(row.knownOperation).toBe("web");
+    lifecycle: {kind: "native", phase: "settled"}});
+  expect(row.operation).toBe("web");
   expect(joinLine(toolSummaryLine(row))).toContain('other input + 1 search "same query"');
 });
 

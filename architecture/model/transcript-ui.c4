@@ -10,19 +10,26 @@ model {
       description 'Registers Pi hooks, commands and shortcut; discovers the native interactive instance and owns attachment, reconfiguration and teardown. Gives the same TUI the outcome of a settings write interrupted by session replacement. Source: src/index.ts and src/native-mode.ts.'
     }
     rows = component 'Transcript rows and disclosure' {
-      description 'Attaches controls, draws tool summaries and owns adjacent group folds. Requests each Code contribution before grouping. Keeps Code cards with live evidence or detail controls mounted. Navigation and completed clicks use visible disclosure targets. Sources: src/wiring.ts, src/transcript/rows.ts, src/transcript/groups.ts and src/navigation.ts.'
+      description '''
+        Attaches controls, draws tool summaries and owns adjacent group folds. One placement plan supplies the menu and the installed controls for direct and promoted calls. Measurement reads the installed layout. Only published members contribute predecessor folds.
+        Pi updates mark the affected cards for refresh, including copies of the same call. The ID selects candidates, not a shared occurrence or fold. New records can settle a call or supply a late Code reply.
+        Draw from the installed contributions. Refresh pending cards and affected headings together. Apply pending updates before measuring. Refresh changes reported during measurement or painting on the next draw.
+        Clicks follow the displayed path to the current receiver. Changing a fold affects placement and visibility without invalidating call content.
+        During bulk assignment a label read selects only its contributors without regrouping. The menu requests labels for its window, including all contributors to visible headings. An interrupted widget can request one retry separately from content corrections. A handled key, independent delivery or completed menu renews that attempt. A repaint alone does not.
+        Sources: src/wiring.ts, src/transcript/observation.ts, src/transcript/draw.ts, src/transcript/rows.ts, src/transcript/groups.ts and src/navigation.ts.
+      '''
     }
     native = component 'Native transcript bindings' {
-      description 'Attaches and restores owned chat, tool and message hooks. Reuses the last decoration of an unchanged mounted message after native render. On Pi-Bolt, paint and offscreen measurement use the same layout. Height-only reads skip decoration and hit testing but record native actions in the output Pi can compact. Tools and possible grouping bridges stay resident. Reports native copies and mounts separately and follows deferred replies through idle compaction. Keeps the last complete order while Pi measures entries between lists. Sources: src/transcript/native-chat.ts, native-tool.ts, messages.ts and hooks.ts, plus src/native-tool-body.ts, src/message-appearance.ts, src/assistant-spacing.ts and src/bolt-message-render.ts.'
+      description 'Attaches and restores owned chat, tool and message hooks. Checks reply boundaries on attachment. On ordinary draws revisits only updated, streaming or unreadable replies. Updates can change grouping anywhere in the chat. Reuses the last decoration of an unchanged mounted message after native render. On Pi-Bolt, paint and offscreen measurement use the same layout. Height-only reads skip decoration and hit testing but record native actions in the output Pi can compact. Tools and possible grouping bridges stay resident. Reports native copies and mounts separately and follows deferred replies through idle compaction. Keeps the last complete order while Pi measures entries between lists. Sources: src/transcript/native-chat.ts, native-tool.ts, messages.ts and hooks.ts, plus src/native-tool-body.ts, src/message-appearance.ts, src/assistant-spacing.ts and src/bolt-message-render.ts.'
     }
     pointer = component 'Displayed transcript input' {
       description 'Pairs chat contributions with the primary output chosen by a successful Pi-Bolt draw. Publishes that frame for input, withdraws it on overlapping draws and requests a full repaint. Applies gesture decisions at Pi’s dispatch and cleanup calls. Source: src/transcript/pointer/screen.ts and gesture.ts.'
     }
     reading = component 'Fullscreen reading and search' {
-      description 'Keeps the current passage across layout and mode changes. On Pi-Bolt, measures outwards from the resident passage, translates scroll and selection coordinates and reuses exact heights within one layout. Independently, a compatible native search can delegate matching over complete rendered lines. Each search revision maps ordered hits to cells on demand. Pi owns input, selection, reveal and highlighting. Sources: src/transcript/reading.ts, passage.ts, window-reflow.ts, window-movement.ts, native-search.ts and search-index.ts.'
+      description 'Keeps the current passage across layout and mode changes. On Pi-Bolt, measures outwards from the resident passage, translates scroll and selection coordinates and reuses exact heights within one layout. A covered interval requires no new measurement. Keep the native preparation guard active while Pi-Bolt measures a row between lists. A compatible native search can delegate matching over complete rendered lines. Each search revision maps ordered hits to cells on demand. Pi owns input, selection, reveal and highlighting. Sources: src/transcript/reading.ts, passage.ts, window-reflow.ts, window-movement.ts, native-search.ts and search-index.ts.'
     }
     mountedOrder = component 'Mounted transcript order' {
-      description 'Resolves projected slots in complete chat order. Loading or unloading consecutive messages preserves grouping when the same boundaries still separate the same tools. Distinguishes verified appends from rebuilds and checks succession on the first mount of a copy. Disclosure identity also requires replacement of the published source at reconciliation. Source: src/transcript/order.ts.'
+      description 'Reconciles mounts and hooks before deriving a layout. A scan can discover a new mount or retire a missing one. Only installation advances the published order and insertion boundary. Call history checks which occurrence a card represents. Draws reuse the installed sources until a structural signal or a change of list identity or length. Check both sides of a Pi-Bolt window. Check competing Code owners when a parent needs refresh. A held receiver must still occupy a native slot. Recheck the occupant at the last known position and refresh positions together on a miss. Loading or unloading consecutive messages preserves grouping when the same boundaries still separate the same tools. Distinguishes verified appends from rebuilds and checks succession on the first mount of a copy. Disclosure identity also requires replacement of the published source at reconciliation. The slot remembers which Code layout it painted. Switching layouts ends presses on hidden details even when the whole card falls back to Original. Measurement leaves the displayed layout unchanged. Source: src/transcript/order.ts.'
     }
     grouping = component 'Adjacent tool membership' {
       description 'Resolves rules and fallback keys from normalized tool facts. Computes local runs from keys and boundary roles without owning mounted components, bodies or folds. Source: src/grouping-policy.ts and src/adjacent-runs.ts.'
@@ -31,39 +38,40 @@ model {
       description 'Applies the spacing setting at declared block starts. Host adapters identify supported native separators and keep ownership of their bodies, group membership and click geometry. Source: src/block-boundary.ts.'
     }
     summaries = component 'Summary interpretation' {
-      description 'Interprets request, phase and result evidence, counts recognized activities and aggregates scoped measurements. Direct tools, groups, Code activity and the appearance sample share caption fitting: normalize source text before styling and budget for status within the columns supplied by the host. Sources: src/tool-summary.ts, src/group-summary.ts, src/display.ts, src/caption-text.ts and src/summary-style.ts.'
+      description 'Call ingress normalizes request and phase. A single result decoder handles event deliveries and mutable records. It keeps delivered Read facts independent of the selected range. Consumers count recognized activities and aggregate scoped measurements. Only ingress can compare a current input with the text that produced its installed value. The same reply roles govern capture and comparison. Ingress retires request and reply comparisons independently. Checking order alone cannot renew a comparison or prove a label current. Direct tools, groups, Code activity and the appearance sample share caption fitting: normalize source text before styling and budget for status within the columns supplied by the host. Sources: src/tool-summary.ts, src/group-summary.ts, src/display.ts, src/caption-text.ts and src/summary-style.ts.'
     }
     code = component 'Code invocation presentation' {
       description 'One presentation boundary for native codemode and compatible JavaScript exec. Source: src/codemode/.'
 
       sources = component 'Code observation and binding' {
         description '''
-          Binds evidence to a uniquely mounted native card, owns bounded capture and checks mounted identity before paint.
-          CodemodeRuntime owns one CodeBranchIndex for the active session path. Parent linkage and historical declarations share the walk, not the matching rule.
-          An append extends the index only when the new path reaches the exact previous tip. Tree and compaction events reset it. Reading the index does not settle a card.
-          The declaration index ignores edits to ordinary messages. It builds a position map for forward omissions across checkpoints and keeps it only if the lookup reaches into an earlier observation.
-          Each mounted binding compares its applied result and declarations with the current entry. An unchanged card needs no new presentation. Explicit rechecks also inspect changes within a result.
-          Sources: pi.ts, branch-index.ts and saved-invocation.ts.
+          Binds evidence to a uniquely mounted native card and owns bounded capture. Delivery and refresh apply the same mount check to a recorded card.
+          CodemodeRuntime owns one CodeBranchIndex for the active session path. It builds the parent and declaration indexes on demand from the same observed keys. It identifies a saved parent before resolving child traces and late previews. The branch consults earlier activity to decide whether a wait repeats a settled trace without a child ID, and later replies to fill pending previews. It checks lifetimes and eligible waits in branch order without preparing displays for all candidates.
+          An append extends the stored path only when it reaches the exact previous tip. New records can invalidate earlier matches. Keep structural keys across observations, but resolve the selected payload and its current address anew. Tree and compaction events reset it. Reading the index does not settle a card.
+          The shared branch observation supplies the named parent matches and historical declarations. A child handoff checks the selected address and its enclosing scopes under the same rules as admission. A stale child or trace position blocks delivery. The adapter checks the current scope for lost evidence without redirecting the action. At either native handoff the adapter checks the terminal and recorder identities separately from direct eligibility. A replacement or recorder deletion ends Flat evidence. A failed check alone blocks only the use that needs it. The live owner must still authorize the selected handles, even during measurement.
+          A Code binding is not proof of a completed label. Direct and Code contributions share one branch observation. A focused label read during bulk assignment indexes mounts only when it needs a Code contribution. A new observation, delivery or change of mounts ends sharing. A pending Code presentation belongs to the same read as the direct rows. Confirmed withdrawals take effect even if that read stops. File summaries need no Code contribution.
+          Refresh the affected parents against the active branch and mounted owners. In both Separate layouts an unchanged list remains installed while its parent is folded, visible or outside the Pi-Bolt window. A later wait can change an earlier preview. A control checks the selected receiver. Settlement releases unlinked captures independently.
+          Sources: pi.ts, branch-index.ts, activity.ts, saved-invocation.ts and src/transcript/associations.ts.
         '''
       }
       outputObserver = component 'Optional Codemode output observation' {
         description 'Wraps the native Codemode execute method and the process-wide Worker.prototype.on. Calls through to existing execution and subscriptions; capture is limited to the claimed AsyncLocalStorage scope. Releases owned wrappers on disposal. Source: output-observer.ts.'
       }
       facts = component 'Normalized activity and output facts' {
-        description 'CodemodeFacts is scoped to one invocation. It keeps ordered activity, parent outcome, Script output and separately admitted evidence handles. Raw renderer inputs stay with the binding. Source: model.ts and output.ts.'
+        description 'CodemodeFacts keeps the ordered calls, parent outcome, Script output and evidence handles for one invocation. Drafts check handles at the live owner. A confirmed loss revokes the affected handle immediately. A request correction changes the installed selection without destroying the original pair. Both layouts distinguish membership, verified requests, result access and script scope. The binding owns the payloads and schedules installation. Sources: model.ts and output.ts.'
       }
       items = component 'Shared Code items' {
-        description 'Composes Call, activity and Script output rows and owns their disclosure, including groups of siblings inside this invocation. Reuses the existing parent renderer for Call or Original. Addresses logical outputs before paint and requests an admitted body when shown. Source: view.ts.'
+        description 'Composes Call, activity and Script output rows and owns their disclosure, including groups of siblings inside this invocation. Reuses the existing parent renderer for Call or Original. Addresses logical outputs before paint and requests an admitted body when shown. Reusing a displayed Edit request also requires matching styles; hit testing uses the displayed geometry. Source: view.ts.'
       }
       bodies = component 'Child and output body adapter' {
-        description 'NativeCodeBodies selects and mounts Pi renderers under the current binding. A saved request can use a call renderer; saved replies and Script output stay text and media. Recovery retires a failed attempt before trying a fallback. Sources: native-body.ts and activity-body.ts.'
+        description 'NativeCodeBodies selects and mounts Pi renderers under the current binding. A saved request can use a call renderer; saved replies and Script output stay text and media. Each attempt receives isolated inputs. Recovery retires a failed attempt before trying a fallback. Only the active attempt can invalidate a supplied body. Sources: native-body.ts and activity-body.ts.'
       }
     }
     compaction = component 'Native entry presentation' {
-      description 'Owns the instance source-render hooks and exact slot binding for checkpoints, ordinary notices and the native separator emitted with a user message. Checkpoints resolve explicit links and route diagnostics. Notice presentation comes from the mounted card; source data can enrich its caption without controlling admission. The selected renderer keeps its body and controls; the adapter keeps a paired close when its compact line opens the notice through Pi. Source: src/compaction/ and src/notices/.'
+      description 'Owns the instance source-render hooks and exact slot binding for checkpoints, ordinary notices and the native separator emitted with a user message. Checkpoints resolve explicit links and route diagnostics. The native checkpoint supplies the Markdown transformations and message context for the current summary alone. A confirmed placement supplies both the displayed checkpoint detail and its interaction target immediately. Linked details use Pi’s expanded rendering context. Invalidation reaches folded details. A fresh display or disclosure change can retry a declined detail. Restore native slots before synchronizing expansion, padding and theme. A failed display update does not prevent other updates or keep ownership of a restored slot. Notice presentation comes from the mounted card; source data can enrich its caption without controlling admission. The selected renderer keeps its body and controls; the adapter keeps a paired close when its compact line opens the notice through Pi. Source: src/compaction/ and src/notices/.'
     }
     calls = component 'Call history' {
-      description 'Joins declarations, response slots, purposes, execution reports and saved results by occurrence. Binds a mounted card only with consistent witnesses. Sources: src/transcript/calls.ts and src/tool-declarations.ts.'
+      description 'Joins declarations, response slots, purposes, execution reports and saved results by occurrence. CallIndex extends branch keys and declarations along a verified path. CallHistory checks new records against prior requests and competing claims at publication or refresh. CallDiscovery assigns the first matching reply to each unambiguous open call. Code uses those keys to check uniqueness within the indexed path and the local declaration window. Matches a card only when its insertion evidence agrees with current records and deliveries. One observation serves every card for that occurrence. Each branch tracks the validity of earlier matches separately from its length. Conflicting insertion evidence, a replaced occurrence record or a new submission for a linked call can invalidate those matches. An execution report cannot replace a recorded reply. An active record can replace the accepted request before it replaces the result. CallHistory keeps links for later withdrawal but revisits transfers only for new links, replies and live events on a verified path. Sources: src/transcript/associations.ts, src/transcript/calls.ts and src/tool-declarations.ts.'
     }
     intent = component 'Intent transport' {
       description 'Separates optional model-supplied purpose from tool arguments and restores branch-local display metadata. Integration captures the purpose policy for prompt composition and provider requests of a run. Source: src/intent-transport.ts and src/intent.ts, with hooks in src/index.ts.'
@@ -75,11 +83,11 @@ model {
     integration -[publicApi]-> pi.agent 'Registers session and request hooks'
     integration -[publicApi]-> pi.tui 'Registers controls and applies the saved working indicator preference; Pi owns the working row and timer'
     integration -[hostSeam]-> pi.tui 'Discovers the interactive instance at source rendering'
-    integration -> rows 'Supplies grouping, applied display policy and the current native output padding'
+    integration -> rows 'Supplies display policy, grouping and padding; signals branch changes and compaction'
     integration -> calls 'Reports streaming, execution and turn boundaries'
-    intent -> calls 'Supplies response declarations, finalized purposes and active branch entries'
+    intent -> calls 'Supplies response declarations and finalized purposes'
     rows -> calls 'Binds original cards and reads occurrence facts'
-    code.sources -> calls 'Uses the same declaration and request admission rules'
+    code.sources -> calls 'Discovers call associations and declaration scope once for the active path'
     integration -> summaries 'Checks the viewing shell for the automatic command preview setting'
     integration -> code.sources 'Owns the observation lifecycle and supplies the current Code layout choice'
     integration -> compaction 'Attaches native entry presentation and supplies profile title colors and block spacing'
@@ -95,6 +103,7 @@ model {
     code.items -> pointer 'Exposes the displayed Code sections and child controls'
     code.bodies -> pointer 'Keeps renderer fallback and failure local to the mounted attempt'
     compaction -> pointer 'Supplies checkpoint folds, delegated notice captions and their separate open or fold actions'
+    compaction -> rows 'Reports checkpoint and notice slot replacements and restorations'
     pointer -[hostSeam]-> pi.tui 'Guards direct targets and pending selection; leaves scrolling, selection and focus to Pi'
     reading -> native 'Reads the active window and message geometry, measures deferred messages and supplies known heights for repeat jumps'
     reading -[hostSeam]-> pi.tui 'Observes layout and movement, restores the passage and binds only newly opened searches on a compatible primary transcript'
@@ -107,17 +116,18 @@ model {
     rows -[publicApi]-> pi.tui 'Uses native text, theme and syntax highlighting for Bash and zsh'
     rows -> grouping 'Resolves tool roles and retained Code boundaries, then steps through adjacent runs'
     rows -> blockBoundaries 'Declares direct block starts and group continuations'
-    rows -> summaries 'Supplies tool evidence, display policy and columns inside the shared transcript inset'
+    rows -> summaries 'Resolves placement first and completes requested summaries within the same observation'
     rows -> code.items 'Attaches scopes, supplies the row toolkit and requests promoted calls or a retained parent'
-    rows -> code.sources 'Binds mounted parents, reports mount changes and supplies a native observation callback'
-    code.items -> code.sources 'Requests current activity and bodies from the binding that supplies the parent summary'
+    rows -> code.sources 'Binds mounted parents, reports mount changes and shares the ordered mount observation'
+    rows -> code.sources 'Shares invalidation across displays without assigning execution ownership'
+    code.items -> code.sources 'Uses the prepared invocation and selects admitted bodies'
     code.items -> native 'Applies parent padding and image layout'
     code.items -> code.facts 'Reads recorded activity, output and admitted evidence'
     code.items -> grouping 'Partitions ordered siblings with the same adjacency rule'
     code.items -> blockBoundaries 'Declares block starts for promoted activity'
-    code.items -> summaries 'Uses common summary interpretation through the row toolkit'
+    code.items -> summaries 'Fits normalized activities through the row toolkit'
     code.items -> code.bodies 'Displays, suspends and disposes the body returned through the binding'
-    code.items -> rows 'Calls the injected row toolkit for summaries and requested patch bodies'
+    code.items -> rows 'Calls the injected row toolkit for summaries and inspectable edit bodies'
     code.sources -[observation]-> pi.agent 'Subscribes to nested tool events and post-recording boundaries'
     code.sources -[format]-> pi.session 'Reads native records, branch-local declarations and compatible exec deliveries'
     code.sources -[publicApi]-> pi.registry 'Reads the current declarations for bound live activity'
@@ -139,7 +149,7 @@ model {
     compaction -> native 'Identifies deferred user messages and replies without calls; captures eager additions at the chat tail'
     compaction -> blockBoundaries 'Uses the same outer gap for supported checkpoints, notices and user message separators'
     intent -[publicApi]-> pi.agent 'Adapts supported provider requests and extracts extension-owned purpose'
-    intent -[publicApi]-> pi.session 'Appends purpose entries; passes active branch records to call history'
+    intent -[publicApi]-> pi.session 'Appends purpose entries'
     settings -[publicApi]-> pi.tui 'Presents the editor and an inline appearance sample'
     settings -> summaries 'Fits the same caption projection to the preview area using the draft policy'
     settings -> blockBoundaries 'Previews the draft block spacing'

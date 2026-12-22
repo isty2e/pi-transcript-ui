@@ -78,19 +78,15 @@ it("refreshes a completed web caption after same-object updates and invalidation
     component.updateArgs(args);
     expect(header()).toContain('1 search "after"');
 
-    query.q = "expanded";
-    component.setExpanded(true);
-    expect(header()).toContain('1 search "expanded"');
-    component.setExpanded(false);
-
     args.search_query.push({q: "another"});
     component.invalidate();
     expect(header()).toContain("2 searches");
     result.durationMs = 2000;
+    component.updateResult(result);
     expect(header()).toContain("2.0s");
     args.search_query.length = 0;
     component.updateArgs(args);
-    expect(header()).toContain("▸ web_run");
+    expect(header()).toBe("▸ Browsed the web (2.0s)");
   } finally { dispose(); }
 });
 
@@ -136,7 +132,7 @@ it.each(cases)("uses native lifecycle facts for $name / $settled without changin
   try {
     if (scenario.name === "write_stdin") expect(header()).toContain("▸ write_stdin");
     else {
-      const neutral = scenario.name === "apply_patch" ? "apply_patch" : scenario.running === "Running code" ? "Run code" : scenario.pending;
+      const neutral = scenario.name === "apply_patch" ? "Edit" : scenario.running === "Running code" ? "Run code" : scenario.pending;
       expect(header()).toMatch(new RegExp(`^▸ ${neutral}(?: |$)`));
     }
     component.setArgsComplete();
@@ -190,7 +186,7 @@ it("uses partial and final evidence when a host has no start flag, including par
   const release = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
   const header = () => stripTerminalSequences(component.render(120)[1]!);
   try {
-    expect(header()).toBe("▸ apply_patch");
+    expect(header()).toBe("▸ Edit file");
     component.updateResult(receipt(), true);
     expect(header()).toBe("▸ Editing a.txt (requested +1 -0)…");
     component.updateResult({ ...receipt(true), details: { status: "partial_failure" } });
@@ -246,18 +242,18 @@ it("keeps group phase separate from mixed/all failures and recomputes it after m
     a.markExecutionStarted();
     expect(header()).toBe('▸ Reading a.txt · Searching "value"');
     a.updateResult(receipt(true)); b.markExecutionStarted();
-    expect(header()).toBe('▸ Read (1 call) · Searching "value" — 1 failed');
+    expect(header()).toBe('▸ Read a.txt · Searching "value" — 1 failed');
     b.updateResult(receipt(true));
     fg.mockClear();
-    expect(header()).toBe('▸ Read (1 call) · Searched "value" — 2 failed');
+    expect(header()).toBe('▸ Read a.txt · Searched "value" — 2 failed');
     expect(fg.mock.calls).toContainEqual(["error", "2 failed"]);
 
     const c = nativeTool({ name: grep.name, id: "c", args: { pattern: "other" }, definition: grep });
     c.setArgsComplete(); chat.addChild(c);
-    expect(header()).toBe("▸ Read (1 call) · Searching (2 calls) — 2 failed");
+    expect(header()).toBe("▸ Read a.txt · Searching (2 calls) — 2 failed");
     c.markExecutionStarted();
-    expect(header()).toBe("▸ Read (1 call) · Searching (2 calls) — 2 failed");
+    expect(header()).toBe("▸ Read a.txt · Searching (2 calls) — 2 failed");
     chat.removeChild(c);
-    expect(header()).toBe('▸ Read (1 call) · Searched "value" — 2 failed');
+    expect(header()).toBe('▸ Read a.txt · Searched "value" — 2 failed');
   } finally { release(); }
 });

@@ -1,11 +1,10 @@
 import { expect, it, vi } from "vitest";
 import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
 import { createEditToolDefinition, createWriteToolDefinition, generateUnifiedPatch } from "@earendil-works/pi-coding-agent";
-import { fileMutationFor } from "../src/file-mutation.js";
-const edit = fileMutationFor(createEditToolDefinition("/tmp").parameters);
-const write = fileMutationFor(createWriteToolDefinition("/tmp").parameters);
-import { countPatchChanges, editDeltaFor } from "../src/edit-delta.js";
-import { displayFor, settledLine } from "../src/display.js";
+import { interpretToolSummary, type SummaryResult } from "../src/tool-summary.js";
+import { countPatchChanges } from "../src/edit-delta.js";
+import { displayFor } from "./fixtures/tool-display.js";
+import { settledLine } from "../src/display.js";
 import { styleLine } from "../src/summary-style.js";
 
 it.each([
@@ -30,29 +29,35 @@ it.each([
 ])("refuses incomplete or unsupported patches", (patch) => { expect(countPatchChanges(patch)).toBeUndefined(); });
 
 it("requires capability and completed patch evidence; invalidates in-place patch changes", () => {
+  const edit = createEditToolDefinition("/tmp").parameters, write = createWriteToolDefinition("/tmp").parameters;
+  function applied(parameters: unknown, result: SummaryResult, partial = false) {
+    const {metrics} = interpretToolSummary({toolName: "other", parameters, result, request: undefined,
+      lifecycle: {kind: "native", phase: partial ? "running" : "settled"}});
+    return metrics.applied.kind === "known" ? metrics.applied.value : undefined;
+  }
   const patch = generateUnifiedPatch("f", "old\n", "new\n");
   const result = { isError: false, details: { patch } };
-  expect(editDeltaFor(edit, result)).toEqual({ added: 1, removed: 1 });
-  expect(editDeltaFor(write, result)).toEqual({ added: 1, removed: 1 });
-  expect(editDeltaFor(undefined, result)).toBeUndefined();
-  expect(editDeltaFor(edit, result, true)).toBeUndefined();
-  expect(editDeltaFor(edit, { ...result, isError: true })).toBeUndefined();
-  expect(editDeltaFor(edit, { details: { patch } })).toBeUndefined();
-  expect(editDeltaFor(edit, { isError: false, details: { diff: "+1 new" } })).toBeUndefined();
+  expect(applied(edit, result)).toEqual({ added: 1, removed: 1 });
+  expect(applied(write, result)).toEqual({ added: 1, removed: 1 });
+  expect(applied(undefined, result)).toBeUndefined();
+  expect(applied(edit, result, true)).toBeUndefined();
+  expect(applied(edit, { ...result, isError: true })).toBeUndefined();
+  expect(applied(edit, { details: { patch } })).toBeUndefined();
+  expect(applied(edit, { isError: false, details: { diff: "+1 new" } })).toBeUndefined();
   result.details.patch = generateUnifiedPatch("f", "old\n", "new\nextra\n");
-  expect(editDeltaFor(edit, result)).toEqual({ added: 2, removed: 1 });
+  expect(applied(edit, result)).toEqual({ added: 2, removed: 1 });
   expect(countPatchChanges(patch + patch)).toBeUndefined();
 });
 
 it("styles only the derived outcome, not identical text in arguments or intent", () => {
   const theme = { bold: (s: string) => s, fg: vi.fn((key: string, s: string) => `<${key}>${s}</${key}>`) };
-  const display = displayFor("edit", { path: "(+2 -1).txt", edits: [] }, edit);
-  const parts = settledLine({ toolName: "edit", display, outputLines: 0, isError: false, intent: "keep (+2 -1)", layout: {}, metrics: { ...NO_SUMMARY_METRICS, patch: { kind: "known", value: { added: 2, removed: 1 } } } });
+  const display = displayFor("edit", { path: "(+2 -1).txt", edits: [] }, createEditToolDefinition("/tmp").parameters);
+  const parts = settledLine({ toolName: "edit", display, outputLines: 0, isError: false, intent: "keep (+2 -1)", layout: {}, metrics: { ...NO_SUMMARY_METRICS, applied: { kind: "known", value: { added: 2, removed: 1 } } } });
   const shown = styleLine(theme, parts);
   expect(shown).toContain("(+2 -1).txt");
   expect(shown).toContain("keep (+2 -1)");
   expect(theme.fg.mock.calls).toEqual([["toolDiffAdded", "+2"], ["toolDiffRemoved", "-1"], ["thinkingText", " — keep (+2 -1)"]]);
-  const error = settledLine({ toolName: "edit", display, outputLines: 0, isError: true, intent: undefined, layout: {}, metrics: { ...NO_SUMMARY_METRICS, patch: { kind: "known", value: { added: 2, removed: 1 } } } });
+  const error = settledLine({ toolName: "edit", display, outputLines: 0, isError: true, intent: undefined, layout: {}, metrics: { ...NO_SUMMARY_METRICS, applied: { kind: "known", value: { added: 2, removed: 1 } } } });
   theme.fg.mockClear();
   styleLine(theme, error);
   expect(theme.fg).not.toHaveBeenCalledWith("toolDiffAdded", "+2");

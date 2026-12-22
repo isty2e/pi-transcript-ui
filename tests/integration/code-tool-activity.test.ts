@@ -5,6 +5,8 @@ import { findPackageJSON } from "node:module";
 import { readFile, writeFile } from "node:fs/promises";
 import { getPackageDir, ToolExecutionComponent, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Container, MouseRegion, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import * as codeSummary from "../../src/codemode/summary.js";
+import { nextPresentation } from "../fixtures/chat-presentation.js";
 import { compactionFixture, usage } from "./fixtures/compaction.js";
 import { parseSettingsDocument, selectedProfile, type CodeLayout } from "../../src/settings.js";
 
@@ -20,11 +22,11 @@ function click(host: TestHost, rows: readonly string[], pattern: RegExp) {
 }
 
 async function runNestedActivity(failed: boolean, codeLayout?: CodeLayout,
-  {outerExec = false, outerFailed = false, oversized = false, redact = false, yielded = false, omitFirst = false, onlyRead = false, noGrouping = false,
-    showCodeSections, commandsAround = false, printOnly = false, redactFailure = false, grandchildFailure = false, inspectWhileReading}:
-  {outerExec?: boolean; outerFailed?: boolean; oversized?: boolean; redact?: boolean; yielded?: boolean; omitFirst?: boolean; onlyRead?: boolean;
+  {outerExec = false, rejectRead = false, outerFailed = false, oversized = false, redact = false, yielded = false, omitFirst = false, onlyRead = false, noGrouping = false,
+    showCodeSections, innerCode = "fixture", commandsAround = false, printOnly = false, redactFailure = false, grandchildFailure = false, checkShape = false, narrowFailure = false, inspectWhileReading, expired, leafPatch}:
+  {outerExec?: boolean; rejectRead?: boolean; outerFailed?: boolean; oversized?: boolean; redact?: boolean; yielded?: boolean; omitFirst?: boolean; onlyRead?: boolean;
     noGrouping?: boolean; showCodeSections?: boolean; commandsAround?: boolean; printOnly?: boolean; redactFailure?: boolean;
-    grandchildFailure?: boolean;
+    grandchildFailure?: boolean; checkShape?: boolean; narrowFailure?: boolean; innerCode?: string; leafPatch?: string; expired?: "script" | "read";
     inspectWhileReading?(host: TestHost): void} = {}) {
   const starts: {id: string; parent: string | undefined; name: string}[] = [];
   const ends: {id: string; parent: string | undefined; error: boolean; result: unknown}[] = [];
@@ -44,6 +46,12 @@ async function runNestedActivity(failed: boolean, codeLayout?: CodeLayout,
     pi.on("tool_execution_end", event => {
       ends.push({id: event.toolCallId, parent: event.parentToolCallId, error: event.isError, result: event.result});
     });
+    if (leafPatch) pi.registerTool({name: "apply_patch", label: "Patch", description: "Patch files",
+      parameters: {type: "object", properties: {input: {type: "string", description: "Codex-style apply_patch text"}}, required: ["input"]},
+      async execute() { return {content: [text("PATCH RECEIPT")], details: {}}; },
+      renderResult: () => new Text("NATIVE PATCH", 0, 0),
+    });
+
     pi.registerTool({name: "exec", label: "Code", description: "JavaScript computation/tool calls; source ONLY, NO JSON/fences",
       parameters: {type: "object", properties: {code: {type: "string"}}, required: ["code"]},
       renderCall: (args, _theme, ctx) => {
@@ -57,12 +65,30 @@ async function runNestedActivity(failed: boolean, codeLayout?: CodeLayout,
         if (ctx.state.visible) call.addChild(new Text(`SOURCE: ${args.code}`, 0, 0));
         return call;
       },
-      renderResult: result => new Text(result.content.map(part => part.type === "text" ? part.text : "").join("\n"), 0, 0),
+      renderResult: result => {
+        const value = checkShape && result.details && Object.hasOwn(result.details, "extra")
+          ? "INTACT SCRIPT" : result.content.map(part => part.type === "text" ? part.text : "").join("\n");
+        const component = new Text(value, 0, 0);
+        if (!narrowFailure || value !== "INNER OUTPUT ONLY") return component;
+        return {invalidate() { component.invalidate(); }, render(width) {
+          if (width < 80) throw Error("too narrow");
+          return component.render(width);
+        }};
+      },
       execute: async (_id, args, _signal, _update, ctx) => {
         const trace = (id: string, name: string, result: object) =>
           ({id, name, status: "done", nativeCallIds: [id], result});
         if (args.code === "outer") {
           const b = await ctx.executeTool("read", {path: "b.txt"});
+          if (rejectRead) {
+            const rejected = await ctx.executeTool("read", "string.txt");
+            const error = rejected.result.content.flatMap(row => row.type === "text" ? [row.text] : []).join("\n");
+            return {content: [text("OUTPUT PRINT")], details: {
+              codeMode: true, status: "result", statusPrefix: false, cellId: "outer",
+              traces: [trace(b.toolCall.id, "read", {content: b.result.content}),
+                {id: "failure", name: "read", status: "error", nativeCallIds: [rejected.toolCall.id], error}],
+            }};
+          }
           const nested = await ctx.executeTool("exec", {code: "fixture"});
           const c = await ctx.executeTool("read", {path: "c.txt"});
           const nestedResult = {content: nested.result.content, details: nested.result.details};
@@ -73,8 +99,9 @@ async function runNestedActivity(failed: boolean, codeLayout?: CodeLayout,
             details: {codeMode: true, status: "result", statusPrefix: outerFailed, cellId: "outer",
               ...(outerFailed ? {scriptError: "OUTER FAILURE"} : {}),
             traces: [trace(b.toolCall.id, "read", {content: b.result.content}),
-              trace(nested.toolCall.id, "exec", retained),
-              trace(c.toolCall.id, "read", {content: c.result.content})]}};
+              ...(expired === "script" ? [] : [trace(nested.toolCall.id, "exec", retained)]),
+              trace(c.toolCall.id, "read", {content: c.result.content})],
+            ...(expired === "script" ? {droppedTraceCount: 1} : {})}};
         }
         if (!outerExec) await sibling;
         if (grandchildFailure && args.code === "fixture") {
@@ -86,19 +113,22 @@ async function runNestedActivity(failed: boolean, codeLayout?: CodeLayout,
             traces: [trace(grandchild.toolCall.id, "exec", child)],
           }};
         }
-        const leaf = await ctx.executeTool("read", {path: "d.txt"});
+        const leaf = leafPatch ? await ctx.executeTool("apply_patch", {input: leafPatch})
+          : await ctx.executeTool("read", {path: "d.txt", ...(expired ? {padding: "x".repeat(9300)} : {})});
         const error = args.code === "grandchild" ? "DEEPEST FAILURE" : failed ? "INNER FAILURE" : undefined;
         const output = error ? "Script error: " + error : yielded ? "CELL YIELDED" : "INNER OUTPUT ONLY";
         return {content: [text(oversized ? output + " ".repeat(600_000) : output)], details: {
           codeMode: true, status: yielded ? "yielded" : "result", statusPrefix: !!error || yielded,
-          cellId: args.code === "grandchild" ? "grandchild" : "inner",
+          cellId: args.code === "grandchild" ? "grandchild" : "inner", ...(checkShape ? {extra: undefined} : {}),
           ...(error ? {scriptError: error} : {}),
-          traces: [trace(leaf.toolCall.id, "read", {content: leaf.result.content})],
+          traces: expired === "read" ? [] : [trace(leaf.toolCall.id, leaf.toolCall.name,
+            leafPatch ? leaf.result : {content: leaf.result.content})],
+          ...(expired === "read" ? {droppedTraceCount: 1} : {}),
         }};
       }});
   };
   const host = await compactionFixture({code: true, ...(codeLayout === undefined ? {} : {codeLayout}),
-    extraTools: commandsAround ? ["exec", "bash"] : ["exec"], beforeProduct: [register],
+    extraTools: ["exec", ...(commandsAround ? ["bash"] : []), ...(leafPatch ? ["apply_patch"] : [])], beforeProduct: [register],
     ...(showCodeSections === undefined ? {} : {showCodeSections}),
     ...(noGrouping ? {groupingStyle: "none"} : {})});
   for (const name of ["a", "b", "c", "d", "e"]) await writeFile(join(host.directory, name + ".txt"), "FILE " + name + "\n");
@@ -112,7 +142,7 @@ async function runNestedActivity(failed: boolean, codeLayout?: CodeLayout,
   };
   const script = printOnly ? 'text("PRINTED WITHOUT CALLS");'
     : onlyRead ? 'await tools.read({path: "b.txt"}); text("OUTER PRINT ONLY");'
-    : 'await tools.read({path: "b.txt"}); await Promise.all([tools.exec({code: "fixture"}), tools.read({path: "c.txt"})]); text("OUTER PRINT ONLY");';
+    : 'await tools.read({path: "b.txt"}); await Promise.all([tools.exec({code: ' + JSON.stringify(innerCode) + '}), tools.read({path: "c.txt"})]); text("OUTER PRINT ONLY");';
   const replies = [
     [...(omitFirst ? [] : [commandsAround ? call("first", "bash", {command: "printf before"}) : call("first", "read", {path: "a.txt"})]),
       call("code", outerExec ? "exec" : "codemode", {code: outerExec ? "outer" : script}),
@@ -326,6 +356,23 @@ it.each([false, true])("distinguishes nested exec results before and after repla
   }
 });
 
+it("checks a nested failure against the recorder when an ancestor omitted the output", async () => {
+  const {host, result} = await runNestedActivity(false, "flat", {
+    outerExec: true, grandchildFailure: true, redact: true, noGrouping: true, showCodeSections: true,
+  });
+  const deep = result.nestedCalls!.calls.find(row => row.id === "code/2/1")!;
+  Object.assign(deep, {error: "RECORDED DIAGNOSTIC"});
+  host.mode.chatContainer.invalidate();
+  const target = /Script failed.*exec \(call 2\.1\)$/;
+  expect(click(host, host.lines(), target)?.handled).toBe(true);
+  const opened = host.render();
+  expect(opened).toContain("RECORDED DIAGNOSTIC");
+  expect(opened).not.toContain("DEEPEST FAILURE");
+  Reflect.deleteProperty(deep, "error");
+  host.mode.chatContainer.invalidate();
+  expect(host.render()).not.toContain("RECORDED DIAGNOSTIC");
+});
+
 it("retains a witnessed scope failure when the delivered preview omits its failure facts", async () => {
   const {host} = await runNestedActivity(true, "flat", {outerExec: true, redactFailure: true, showCodeSections: true});
   const folded = host.lines();
@@ -333,6 +380,76 @@ it("retains a witnessed scope failure when the delivered preview omits its failu
   expect(click(host, host.lines(), /Script failed.*exec \(call 2\)$/)?.handled).toBe(true);
   expect(host.render()).toContain("SAVED OUTPUT ONLY");
   expect(host.render()).not.toContain("INNER FAILURE");
+});
+
+it.each(["sibling", "request", "both"])("checks a nested Read independently of Flat promotion (loss: %s)", async loss => {
+  const {host, result} = await runNestedActivity(false, "flat", {noGrouping: true, showCodeSections: false});
+  const calls = result.nestedCalls!.calls;
+  const leaf = calls.find(row => row.id === "code/2/1")!;
+  const args = leaf.arguments;
+  const at = calls.findIndex(row => row.id === "code/3");
+  expect(args).toBeDefined();
+  expect(at).toBeGreaterThan(0);
+  host.mode.setToolsExpanded(true);
+  // A saved preview can also show FILE d. Only the renderer supplies the line count and call.
+  const native = /Read d\.txt \(1 line\)[\s\S]*read d\.txt\s+FILE d/;
+  expect(host.render()).toMatch(native);
+  const removed = loss === "request" ? [] : calls.splice(at, 1);
+  if (loss !== "sibling") Reflect.deleteProperty(leaf, "arguments");
+  host.mode.chatContainer.invalidate();
+  expect(host.render()).not.toMatch(native);
+  calls.splice(at, 0, ...removed);
+  Object.assign(leaf, {arguments: args});
+  host.mode.chatContainer.invalidate();
+  host.mode.setToolsExpanded(true);
+  const restored = host.render();
+  expect(native.test(restored), restored).toBe(loss === "sibling");
+  expect(restored).toContain("FILE b");
+});
+
+it.each(["outcome", "replacement", "removal", "deletion"])("rechecks native Flat descendants after a recorder %s", async change => {
+  const {host, result} = await runNestedActivity(false, "flat", {noGrouping: true, showCodeSections: false,
+    innerCode: change === "deletion" ? "fixture" + " ".repeat(9100) : "fixture"});
+  const nested = result.nestedCalls!;
+  if (change === "deletion") expect(nested.calls[1]?.argumentsBytes).toBeGreaterThan(8192);
+  const at = nested.calls.findIndex(row => row.id === "code/2/1");
+  const member = nested.calls[at]!;
+  host.mode.setToolsExpanded(true);
+  expect(host.render()).toContain("FILE d");
+  if (change === "outcome") Object.assign(member, {status: "error"});
+  else if (change === "replacement") Object.assign(result, {nestedCalls: structuredClone(nested)});
+  else if (change === "deletion") Reflect.deleteProperty(result, "nestedCalls");
+  else nested.calls.splice(at, 1);
+  host.mode.chatContainer.invalidate();
+  const interrupted = host.render();
+  expect(interrupted).not.toContain("FILE d");
+  if (change === "outcome") expect(interrupted).toContain("FILE b");
+  Object.defineProperty(result, "nestedCalls", {value: nested, configurable: true});
+  if (change === "outcome") Object.assign(member, {status: "ok"});
+  if (change === "removal") nested.calls.splice(at, 0, member);
+  host.mode.chatContainer.invalidate();
+  host.mode.setToolsExpanded(true);
+  const after = host.render();
+  expect(after.includes("FILE d"), after).toBe(change === "outcome");
+});
+
+it.each(["items", "flat"] as const)("isolates a rejected saved Read from a verified sibling (%s)", async layout => {
+  const {host, result} = await runNestedActivity(false, layout, {outerExec: true, rejectRead: true, noGrouping: true});
+  expect(result.nestedCalls?.calls[1]).toMatchObject({arguments: "string.txt", status: "error"});
+  host.mode.setToolsExpanded(true);
+  expect(host.render()).toContain("FILE b");
+});
+
+it("preserves a native script's own fields independently of the bounded flat receipt", async () => {
+  const {host} = await runNestedActivity(false, "items", {showCodeSections: true, checkShape: true});
+  host.mode.setToolsExpanded(true);
+  expect(host.render()).toContain("INTACT SCRIPT");
+});
+
+it("keeps the direct oversized native script available in nested layout", async () => {
+  const {host} = await runNestedActivity(false, "items", {oversized: true, showCodeSections: true});
+  host.mode.setToolsExpanded(true);
+  expect(host.render()).toContain("INNER OUTPUT ONLY");
 });
 
 it("keeps a failed scope visible when its own output exceeded the live retention budget", async () => {
@@ -345,7 +462,13 @@ it("keeps a failed scope visible when its own output exceeded the live retention
 
 it("keeps a yielded inner cell as a boundary even though its recorded child succeeded", async () => {
   const {host, result} = await runNestedActivity(false, "flat", {outerExec: true, yielded: true, showCodeSections: false});
+  const summaries = vi.spyOn(codeSummary, "childSummary");
   expect(host.render()).toContain("Yielded");
+  const retained = summaries.mock.calls.map(([record]) => record).filter(record => record.id === "code/2/1" || record.id === "code/2");
+  summaries.mockRestore();
+  // Each preparation and exit uses fresh records; a reused record is the same observation.
+  expect(retained.some(member => member.id === "code/2/1")).toBe(true);
+  expect(new Set(retained).size).toBe(retained.length);
   expect(host.render()).not.toContain("Read 5");
   host.mode.setToolsExpanded(true);
   expect(host.render()).toContain("CELL YIELDED");
@@ -522,7 +645,133 @@ it("restores promoted call and script folds independently after Original", async
   expect(starts).toHaveLength(count);
 });
 
-it.each(["changed", "withdrawn"])("does not revive a native request %s before the first flat draw", async change => {
+it.each(["script", "read"] as const)("keeps a verified live target when the %s trace expires", async expired => {
+  const {host, result} = await runNestedActivity(false, "flat", {outerExec: true, expired, noGrouping: true});
+  const child = result.nestedCalls?.calls.find(record => record.id === "code/2/1");
+  expect(child?.arguments).toBeUndefined();
+  expect(child?.argumentsBytes).toBeGreaterThan(8192);
+  host.mode.setToolsExpanded(true);
+  expect(host.render()).toContain("d.txt");
+  expect(host.render()).not.toContain("FILE d");
+});
+
+const editInput = "*** Begin Patch\n*** Update File: d.txt\n@@\n-old line\n+new line\n*** End Patch";
+const largeEdit = editInput.replace("+new line", "+new line " + "x".repeat(9_100));
+
+it.each([false, true])("keeps a nested script's output across narrow fallback and resize (outer exec: %s)", async outerExec => {
+  const presentation = nextPresentation();
+  const {host} = await runNestedActivity(false, "flat", {outerExec, noGrouping: true, showCodeSections: true, narrowFailure: true});
+  host.mode.setToolsExpanded(true);
+  const wide = host.render();
+  expect(wide).toContain("INNER OUTPUT ONLY");
+  const narrow = () => host.mode.chatContainer.render(67).map(stripTerminalSequences);
+  const measured = presentation().measureLayout(narrow);
+  expect(measured.join("\n")).toContain("INNER OUTPUT ONLY");
+  const drawn = narrow();
+  expect(drawn.join("\n")).toContain("INNER OUTPUT ONLY");
+  expect(measured).toEqual(drawn);
+  expect(host.render()).toContain("INNER OUTPUT ONLY");
+});
+
+it.each(["expired", "redacted"])("shows a verified nested patch when the script response is %s", async loss => {
+  const {host} = await runNestedActivity(false, "flat", {outerExec: true, noGrouping: true, showCodeSections: false,
+    ...(loss === "expired" ? {expired: "script", leafPatch: largeEdit} : {redact: true, leafPatch: editInput})});
+  host.mode.setToolsExpanded(true);
+  const visible = host.render();
+  expect(visible).toContain("Requested changes");
+  expect(visible).toContain("-old line");
+  expect(visible).not.toContain("NATIVE PATCH");
+  expect(host.render()).toBe(visible);
+});
+
+it.each([false, true])("checks a native Flat descendant after both tool renderers fail (preview fails: %s)", async failPreview => {
+  const {host, result} = await runNestedActivity(false, "flat", {noGrouping: true, showCodeSections: false, leafPatch: largeEdit});
+  const leaf = result.nestedCalls!.calls.find(row => row.name === "apply_patch")!;
+  expect(leaf.arguments).toBeUndefined();
+  const render = ToolExecutionComponent.prototype.render;
+  const spy = vi.spyOn(ToolExecutionComponent.prototype, "render").mockImplementation(function(this: ToolExecutionComponent, width) {
+    if (Reflect.get(this, "toolCallId") === leaf.id || failPreview &&
+        Reflect.get(this, "toolName") === "pi-transcript-ui:codemode-output" &&
+        JSON.stringify(Reflect.get(this, "result")?.content)?.includes("PATCH RECEIPT")) throw Error("renderer failed");
+    return render.call(this, width);
+  });
+  try {
+    host.mode.setToolsExpanded(true);
+    const first = host.render();
+    expect(first).toContain("Requested changes");
+    expect(first.includes("PATCH RECEIPT")).toBe(!failPreview);
+    if (failPreview) expect(first).toContain("Detailed result unavailable");
+    expect(host.render()).toBe(first);
+  } finally { spy.mockRestore(); }
+});
+
+it("reuses the displayed child bodies when an omitted patch has its native renderer", async () => {
+  const {host, result} = await runNestedActivity(false, "flat", {outerExec: true, noGrouping: true,
+    showCodeSections: false, leafPatch: largeEdit});
+  const leaf = result.nestedCalls!.calls.find(row => row.id === "code/2/1")!;
+  expect(leaf.arguments).toBeUndefined();
+  host.mode.setToolsExpanded(true);
+  const render = vi.spyOn(ToolExecutionComponent.prototype, "render");
+  const children = () => render.mock.contexts.filter(card => card instanceof ToolExecutionComponent)
+    .map(card => Reflect.get(card, "toolCallId")).filter(id => id?.startsWith("code/"));
+  try {
+    const visible = host.render();
+    expect(visible).toContain("NATIVE PATCH");
+    expect(visible).not.toContain("Requested changes");
+    expect(children()).toContain("code/2/1");
+    render.mockClear();
+    expect(host.render()).toBe(visible);
+    expect(children()).toEqual([]);
+  } finally { render.mockRestore(); }
+});
+
+it("retries a refused diff when the saved reply is empty", async () => {
+  const {host, result} = await runNestedActivity(false, "flat", {outerExec: true, noGrouping: true,
+    showCodeSections: false, leafPatch: largeEdit});
+  const outer = result.details as {traces: {name: string; result: {details: {traces: {result: unknown}[]}}}[]};
+  outer.traces.find(t => t.name === "exec")!.result.details.traces[0]!.result = {content: []};
+  host.mode.setToolsExpanded(true);
+  const {CodemodeParent} = await import("../../src/codemode/pi.js");
+  const permission = vi.spyOn(CodemodeParent.prototype, "permitsPatch").mockReturnValueOnce(false);
+  try {
+    expect(host.render()).not.toContain("-old line");
+    expect(permission).toHaveBeenCalledOnce();
+    expect(host.render()).toContain("-old line");
+  } finally { permission.mockRestore(); }
+});
+
+it("checks the error of a promoted child without a body on invalidation", async () => {
+  const {host, result} = await runNestedActivity(false, "flat", {outerExec: true, redact: true, noGrouping: true, showCodeSections: false});
+  const leaf = result.nestedCalls!.calls.find(row => row.id === "code/2/1")!;
+  Object.assign(leaf, {error: "EARLIER DIAGNOSTIC"});
+  host.mode.setToolsExpanded(true);
+  expect(host.render()).toContain("EARLIER DIAGNOSTIC");
+  Reflect.deleteProperty(leaf, "error");
+  host.mode.chatContainer.invalidate();
+  const now = host.render();
+  expect(now).toContain("d.txt");
+  expect(now).not.toContain("EARLIER DIAGNOSTIC");
+  expect(host.render()).toContain("Status: ok");
+});
+
+it("rejects a protected nested delivery even with a matching live script observation", async () => {
+  const {host, result} = await runNestedActivity(false, "flat", {outerExec: true, noGrouping: true});
+  const details = result.details as {traces: {result: {details: {opaqueDeliveryId?: string}}}[]};
+  const script = details.traces[1]!.result.details;
+  host.mode.setToolsExpanded(true);
+  expect(host.render()).toContain("FILE d");
+  script.opaqueDeliveryId = "protected";
+  host.mode.chatContainer.invalidate();
+  expect(host.render()).not.toContain("d.txt");
+  delete script.opaqueDeliveryId;
+  host.mode.chatContainer.invalidate();
+  const restored = host.render();
+  expect(restored).toContain("d.txt");
+  expect(restored).toMatch(/Saved preview\s+FILE d/);
+  expect(restored).not.toContain("Read d.txt (1 line)");
+});
+
+it.each(["changed", "omitted", "withdrawn"])("rechecks a native request %s before the first flat draw", async change => {
   const {host, result} = await runNestedActivity(false, "items", {onlyRead: true, noGrouping: true});
   const child = result.nestedCalls?.calls[0];
   if (!child?.arguments) throw new Error("Expected a recorded read request");
@@ -532,7 +781,7 @@ it.each(["changed", "withdrawn"])("does not revive a native request %s before th
   if (change === "changed") Object.assign(child, {arguments: {path: "other.txt"}});
   else {
     Reflect.deleteProperty(child, "arguments");
-    Object.assign(child, {argumentsBytes: 9000});
+    if (change === "omitted") Object.assign(child, {argumentsBytes: 9000});
     Object.assign(result.nestedCalls!, {complete: false});
   }
   await recheck();
@@ -543,10 +792,10 @@ it.each(["changed", "withdrawn"])("does not revive a native request %s before th
 
   await codeSettings(host)("Separate (nested)", "Separate (flat)");
   expect(click(host, host.lines(), /Read .*?b\.txt/)?.handled).toBe(true);
-  expect(host.render()).not.toContain("FILE b");
+  expect(host.render().includes("FILE b")).toBe(change !== "withdrawn");
 });
 
-it.each(["direct", "agent_end"])("observes a native card replacement between draws (%s)", async update => {
+it.each(["direct", "session_tree"])("observes a native card replacement between draws (%s)", async update => {
   const {host, result, starts} = await runNestedActivity(false, "flat", {onlyRead: true, noGrouping: true});
   const count = starts.length;
   expect(click(host, host.lines(), /Read .*?b\.txt/)?.handled).toBe(true);
@@ -571,7 +820,8 @@ it.each(["direct", "agent_end"])("observes a native card replacement between dra
   } else {
     const entry = host.manager.getBranch().find(row => row.type === "message" && row.message === result);
     if (entry?.type !== "message") throw new Error("Expected the saved Codemode result");
-    const settle = () => host.owner.session.extensionRunner.emit({type: "agent_end", messages: []});
+    const leaf = host.manager.getLeafId();
+    const settle = () => host.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
     entry.message = {...result, nestedCalls: {complete: true, calls: []}, details: {calls: []}};
     await settle();
     entry.message = result;

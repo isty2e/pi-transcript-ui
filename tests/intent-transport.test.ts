@@ -3,7 +3,7 @@ import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
 import { IntentTransport, INTENT_ENTRY } from "../src/intent-transport.js";
 import { defaultSettings } from "../src/settings.js";
 import { normalizeIntent } from "../src/intent.js";
-import { recordedToolActivity } from "../src/tool-summary.js";
+import { interpretToolSummary } from "../src/tool-summary.js";
 
 const policy = defaultSettings().intent;
 const schema = Object.freeze({ type: "object", properties: Object.freeze({ value: Object.freeze({ type: "string" }) }), required: Object.freeze(["value"]), additionalProperties: false });
@@ -12,6 +12,14 @@ const call = (args: unknown, id = "c1", name = "custom") => ({ role: "assistant"
 function deliver(transport: IntentTransport, message: ReturnType<typeof call>) {
   transport.start(message);
   return transport.prepareMessage(message);
+}
+
+function purpose(transport: IntentTransport, message: ReturnType<typeof call>, id: string) {
+  const part = message.content.find(item => item.id === id);
+  if (!part) return;
+  const card = {toolCallId: id, toolName: part.name, args: part.arguments};
+  transport.calls.bind(card, {lastMessage: message});
+  return transport.calls.prepare(undefined).observation(card)?.purpose;
 }
 
 const envelopes = [
@@ -41,7 +49,7 @@ describe("model-only intent transport", () => {
 
     const message = call({ value: "native", displaySummary: "Provider-owned value" }, "c1", name);
     expect(deliver(transport, message)).toBe(message);
-    expect(transport.calls.purpose(message, "c1")).toBeUndefined();
+    expect(purpose(transport, message, "c1")).toBeUndefined();
     expect(persist).not.toHaveBeenCalled();
   });
   it.each([
@@ -58,7 +66,7 @@ describe("model-only intent transport", () => {
 
     const message = call({ code: "return 42;", displaySummary: "Provider-owned value" }, "c1", "codemode");
     expect(deliver(transport, message)).toBe(message);
-    expect(transport.calls.purpose(message, "c1")).toBeUndefined();
+    expect(purpose(transport, message, "c1")).toBeUndefined();
     expect(persist).not.toHaveBeenCalled();
   });
   it.each([
@@ -120,7 +128,7 @@ describe("model-only intent transport", () => {
 
     const message = deliver(transport, call({ value: "native", displaySummary: "Explain the JSON tool" })) as ReturnType<typeof call>;
     expect(message.content[0]!.arguments).toEqual({ value: "native" });
-    expect(transport.calls.purpose(message, "c1")?.source).toBe("model");
+    expect(purpose(transport, message, "c1")).toBe("Explain the JSON tool");
   });
   it("does not retain JSON intent ownership when a request switches to custom and back", () => {
     const persist = vi.fn(), transport = new IntentTransport(persist), warn = vi.fn();
@@ -136,7 +144,7 @@ describe("model-only intent transport", () => {
     transport.preparePayload({ tools: [{ type: "custom", name: "custom", input_schema: schema }] }, tools, policy, warn);
     const message = deliver(transport, call({ value: "native", displaySummary: "Owned again" }, "c2")) as ReturnType<typeof call>;
     expect(message.content[0]!.arguments).toEqual({ value: "native" });
-    expect(transport.calls.purpose(message, "c2")?.text).toBe("Owned again");
+    expect(purpose(transport, message, "c2")).toBe("Owned again");
     expect(persist).toHaveBeenCalledOnce();
     expect(warn).not.toHaveBeenCalled();
   });
@@ -159,11 +167,11 @@ describe("model-only intent transport", () => {
     const message = deliver(transport, call(original)) as ReturnType<typeof call>;
     expect(message.content[0]!.arguments).toEqual({ value: "native" });
     expect(original.displaySummary).toBe("Explain why this matters");
-    expect(transport.calls.purpose(message, "c1")).toEqual({ toolCallId: "c1", text: "Explain why this matters", source: "model" });
+    expect(purpose(transport, message, "c1")).toBe("Explain why this matters");
     expect(persist).toHaveBeenCalledTimes(1);
     const restored = new IntentTransport(vi.fn());
     restored.restore([{ type: "custom", customType: INTENT_ENTRY, data: persist.mock.calls[0]![0] }, {type: "message", message}]);
-    expect(restored.calls.purpose(message, "c1")).toEqual(transport.calls.purpose(message, "c1"));
+    expect(purpose(restored, message, "c1")).toEqual(purpose(transport, message, "c1"));
     expect(warn).not.toHaveBeenCalled();
   });
   it("creates no records for omitted/empty/null summaries without modifying native input", () => {
@@ -171,13 +179,15 @@ describe("model-only intent transport", () => {
     transport.preparePayload(envelopes[0]!(schema), tools, policy, vi.fn());
     const message = call({ value: "native" });
     expect(deliver(transport, message)).toBe(message);
-    expect(transport.calls.purpose(message, "c1")).toBeUndefined();
+    expect(purpose(transport, message, "c1")).toBeUndefined();
     transport.preparePayload(envelopes[0]!(schema), tools, policy, vi.fn());
-    expect((deliver(transport, call({ value: "native", displaySummary: " \n" }, "c2")) as ReturnType<typeof call>).content[0]!.arguments).toEqual({ value: "native" });
-    expect(transport.calls.purpose(message, "c2")).toBeUndefined();
+    const c2 = deliver(transport, call({ value: "native", displaySummary: " \n" }, "c2")) as ReturnType<typeof call>;
+    expect(c2.content[0]!.arguments).toEqual({ value: "native" });
+    expect(purpose(transport, c2, "c2")).toBeUndefined();
     transport.preparePayload(envelopes[0]!(schema), tools, policy, vi.fn());
-    expect((deliver(transport, call({ value: "native", displaySummary: null }, "c3")) as ReturnType<typeof call>).content[0]!.arguments).toEqual({ value: "native" });
-    expect(transport.calls.purpose(message, "c3")).toBeUndefined();
+    const c3 = deliver(transport, call({ value: "native", displaySummary: null }, "c3")) as ReturnType<typeof call>;
+    expect(c3.content[0]!.arguments).toEqual({ value: "native" });
+    expect(purpose(transport, c3, "c3")).toBeUndefined();
     expect(persist).not.toHaveBeenCalled();
   });
   it("separates intent from proxy arguments without writing through the proxy", () => {
@@ -198,7 +208,7 @@ describe("model-only intent transport", () => {
     expect(transport.preparePayload(payload, [{ name: "custom", parameters: foreign }], policy, vi.fn())).toEqual(payload);
     const message = call({ value: "native", displaySummary: 42 });
     expect(deliver(transport, message)).toBe(message);
-    expect(transport.calls.purpose(message, "c1")).toBeUndefined();
+    expect(purpose(transport, message, "c1")).toBeUndefined();
   });
   it("supports native provider casing and removes owned fields before native prep", () => {
     const transport = new IntentTransport(vi.fn());
@@ -238,7 +248,7 @@ describe("model-only intent transport", () => {
       expect(transport.preparePayload(original, [{ name: "custom", parameters: unsupported }], policy, warn)).toEqual(expected);
       const message = call({ value: "native", displaySummary: "Not ours" });
       expect(deliver(transport, message)).toBe(message);
-      expect(transport.calls.purpose(message, "c1")).toBeUndefined();
+      expect(purpose(transport, message, "c1")).toBeUndefined();
     }
     expect(warn).not.toHaveBeenCalled();
   });
@@ -256,16 +266,16 @@ describe("model-only intent transport", () => {
     mutable.enabled = false; mutable.language = "zh-CN";
     const message = deliver(transport, call({ value: "native", displaySummary: "Genuine purpose" })) as ReturnType<typeof call>;
     expect(message.content[0]!.arguments).toEqual({ value: "native" });
-    expect(transport.calls.purpose(message, "c1")?.text).toBe("Genuine purpose");
+    expect(purpose(transport, message, "c1")).toBe("Genuine purpose");
     expect(warn).toHaveBeenCalledWith(error);
   });
   it("retains only the selected branch and sanitizes restored records", () => {
     const transport = new IntentTransport(vi.fn());
     const message = call({});
     transport.restore([{ type: "custom", customType: INTENT_ENTRY, data: [{ toolCallId: "c1", text: "\x1b[31mSafe text\x1b[0m", source: "model" }] }, {type: "message", message}]);
-    expect(transport.calls.purpose(message, "c1")?.text).toBe("Safe text");
+    expect(purpose(transport, message, "c1")).toBe("Safe text");
     transport.restore([]);
-    expect(transport.calls.purpose(message, "c1")).toBeUndefined();
+    expect(purpose(transport, message, "c1")).toBeUndefined();
   });
   it("strips terminal escapes instead of rendering their fragments", () => {
     expect(normalizeIntent("\x1b[31mFind dependencies\x1b[0m\x1b]0;hidden\x07")).toBe("Find dependencies");
@@ -279,20 +289,20 @@ it("hides historical fallback, upgrades retries to genuine intent, and restores 
   const message = call({ value: "native", displaySummary: "Run custom" });
   const entries = [{ type: "custom", customType: INTENT_ENTRY, data: [fallback] }];
   transport.restore(entries);
-  expect(transport.calls.purpose(message, "c1")?.text).toBeUndefined();
+  expect(purpose(transport, message, "c1")).toBeUndefined();
   transport.preparePayload(envelopes[0]!(schema), tools, policy, vi.fn());
   deliver(transport, message);
-  expect(transport.calls.purpose(message, "c1")).toEqual({ ...fallback, source: "model" });
-  expect(transport.calls.purpose(message, "c1")?.text).toBe("Run custom");
+  expect(persist).toHaveBeenCalledWith([{...fallback, source: "model"}]);
+  expect(purpose(transport, message, "c1")).toBe("Run custom");
   deliver(transport, call({ value: "native" }));
   expect(persist).toHaveBeenCalledOnce();
   expect(entries[0]!.data[0]).toBe(fallback);
   transport.restore([...entries, { type: "custom", customType: INTENT_ENTRY, data: persist.mock.calls[0]![0] }, ...entries, {type: "message", message}]);
-  expect(transport.calls.purpose(message, "c1")?.text).toBe("Run custom");
+  expect(purpose(transport, message, "c1")).toBe("Run custom");
   transport.restore(entries);
-  expect(transport.calls.purpose(message, "c1")?.text).toBeUndefined();
+  expect(purpose(transport, message, "c1")).toBeUndefined();
   transport.restore([]);
-  expect(transport.calls.purpose(message, "c1")?.text).toBeUndefined();
+  expect(purpose(transport, message, "c1")).toBeUndefined();
 });
 
 it("executes validation of optional/nullable purpose for actual Completions and Responses strict variants", async () => {
@@ -340,12 +350,13 @@ it("executes validation of optional/nullable purpose for actual Completions and 
 });
 
 it("reclaims the actual description budget when intent is omitted or a restored fallback is hidden", async () => {
-  const { displayFor, joinLine, settledLine } = await import("../src/display.js");
+  const { displayFor } = await import("./fixtures/tool-display.js");
+  const { joinLine, settledLine } = await import("../src/display.js");
   const transport = new IntentTransport(vi.fn());
   transport.restore([{ type: "custom", customType: INTENT_ENTRY, data: [{ toolCallId: "c1", text: "Run command", source: "fallback" }] }]);
   const args = { command: "printf abcdefghijklmnopqrstuvwxyz0123456789" };
   const row = (intent: string | undefined) => joinLine(settledLine({ toolName: "bash", display: displayFor("bash", args), outputLines: 1, isError: false, intent, layout: { width: 60 }, metrics: NO_SUMMARY_METRICS }));
-  const absent = row(transport.calls.purpose(call({}), "c1")?.text);
+  const absent = row(purpose(transport, call({}), "c1"));
   expect(absent).toBe(row(undefined));
   expect(absent).toContain("abcdefghijklmnopqrstuvwxyz0123456789");
   expect(row("Explain the specific investigation")).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
@@ -371,12 +382,12 @@ it("binds the offered declaration by value and isolates an unreadable neighbor",
   const activity = (part: typeof assistant.content[number]) => {
     const card = {toolCallId: part.id, toolName: part.name, args: part.arguments};
     transport.calls.bind(card);
-    const observed = transport.calls.observation(card)!;
-    return recordedToolActivity(part.name, observed.request, observed.parameters).activity;
+    const observed = transport.calls.prepare(undefined).observation(card)!;
+    return interpretToolSummary({...observed, toolName: part.name, lifecycle: {kind: "native", phase: "pending"}}).operation;
   };
   expect(activity(assistant.content[0]!)).toBeUndefined();
   expect(activity(assistant.content[1]!)).toBeUndefined();
-  expect(activity(retry.content[0]!)).toBe("Run");
+  expect(activity(retry.content[0]!)).toBe("run");
 });
 
 
@@ -399,14 +410,14 @@ it("uses the response's offer for the whole batch and never retries a failed app
   expect(transport.prepareMessage(prepared)).toBe(prepared);
   expect(save).toHaveBeenCalledExactlyOnceWith([{toolCallId: "c1", text: args.displaySummary, source: "model"}]);
   expect(notify).toHaveBeenCalledOnce();
-  expect(transport.calls.purpose(prepared, "c1")?.text).toBe(args.displaySummary);
-  expect(transport.calls.purpose(prepared, "bad")).toBeUndefined();
+  expect(purpose(transport, prepared, "c1")).toBe(args.displaySummary);
+  expect(purpose(transport, prepared, "bad")).toBeUndefined();
 
   const native = {...schema, properties: {...schema.properties, displaySummary: {type: "string"}}};
   transport.preparePayload(envelopes[0]!(native), [{name: "custom", parameters: native}], policy, vi.fn());
   const retry = call(args);
   expect(deliver(transport, retry)).toBe(retry);
-  expect(transport.calls.purpose(retry, "c1")).toBeUndefined();
+  expect(purpose(transport, retry, "c1")).toBeUndefined();
 });
 
 it.each(["aborted", "error", "length"])("cleans a %s response without accepting its partial purpose", stopReason => {
@@ -415,5 +426,65 @@ it.each(["aborted", "error", "length"])("cleans a %s response without accepting 
   transport.preparePayload(envelopes[0]!(schema), tools, policy, vi.fn());
   expect(deliver(transport, message)).toEqual({...call({value: 1}), stopReason});
   expect(save).not.toHaveBeenCalled();
-  expect(transport.calls.purpose(message, "c1")).toBeUndefined();
+  expect(purpose(transport, message, "c1")).toBeUndefined();
+});
+
+it("leaves mixed-ownership declarations unmodified without preparing another tool twice", () => {
+  const save = vi.fn(), transport = new IntentTransport(save), warn = vi.fn();
+  const payload = {tools: [
+    {name: "custom", parameters: schema},
+    {name: "other", parameters: schema},
+    {name: "custom", type: "custom", format: {type: "text"}},
+  ]};
+  const prepared = transport.preparePayload(payload, [...tools, {name: "other", parameters: schema}], policy, warn) as typeof payload;
+  expect(prepared.tools[0]).toEqual(payload.tools[0]);
+  expect(prepared.tools[1]).toMatchObject({parameters: {properties: {displaySummary: {type: "string"}}}});
+  expect(prepared.tools[2]).toEqual(payload.tools[2]);
+  const assistant = call({displaySummary: "belongs to the tool"});
+  assistant.content.push(call({displaySummary: "our purpose"}, "c2", "other").content[0]!);
+  const clean = deliver(transport, assistant) as typeof assistant;
+  expect(clean.content.map(part => part.arguments)).toEqual([{displaySummary: "belongs to the tool"}, {}]);
+  expect(purpose(transport, clean, "c1")).toBeUndefined();
+  expect(purpose(transport, clean, "c2")).toBe("our purpose");
+  expect(save).toHaveBeenCalledExactlyOnceWith([{toolCallId: "c2", source: "model", text: "our purpose"}]);
+});
+
+it("uses current provider constraints on retry and does not take ownership of a replacement field", () => {
+  const transport = new IntentTransport(vi.fn());
+  const payload = {tools: [{name: "custom", parameters: {type: "object", properties: {}}}]};
+  const prepared = transport.preparePayload(payload, tools, policy, vi.fn()) as {tools: {parameters: {properties: Record<string, unknown>}}[]};
+  const properties = prepared.tools[0]!.parameters.properties;
+  properties.extra = {type: "number"};
+  expect(transport.preparePayload(prepared, tools, {...policy, enabled: false}, vi.fn())).toEqual({
+    tools: [{name: "custom", parameters: {type: "object", properties: {extra: {type: "number"}}}}],
+  });
+  properties.displaySummary = {type: "number"};
+  expect(transport.preparePayload(prepared, tools, policy, vi.fn())).toEqual(prepared);
+  const assistant = call({displaySummary: 1});
+  expect(deliver(transport, assistant)).toBe(assistant);
+});
+
+it("strips owned keys even for disputed, missing and inherited values without accepting a purpose", () => {
+  const save = vi.fn(), transport = new IntentTransport(save);
+  transport.preparePayload(envelopes[0]!(schema), tools, policy, vi.fn());
+  const assistant = call({displaySummary: "first"});
+  const inherited = Object.create({displaySummary: "inherited"});
+  assistant.content.push(call({displaySummary: "other"}).content[0]!, call({displaySummary: "anonymous"}, "").content[0]!,
+    call(inherited, "inherited").content[0]!);
+  const cleaned = deliver(transport, assistant) as typeof assistant;
+  expect(cleaned.content.map(item => item.arguments)).toEqual([{}, {}, {}, inherited]);
+  expect(cleaned.content[3]!.arguments).toBe(inherited);
+  expect(save).not.toHaveBeenCalled();
+  for (const id of ["c1", "", "inherited"]) expect(purpose(transport, cleaned, id)).toBeUndefined();
+});
+
+it("does not attribute a purpose when even a malformed sibling disputes the call ID", () => {
+  const save = vi.fn(), transport = new IntentTransport(save);
+  transport.preparePayload(envelopes[0]!(schema), tools, policy, vi.fn());
+  const assistant = call({displaySummary: "first"});
+  const sibling = {type: "toolCall", id: "c1"};
+  const message = {...assistant, content: [...assistant.content, sibling]};
+  transport.start(message);
+  expect(transport.prepareMessage(message)).toEqual({...assistant, content: [...call({}).content, sibling]});
+  expect(save).not.toHaveBeenCalled();
 });

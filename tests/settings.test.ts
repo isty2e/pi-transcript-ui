@@ -101,6 +101,8 @@ it.each([
   {rules: [{matchAny: {}}]},
   {rules: [{matchAny: {tools: [], operations: []}}]},
   {rules: [{matchAny: {operations: ["toString"]}}]},
+  {rules: [{matchAny: {operations: ["patch", "Patch"]}}]},
+  {rules: [{matchAny: {operations: ["edit", "apply_patch"]}}]},
   {rules: [{matchAny: {tools: ["\n"]}}]},
   {rules: [{matchAny: {tools: ["write"], except: ["edit"]}}]},
 ])("rejects malformed grouping settings: %j", grouping => {
@@ -117,6 +119,31 @@ it("keeps a default-style Save readable without any new grouping keys", async ()
   const saved = JSON.parse(await readFile(store.path, "utf8"));
   expect(saved.grouping).toEqual(defaults.grouping);
   expect(saved.intent.enabled).toBe(false);
+});
+it("reads patch as Edit without rewriting v1 and saves canonical selectors after an unrelated edit", async () => {
+  const store = await file(), settings = defaultSettings();
+  const rules = [
+    {matchAny: {tools: ["patch", "apply_patch", "patch"], operations: ["patch", "write", "edit", "patch"]}},
+    {matchAny: {operations: ["edit"]}, heading: {completed: "Edited"}},
+  ];
+  const grouping = {...settings.grouping, standalone: ["patch", "patch"], rules};
+  const bytes = JSON.stringify({version: 1, ...settings, grouping});
+  await writeFile(store.path, bytes);
+  const loaded = await loadSelectedSettings(store);
+  const canonical = [
+    {matchAny: {tools: ["patch", "apply_patch"], operations: ["edit", "write"]}},
+    rules[1],
+  ];
+  expect(loaded.settings.grouping.rules).toEqual(canonical);
+  expect(await readFile(store.path, "utf8")).toBe(bytes);
+
+  loaded.settings.intent.enabled = false;
+  await saveSingleSettings(store, loaded.settings, loaded.original);
+  const saved = JSON.parse(await readFile(store.path, "utf8"));
+  expect(saved.version).toBe(1);
+  expect(saved.intent.enabled).toBe(false);
+  expect(saved.grouping.standalone).toEqual(["patch"]);
+  expect(saved.grouping.rules).toEqual(canonical);
 });
 it("preserves ordered rules while disabled and preserves an empty rules-only style", async () => {
   const store = await file();

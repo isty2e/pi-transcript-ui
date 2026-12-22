@@ -1,6 +1,7 @@
 import { Container, Spacer, type Component } from "@earendil-works/pi-tui";
 import { boltMessageRendering, type BoltLiveLines } from "../bolt-message-render.ts";
 import { attachOutput } from "./pointer/screen.ts";
+import type { MessageInsertion } from "./messages.ts";
 import { isRecord } from "../intent.ts";
 import { consumeMouse } from "../navigation.ts";
 import { NativeMethods, propertyDescriptor } from "./hooks.ts";
@@ -40,14 +41,33 @@ export interface WindowedChat extends ChatContainer {
   materialize(row: Component | Factory): Component;
 }
 
+type MeasuredPrefix = (create: Factory) => MeasuredRun | undefined;
+
 interface MessageWindow {
   readonly chat: WindowedChat;
   readonly measure: (child: Component, width: number) => number;
-  reuse?: ((create: Factory) => MeasuredRun | undefined) | undefined;
+  readonly ownsCompletion: () => boolean;
+  reuse?: MeasuredPrefix | undefined;
   addingMessage: boolean;
 }
 
 const windows = new WeakMap<object, MessageWindow>();
+const readers = new WeakMap<WindowedChat, () => boolean | undefined>();
+export function observeWindowReads(chat: WindowedChat, complete: () => boolean | undefined) {
+  readers.set(chat, complete);
+  return {
+    current: () => readers.get(chat) === complete && windows.get(chat)?.ownsCompletion(),
+    prepend(load: () => number, prepareReuse: () => MeasuredPrefix | undefined) {
+      const window = readers.get(chat) === complete && windows.get(chat);
+      if (!window) return load();
+      window.reuse = prepareReuse();
+      try { return load(); }
+      finally { window.reuse = undefined; }
+    },
+    release() { if (readers.get(chat) === complete) readers.delete(chat); },
+  };
+}
+
 const replays = new WeakMap<object, { readonly chat: WindowedChat; readonly methods: NativeMethods; release(): void }>();
 const messageBoundary = new Spacer(0);
 const windowMessages = new WeakMap<Component, Factory>();
@@ -113,9 +133,9 @@ export function followWindowCopy(original: Component, copy: Component): void {
   if (factory) windowMessages.set(copy, factory);
 }
 
-export function addDeferredMessage(chat: object, add: () => unknown): unknown {
+export function addDeferredMessage(chat: object, facts: MessageInsertion, add: () => unknown): unknown {
   const window = windows.get(chat);
-  if (!window) return add();
+  if (!window || !facts.deferredBarrier) return add();
   const previous = window.addingMessage;
   window.addingMessage = true;
   try { return add(); } finally { window.addingMessage = previous; }
@@ -125,16 +145,19 @@ export function hasMessageWindow(chat: object): boolean { return windows.has(cha
 
 export function messageWindow(chat: Component): WindowedChat | undefined { return windows.get(chat)?.chat; }
 
-// Only the native prepend phase can take a run in place of a component. The subsequent
-// viewport pass must get real components for the rows it chooses to show.
-export function withMeasuredPrefix(chat: WindowedChat, reuse: (create: Factory) => MeasuredRun | undefined,
-    prepend: () => number): number {
-  const window = windows.get(chat);
-  if (!window) return prepend();
-  const previous = window.reuse;
-  window.reuse = reuse;
-  try { return prepend(); }
-  finally { window.reuse = previous; }
+function data(target: object, key: string): unknown { return Object.getOwnPropertyDescriptor(target, key)?.value; }
+
+export function coversWindow(window: unknown, total: number, start: number, end: number): boolean {
+  if (!isRecord(window) || data(window, "total") !== total) return false;
+  const left = data(window, "start"), right = data(window, "end");
+  return typeof left === "number" && start >= left && typeof right === "number" && end <= right;
+}
+
+function buffered(chat: WindowedChat, [distance, span]: unknown[]) {
+  const total = data(chat, "renderedHeight");
+  if (typeof total !== "number" || typeof distance !== "number" || typeof span !== "number") return;
+  const top = total - distance;
+  return coversWindow(data(chat, "window"), total, top, top + span);
 }
 
 export function measureDeferred(chat: WindowedChat & { readonly width: number }, create: Factory): number {
@@ -158,45 +181,25 @@ export function chatTail(chat: {children: Component[]}): Component[] {
   return residentWindow(chat)?.mountedChildren ?? chat.children;
 }
 
-export function orderedChat(chat: {children: Component[]}): readonly Component[] {
+// Keep the actual lists: a flattened window has a new identity on every read.
+// Reading chat.children instead would force Pi to load the deferred prefix.
+export function residentSlots(chat: {children: Component[]}) {
   const host = residentWindow(chat);
-  if (!host) return chat.children;
-  if (!host.prefix.length) return host.mountedRows;
-
-  const order: Component[] = [];
-  visitPrefix(host.prefix, child => { order.push(child); });
-  return order.concat(host.mountedRows);
+  if (!host) return [chat.children] as const;
+  return [host.prefix, host.mountedRows] as const;
 }
 
-// Use within one callback-free pass. Only resident components keep their identity
-// across the projection of deferred messages to barriers.
-export function chatMembership(chat: {children: Component[]}): (slot: Component) => boolean {
-  const host = residentWindow(chat);
-  const prefix = host?.prefix, tail = host?.mountedRows ?? chat.children;
-  const split = prefix?.length ?? 0;
-  let cursor = 0;
-  let members: Set<Component> | undefined;
+export function slotOrder(parts: ReturnType<typeof residentSlots>): readonly Component[] {
+  if (parts.length === 1) return parts[0];
+  const [prefix, rows] = parts;
+  if (!prefix.length) return rows;
+  const order: Component[] = [];
+  visitPrefix(prefix, child => { order.push(child); });
+  return order.concat(rows);
+}
 
-  return slot => {
-    if (members) return members.has(slot);
-    if (slot === messageBoundary || typeof slot === "function") return orderedChat(chat).includes(slot);
-
-    if (prefix && cursor < split) {
-      const index = prefix.indexOf(slot, cursor);
-      if (index >= 0) { cursor = index + 1; return true; }
-    }
-    const index = tail.indexOf(slot, Math.max(0, cursor - split));
-    if (index >= 0) { cursor = split + index + 1; return true; }
-    if (cursor === 0) {
-      // The first probe already covered both segments. Index only if another follows.
-      cursor = split + tail.length;
-      return false;
-    }
-
-    // A remounted slot can precede the cursor. Only a full lookup proves absence.
-    members = new Set(orderedChat(chat));
-    return members.has(slot);
-  };
+export function orderedChat(chat: {children: Component[]}): readonly Component[] {
+  return slotOrder(residentSlots(chat));
 }
 
 // Only message barriers may be deferred. Measured runs in mountedRows are barriers too.
@@ -247,6 +250,8 @@ interface ChatPresentation {
   removed(child: Component): void;
   clear(nativeClear: () => void): void;
   project(): void;
+  draw<T>(paint: () => T): T;
+  measureLayout<T>(measure: () => T): T;
   tracksActivity(): boolean;
   requestRender(): void;
 }
@@ -287,10 +292,14 @@ export function captureChat(root: unknown, previous?: WindowedChat) {
   const originalRender = container.render;
   const originalMouse = container.handleMouse;
   const mouseDescriptor = propertyDescriptor(container, "handleMouse");
-  const methods = new NativeMethods(container, ["addChild", "addDeferredChild", "materialize", "ensureRowsFromEnd",
+  const methods = new NativeMethods(container, ["addChild", "addDeferredChild", "materialize", "ensureRowsFromEnd", "keepLastRows", "completeNow",
     "replaceMountedChild", "removeChild", "clear", "render", "handleMouse"], true);
   const publishesOnDraw = (): boolean => canWrapDraw && Object.getOwnPropertyDescriptor(container, "render")?.value === render;
 
+  const bindWindow = (chat: WindowedChat) => windows.set(chat, {
+    chat, addingMessage: false, measure: view.measure,
+    ownsCompletion: () => methods.owns("completeNow"),
+  });
   let view: ChatPresentation;
   let drawing = false;
   let failedPlacement = 0;
@@ -306,30 +315,31 @@ export function captureChat(root: unknown, previous?: WindowedChat) {
     try { return action(); } finally { drawing = previous; }
   }
 
-  function layout<T>(chat: ChatContainer, paint: (frame: number) => T): T {
+  function layout<T>(chat: ChatContainer, paint: (frame: number) => T, measuring = false): T {
     // Each rejected shared Call retires one binding. Recompute any affected
     // earlier headings before publishing the enclosing transcript.
-    let start: number, result: T;
+    let start: number, result: T, retry = false;
     do {
+      if (retry) view.project();
       start = failedPlacement;
-      if (view.active()) view.project();
+      retry = true;
       result = preparing(() => {
         const window = windows.get(chat)?.chat, before = window?.prefix.length;
         const output = paint(activityFrame);
         if (window && before !== window.prefix.length && view.active()) view.windowMoved();
         return output;
       });
-    } while (start !== failedPlacement && view.active());
+    } while (!measuring && start !== failedPlacement && view.active());
     return result;
   }
 
-  function measure(chat: ChatContainer, width: number) {
+  function measure(chat: ChatContainer, width: number, measuring = false) {
     return layout(chat, frame => ({frame, width, lines: originalRender.call(chat, width),
-      first: host?.mountedRows[0], relocated: false}));
+      first: host?.mountedRows[0], relocated: false}), measuring);
   }
 
   const render = function (this: ChatContainer, width: number): readonly string[] {
-    const result = measure(this, width);
+    const result = view.draw(() => measure(this, width));
     if (view.active() && methods.has("handleMouse")) paintedChat = result;
     return result.lines;
   };
@@ -350,7 +360,7 @@ export function captureChat(root: unknown, previous?: WindowedChat) {
 
     if (paint.relocated) {
       const { width, lines } = paint;
-      const current = measure(this, width);
+      const current = view.measureLayout(() => measure(this, width, true));
       if (paint !== paintedChat || current.lines.length !== lines.length || current.lines.some((line, i) => line !== lines[i])) {
         // The comparison replaced Pi's hit map without displaying the new rows.
         if (paint === paintedChat) paintedChat = undefined;
@@ -359,15 +369,16 @@ export function captureChat(root: unknown, previous?: WindowedChat) {
       }
       paintedChat = paint = current;
     }
-    if (view.tracksActivity()) {
-      view.project();
-      if (paint.frame !== activityFrame) { view.requestRender(); return consumeMouse(event); }
+    // The addressed control checks current evidence. A preliminary read here
+    // would let a single press retry a failed lookup before reaching that check.
+    if (view.tracksActivity() && paint.frame !== activityFrame) {
+      view.requestRender(); return consumeMouse(event);
     }
     return originalMouse?.call(this, event);
   };
 
   return {
-    container, canWrapDraw, publishesOnDraw,
+    container, canWrapDraw, publishesOnDraw, preparing,
     retireOutput<T>(run: () => T) { return output ? output.retire(run) : run(); },
     get drawing() { return drawing; },
     activityChanged() { activityFrame++; },
@@ -378,11 +389,21 @@ export function captureChat(root: unknown, previous?: WindowedChat) {
       const originalReplace: unknown = replace?.value;
       if (host) {
         const defer = host.addDeferredChild, materialize = host.materialize;
-        const prepare = propertyDescriptor(host, "ensureRowsFromEnd");
-        const ensure: unknown = prepare?.value;
-        if (prepare?.writable && typeof ensure === "function" && !Object.hasOwn(host, "ensureRowsFromEnd")) {
-          methods.install("ensureRowsFromEnd", function (this: WindowedChat, ...args: unknown[]) {
-            return preparing(() => Reflect.apply(ensure, this, args));
+        for (const key of ["ensureRowsFromEnd", "keepLastRows", "completeNow"] as const) {
+          const method = propertyDescriptor(host, key);
+          const original: unknown = method?.value;
+          if (!method?.writable || typeof original !== "function" || Object.hasOwn(host, key)) continue;
+          methods.install(key, function (this: WindowedChat, ...args: unknown[]) {
+            const read = () => Reflect.apply(original, this, args);
+            if (this !== host || !view.active() || !methods.owns(key)) return read();
+            if (key === "completeNow") {
+              if (!this.isHoldingBack) return read();
+              const handled = readers.get(this)?.();
+              if (handled !== undefined) return handled;
+            }
+            if (drawing) return read();
+            if (key === "ensureRowsFromEnd" && buffered(this, args)) return read();
+            return view.measureLayout(() => key === "ensureRowsFromEnd" ? layout(this, read, true) : read());
           });
         }
         methods.install("addDeferredChild", function (this: WindowedChat, create: Factory) {
@@ -402,7 +423,7 @@ export function captureChat(root: unknown, previous?: WindowedChat) {
           }
           return child;
         });
-        if (continuing || !host.childCount) windows.set(host, {chat: host, addingMessage: false, measure: view.measure});
+        if (continuing || !host.childCount) bindWindow(host);
       }
       methods.install("addChild", function (this: ChatContainer, child: Component) {
         originalAdd.call(this, child);
@@ -417,7 +438,7 @@ export function captureChat(root: unknown, previous?: WindowedChat) {
         paintedChat = undefined;
         view.clear(() => {
           originalClear.call(this);
-          if (host && !host.childCount) windows.set(host, {chat: host, addingMessage: false, measure: view.measure});
+          if (host && !host.childCount) bindWindow(host);
         });
       });
       if (canWrapDraw) methods.install("render", render);
@@ -426,13 +447,13 @@ export function captureChat(root: unknown, previous?: WindowedChat) {
         const live = Reflect.get(host, "renderLiveChildren");
         if (typeof live === "function" && !Object.hasOwn(host, "renderLiveChildren")) {
           const active = () => view.active() && publishesOnDraw();
-          output = attachOutput(host, active, width => layout(host, () => live.call(host, width) as BoltLiveLines), view.sourceOf);
+          output = attachOutput(host, active, width => view.draw(() => layout(host, () => live.call(host, width) as BoltLiveLines)), view.sourceOf);
           boltMessageRendering.markLive(render, function (width) {
             return this === host && active() ? output?.render(width) : undefined;
           });
         }
       }
-      if (observesToolCopies && replace?.writable && typeof originalReplace === "function") {
+      if ((host || observesToolCopies) && replace?.writable && typeof originalReplace === "function") {
         methods.install("replaceMountedChild", function (this: ChatContainer, index: number, child: Component) {
           const prior = host?.mountedRows[index];
           originalReplace.call(this, index, child);

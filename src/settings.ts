@@ -2,7 +2,8 @@ import { mkdir, open, rename, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { INTENT_MAX_LENGTH, clampIntentLength, isRecord, type IntentPolicy } from "./intent.ts";
-import { isOperationSelector, type GroupingRule, type GroupingSettings, type RuleHeading } from "./grouping-policy.ts";
+import { DEFAULT_EXPLORATION, DEFAULT_MUTATION } from "./classify.ts";
+import { isOperationSelector, type GroupingRule, type GroupingSettings, type OperationSelector, type RuleHeading } from "./grouping-policy.ts";
 import { DEFAULT_DISPLAY_LIMITS, type DisplayLimits } from "./display.ts";
 import { APPEARANCE_LAYOUT_CHOICES, APPEARANCE_PRESETS, FAILURE_HIGHLIGHT_PARTS, NOTICE_TITLE_COLORS,
   TOOL_CAPTION_FORMATS, TOOL_FAILURE_EMPHASES, WORKING_INDICATOR_OVERRIDES,
@@ -28,7 +29,7 @@ function defaultDisplaySettings(appearance: AppearancePreset = "pi"): Transcript
 
 export function defaultSettings(appearance: AppearancePreset = "pi"): Settings {
   return {
-    grouping: { exploration: ["read", "grep", "find", "ls"], mutation: ["edit", "write"], standalone: [] },
+    grouping: { exploration: [...DEFAULT_EXPLORATION], mutation: [...DEFAULT_MUTATION], standalone: [] },
     intent: { enabled: true, language: "auto", maxLength: INTENT_MAX_LENGTH },
     display: defaultDisplaySettings(appearance),
   };
@@ -38,10 +39,11 @@ export function validSettingsToolName(name: unknown): name is string {
 }
 
 function names(value: unknown): string[] {
-  if (!Array.isArray(value) || value.length > 4096 || ![...value].every(validSettingsToolName)) {
+  const entries: unknown[] | undefined = Array.isArray(value) && value.length <= 4096 ? [...value] : undefined;
+  if (!entries?.every(validSettingsToolName)) {
     throw new Error("Tool lists must contain at most 4096 non-empty exact tool names without control characters");
   }
-  return [...new Set(value as string[])];
+  return [...new Set(entries)];
 }
 
 export const RULE_HEADING_MAX_LENGTH = 48;
@@ -80,23 +82,26 @@ export function parseGroupingRule(value: unknown, index: number): GroupingRule {
   const tools = Object.hasOwn(match, "tools") ? names(match.tools) : [];
   const rawOperations: unknown = Object.hasOwn(match, "operations") ? match.operations : [];
   if (!Array.isArray(rawOperations)) throw new Error(`${key}.matchAny.operations must be an array`);
-  const operations: unknown[] = [...rawOperations];
-  if (!operations.every(isOperationSelector)) {
-    throw new Error(`${key}.matchAny.operations must contain supported operation selectors`);
+  const operations = new Set<OperationSelector>();
+  for (const raw of rawOperations) {
+    const selector = raw === "patch" ? "edit" : raw;
+    if (!isOperationSelector(selector)) throw new Error(`${key}.matchAny.operations must contain supported operation selectors`);
+    operations.add(selector);
   }
-  if (!tools.length && !operations.length) throw new Error(`${key}.matchAny must contain at least one match`);
+  if (!tools.length && !operations.size) throw new Error(`${key}.matchAny must contain at least one match`);
 
   const heading = Object.hasOwn(value, "heading") ? parseHeading(value.heading, `${key}.heading`) : undefined;
   return { matchAny: {
     ...(tools.length ? {tools} : {}),
-    ...(operations.length ? {operations: [...new Set(operations)]} : {}),
+    ...(operations.size ? {operations: [...operations]} : {}),
   }, ...(heading ? {heading} : {}) };
 }
 
 function parseGrouping(value: Record<string, unknown>): GroupingSettings {
   const exploration = names(value.exploration), mutation = names(value.mutation);
   const standalone = Object.hasOwn(value, "standalone") ? names(value.standalone) : [];
-  if (exploration.some((name) => mutation.includes(name) || standalone.includes(name)) || mutation.some((name) => standalone.includes(name))) {
+  const allNames = new Set([...exploration, ...mutation, ...standalone]);
+  if (allNames.size !== exploration.length + mutation.length + standalone.length) {
     throw new Error("A tool cannot be in both grouping lists (exploration, mutation, standalone)");
   }
 

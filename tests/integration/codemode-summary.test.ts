@@ -100,10 +100,10 @@ it.each(["dark", "light"])("keeps the native body, identities, optional intent a
   const definition = component.toolDefinition as ToolDefinition;
   chat.addChild(component);
   const dispose = attachTranscriptPresentation(root, {
-    getTheme: () => theme, requestRender: vi.fn(), resolveIntent: id => id === "code" ? "실제 호출 확인" : undefined,
+    getTheme: () => theme, requestRender: vi.fn(),
   });
   try {
-    expect(text(chat)).toContain("Ran code · 1 read, 1 command, 2 other recorded calls (1.2s) — 실제 호출 확인");
+    expect(text(chat)).toContain("Ran code · 1 read, 1 command, 2 other recorded calls (1.2s)");
     expect(text(chat)).not.toContain("not_observed");
     for (const width of widths) {
       const rows = component.render(width);

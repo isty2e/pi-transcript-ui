@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addIntentSchema, hasIntentParameter, intentFromArgs, intentGuideline, normalizeIntent } from "../src/intent.js";
+import { addIntentSchema, hasIntentParameter, intentGuideline, normalizeIntent } from "../src/intent.js";
 
 describe("existing model-written intent reception", () => {
   it("clones frozen/accessor-backed schemas while preserving unrelated descriptor behavior", () => {
@@ -26,13 +26,6 @@ describe("existing model-written intent reception", () => {
     expect(normalizeIntent("🧪".repeat(60))).toBe("🧪".repeat(48));
     expect(normalizeIntent("x".repeat(47) + "é")).toBe("x".repeat(47));
     expect(normalizeIntent("x".repeat(47) + "👨‍👩‍👧‍👦")).toBe("x".repeat(47));
-    expect(intentFromArgs({})).toBeUndefined();
-  });
-  it("reads only own intent and leaves source arguments unchanged", () => {
-    const args = Object.freeze({ path: "f", displaySummary: "Explain the failure" });
-    expect(intentFromArgs(args)).toBe("Explain the failure");
-    expect(args.displaySummary).toBe("Explain the failure");
-    expect(intentFromArgs(Object.create(args))).toBeUndefined();
   });
   it("identifies existing field ownership without changing the schema", () => {
     const parameters = Object.freeze({ type: "object", properties: Object.freeze({ displaySummary: { type: "string" } }) });

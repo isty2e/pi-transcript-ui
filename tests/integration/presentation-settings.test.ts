@@ -51,7 +51,8 @@ it.each(["data", "accessor"])("%s children: live settings, reload and session na
     handlers.get("message_start")!({message: {role: "assistant", content: []}}, ctx);
     const cleaned = handlers.get("message_end")!({ message: { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "c1", name: "custom", arguments: { displaySummary: "Check original rendering" } }] } });
     tool.updateArgs(cleaned.message.content[0].arguments);
-    handlers.get("tool_execution_end")!({toolName: "custom", toolCallId: "c1", result: Reflect.get(tool, "result"), durationMs: 1234, isError: false}, ctx);
+    const reply = {...Reflect.get(tool, "result"), get details() { throw Error("unreadable metadata"); }};
+    handlers.get("tool_execution_end")!({toolName: "custom", toolCallId: "c1", result: reply, durationMs: 1234, isError: false}, ctx);
     branch.push({type: "message", message: cleaned.message},
       {type: "message", message: {role: "toolResult", toolName: "custom", toolCallId: "c1", ...Reflect.get(tool, "result")}},
       {type: "message", message: {role: "assistant", stopReason: "toolUse", content: [{type: "toolCall", id: "b1", name: "bash", arguments: bashArgs}]}},

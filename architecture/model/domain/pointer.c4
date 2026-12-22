@@ -21,6 +21,8 @@ model {
         receiver, handler or control key, required ancestors and local rectangle in terminal cells.
         Check the saved slot first. A move requires a unique occurrence under the same owner. Repeated
         instances need a slot or role witness. Neither matching dimensions nor matching text identifies one.
+        The bridge resolves a surviving receiver and binds its handler together for this delivery only.
+        A later measurement can invalidate reuse but supplies no new candidates.
 
         A passive child contributes nothing. An unresolved branch contributes a stop marker, not a
         callback. Keep the marker ahead of enclosing roles through every transform and cache. It blocks
@@ -65,8 +67,12 @@ model {
       description '''
         Optional on left press: control path and SetOpen(boolean), opposite to the displayed fold. A caption
         with a delegate reserves Open, but only that delegate declining click can authorize an adapter call.
-        Never resample the operand at release. Check satisfaction separately from eligibility to act.
-        Bulk and keyboard retain their own commands.
+        Never resample the operand at release. Direct and fullscreen clicks use one assignment rule. Check satisfaction separately from eligibility to act.
+        A hit comparison checks the exposed path, current fold and child epoch together.
+        A click resolves the path in the checked visible order, verifies that the
+        gesture survived the lookup and acts without another lookup. A visible selection changes only its own fold.
+        Held and Pi assignments may also reveal the containing group, even before the first draw.
+        Keyboard navigation keeps a position and ancestor keys, not a second account of disclosure.
       '''
     }
 

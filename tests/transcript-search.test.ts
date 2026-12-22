@@ -53,7 +53,8 @@ it("keeps separate occurrences at identical cells through append and handback", 
   expect(next.matches).toHaveLength(3);
   expect(next.matches[0]!.segments).toEqual(cells);
   expect(next.matches[1]!.segments).toEqual(cells);
-  index.restore(native.search.bind(native));
+  const published = index.publication()!;
+  native.search(published.lines, published.query);
   expect(native.search(lines, " 👨 ").changed).toBe(false);
 });
 
@@ -91,7 +92,7 @@ it("keeps the primary search through first paint and a forced layout reset", () 
   try {
     act("toggleSearch");
     act("updateSearchQuery", "line");
-    expect(lookup).toHaveBeenCalledWith(expect.any(Array), "line", expect.any(Function));
+    expect(lookup).toHaveBeenCalledWith(expect.any(Array), "line");
     lookup.mockClear();
     tui.requestRender(true);
     act();
@@ -140,7 +141,7 @@ it("keeps native query edits, streaming and reveal independent of window support
   const lookup = vi.spyOn(TranscriptSearchIndex.prototype, "search");
   try {
     expect(run(true)).toEqual(reference);
-    expect(lookup).toHaveBeenCalledWith(expect.any(Array), "line 8", expect.any(Function));
+    expect(lookup).toHaveBeenCalledWith(expect.any(Array), "line 8");
   } finally { lookup.mockRestore(); }
 });
 
@@ -301,4 +302,22 @@ it.each(["draining", "blank", "stopped"])("avoids an unused native rebuild while
     reading.dispose();
     if (!stopped) stop();
   }
+});
+
+it("observes each rendered line once and resolves offscreen highlights from that observation", () => {
+  const index = new TranscriptSearchIndex();
+  const rows = ["first", ...Array<string>(200).fill("other"), "last"];
+  index.search(rows, "target");
+  rows[125] = "  target";
+  const reads = new Map<string, number>();
+  const observed = new Proxy(rows, {get(target, key, receiver) {
+    if (typeof key === "string" && /^\d+$/.test(key)) reads.set(key, (reads.get(key) ?? 0) + 1);
+    return Reflect.get(target, key, receiver);
+  }});
+  const hits = index.search(observed, "target");
+  rows.splice(125, 1);
+  expect(index.search(rows, "target").matches).toHaveLength(0);
+  expect(hits.matches[0]?.segments).toEqual([{row: 125, startCol: 2, endCol: 8}]);
+  expect(reads.size).toBe(202);
+  expect(Math.max(...reads.values())).toBe(1);
 });

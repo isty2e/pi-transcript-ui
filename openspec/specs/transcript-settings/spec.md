@@ -52,16 +52,27 @@ Version 1 SHALL accept grouping.style as related (default), same-operation, rule
 
 ### Requirement: Validate operation selectors and exact names
 
-Rules SHALL accept read, search, list, file-change, write, edit, and patch as operation selectors. Tool names in a rule SHALL use the same bounds and exact comparison as the existing lists. Repeated entries within one rule SHALL have no effect. Rules SHALL be allowed to overlap each other and the existing lists.
+Rules SHALL accept read, search, list, file-change, write and edit as operation selectors. The settings reader SHALL accept patch as an alias of edit. The editor SHALL offer one Edit operation. Tool names in a rule SHALL use the same bounds and exact comparison as the existing lists. Repeated entries within one rule SHALL have no effect. Rules SHALL be allowed to overlap each other and the existing lists.
 
 #### Scenario: A rule overlaps an exclusion
 
 - **WHEN** a rule names a tool also listed in standalone
 - **THEN** the rule is valid and remains saved, but the call stays separate
 
+#### Scenario: A profile has separate patch and edit rules
+
+- **WHEN** the first rule selects patch and the second selects edit, with no other matches or exclusions
+- **THEN** the first rule matches all recognized edits, including ordinary edits
+- **AND** reversing the rules gives the edit rule precedence over the same calls
+
+#### Scenario: An exact tool name looks like an operation
+
+- **WHEN** a rule lists apply_patch under tools
+- **THEN** it continues to match that exact name, not every edit
+
 ### Requirement: Preserve legacy settings on load and save
 
-An omitted style SHALL use related, and omitted rules SHALL mean no explicit rules. Save SHALL omit the default style and empty rules and preserve configured rules in order, irrespective of the selected style. A valid old file SHALL load without rewriting it or changing its grouping choices.
+An omitted style SHALL use related, and omitted rules SHALL mean no explicit rules. Save SHALL omit the default style and empty rules and preserve configured rules in order, irrespective of the selected style. A valid old file SHALL load without rewriting it. Grouping choices SHALL be preserved subject to the patch alias described above.
 
 #### Scenario: Save an unrelated option on an existing file
 

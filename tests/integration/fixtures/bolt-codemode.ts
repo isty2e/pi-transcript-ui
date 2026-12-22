@@ -104,7 +104,7 @@ export default function codemodeFixture(pi: ExtensionAPI) {
       presentation = new CodemodePresentation(runtime!);
       const presentationOptions = (showCodeSections = true): PresentationOptions => ({
         getTheme: () => ({ bold: text => text, fg: (_style, text) => text }), requestRender() { requests++; },
-        codemode: presentation!, showCodeSections, resolveParameters: name => runtime!.parameters(name),
+        codemode: presentation!, showCodeSections,
       });
       detach = attachTranscriptPresentation(access.ui, presentationOptions());
       const setLayout = (next: CodeLayout) => {
@@ -146,6 +146,7 @@ export default function codemodeFixture(pi: ExtensionAPI) {
         assert.equal(detach.targets().length, 1, "The folded execution parent must hide every section");
         assert.ok(!folded.includes(" (original)"));
         assert.ok(!folded.includes("CHILD BODY") && !folded.includes("SCRIPT OUTPUT"));
+        assert.equal(parent.compact(), false, "A folded live card still owns its child evidence");
         const execution = detach.targets()[0]!;
         execution.setExpanded(true); render();
         assert.equal(detach.targets().length, 4, "Original fallback must not count as item coverage");
@@ -226,8 +227,13 @@ export default function codemodeFixture(pi: ExtensionAPI) {
       manager.appendMessage({ role: "toolResult", toolCallId: id, toolName: "codemode", timestamp: 3, isError: false,
         content: [{ type: "text", text: "Script completed\nWall time 0.1 seconds\nOutput:\n" }, { type: "text", text: "REPLAY OUTPUT" }],
         details: { calls: [{ id: "replay/1", name: "fixture_child", args: "{}", status: "ok" }] } });
-      setLayout("native");
+      setLayout("items");
       access.renderSessionEntries(manager.buildContextEntries());
+      assert.equal(detach.targets().length, 1);
+      render();
+      // Pi-Bolt requires its own current body paint before it will compact.
+      // Give it that paint in Original after observing the folded Items card.
+      setLayout("native");
       render();
       detach.targets()[0]!.setExpanded(true);
       render();
@@ -243,7 +249,7 @@ export default function codemodeFixture(pi: ExtensionAPI) {
       assert.ok(render().includes("REPLAY OUTPUT"));
 
       setLayout("native"); render();
-      compactOriginal(); render();
+      assert.equal(compactOriginal(), false, "Chosen item folds pin the original owner"); render();
       setLayout("items");
       assert.ok(render().includes("REPLAY OUTPUT"));
       assert.deepEqual(detach.targets().map(target => target.expanded), [true, false, true, true]);

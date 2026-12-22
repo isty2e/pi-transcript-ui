@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import { displayFor, joinLine, runningLine, settledLine } from "../src/display.js";
+import { displayFor } from "./fixtures/tool-display.js";
+import { joinLine, runningLine, settledLine } from "../src/display.js";
 import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
 import { resolveAppearance, type FailureHighlightPart } from "../src/transcript-appearance.js";
 import { styleLine } from "../src/summary-style.js";

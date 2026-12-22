@@ -11,6 +11,10 @@ model {
         and renderLiveChildren. A custom mouse handler gets one call at the displayed coordinates.
         Inheriting recursive dispatch does not establish where a renderer put its children.
 
+        When a reporting message has a single empty native body, frame.ts can check both widths
+        and the mounted and painted slots in place. A zero height alone does not establish this.
+        Otherwise check the subtree from the children up so Pi can refresh each affected layout.
+
         pointer/compaction.ts keeps native content and any displayed action beside the widget route.
         The tool adapter applies a fold directly. The reply adapter can recover one Thinking slot.
         Both can restore the content alone. Neither sends the event back through the rebuilt tree.

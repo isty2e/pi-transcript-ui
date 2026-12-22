@@ -34,7 +34,7 @@ Pi's **Ctrl+O** remains its native bulk tool-output toggle. Bulk expand can open
 
 ## Transcript notices
 
-When a supported notice has a folded line, Transcript UI can show it without the surrounding box. This includes tool-list updates, binding reports and background shell completions. Shell completions can also show session counts, failures and unknown exit statuses.
+When a supported notice has a folded line, Transcript UI can show it without the surrounding box. This includes tool-list updates, binding reports and background shell completions. Shell completions can also show session counts, failures and unknown exit statuses. A renderer that doesn’t distinguish a folded heading from a one-line body keeps its native card. Changing the wording or theme alone doesn’t open or close a notice.
 
 Click the line in Pi native fullscreen to open the original card. If Pi opens it, click the heading to close it. Otherwise use the renderer's own controls. **Ctrl+O** opens or closes notices with the other output. Notices do not appear in the tool navigator.
 
@@ -50,7 +50,9 @@ Each recorded compaction checkpoint has its own row. [Block spacing](settings.md
 ▸ Compacted from 42,123 tokens
 ```
 
-Expand it to see the original summary, Pi's billing, and recognized explanations and usage notes explicitly linked to that checkpoint. Linked notices retain their renderer's layout. Checkpoint notices stay where Pi displayed them if they are unrecognized, unlinked, or cannot be placed inside the checkpoint. The recorded pre-compaction context size is distinct from tokens billed; it is not a measured reduction or an after-count.
+Expand a checkpoint to see its summary, Pi’s billing, and any recognized explanations and usage notes linked to it. If Pi applies Markdown transformations to summaries, an extension can change or hide the displayed text without changing the saved summary.
+
+Linked notices retain their renderer’s layout. Unrecognized notices and notices that can’t be linked or placed inside the checkpoint stay where Pi displayed them. The recorded pre-compaction context size is distinct from tokens billed; it is not a measured reduction or an after-count.
 
 Pi's native bulk output toggle also controls checkpoint details. In mouse-capable environments, click the header for independent disclosure. Checkpoints are not tool calls, do not join tool groups and are not included in the tool keyboard navigator.
 
@@ -91,7 +93,7 @@ If the tool view cannot attach, compatible calls can still supply and save purpo
 
 Counts depend on the tool and available result. There are no separate metric on/off settings.
 
-In Activity format, a queued or running edit reads `Editing`, and a finished edit reads `Edited`. A cancelled call or one with no confirmed ending uses the neutral form, `Edit`. The same wording applies when reopening a session, even if its result body is unavailable. Call format keeps the tool name fixed, as in `Edit(notes.txt)`. Choose the format under [Appearance](settings.md#transcript-appearance).
+In Activity format, a queued or running edit reads `Editing`, and a finished edit reads `Edited`. A cancelled call or one with no confirmed ending uses the neutral form, `Edit`. The same wording applies when reopening a session, even if its result body is unavailable. Call format uses the operation name, as in `Edit(notes.txt)`. Shell launches keep their tool names. Choose the format under [Appearance](settings.md#transcript-appearance).
 
 In Activity, each kind of work in a group has its own verb: `Read 2 files · Searching "TODO"`. A kind stays in progress while any of its calls is queued or running. Call format shows the count instead: `2 reads, 1 search`. Unrecognized operations count as tool calls in either format. Search and list summaries do not treat output lines as matches or directory entries.
 
@@ -107,8 +109,9 @@ Read src/config.ts (420 lines)
 Read (3 calls; 420 lines from 2 reads) — 1 failed
 ```
 
-- Activity can name a file read more than once or count different paths when the reads succeeded and their paths can be compared. If a read failed or there is no known base for a relative path, the heading falls back to the call count.
-- Line totals include only measurable text bodies. Repeated or overlapping reads count returned lines again. `420 lines from 2 reads` identifies the subset that contributed.
+- For Read, Edit and Write, Activity names a common requested target even if a call failed. One entry needs no base. To compare several relative paths, each needs a known base.
+- `Reading 2 files`, `Editing 2 files` and `Writing 2 files` count distinct requested paths while every call is queued, running or successful. A completed file count requires all calls to have succeeded. If the paths can’t be compared or a call’s outcome is unknown, the heading can still count calls.
+- Line totals include only measurable text bodies. If you read the same two lines twice, the group counts four lines. If two cards show the same verified Read, the group counts two lines and you can open each card separately. `420 lines from 2 reads` identifies the subset that contributed.
 - Images, errors, unfinished calls and ambiguous output are not counted as zero. Without a usable count, the line total is omitted.
 
 ### Write
@@ -120,7 +123,7 @@ Wrote empty.txt (0 lines)
 
 A successful content write shows the size of the submitted text. A final newline does not add an extra line. This is not a change count: writing 42 lines may replace an existing file rather than add 42 new lines.
 
-Failed or unfinished writes do not show this count. Custom writers that cannot be recognized or have no usable content may omit it. Counts for compatible custom writers assume they write the submitted content, not a transformed version of it.
+If a call has ended without a result body or confirmed success, `requested 42 lines` describes only the input. Active writes and returned error bodies don’t get that label. Custom writers that cannot be recognized or have no usable content may omit it. Counts for compatible custom writers assume they write the submitted content, not a transformed version of it.
 
 ### Edit and mutation groups
 
@@ -128,28 +131,27 @@ Failed or unfinished writes do not show this count. Custom writers that cannot b
 Edited src/config.ts (+2 -1)
 Edited 2 files (+3 -2)
 Edited src/config.ts (partial 1/2: +2 -1)
-Wrote notes.md · Edited (1 call)
+Wrote notes.md · Edited (2 calls; partial 1/2: +2 -1)
 ```
 
-`+2 -1` means two added and one removed line in an available, complete single-file patch. When no reliable patch is available, the change count is omitted.
+Each **Edit** or **Write** total adds up the complete, single-file result diffs of successful calls. It counts changes per call, not the net change on disk. `partial 1/2` means one of two calls supplied a measurement. The other call might have failed, returned no diff or simply requested a different change. A measured zero counts; an unavailable measurement doesn’t.
 
-An edit or write clause can sum result patches for its own calls. The sum measures changes per call, not the net filesystem diff. A partial total such as `(partial 1/2: +2 -1)` shows how many calls contributed a usable result patch. Activity can still name a file when some or all deltas are unavailable.
+If no applied measurement is available, **Edit** can show `requested +2 -1` when every request has a complete count. Requested changes never replace a partial result or get added to it.
 
 ### Patch requests
 
-Compatible patch requests are recognized by their declared fields and input content. Their rows use edit wording without changing the expanded output.
+A compatible `apply_patch` declaration identifies an **Edit** even if Pi saved no arguments. These calls group with other edits. The original renderer still controls the expanded output.
 
 ```text
 Edited src/config.ts (requested +2 -1)
 Edited old.ts → new.ts (requested +0 -0)
 Edited 2 targets (requested +3 -1)
-Edited old.ts (requested)
-Edited (2 calls; 3 requested targets: +3 -1)
+Edited (2 calls; 4 requested targets)
 ```
 
-**`requested` describes input, not confirmed filesystem changes.** Counts remain requests while running, after success or after failure; the native result determines the call's error marker. Context lines do not count as additions or removals. Deletions do not include the old contents, so a request containing a deletion omits the entire `+/-` total rather than reporting zero removed lines.
+Each file-operation entry counts as one requested target, including repeats. A move is one entry with both paths. Two successful edits of `[a, b]` and `[a, c]` have four entries but cover three files if the paths share a known base. Without that base the heading can still count the four entries. A move alone doesn’t establish a file count.
 
-A target is one requested file-operation entry. Repeated entries for the same path count separately; a move is one entry retaining both paths. A patch-only clause can count calls and summarize requested changes. It does not report distinct edited files from those requests. If native edits and patch requests share a clause, open the members to see their separate applied and requested counts.
+Context lines don’t count as changes. A deletion that omits the old contents has no requested line count, even when the path is known.
 
 Transcript UI currently recognizes two request formats:
 
@@ -189,7 +191,7 @@ Recognized exit receipts supply `output` / `wall_time_seconds` / `exit_code`, `c
 
 ### Web requests
 
-A single `web_run` call can search the web and images, open pages, follow links and find text on a page. For example, `Browsed the web · 1 search, 1 image search` describes two requested actions, even if the queries match. The Code header counts one web request. **Related activities** and **Same operation** group adjacent web requests. In a flat transcript that includes requests made inside scripts. The activity heading adds up the requested actions, while the call count and failures count whole requests. If the summary says `other input`, expand the row for details the summary couldn’t interpret.
+A single `web_run` call can search the web and images, open pages, follow links and find text on a page. For example, `Browsed the web · 1 search, 1 image search` describes two requested actions, even if the queries match. The Code header counts one web request. **Related activities** and **Same operation** group adjacent web requests. In a flat transcript that includes requests made inside scripts. The activity heading adds up the requested actions, while the call count and failures count whole requests. `at least 1 search` counts the known actions when some requests are missing. If the summary says `other input`, expand the row for details the summary couldn’t interpret.
 
 ### Codemode
 
@@ -223,7 +225,7 @@ Choose **Tools & groups → Tool calls in Codemode → Original** to open the wh
 
 With **Related activities**, adjacent Bash or PowerShell launches, compatible shell-session launches, and single-row Code calls can form a group such as **Ran 2 commands · Ran 1 script**. Each member opens independently. Checking output, sending input and requesting a stop do not count as launches.
 
-Pi can save a call without its arguments. If it kept five calls to a known shell launcher but only three command strings, the group still says **Ran 5 commands**. In **Activity**, the other two rows say **Ran command** and keep their recorded times. In **Call**, they show the tool name without parentheses. The count includes failed calls, even if the process never started.
+Pi can save a call without its arguments. For example, 74 recognized edits still count as 74 edits even if only seven have targets. Losing a result preview doesn’t erase a separately verified request. If it kept five calls to a known shell launcher but only three command strings, the group still says **Ran 5 commands**. In **Activity**, the other two rows say **Ran command** and keep their recorded times. In **Call**, they show the tool name without parentheses. The count includes failed calls, even if the process never started.
 
 A retained Code card counts the child activities it can identify. If the list may be incomplete, it shows the number of `recorded calls`. Only a known empty list says `no tool calls`. A missing list has no count. Child failures are tallied separately from a failure of the Code invocation itself.
 
@@ -247,7 +249,9 @@ See the [Codemode setting](settings.md#codemode) and the [code invocation specif
 
 Individual failures use the theme's error color; groups keep a separate failure count. A successful call may still have no usable measurement.
 
-A measured zero can display as `0 lines`. An image can display as `(image)`, even with a text caption. A group keeps measurements with the work that produced them. Individual unrecognized calls can still show a text-output line count.
+A measured zero can display as `0 lines`. An image can display as `(image)`, even with a text caption. A group keeps measurements with the work that produced them.
+
+For an unrecognized tool, the summary can count lines across all returned text blocks. Each block starts on a new line. Wrapping a long line on screen doesn’t add to the count. If any block is unreadable or contains something other than text, the summary omits the count.
 
 On narrow screens, Activity drops measurements first: `Edited config.ts (+4 -2)` can become `Edited config.ts` or just `Edited`. Expand a group to see the individual calls and their available results.
 

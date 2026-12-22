@@ -6,32 +6,64 @@ const NATIVE_STRATEGIES = new Set(["openai-native-compact-v1", "openai-responses
 const OPAQUE_SUMMARY = "[OpenAI native compaction checkpoint]";
 const nonempty = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 
-export interface DeclaredCheckpointRoute { readonly provider: string; readonly api: string }
+export interface Route { readonly provider: string; readonly api: string }
 
-export function declaredCheckpointRoute(value: unknown): DeclaredCheckpointRoute | undefined {
-  if (!isRecord(value) || typeof value.strategy !== "string" || !NATIVE_STRATEGIES.has(value.strategy) ||
-      !nonempty(value.provider) || !nonempty(value.api) || ![value.model, value.baseUrl, value.createdAt].every(nonempty) ||
-      !Array.isArray(value.compactedWindow)) return undefined;
-  return { provider: value.provider, api: value.api };
+export function currentRoute(value: unknown): Route | undefined {
+  if (!isRecord(value)) return;
+  const {provider, api, id} = value;
+  if (nonempty(provider) && nonempty(api) && nonempty(id)) return {provider, api};
 }
 
-export function checkpointRouteMismatch(checkpoint: { readonly summary: string; readonly details?: unknown }, model: unknown): boolean {
-  if (nonempty(checkpoint.summary) && checkpoint.summary !== OPAQUE_SUMMARY) return false;
-  const declared = declaredCheckpointRoute(checkpoint.details);
-  if (!declared || !isRecord(model) || ![model.provider, model.api, model.id].every(nonempty)) return false;
-  return declared.provider !== model.provider || declared.api !== model.api;
+export function declaredCheckpointRoute(value: unknown): Route | undefined {
+  if (!isRecord(value)) return;
+  const {strategy, provider, api} = value;
+  if (typeof strategy !== "string" || !NATIVE_STRATEGIES.has(strategy) || !nonempty(provider) || !nonempty(api) ||
+      ![value.model, value.baseUrl, value.createdAt].every(nonempty) || !Array.isArray(value.compactedWindow)) return;
+  return {provider, api};
+}
+
+export interface Checkpoint {
+  readonly id: string;
+  readonly summary: string | undefined;
+  readonly portable: boolean | undefined;
+  readonly tokensBefore: number;
+  readonly nativeRoute: Route | undefined;
+}
+
+export function checkpointPosition(value: unknown) {
+  if (!isRecord(value) || value.type !== "compaction") return;
+  const {id, tokensBefore} = value;
+  if (nonempty(id) && typeof tokensBefore === "number" && Number.isFinite(tokensBefore)) return {id, tokensBefore};
+}
+
+export function checkpoint(value: unknown): Checkpoint | undefined {
+  const position = checkpointPosition(value);
+  if (!position || !isRecord(value)) return;
+  let summary: string | undefined;
+  try {
+    const text = value.summary;
+    if (typeof text === "string") summary = text;
+  } catch { /* Unknown portability is not a reason to warn. */ }
+  const portable = summary === undefined ? undefined : nonempty(summary) && summary !== OPAQUE_SUMMARY;
+  let nativeRoute: Route | undefined;
+  try { nativeRoute = declaredCheckpointRoute(value.details); } catch { /* Route information alone is optional. */ }
+  return {...position, summary, portable, nativeRoute};
+}
+
+export function checkpointRouteMismatch({portable, nativeRoute}: Checkpoint, active: boolean, route: Route | undefined): boolean {
+  if (!active || !nativeRoute || !route || portable !== false) return false;
+  return nativeRoute.provider !== route.provider || nativeRoute.api !== route.api;
 }
 
 export interface CheckpointNotice {
-  readonly notice: EntryNotice;
   readonly checkpointEntryId: string;
+  readonly kind: "usage" | "explanation";
+  readonly content: string;
 }
 
-export function readCheckpointNotice(notice: EntryNotice): CheckpointNotice | undefined {
-  if (notice.customType !== COMPACTION_DISPLAY_TYPE) return undefined;
-  const data = notice.source.data;
-  if (!isRecord(data) || !nonempty(data.compactionEntryId) || typeof data.content !== "string" ||
-      (data.kind !== undefined && data.kind !== "usage")) return undefined;
-
-  return { notice, checkpointEntryId: data.compactionEntryId };
+export function readCheckpointNotice(notice: EntryNotice, data: unknown): CheckpointNotice | undefined {
+  if (notice.customType !== COMPACTION_DISPLAY_TYPE || !isRecord(data)) return;
+  const {compactionEntryId, content, kind} = data;
+  if (!nonempty(compactionEntryId) || typeof content !== "string" || kind !== undefined && kind !== "usage") return;
+  return {checkpointEntryId: compactionEntryId, kind: kind ?? "explanation", content};
 }

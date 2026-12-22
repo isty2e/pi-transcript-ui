@@ -1,3 +1,4 @@
+import { withPurpose } from "../fixtures/purpose.js";
 import { expect, it, vi } from "vitest";
 import { initTheme, highlightCode, createBashToolDefinition } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
@@ -25,7 +26,7 @@ it.each([false, true].flatMap(grouped => ["running", "success", "error"].map(sta
       return { root, chat, tools };
     }
     const reference = fixture(), trial = fixture();
-    const options = { getTheme: () => theme, requestRender: vi.fn(), resolveIntent: () => "출력 확인",
+    const options = { getTheme: () => theme, requestRender: vi.fn(), ...withPurpose("출력 확인"),
       ...(grouped ? { grouping: relatedGroupingPolicy({ bash: "explore" }) } : {}) };
     const referenceDetach = attachTranscriptPresentation(reference.root, { ...options, getTheme: plainTheme });
     const detach = attachTranscriptPresentation(trial.root, options);

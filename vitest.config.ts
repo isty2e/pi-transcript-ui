@@ -34,6 +34,7 @@ const compatibilityCases = [
   "tests/integration/intent-prompt.test.ts",
   "tests/integration/intent-prompt-legacy.test.ts",
   "tests/integration/codemode-runtime.test.ts",
+  "tests/integration/code-output.test.ts",
 ];
 
 function hostProject(name: string, source: string, include: string[]) {

@@ -6,8 +6,9 @@ model {
       description '''
         CodemodeParent binds a mounted tool component and its parent call ID to one CodemodeFacts instance.
         Native Codemode consumes snapshots from its component. Compatible exec starts with a code request matched to one parent result on the active Pi branch. A wait binds its own request and result there and checks the cell ID. It preserves earlier call inventories and outcomes.
-        A duplicate parent call or result anywhere on that branch prevents a unique link. The binding checks the current result at the indexed position and the mounted card separately.
-        A failed position read suspends that card without erasing its folds. A changed key can affect other cards, so the runtime rechecks the path before applying the links.
+        A shared observation extends indexed keys and declarations on a verified append. A duplicate parent call or result anywhere on that branch prevents a unique link. Ordered result positions narrow lookups by cell ID. Replay the relevant positions under current ownership: each new program restarts the cell lifetime. Historical links and declarations rely on Pi session updates.
+        Ingress checks the current result at the indexed position and the mounted card separately. It publishes Call availability, continuation, cell state, output and child summaries before placement. After the binding check, both restored and same-session executions can keep an eligible summary when details are not needed. The check neither admits a new list nor verifies a child body. An absent recorder leaves the child count unknown. Rows never consult the delivery.
+        An inconclusive position, program or card check withholds the affected presentation until the next check and preserves the installed folds. A recheck of a malformed list cannot fault a linked card. Only a result update delivers a new native list; argument and child events recheck the current one. A changed key can affect other cards, so the runtime rechecks the path before applying the links.
         To link a result changed before its first save, CodemodeRuntime ties the mounted terminal result to Pi’s tool-result message before replacement. Both layouts follow the same entry even when Pi replaces its content or details.
         This link selects the delivery. It neither changes the native card nor authorizes a captured child body.
         The source publishes the parent summary independently of the layout. Nested detail requires a compatible host and a usable separate Call component.
@@ -16,8 +17,12 @@ model {
     }
     delivery = fact 'Saved delivery admission' {
       description '''
-        The saved input adapter checks status and informational block positions, supported content types and trace and image linkage. Message wording and renderer capabilities do not decide admission.
-        Each scope checks its own direct calls against the ordered inventory. A missing trace can cost a preview without losing the call when that scope reports the loss. Summary coverage alone grants no renderer or late reply. Later waits may fill a missing preview on the original child only while the active branch links its pending trace to the same cell, native call, input and outcome and the deliveries agree on content. Agreement covers all deliveries of that cell lifetime, including transfers between parents and regressions to running. A new program starts a separate lifetime. This grants no result renderer.
+        The saved input adapter checks status and informational block positions, supported content types and trace and image linkage. The mounted parent and the cell index use one reading of each delivery. A damaged call or trace index cannot establish withdrawal. A supplied non-object argument makes only that request unusable. It does not count as a missing argument when checking recorder coverage. Message wording and renderer capabilities do not decide admission.
+        Each script checks its own direct calls. Pending traces and later previews cannot prove a result absent. Only complete coverage of a final scope can establish expiry: unambiguous claims, no other candidate for a gap, and enough drops for all gaps. A wait’s cumulative count cannot identify its own missing replies.
+        Pi reports tool success or failure. A provider reports return or throw. Keep a separate provider error with its delivery. An empty address names no Pi child. Keep settled activity in the aggregate if separate rows would lose it. A wait compares repeated activity only with earlier deliveries in the same cell, independently of eligibility to supply a late preview.
+        A wait can repeat a completed trace without a child ID only if the trace matches one from an earlier delivery in the same cell lifetime. Losing that earlier match can invalidate the wait’s own list.
+        A successful wait can supply a pending preview or dispute it even if its own rows cannot be separated. Require a single cell lifetime, matching inputs, consistent addresses and no conflicting replies or regressions to running or blocked.
+        A possible restart blocks links across it without proving an earlier dispute ended. A wait needs a verified yield to link deliveries, but can cast doubt on earlier or later previews without it. The cell index keeps unresolved positions in order and checks them again when needed.
         An admitted delivery keeps every supplied block in order and records which leading blocks are informational. Unsupported or ambiguous deliveries retain the original presentation.
       '''
     }
@@ -26,14 +31,19 @@ model {
         CodemodeFacts holds the current ordered activity, optional parent outcome and Script output, and admitted evidence for one parent call.
         Child handles and observed Script output belong to this mounted parent. Pi cannot reconstruct them from a copied card.
         Capture can close before the final saved source is admitted. A sealed source can be revised or withdrawn without restarting capture. An invalid or retired owner no longer supplies renderer evidence.
-        On a recheck of the same entry and code request, the binding revalidates each retained child against the current delivery. A match preserves the selected body and its controls. A mismatch revokes the body, not the call’s disclosure.
+        When the binding reads the list again for the same entry and code request, it revalidates each retained child against the current delivery. A match preserves the selected body and its controls. If a check fails it withholds that body for this use, without suspending the installed renderer. A confirmed loss retires the affected handles and controls even if another card interrupts the read.
+        For a linked recording, a mount check must confirm a competing ID in the current order. Insertion alone is not proof. A confirmed conflict with a completed or partial card disqualifies execution evidence for every affected owner before any requested row is refreshed. A native execution without a recording competes only with eligible live candidates, even before binding.
+        Once unique, the native card can recheck its recording and a saved exec can establish a new link. A failed scan alone does not disqualify the evidence. First settlement still releases any saved exec capture that has not linked to its recording.
+        Native details.calls identifies direct children. The recorder supplies deeper membership and may stop before the direct list ends. An absent row restricts only a request that previously required recorded arguments. An unreadable or different program blocks promotion, not proof of a direct request. An unusable direct list cannot mask a recorded request withdrawal. Even a nameless second claim to an ID prevents borrowing its target for a label. A complete list can prove removal. Retire the handles, keys and controls for both layouts as soon as the owning list proves loss. A later recorder lookup cannot delay direct retirement. A partial list can hide a child without retiring it.
         An absent list supplies no count. An empty list supplies zero. A list with uncertain membership supplies only a recorded total. Losing arguments alone need not make membership uncertain.
       '''
     }
     activity = fact 'Activity record' {
       description '''
-        ActivityRecord describes a tool call or model operation in the supplied order, with name, recorded running / ok / error / cancelled status, and optional call ID, request preview, error, duration and cost.
+        ActivityRecord identifies a tool call or model operation in the supplied order. A child presentation includes its summary, disclosure key, opaque body option and the execution ownership used to prepare it. A change of ownership requires a fresh presentation even for identical recorded details. The same resolved operation, status, duration and request facts inform headings, counts, groups and inspection. Reading a native diagnostic, duration or cost can fail independently without invalidating the call or its siblings.
+        Parent links determine direct counts. Recorded start order across all parents determines flat order. An unidentified member still counts; the end of a parent does not settle its running child.
         CodemodeFacts follows a validated slot during progress. Across final revisions only a surviving concrete call ID and tool name under the same parent keep the slot.
+        The parent orders arguments, results and child events independently. A later result supersedes an older read. A child event can invalidate a heading without superseding the parent result. An unresolved placeholder cannot reclaim a previously assigned ID. Resolve a held contribution by its parent, surface and slot key, not its current position.
         The view keeps disclosure by slot. CodemodeParent binds the live preview to the declaration observed when the slot first appeared, even if the tool changes before the next draw.
         Neither a placeholder nor a slot key proves that a child ran.
         A recorded tool status and duration survive the loss of a request. An inner script can lack its own outcome even when its tool call returned successfully.
@@ -51,28 +61,32 @@ model {
         Saved exec capture also retains the initiating code request, bounded child observations, the bound owner and the provisional terminal delivery. Duplicate execution evidence, exceeding the call count limit or ambiguous mounting can invalidate it.
         ChildRetention bounds copies for saved exec and nested script scopes. A smaller observation can displace a large reply without dropping its request.
         A readable exec result that never fits or is later displaced can still link independently verified children. Inspection bounds the structure separately from text size. The link carries the outcome, not the body.
-        Execution end closes capture. Settling consumes or releases saved capture; branch/compaction changes and parent retirement cannot lend it to another source.
+        Execution end closes capture. The first settlement releases unlinked saved exec evidence. Publication or refresh can transfer the capture to the verified parent before installing its child list. If one trace is unreadable the binding can check it again. Native evidence stays with its card across a failed settlement.
+        Parents share branch and mount discovery but settle separately. An interrupted parent cannot undo a transfer or prevent a sibling from installing its own results.
       '''
     }
     captured = fact 'Retained request and terminal payloads' {
       description '''
-        Separately from the execution capture index, CodemodeRuntime owns payloads behind opaque EvidenceHandles. Start associates original arguments and the execution-time declaration with a child under this parent. End associates the matching result, error flag and final timing.
-        The bound facts track unique IDs and names; duplicate starts, missing terminal evidence and discarded payloads cannot supply a renderer. Exec retention is bounded and a saved trace must corroborate the retained request and result.
+        Separately from the execution capture index, CodemodeRuntime owns payloads behind opaque EvidenceHandles. Start resolves the submitted facts under the execution-time declaration, including possible program and shell roles. End captures the matching report, error flag and final timing separately. Neither decision reads back a renderer’s writable copy.
+        The bound facts track unique IDs and names; duplicate starts, missing terminal evidence and discarded payloads cannot supply a renderer. The recorder checks the saved request. Each result needs its own chain of matching deliveries. An inner script’s bounded proof for flat disclosure can expire without evicting its own verified native body.
       '''
     }
     terminal = fact 'Matched terminal child' {
       description '''
         MatchedTerminal carries the parent-facts owner, actual child ID/name and the request/terminal handles. It records a current association, not permission to execute.
-        Nested and promoted rows share these handles. Each saved exec confirms its own direct calls, even when Pi records several levels in one list.
+        Nested and promoted rows consume permitted options, not payloads. Each saved exec confirms its own direct calls, even when Pi records several levels in one list.
+        Check a request at the recorded child and a reply at its linked trace, through the enclosing scopes. Shared observation checks for competing keys before and after callbacks. A moved trace blocks delivery at the old position. Checking the scope can prove loss but cannot redirect that handoff. Losing only the result preserves the request.
         Both Separate layouts keep the ordered observations for the original mounted native delivery. A draw, settlement or unchanged recheck does not consume them.
-        Flat activity resolves direct tools from the live handles without copying their requests or results. Recorded arguments and outcomes must agree. Replacement, withdrawal or retirement ends the link. Nested scripts need their own delivery.
-        A revised inner result can still confirm unchanged children. A mismatched inner request breaks the link to its descendants. The inventory alone cannot restore revoked evidence.
-        CodemodeParent checks ownership against current facts. The body adapter uses that check throughout renderer selection and recovery. A previously constructed body cannot establish current evidence.
+        A draft checks the live owner’s handles without copying them. Compare supplied arguments with the original start. A correction or an outcome conflict withholds only dependent uses. A fresh exact match can restore them. After installing explicit arguments, a size omission cannot substitute for another match.
+        Even when a parent or sibling blocks promotion, check every attributable request and settled value. Request withdrawal ends dependent evidence, not the call or fold. A changed or withdrawn result loses its handle permanently. A diagnostic alone cannot revoke it. A replacement native delivery or deletion or replacement of its recorder ends its Flat evidence.
+        A saved script can lose its own result and still link verified children. Losing its request breaks that link. An isolated trace can prove replacement but cannot authorize a body or restore revoked evidence.
+        CodemodeParent checks ownership against current facts. The body adapter checks the addressed path at renderer selection, fallback, press and click. It checks direct membership even without a recorder row. If a recorder exists but the request had no address, the adapter verifies the list before relying on continued absence. In both layouts, a confirmed loss retires dependent handles and controls. It also invalidates any draft that could reinstall them. A previously constructed body cannot establish current evidence. A supplied body retains the invalidation state from before its render. A retired attempt cannot trigger a correction.
       '''
     }
     request = fact 'Historical request evidence' {
       description '''
-        Historical request facts come from the same recorded parent and child, or complete values in a native argument preview when retained arguments are absent. A historical tool declaration belongs to that call occurrence.
+        A verified request survives expiry of the result alone. A valid retained request for this parent and child can replace a lost live request. A complete native preview can supply values only when retained input is absent, never when it conflicts. Reported trace text cannot repair a withdrawn request.
+        A historical tool declaration belongs to that call occurrence.
         The raw result must match a unique call and result in its assistant turn. Reusing an ID in another turn does not merge their declarations. Display copies cannot supply them.
         CodeBranchIndex takes the latest checkpoint and subsequent system changes visible to Pi at the call. The last retained context edit can hide or restore each source. Hiding a checkpoint never brings back earlier declarations.
         A system update between the call and result excludes the changed tool names. Later edits and checkpoints do not reinterpret the call.
@@ -82,41 +96,50 @@ model {
     }
     savedPreview = fact 'Saved activity preview' {
       description '''
-        A SavedActivityPreview is display content linked to a recorded child. It can refer to an image already in Script output.
+        A SavedActivityPreview identifies its source separately from its display content. The recorded child alone can supply a request, status or diagnostic. A linked trace can supply a preview even without a result. A late reply or linked image also needs the enclosing delivery.
         The preview preserves the delivered view, not the original renderer arguments and result pair. A linked shell receipt can inform the row, group and child failure count without granting a renderer.
+        A later wait can fill or disqualify missing preview content. The original delivery still determines the child’s status, measurements and contribution to the heading. A late reply never authorizes a result renderer.
         Only the declaration can establish a launch after Pi omits the request. A conflicting byte count or declared option can disqualify the trace.
         A clipped trace can preserve an intact failure attributable to the call. Discard individually truncated reports and withhold process and output claims.
-        The row supplies its verdict to the preview and its retained call renderer. A verified result keeps its own error flag.
+        The row supplies its verdict to the preview and its retained call renderer. A verified result keeps its own error flag. A fallback reads the current preview when it mounts, even after the selected renderer survived a diagnostic change.
       '''
     }
-    requestedPatch = projection 'Requested patch body' {
-      description 'The row interprets a complete validated patch request as a labeled requested diff when the original renderer body is unavailable. It consumes request facts rather than a body callback. This is neither a renderer result nor a measure of applied changes.'
+    requestedPatch = projection 'Requested changes' {
+      description '''
+        CodemodeParent keeps the source of a requested diff with the normalized targets. It checks the selected live request, recorded arguments or complete native preview before the row uses them. A live diff depends on the enclosing requests, not their outcomes.
+        A native preview belongs to the direct call. Its position can differ from the recorder position used in Flat.
+        The row displays requested lines when the original renderer body is unavailable. It does not interpret the input or consult a delivery. The diff does not establish which changes were applied.
+      '''
     }
     output = fact 'Script output and parts' {
       description '''
         ScriptOutput owns the supplied final blocks and any full-output reference. Optional OutputParts select ranges or blocks in that content.
         Part provenance is observed (verified against final content) or formatted (known printed boundaries). A combined output has neither. Parts identify presentation sections, not nested calls, and do not confer tool renderer authority.
         OutputDelivery gives consecutive results one disclosure key while the content, full-output reference, informational prefix and partition agree.
+        Closing capture does not settle the list or consume the output witness. An unreadable output can block Flat promotion without hiding verified direct bodies. The adapter shares one terminal reference check with Flat activity. A confirmed conflict in the linked recording retires the output witness and Flat capture even when another field is unreadable. A copied card cannot establish attribution. A later recording that preserves the terminal references can establish it without reading the old card again.
         A repeated result can keep its observed partition without a new witness. Only fresh selections identify current content.
       '''
     }
     bodyAdapter = projection 'Pi body adapter' {
       description '''
-        NativeCodeBodies builds the body from inputs authorized by CodemodeParent. A verified child keeps the call and result bodies Pi selects, including the structured report Pi omits from its result callback. For a saved exec child, the call renderer can use the retained request; the preview and Script output remain native text and media.
-        A child body failure revokes only that body. The adapter tries Pi\'s generic display of the matched input when available, then the recorded request, preview or status. A retired body cannot update the row. Failure to find a receiver can leave the wheel to Pi. A failure inside the handler stops delivery, even if a later draw can install a fallback.
+        Only the Pi adapter resolves an opaque body option. NativeCodeBodies materializes the selected option on demand. A verified child keeps the call and result bodies Pi selects, including the structured report Pi omits from its result callback. For a saved exec child, the call renderer can use the retained request; the preview and Script output remain native text and media.
+        Both pointer paths check the displayed fold, the route to each recipient and the installed handles. A press or click also requires a fresh source check. A possible child control in an unknown layout blocks a parent click. A passive label does not. A press or capture keeps its route even when Pi sends release straight to the receiver. Capture alone grants no click. A draw that withholds the body ends its outstanding click. A probe alone does not.
+        Height checks use the installed child and Script renderers. They follow the same fallback as painting. The next draw refreshes the affected frame’s lines and controls.
+        A renderer failure retires that attempt. The adapter can try the generic display of the same input, a retained call with its saved preview, then the preview as text and media. A temporary conflict or incomplete request read cannot restart a failed attempt. The binding can use the last failed request for comparison and retirement only. A refused handoff stops this draw for that body. The next draw can resume at that step. A retired attempt cannot update the row.
+        Failure to find a receiver can leave the wheel to Pi. A failure inside the handler stops delivery, even if a later draw can install a fallback.
         For inline child layout, the adapter reads the public renderShell option through Pi\'s private toolDefinition and checks private selfRenderHeight after rendering. Those checks distinguish Pi\'s leading separator from renderer and image spacing and align the exposed children and pointer coordinates.
         Recheck rendered lines and pointer ranges, including image-only bodies, when a supported host changes this seam.
       '''
     }
     items = projection 'Code items and disclosure' {
       description '''
-        CodemodeScope publishes Call, ordered activity and Script output beneath the existing parent. Call keeps the selected call component, whose content can overlap with independently supplied Script output. Original keeps the whole parent renderer.
-        The scope can publish a replacement child body without losing healthy siblings or their folds. Shared projection or parent failures still select Original.
-        Section and row disclosure, Pi\'s normal expansion flag and renderer-local controls have distinct owners. A parent fold preserves member choices; Pi\'s bulk action forwards normal expansion without operating local renderer controls.
+        CodemodeScope publishes Call, ordered activity and Script output beneath the existing parent. Call keeps the selected call component, whose content can overlap with independently supplied Script output. When only Script output fails verification in Flat, Call stays visible. Original keeps the whole parent renderer.
+        When no renderer can supply the body, ItemRow shows the verified requested diff, argument preview and recorded status as separate parts. On display and replay it checks the recorded status once and keeps only the diagnostic, duration and cost that still match. The scope can publish a replacement child body without losing healthy siblings or their folds. Shared projection or parent failures still select Original.
+        Section and row disclosure, Pi\'s normal expansion flag and renderer-local controls have distinct owners. A parent fold preserves member choices. One assignment to a Code slot carries its original order through the parent and all eligible rows. A newer slot command stops the rest. A later command to one member affects only that member.
         In Pi-Bolt fullscreen a press fixes the request from the displayed header. At activation, check that the item still belongs to the same exposed section. Keyboard navigation uses the current visible targets. Call, Script output, output parts and group headers have disclosure roles, not tool identities.
         Group keys are local to the scope. Child folds follow disclosure keys through reorder. Renderer reuse also requires current matching evidence.
         A single output and the members of a multipart output follow the delivery key. The multipart header belongs to the invocation.
-        The scope retains nested folds even on replayed cards. Leaving flat layout retires controls. On return, the scope restores choices once using the same disclosure keys it uses to match visible rows.
+        A folded replay needs no detail rows just to supply a label. The scope protects live evidence and detail choices from compaction. Leaving flat layout retires controls. On return, the scope restores choices once using the same disclosure keys it uses to match visible rows.
         On each card or session update the Code source carries keys forward only for calls and scripts that keep their role, ID, name and enclosing scope in the same entry. A missing sibling can block flat presentation without replacing a surviving call.
       '''
     }
@@ -135,17 +158,17 @@ model {
     activity -> terminal 'Can match by child ID and name within the bound owner'
     activity -> request 'Can carry selected request evidence'
     activity -> savedPreview 'Can have separate display-only content'
-    activity -> items 'Sets order and recorded activity'
+    activity -> items 'Supplies normalized summaries and disclosure keys'
     source -> bodyAdapter 'Checks body evidence against the current binding'
     terminal -> bodyAdapter 'Admits the child to Pi renderer resolution'
     request -> items 'Supplies requested summary facts without attesting a result'
-    request -> requestedPatch 'Supplies complete validated patch input'
+    request -> requestedPatch 'Supplies verified targets and requested lines'
     requestedPatch -> items 'Can be placed before retained display content'
     savedPreview -> bodyAdapter 'Supplies the retained request independently of the saved reply'
     output -> bodyAdapter 'Supplies separate text and media'
     bodyAdapter -> items 'Realizes admitted bodies on demand'
     activitySlots = projection 'Flattened Code slot contribution' {
-      description 'In Separate (flat), a native slot retains the Code row or contributes verified tool rows in observed order. With Show, a replaced scope anchors its script disclosure at its last member, inside the group when applicable. A nested disclosure identifies the call path in the verified inventory. Script outcomes do not enter tool grouping. The attachment owns cross-slot grouping; Code owns each scoped renderer or preview.'
+      description 'In Separate (flat), a native slot retains the Code row or contributes verified tool rows in recorded start order across parents. With Show, a replaced scope anchors its script disclosure at its last member, inside the group when applicable. A nested disclosure identifies the call path in the verified inventory. Script outcomes do not enter tool grouping. The attachment owns cross-slot grouping; Code owns each scoped renderer or preview.'
     }
   }
   codeDomain.invocation -> codeDomain.activitySlots 'Supplies current scope bindings'

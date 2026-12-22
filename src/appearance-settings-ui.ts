@@ -183,8 +183,7 @@ function fitAppearance(fields: readonly string[], sample: readonly string[][], f
 
 function sample(toolName: string, args: Record<string, string>, isError = false) {
   return interpretToolSummary({toolName, request: {args, complete: true, source: "live"},
-    result: {isError}, lifecycle: {kind: "native", phase: "settled"}, parameters: undefined,
-    capabilities: {read: undefined, mutation: undefined}});
+    result: {isError}, lifecycle: {kind: "native", phase: "settled"}, parameters: undefined});
 }
 
 const sampleGroup = [

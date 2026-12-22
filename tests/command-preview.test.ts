@@ -2,7 +2,8 @@ import { expect, it } from "vitest";
 import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { commandPreview } from "../src/command-preview.js";
-import { displayFor, joinLine, settledLine } from "../src/display.js";
+import { displayFor } from "./fixtures/tool-display.js";
+import { joinLine, settledLine } from "../src/display.js";
 
 it("preserves command heads and operator kinds before spending columns on arguments", () => {
   const command = `cd /Users/example/Desktop/very/long/project && CONFIG=/long/private/value npm test -- ${"x".repeat(120)} | grep pattern && git diff --check`;

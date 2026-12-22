@@ -1,12 +1,43 @@
 import { expect, it } from "vitest";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import { codemodeSummary, summarizeActivity } from "../src/codemode/summary.js";
+import type { SummaryResult } from "../src/tool-summary.js";
+import { childSummary, summarizeActivity } from "../src/codemode/summary.js";
 import { activityRecords } from "../src/codemode/model.js";
 import { codemodeLine, joinLine } from "../src/display.js";
 
-const summarize = (calls: unknown, isPartial = false) => codemodeSummary({
+function scriptActivity({toolName, parameters, args, result, phase, complete = true}: {
+  toolName: string; parameters?: unknown; args: unknown; result: SummaryResult; phase: "running" | "settled"; complete?: boolean;
+}) {
+  const [record] = activityRecords([{name: toolName, status: phase === "running" ? "running" : "ok"}])!;
+  return childSummary(record!, phase === "settled", {parameters, result, request: {args, complete, source: "recorded"}}).code;
+}
+
+const summarize = (calls: unknown, isPartial = false) => scriptActivity({
   toolName: "codemode", args: { code: "" }, result: { details: { calls } }, phase: isPartial ? "running" : "settled",
 })!;
+
+it("selects a native script from one request observation and uses its own receipt", () => {
+  const [record] = activityRecords([{name: "codemode", status: "ok"}])!;
+  let inputs = 0, receipts = 0;
+  const summary = childSummary(record!, true, {parameters: undefined,
+    request: {args: {get code() { return ++inputs === 1 ? "run()" : null; }}, source: "recorded", complete: true},
+    result: {get details() { ++receipts; return {calls: [{name: "read", status: "ok"}]}; }, isError: false}});
+  expect(summary).toMatchObject({operation: "script", status: "ok", code: {calls: {total: 1}}});
+  expect({inputs, receipts}).toEqual({inputs: 1, receipts: 1});
+});
+
+it("does not treat a nested result container as a completed script", () => {
+  const [record] = activityRecords([{name: "codemode", status: "running"}])!;
+  const request = {args: {code: "run()"}, source: "recorded" as const, complete: true};
+  const details = {calls: [{name: "read", status: "running"}]};
+  const observe = (parentFinal: boolean, result: {details: typeof details; isError?: boolean}) =>
+    childSummary(record!, parentFinal, {parameters: undefined, request, result});
+
+  expect(observe(false, {details})).toMatchObject({phase: "running", code: {calls: {running: 1}}});
+  for (const call of [observe(true, {details}), observe(false, {details, isError: false})]) {
+    expect(call).toMatchObject({phase: "settled", code: {calls: {running: 0, completionUnknown: 1}}});
+  }
+});
 
 it("counts every observation without interpreting tool names alone", () => {
   const calls = Array.from({ length: 1000 }, (_, index) => ({ name: ["read", "bash", "models.classify", "edit"][index % 4],
@@ -20,10 +51,13 @@ it("counts every observation without interpreting tool names alone", () => {
 
 it("reports unconfirmed final activity as unknown, unless a matched terminal receipt confirms it", () => {
   const records = activityRecords([{id: "p/1", name: "read", status: "running"}, {id: "p/2", name: "read", status: "running"}])!;
-  const final = summarizeActivity(records, "settled");
+  const children = (confirmed: boolean) => records.map(record => childSummary(record, true, {
+    parameters: undefined, request: undefined, result: confirmed ? {isError: record.ordinal === 1} : undefined,
+  }));
+  const final = summarizeActivity(children(false), "settled");
   expect(final.calls).toMatchObject({running: 0, completionUnknown: 2, errors: 0});
   expect(joinLine(codemodeLine({summary: final, isError: false}))).toBe("▸ Ran code · 2 recorded calls");
-  expect(summarizeActivity(records, "settled", record => ({activity: undefined, verdict: record.ordinal ? "error" : "ok"})).calls)
+  expect(summarizeActivity(children(true), "settled").calls)
     .toMatchObject({running: 0, errors: 1});
   expect(records.map(record => record.status)).toEqual(["running", "running"]);
 });
@@ -36,7 +70,7 @@ it.each([undefined, null, false, {}, [null], [{}], [{ name: "read", status: "don
 });
 
 it.each([null, undefined, {}, { code: null }, { code: 42 }, "tools.read({})"])("requires a native normalized code input: %j", args => {
-  expect(codemodeSummary({ toolName: "codemode", args, result: { details: { calls: [] } }, phase: "settled" })).toBeUndefined();
+  expect(scriptActivity({ toolName: "codemode", args, result: { details: { calls: [] } }, phase: "settled" })).toBeUndefined();
 });
 
 it("distinguishes a fixed program from an absent or incompatible declaration", () => {
@@ -44,17 +78,17 @@ it("distinguishes a fixed program from an absent or incompatible declaration", (
   const fixed = {type: "object", required: ["code"], properties: {code: {type: "string"}}};
   const selectable = {...fixed, properties: {...fixed.properties, dry_run: {type: "boolean"}}};
 
-  expect(codemodeSummary({...input, parameters: fixed, args: undefined})?.calls?.total).toBe(0);
-  expect(codemodeSummary({...input, parameters: selectable})).toBeUndefined();
-  expect(codemodeSummary({...input, parameters: null})).toBeUndefined();
-  expect(codemodeSummary({...input, complete: false})).toBeUndefined();
-  expect(codemodeSummary({...input, args: {...input.args, cell_id: "earlier"}})).toBeUndefined();
+  expect(scriptActivity({...input, parameters: fixed, args: undefined})?.calls?.total).toBe(0);
+  expect(scriptActivity({...input, parameters: selectable})).toBeUndefined();
+  expect(scriptActivity({...input, parameters: null})).toBeUndefined();
+  expect(scriptActivity({...input, complete: false})).toBeUndefined();
+  expect(scriptActivity({...input, args: {...input.args, cell_id: "earlier"}})).toBeUndefined();
 });
 
 it("does not recognize another tool from a code field or matching result text", () => {
-  expect(codemodeSummary({ toolName: "other", args: { code: "return 1" },
+  expect(scriptActivity({ toolName: "other", args: { code: "return 1" },
     result: { details: { calls: [] } }, phase: "settled" })).toBeUndefined();
-  const summary = codemodeSummary({ toolName: "codemode", args: { code: "return tools.never_called({});" },
+  const summary = scriptActivity({ toolName: "codemode", args: { code: "return tools.never_called({});" },
     result: { content: [{ type: "text", text: "Script completed\nNo tool calls were made." }] }, phase: "settled" })!;
   expect(summary.calls).toBeUndefined();
   expect(joinLine(codemodeLine({ summary, isError: true }))).toBe("▸ Ran code");
@@ -78,7 +112,9 @@ it("retains child failure and purpose without echoing unclassified raw tool name
 it("keeps typed activities, incomplete evidence, and parent failure separate under width pressure", () => {
   const records = activityRecords([{name: "file", status: "ok"}, {name: "shell", status: "error"},
     {name: "file", status: "ok"}])!;
-  const summary = summarizeActivity(records, "settled", record => ({activity: record.ordinal === 1 ? "Run" : "Read", verdict: undefined}));
+  const summary = summarizeActivity(records.map(record => childSummary({...record, name: record.ordinal === 1 ? "bash" : "read"}, true, {
+    parameters: undefined, request: {args: record.ordinal === 1 ? {command: "pwd"} : {path: "a"}, complete: true, source: "recorded"}, result: undefined,
+  })), "settled");
   const render = (width: number, isError = false, incomplete = false) =>
     joinLine(codemodeLine({summary: {...summary, incomplete}, isError, layout: {width}}));
 

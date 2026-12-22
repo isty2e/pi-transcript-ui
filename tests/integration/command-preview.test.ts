@@ -1,3 +1,4 @@
+import { withPurpose } from "../fixtures/purpose.js";
 import { expect, it, vi } from "vitest";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { createBashToolDefinition, initTheme } from "@earendil-works/pi-coding-agent";
@@ -24,7 +25,7 @@ it.each([
   const detach = attachTranscriptPresentation(root, {
     getTheme: () => ({ bold: s => s, fg: (_kind, s) => s }), requestRender: vi.fn(),
     ...(grouped ? { grouping: relatedGroupingPolicy({ bash: "explore" }) } : {}),
-    resolveIntent: () => "검증 근거 기록과 작업 마무리",
+    ...withPurpose("검증 근거 기록과 작업 마무리"),
   });
   try {
     for (const [index, tool] of tools.entries()) for (const width of widths) {

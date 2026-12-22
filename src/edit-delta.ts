@@ -1,8 +1,4 @@
-import { isRecord } from "./intent.ts";
-import type { FileMutation } from "./file-mutation.ts";
-
 export interface EditDelta { readonly added: number; readonly removed: number }
-const cache = new WeakMap<object, { patch: string; delta: EditDelta | undefined }>();
 
 /** Accept one complete unified file patch; context and EOF markers are not changes. */
 export function countPatchChanges(patch: string): EditDelta | undefined {
@@ -41,17 +37,4 @@ export function countPatchChanges(patch: string): EditDelta | undefined {
     canMarkEof = true; previousKind = line[0]!;
   }
   return oldRemaining || newRemaining ? undefined : { added, removed };
-}
-
-/** Schema capability and a successful complete patch are independent required evidence. */
-export function editDeltaFor(capability: FileMutation | undefined, result: unknown, isPartial = false): EditDelta | undefined {
-  try {
-    if (!capability || isPartial || !isRecord(result) || result.isError !== false || !isRecord(result.details) || typeof result.details.patch !== "string") return undefined;
-    const patch = result.details.patch;
-    const previous = cache.get(result);
-    if (previous?.patch === patch) return previous.delta;
-    const delta = countPatchChanges(patch);
-    cache.set(result, { patch, delta });
-    return delta;
-  } catch { return undefined; }
 }

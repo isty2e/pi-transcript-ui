@@ -1,8 +1,35 @@
 import { describe, expect, it } from "vitest";
-import { activityRecords, CodemodeFacts, evidenceHandle, scriptOutput } from "../src/codemode/model.js";
+import { activityRecords, CodemodeFacts, compareDelivery, evidenceHandle, readDelivery, scriptOutput, terminalDelivery } from "../src/codemode/model.js";
 
 const result = (calls: unknown[], content: unknown[] = []) => ({ details: { calls }, content });
 const record = (id: string, status = "running", name = "read") => ({ id, name, status, args: '{"path":"partial' });
+
+it("compares each terminal field without mistaking an unreadable property for omission", () => {
+  const details = {calls: []};
+  const omitted = terminalDelivery({details}, false)!;
+  expect(omitted.compare(undefined, details, false)).toBe("match");
+  expect(omitted.compare(undefined, {...details}, false)).toBe("withdrawn");
+  const primitive = terminalDelivery({content: null, details: 0}, true)!;
+  expect(primitive.compare(null, 0, true)).toBe("match");
+  expect(primitive.compare(undefined, 0, true)).toBe("withdrawn");
+  const broken = terminalDelivery({get content() { throw new Error("unavailable"); }, details}, false)!;
+  expect(broken.compare(undefined, details, false)).toBe("unknown");
+  expect(broken.compare([], {}, false)).toBe("withdrawn");
+  expect(broken.compare([], details, true)).toBe("withdrawn");
+});
+
+it("distinguishes a failed card comparison from a conflicting delivery field", () => {
+  const message = {content: [], details: {calls: []}, isError: false};
+  const expected = readDelivery(message);
+  for (const key of ["content", "details", "isError"]) {
+    const card = Object.defineProperty({...message}, key, {get() { throw Error("busy"); }});
+    const pending = readDelivery(card);
+    expect(compareDelivery(expected, pending)).toBe("unknown");
+    expect(compareDelivery(pending, pending)).toBe("unknown");
+    const other = key === "content" ? {...expected, details: {}} : {...expected, content: []};
+    expect(compareDelivery(other, pending)).toBe("withdrawn");
+  }
+});
 
 describe("codemode activity facts", () => {
   it("keeps supplied order and refuses malformed records without inventing zero calls", () => {
@@ -46,6 +73,52 @@ describe("codemode activity facts", () => {
     expect(facts.matched(facts.records![0]!)).toBeUndefined();
   });
 
+  it("authorizes a draft selection only through the live owner of the same evidence", () => {
+    const owner = new CodemodeFacts("p"), other = new CodemodeFacts("p");
+    for (const facts of [owner, other]) {
+      facts.start("p/1", "read", evidenceHandle());
+      facts.end("p/1", "read", evidenceHandle());
+      facts.observe(result([record("p/1", "ok")]), false);
+    }
+    const draft = owner.draftList(), row = draft.records![0]!;
+    expect(draft.verifiedRequest(row, other)).toBeUndefined();
+    expect(draft.matched(row, other)).toBeUndefined();
+    expect(owner.owns(draft.matched(row, owner)!)).toBe(true);
+    owner.withdrawTerminal("p/1");
+    expect(draft.matched(row, owner)).toBeUndefined();
+    expect(draft.verifiedRequest(row, owner)).toBe(owner.verifiedRequest(row));
+    draft.selectChild("p/1", {request: "unknown", result: "match"});
+    expect(draft.verifiedRequest(row, owner)).toBeUndefined();
+  });
+
+  it("releases held payloads on a proven loss, not on tentative correction or an unknown comparison", () => {
+    const released: object[] = [], facts = new CodemodeFacts("p", handle => released.push(handle));
+    const request = evidenceHandle(), terminal = evidenceHandle();
+    facts.start("p/1", "read", request); facts.end("p/1", "read", terminal);
+    facts.observe(result([record("p/1", "ok")]), false);
+    const row = facts.records![0]!, held = facts.matched(row)!;
+    const select = (request: "match" | "unmatched", result: "match" | "unknown") => {
+      const draft = facts.draftList();
+      draft.selectChild("p/1", {request, result});
+      return draft;
+    };
+    expect(facts.owns(held, select("unmatched", "match"))).toBe(false);
+    expect(facts.owns(held)).toBe(true);
+    facts.installChecks(select("match", "unknown"));
+    expect(facts.owns(held)).toBe(false);
+    expect(released).toEqual([]);
+    facts.installChecks(select("match", "match"));
+    expect(facts.owns(held)).toBe(true);
+    const stale = select("match", "match");
+    facts.restrict("p/1", {request: "unknown", result: "withdrawn"});
+    expect(released).toHaveLength(1); expect(released[0]).toBe(terminal);
+    facts.installChecks(stale);
+    expect(facts.owns(held)).toBe(false);
+    expect(facts.verifiedRequest(row)).toBe(request);
+    facts.dispose();
+    expect(released).toHaveLength(2); expect(released[1]).toBe(request);
+  });
+
   it("revokes existing body proof without losing the supplied records or final output", () => {
     const facts = new CodemodeFacts("p");
     facts.start("p/1", "read", evidenceHandle()); facts.end("p/1", "read", evidenceHandle());
@@ -66,9 +139,13 @@ describe("codemode activity facts", () => {
 
   it("accepts the native final snapshot after the public parent-end closes capture", () => {
     const facts = new CodemodeFacts("p"), start = evidenceHandle(), end = evidenceHandle();
-    facts.start("p/1", "read", start); facts.end("p/1", "read", end);
-    facts.observe(result([record("p/?")]), true);
+    facts.start("p/1", "read", start);
+    const progress = facts.draftList();
+    progress.observe(result([record("p/?")]), true);
+    facts.end("p/1", "read", end);
     facts.closeCapture();
+    facts.installList(progress);
+    expect(facts.start("p/2", "read", evidenceHandle())).toBe(false);
     facts.observe(result([record("p/1", "ok")]), false);
     expect(facts.matched(facts.records![0]!)).toMatchObject({ id: "p/1", name: "read", request: start, terminal: end });
     expect(facts.start("p/2", "read", evidenceHandle())).toBe(false);
@@ -93,7 +170,8 @@ describe("codemode activity facts", () => {
     const first = facts.matched(facts.records![0]!)!, second = facts.matched(facts.records![1]!)!, output = facts.output!;
     facts.observe({...result([record("p/2", "error")], [{type: "text", text: "CURRENT"}]), isError: true, durationMs: 42}, false);
 
-    expect(facts.faulted).toBe(false); expect(facts.owns(first)).toBe(false); expect(facts.owns(second)).toBe(true);
+    expect(facts.faulted).toBe(false); expect(facts.owns(first)).toBe(false); expect(facts.owns(second)).toBe(false);
+    expect(facts.matched(facts.records![0]!)).toBeUndefined();
     expect(facts.ownsOutput(output)).toBe(false); expect(facts.output?.content).toEqual([{type: "text", text: "CURRENT"}]);
     expect(facts.outcome).toEqual({isError: true, durationMs: 42}); expect(facts.retainedEvidence().size).toBe(2);
     expect(facts.start("p/3", "read", evidenceHandle())).toBe(false);
@@ -102,6 +180,36 @@ describe("codemode activity facts", () => {
     facts.observe(result([record("p/1", "ok"), record("p/2", "ok")]), false);
     expect(facts.matched(facts.records![0]!)).toBeUndefined();
     expect(facts.matched(facts.records![1]!)?.terminal).toBe(second.terminal);
+  });
+
+  it.each([true, false])("never reverses a resolved slot back to a placeholder (progress: %s)", partial => {
+    for (const name of ["read", "write"]) {
+      const facts = new CodemodeFacts("p");
+      for (const id of ["p/1", "p/2"]) {
+        facts.start(id, "read", evidenceHandle()); facts.end(id, "read", evidenceHandle());
+      }
+      facts.observe(result([record("p/1", "ok"), record("p/?", "cancelled", name)]), partial);
+      const old = facts.slotKey(facts.records![0]!);
+      facts.observe(result([record("p/?", "cancelled", name)]), false);
+      expect(facts.faulted).toBe(false);
+      expect(facts.slotKey(facts.records![0]!)).not.toBe(old);
+      facts.observe(result([record("p/1", "ok"), record("p/2", "ok")]), false);
+      expect(facts.matched(facts.records![0]!)).toBeUndefined();
+      expect(!!facts.matched(facts.records![1]!)).toBe(name === "read");
+    }
+  });
+
+  it("a final omission in a draft retires a resolved progress slot before the next delivery", () => {
+    const facts = new CodemodeFacts("p");
+    const both = result([record("p/1", "ok"), record("p/2", "ok")]);
+    facts.observe(both, true);
+    const [retired, sibling] = facts.records!.map(row => facts.slotKey(row));
+    const draft = facts.draftList();
+    draft.observe(result([record("p/2", "ok")]), false);
+    facts.withdrawMissing(draft);
+    facts.observe(both, false);
+    expect(facts.slotKey(facts.records![0]!)).not.toBe(retired);
+    expect(facts.slotKey(facts.records![1]!)).toBe(sibling);
   });
 
   it("cannot borrow a retired receipt after a final name change or use an old record as current", () => {

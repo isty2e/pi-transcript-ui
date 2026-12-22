@@ -1,3 +1,4 @@
+import { withPurpose } from "../fixtures/purpose.js";
 import { expect, it, vi } from "vitest";
 import { Container, Text, visibleWidth, stripTerminalSequences } from "@earendil-works/pi-tui";
 import { initTheme, ToolExecutionComponent, type ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -26,7 +27,7 @@ it.each([
   const dispose = attachTranscriptPresentation(root, { getTheme: () => ({ bold: (s) => `\x1b[1m${s}\x1b[22m`,
     fg: (kind, s) => kind === "error" ? `\x1b[31m${s}\x1b[39m` : s }),
     requestRender: vi.fn(), outputPad: () => outputPad, ...(grouped ? { grouping: relatedGroupingPolicy({ bash: "explore" }) } : {}),
-    displayLimits: { rowMaxWidth, commandMaxWidth: 240, intentMaxWidth: 20 }, resolveIntent: () => "테스트 환경과 실행 결과 확인" });
+    displayLimits: { rowMaxWidth, commandMaxWidth: 240, intentMaxWidth: 20 }, ...withPurpose("테스트 환경과 실행 결과 확인") });
   try {
     for (const width of widths) for (const [index, tool] of tools.entries()) {
       const lines = tool.render(width);

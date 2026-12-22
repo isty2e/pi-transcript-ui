@@ -38,18 +38,25 @@ export function* adjacentRuns<Key extends string, Item>(items: Iterable<Item>,
 }
 
 /** Resolve the entire replacement at once. A singleton has a choice but no header. */
-export function transferHeaders<Member extends {readonly expanded: boolean}, Header extends {readonly expanded: boolean}>(
-  runs: readonly {readonly members: readonly Member[]}[],
+export function transferHeaders<Member extends {readonly expanded: boolean; readonly choice: {pending: number; lastClose: number}},
+    Header extends {readonly expanded: boolean; readonly lastClose: number; readonly foldOrder?: number}>(
+  runs: readonly {readonly members: readonly Member[]; readonly prefix?: Header}[],
   prior: ReadonlyMap<Member, Header | null>,
 ) {
   const surviving = new Map<Header, number>();
   for (const header of prior.values()) if (header) surviving.set(header, (surviving.get(header) ?? 0) + 1);
 
-  return runs.map(({members}) => {
+  return runs.map(({members, prefix}) => {
     const from = new Set<Header>();
+    // A surviving header at an unchanged prefix already accounts for all of its members.
+    if (prefix) from.add(prefix);
     let exposed = false, added = false, inherited = 0;
-    if (members.length > 1) for (const member of members) {
+    let lastClose = prefix?.lastClose ?? 0, reveal = 0;
+    for (const member of members) {
       const old = prior.get(member);
+      lastClose = Math.max(lastClose, old?.lastClose ?? 0, member.choice.lastClose);
+      if (member.expanded) reveal = Math.max(reveal, member.choice.pending);
+      if (!prefix && members.length < 2) continue;
       if (old) { from.add(old); inherited++; }
       else if (old === null) exposed ||= member.expanded;
       else added ||= member.expanded;
@@ -57,9 +64,12 @@ export function transferHeaders<Member extends {readonly expanded: boolean}, Hea
 
     // A split transfers the choice, not the control, even if one side became a singleton.
     const only = from.size === 1 ? [...from][0] : undefined;
+    let foldOrder = reveal > lastClose ? reveal : 0;
+    for (const header of from) foldOrder = Math.max(foldOrder, header.foldOrder ?? 0);
     return {
-      expanded: exposed || (from.size ? [...from].some(header => header.expanded) : added),
-      predecessor: only && surviving.get(only) === inherited ? only : undefined,
+      lastClose, foldOrder,
+      expanded: reveal > lastClose || exposed || (from.size ? [...from].some(header => header.expanded) : added),
+      predecessor: only && (only === prefix || surviving.get(only) === inherited) ? only : undefined,
     };
   });
 }

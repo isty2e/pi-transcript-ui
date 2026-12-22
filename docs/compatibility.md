@@ -20,7 +20,7 @@ To run the Pi-Bolt tests locally, set `PI_TRANSCRIPT_UI_TEST_BOLT` to the absolu
 
 The SDK-based suites use matching versions of their Pi runtime dependencies, including core, AI and TUI, plus codemode and MCP where present. Vitest isolates test execution and binds this extension to the selected SDK/TUI. Compatibility hosts share a focused set of grouping, navigation, fullscreen input, transcript search and session/prompt checks. Unit, parser, detailed formatting and publication-workflow tests run only on the primary host.
 
-Test admission follows release capabilities: structured prompt sections from 0.86.0, native codemode from 0.99.0, recorded tool duration from 1.1.0 and trigger-object prompt hooks from 1.2.0. Only the representative hosts listed above are exercised. These tests do not establish complete interactive terminal sessions or compatibility with every release in those ranges.
+Test admission follows release capabilities: structured prompt sections from 0.86.0, native codemode from 0.99.0, recorded tool duration from 1.1.0, trigger-object prompt hooks from 1.2.0 and Markdown transformations for summaries from 1.5.1. Only the representative hosts listed above are exercised. These tests do not establish complete interactive terminal sessions or compatibility with every release in those ranges.
 
 [Codemode coverage](usage.md#codemode) includes real sandbox execution, partial updates, saved results and native expanded-body rendering. Separate layouts additionally use the primary host's native components and renderer dispatch, with terminal-only body association, original-parent fallback and native fullscreen disclosure. The extension does not add codemode to older hosts.
 
@@ -87,7 +87,9 @@ Built-in, custom and MCP tools can receive compact summaries. A matching name do
 
 Pi Transcript UI and renderer extensions such as Tool Views can be used separately. Expanding a verified tool call keeps the body and controls of the renderer Pi selects. A recorded exec child can use the selected renderer for its request and show the saved reply separately. If a Code renderer includes results in its Call component, separate Call and Script output can repeat that content. Choose **Tools & groups → Tool calls in Codemode → Original** to see the whole renderer as one card.
 
-A component whose structure cannot be safely adapted stays native; other compatible rows still work. This is separate from Pi selecting a renderer for a tool body. Transcript UI does not monitor arbitrary overrides of the live transcript structure or repair later replacements.
+A component whose structure cannot be safely adapted stays native; other compatible rows still work. This is separate from Pi selecting a renderer for a tool body. Transcript UI does not repair arbitrary overrides of the live transcript.
+
+If your extension changes a tool result or assistant reply, invalidate the affected card or reply and request a redraw. Transcript UI uses Pi’s updates to refresh summaries and groups. Opening a group or pressing **Ctrl+O** changes what’s visible; it doesn’t reload the session. If you edited stored records directly, reload the session.
 
 The tested host list does not guarantee compatibility with arbitrary renderer or compaction overrides, image environments or very large session histories.
 
@@ -124,6 +126,10 @@ Switching to Raw stops compact transformations; it does not remove width limits.
 ### A count or purpose is missing
 
 Purpose text is optional. Result counts require usable evidence from a finished call; an image, incomplete output or unsupported tool may have no count. Patch counts labeled `requested` describe the input and may appear before execution finishes. Missing counts do not mean zero. See [counts and status](usage.md#counts-and-status).
+
+### An expanded result differs from its summary
+
+On Pi 1.7.0, an extension can replace a result in `message_end` after Pi has updated the tool card. The summary and group use the saved result. For example, an edit can show `+3` while the expanded diff still shows two added lines. Closing and reopening the card doesn’t reload that diff. Reopening the session does. Extensions that need to change the displayed result can do so earlier, in `tool_result`.
 
 ### Settings cannot be loaded or saved
 

@@ -1,11 +1,10 @@
-import { Box, Container, MouseRegion, TruncatedText, stripTerminalSequences, visibleWidth,
-  type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { Box, Container, MouseRegion, TruncatedText, stripTerminalSequences, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { BlockBoundary, isNativeBlockSpacer, type BlockSpacing } from "../block-boundary.ts";
-import { captionText, paintCaption } from "../caption-text.ts";
+import { captionText } from "../caption-text.ts";
 import { bindSurface, guard, leaf, type Handler, type Surface } from "../transcript/pointer/target.ts";
 import { isRecord } from "../intent.ts";
 import type { NoticeHeading } from "./source.ts";
-import { fitNoticeTitle, type PaintNoticeTitle } from "./title.ts";
+import { noticeHeader, renderNoticeHeader, type Notice, type NoticeHeader, type PaintEntryTitle } from "./title.ts";
 
 interface NativeNoticeBody extends Component {
   readonly customComponent?: unknown;
@@ -15,45 +14,45 @@ interface NativeNoticeBody extends Component {
   setOutputPad?(padding: number): void;
 }
 
-interface RendererCaption {
+interface Caption {
   readonly region: MouseRegion;
   readonly line: TruncatedText;
-  readonly text: string;
+  readonly callback: Handler;
   readonly paddingX: number;
   readonly paddingY: number;
 }
 
-interface NoticeCard {
-  readonly caption?: RendererCaption;
-  readonly body: Component;
+interface Card {
+  readonly face: Component;
+  readonly caption?: Caption;
+  readonly title?: string;
 }
 
-function outputCard(body: Component | undefined): NoticeCard | undefined {
-  if (!(body instanceof MouseRegion)) return undefined;
+function outputCard(body: Component | undefined): Card | undefined {
+  if (!(body instanceof MouseRegion)) return;
   const box: unknown = Object.getOwnPropertyDescriptor(body, "child")?.value;
-  if (!(box instanceof Box)) return undefined;
+  if (!(box instanceof Box)) return;
   const paddingY: unknown = Object.getOwnPropertyDescriptor(box, "paddingY")?.value;
-  if (typeof paddingY !== "number" || !Number.isSafeInteger(paddingY) || paddingY < 1) return undefined;
-
-  try {
-    const children: unknown = box.children;
-    if (!Array.isArray(children) || children.length === 0) return undefined;
-
-    // Reuse only the renderer's own passive one-line component, not rendered terminal rows.
-    const [line] = children as unknown[];
-    const paddingX: unknown = Object.getOwnPropertyDescriptor(box, "paddingX")?.value;
-    if (children.length !== 1 || !(line instanceof TruncatedText) || line.render !== TruncatedText.prototype.render ||
-        Object.getOwnPropertyDescriptor(line, "paddingY")?.value !== 0 || Reflect.has(line, "handleMouse") ||
-        body.render !== MouseRegion.prototype.render || body.handleMouse !== MouseRegion.prototype.handleMouse ||
-        box.render !== Box.prototype.render || box.handleMouse !== Box.prototype.handleMouse ||
-        typeof paddingX !== "number" || !Number.isSafeInteger(paddingX) || paddingX < 0) return { body };
-
-    const text: unknown = Object.getOwnPropertyDescriptor(line, "text")?.value;
-    if (typeof text !== "string" || !stripTerminalSequences(text.split("\n", 1)[0]!).trim()) return { body };
-    return { body, caption: { region: body, line, text, paddingX, paddingY } };
-  } catch {
-    return undefined;
-  }
+  const paddingX: unknown = Object.getOwnPropertyDescriptor(box, "paddingX")?.value;
+  const callback = Object.getOwnPropertyDescriptor(body, "onMouse")?.value;
+  if (typeof paddingY !== "number" || !Number.isSafeInteger(paddingY) || paddingY < 1 ||
+      typeof paddingX !== "number" || !Number.isSafeInteger(paddingX) || paddingX < 0 ||
+      typeof callback !== "function" || body.render !== MouseRegion.prototype.render ||
+      body.handleMouse !== MouseRegion.prototype.handleMouse || box.render !== Box.prototype.render ||
+      box.handleMouse !== Box.prototype.handleMouse) return;
+  const children = box.children;
+  if (!Array.isArray(children) || !children.length) return;
+  const [line] = children;
+  if (children.length !== 1 || !(line instanceof TruncatedText)) return {face: line!};
+  if (line.render !== TruncatedText.prototype.render || Object.getOwnPropertyDescriptor(line, "paddingY")?.value !== 0 ||
+      Reflect.has(line, "handleMouse")) return;
+  const inset: unknown = Object.getOwnPropertyDescriptor(line, "paddingX")?.value;
+  if (typeof inset !== "number" || !Number.isSafeInteger(inset) || inset < 0) return;
+  const text: unknown = Object.getOwnPropertyDescriptor(line, "text")?.value;
+  if (typeof text !== "string") return;
+  const title = text.split("\n", 1)[0]!;
+  if (!stripTerminalSequences(title).trim()) return;
+  return {face: line, caption: {region: body, line, callback, paddingX: paddingX + inset, paddingY}, title};
 }
 
 function isNativeNotice(native: Component): native is NativeNoticeBody {
@@ -62,227 +61,292 @@ function isNativeNotice(native: Component): native is NativeNoticeBody {
     (native.setOutputPad === undefined || typeof native.setOutputPad === "function");
 }
 
+// Ask the mounted Pi implementation for its own key helpers and theme. Only
+// collect arguments here: Pi catches renderer errors and builds an error box.
+export function expandedEntryArguments(original: Component, entry: object, renderer: unknown): unknown[] | undefined {
+  const matches = (host: unknown, render: unknown): host is NativeNoticeBody =>
+    host instanceof Container && isNativeNotice(host) && typeof Reflect.get(host, "hasContent") === "function" &&
+    Reflect.get(host, "entry") === entry && Reflect.get(host, "renderer") === render;
+  if (!matches(original, renderer)) return;
+  const prototype = Reflect.getPrototypeOf(original);
+  const Host: unknown = prototype && Object.getOwnPropertyDescriptor(prototype, "constructor")?.value;
+  if (typeof Host !== "function" || Host.prototype !== prototype || original.constructor !== Host) return;
+
+  const calls: unknown[][] = [];
+  const observe = (...args: unknown[]) => {
+    if (args[0] === entry && isRecord(args[1]) && args[1].expanded === true) calls.push(args);
+  };
+  const sample: unknown = Reflect.construct(Host, [entry, observe, original.outputPad]);
+  if (sample === original || !matches(sample, observe) || Reflect.getPrototypeOf(sample) !== prototype) return;
+  sample.setExpanded(true);
+  return calls.length === 1 ? calls[0] : undefined;
+}
+
 const containerRender = Container.prototype.render;
 const containerMouse = Container.prototype.handleMouse;
 
 function separateNoticeBody(native: NativeNoticeBody): Component | undefined {
-  if (!(native instanceof Container) || native.render !== containerRender || native.handleMouse !== containerMouse) return undefined;
-
+  if (!(native instanceof Container) || native.render !== containerRender || native.handleMouse !== containerMouse) return;
   const children = native.children;
   const [outer, body] = children;
   return children.length === 2 && isNativeBlockSpacer(outer) && body === native.customComponent ? body : undefined;
 }
 
-function titleLine({title, status}: NoticeHeading, open: boolean, width: number, paint: PaintNoticeTitle): string {
-  const prefix = open ? "▾ " : "▸ ";
-  if (!status) return fitNoticeTitle({prefix, title}, width, paint);
-  const suffix = " — " + status;
-  const titleWidth = width - visibleWidth(suffix);
-  return titleWidth >= 4
-    ? fitNoticeTitle({prefix, title}, titleWidth, paint) + suffix
-    : fitNoticeTitle({prefix: prefix + status + " · ", title}, width, paint);
-}
-
 interface NoticeHost {
   isMounted(view: OrdinaryNoticeView): boolean;
+  observeHeading(): NoticeHeading | undefined | null;
   fullscreen(): object | undefined;
   blockSpacing(): BlockSpacing;
   outputPad(): number | undefined;
+  measuring(): boolean;
   requestRender(): void;
-  paintTitle: PaintNoticeTitle;
+  paintTitle: PaintEntryTitle;
 }
 
-export class OrdinaryNoticeView extends Container {
-  private nativeOnly = false;
-  private foldedText: string | undefined;
-  private caption: RendererCaption | undefined;
-  private closeHeading: NoticeHeading | undefined;
-  private showHeader = false;
-  private actionEpoch = 0;
-  private transition: {superseded: boolean} | undefined;
-  private displayedHeader: (() => Surface) | undefined;
-  private readonly header: MouseRegion;
+type Frame<Binding> = {readonly binding: Binding; readonly header: NoticeHeader; readonly lines: readonly string[]};
+
+/** Only a displayed layout can replace the header's action or Pi's child hit map. */
+export abstract class NoticeView<Binding> extends Container {
+  protected readonly header: MouseRegion;
+  protected displayed: Frame<Binding> | undefined;
   private readonly boundary: BlockBoundary;
 
-  static forNative(native: Component, heading: NoticeHeading | undefined, host: NoticeHost): OrdinaryNoticeView | undefined {
-    if (!isNativeNotice(native)) return undefined;
-
-    const body = separateNoticeBody(native), card = outputCard(body);
-    if (!card || (!heading && !card.caption && !native._expanded)) return undefined;
-    return new OrdinaryNoticeView(native, heading, host, card.body);
-  }
-
-  private constructor(private readonly native: NativeNoticeBody, private readonly heading: NoticeHeading | undefined,
-    private readonly host: NoticeHost, body: Component) {
+  constructor(spacing: () => BlockSpacing, private readonly paintTitle: PaintEntryTitle) {
     super();
-    this.boundary = new BlockBoundary(() => host.blockSpacing());
-    this.header = new MouseRegion({
-      render: width => this.renderHeader(width),
-      invalidate() {},
-    }, event => this.activateHeader(event));
-    bindSurface(this.header, () => this.displayedHeader?.() ?? (() => undefined));
-    bindSurface(this, (width, _height, capture) => {
-      const epoch = this.actionEpoch;
-      return capture.container(this, width, {capture: (child, _, height) =>
-        child === this.header ? undefined : guard(capture.component(child, width, height),
-          () => epoch === this.actionEpoch && this.host.isMounted(this))});
-    });
-    this.rebuild(body);
+    this.boundary = new BlockBoundary(spacing);
+    this.header = new MouseRegion({render: () => this.displayed?.lines ?? [], invalidate() {}}, event => this.activateHeader(event));
+    bindSurface(this.header, () => this.displayed ? this.headerActions(this.displayed) : () => undefined);
   }
 
-  private headerActions(caption: RendererCaption | undefined, expanded: boolean, epoch: number): Surface {
-    const desired = !!caption || !expanded;
-    const visible = () => epoch === this.actionEpoch && this.showHeader && this.host.isMounted(this) &&
-      this.caption?.region === caption?.region;
-    const fold = guard(leaf(this.header, event => {
-      if (event.type !== "click" || event.button !== "left") return;
-      this.applyFold(desired, "header", caption);
-      this.host.requestRender();
-      return {handled: true};
-    }, [this.header, epoch, caption?.region]), visible);
-    if (!caption || this.heading) return fold;
+  protected abstract foldCommand(display: Frame<Binding>): ((desired: boolean) => void) | undefined;
 
-    // The compact line is passive. Give the renderer its own callback, not
-    // a second descent into a possibly different card.
-    const {region, paddingY} = caption;
-    const callback = Reflect.get(region, "onMouse") as Handler;
-    const delegate = guard(leaf(region, callback, [region, callback, epoch]), () =>
-      visible() && this.native.customComponent === region && Reflect.get(region, "onMouse") === callback &&
-      outputCard(region)?.caption?.line === caption.line);
+  private resolveFold(display: Frame<Binding>): Handler | undefined {
+    const apply = this.foldCommand(display);
+    if (!apply) return;
+    return event => {
+      if (event.type !== "click" || event.button !== "left") return;
+      apply(!display.header.open);
+      return {handled: true};
+    };
+  }
+
+  protected headerActions(display: Frame<Binding>, path: readonly (object | number | undefined)[] = [this.header]): Surface {
+    return local => ({roles: [{component: this.header, local, path, valid: () => true,
+      resolve: () => this.resolveFold(display)}]});
+  }
+
+  protected activateHeader(event: TuiMouseEvent, display = this.displayed) {
+    if (display) return this.resolveFold(display)?.(event);
+  }
+
+  protected presentNotice(notice: Notice, width: number, padding: number | undefined,
+    body: readonly Component[], binding: Binding, measuring: boolean, separate = true): readonly string[] | undefined {
+    const header = noticeHeader(notice);
+    const display = header && {binding, header, lines: renderNoticeHeader(header, width, padding, this.paintTitle)};
+    const rows: Component[] = [];
+    if (display) rows.push(measuring ? {render: () => display.lines, invalidate() {}} : this.header);
+    if (!header || header.open) rows.push(...body);
+    const layout = separate ? this.boundary.before("start", rows) : rows;
+    if (measuring) {
+      const probe = new Container();
+      for (const row of layout) probe.addChild(row);
+      return probe.render(width);
+    }
+    this.displayed = display;
+    if (layout.length === this.children.length && layout.every((row, i) => this.children[i] === row)) return;
+    this.clear();
+    for (const row of layout) this.addChild(row);
+  }
+}
+
+interface NoticeBinding {
+  readonly body: Component | undefined;
+  readonly caption: Caption | undefined;
+  readonly epoch: number;
+}
+
+type Displayed = Frame<NoticeBinding>;
+
+interface Observation {
+  readonly notice: Notice;
+  readonly body: Component | undefined;
+  readonly caption: Caption | undefined;
+}
+
+// A passive TruncatedText is the supported folded face. A body may also be one
+// line long. Neither the text nor a renderer's response establishes its role.
+export function ordinaryNotice(requested: boolean, mounted: Notice["mounted"], heading: NoticeHeading | undefined,
+    line: string | undefined, close: string | undefined, paired: boolean): Notice {
+  if (mounted === "folded" && line && !heading)
+    return {role: "notice", requested, mounted, heading: {title: line}, control: "caption"};
+  const title = heading ?? (close && mounted === "body" ? {title: close} : undefined);
+  const button = mounted === "folded" || mounted === "body" && paired;
+  return {role: "notice", requested, mounted, heading: title, control: button && title ? "button" : undefined};
+}
+
+export function individualCommand(notice: Notice, desired: boolean, fullscreen: boolean) {
+  if (notice.mounted !== (desired ? "folded" : "body")) return;
+  if (notice.requested !== desired) return "assign";
+  if (desired && fullscreen) return "reopen";
+}
+
+export class OrdinaryNoticeView extends NoticeView<NoticeBinding> {
+  private epoch = 0;
+  private transition: {superseded: boolean} | undefined;
+  // An explicit native build can establish a face even without a reusable
+  // caption. Its evidence expires with that exact mounted content.
+  private assigned: {face: Component; mounted: "folded" | "body" | "unknown"; label?: string} | undefined;
+
+  static forNative(native: Component, host: NoticeHost): OrdinaryNoticeView | undefined {
+    if (!isNativeNotice(native)) return;
+    const card = outputCard(separateNoticeBody(native));
+    if (!card || !card.caption && !native._expanded && !host.observeHeading()) return;
+    return new OrdinaryNoticeView(native, host, card);
+  }
+
+  private constructor(private readonly native: NativeNoticeBody, private readonly host: NoticeHost, card: Card) {
+    super(host.blockSpacing, host.paintTitle);
+    if (!card.caption) this.assigned = {face: card.face, mounted: native._expanded ? "body" : "folded"};
+    bindSurface(this, (width, _height, capture) => {
+      const epoch = this.epoch;
+      return capture.container(this, width, {capture: (child, _, height) =>
+        child === this.header ? undefined : guard(capture.component(child, width, height), () =>
+          epoch === this.epoch && this.host.isMounted(this) && (this.observe().body ?? this.native) === child)});
+    });
+  }
+
+  private observe(): Observation {
+    const requested = this.native._expanded;
+    const body = separateNoticeBody(this.native);
+    const card = outputCard(body);
+    let heading: NoticeHeading | undefined | null;
+    try { heading = this.host.observeHeading(); }
+    catch { heading = null; }
+    const assigned = this.assigned?.face === (card?.face ?? body) ? this.assigned : undefined;
+    let mounted: Notice["mounted"] = this.native.customComponent === undefined ? "missing" : "unknown";
+    if (heading !== null && typeof requested === "boolean" && body && assigned?.mounted !== "unknown") {
+      if (card?.caption) mounted = "folded";
+      else if (assigned) mounted = assigned.mounted;
+      else if (card) mounted = "body";
+    }
+    const notice = ordinaryNotice(requested, mounted, heading ?? undefined, card?.title, assigned?.label, !!assigned);
+    return {notice, body, caption: card?.caption};
+  }
+
+  private recordBuild(mounted: "folded" | "body" | "unknown", label?: string): void {
+    const body = separateNoticeBody(this.native);
+    const card = outputCard(body);
+    this.assigned = body && (mounted !== "folded" || card && !card.caption)
+      ? {face: card?.face ?? body, mounted, ...(label && {label})} : undefined;
+  }
+
+  private current(display: Displayed): Observation | undefined {
+    if (this.transition || this.epoch !== display.binding.epoch || !this.host.isMounted(this)) return;
+    const now = this.observe(), header = noticeHeader(now.notice);
+    if (now.body !== display.binding.body || !header || header.open !== display.header.open || header.control !== display.header.control) return;
+    const prior = display.binding.caption;
+    if (prior && (now.caption?.region !== prior.region || now.caption.line !== prior.line || now.caption.callback !== prior.callback)) return;
+    return now;
+  }
+
+  protected override headerActions(display: Displayed): Surface {
+    const {binding: {caption, epoch}, header} = display;
+    const fold = super.headerActions(display, [this.header, display.binding.body, epoch]);
+    if (!caption || header.control !== "caption") return fold;
+    const {region, paddingY, callback} = caption;
+    const delegate = guard(leaf(region, callback, [region, callback, epoch]), () => !!this.current(display));
     return event => ({roles: [...(delegate({...event, y: paddingY, height: 2 * paddingY + 1})?.roles ?? []),
       ...(fold(event)?.roles ?? [])]});
   }
 
-  private renderHeader(width: number): readonly string[] {
-    const caption = this.caption, heading = this.heading ?? this.closeHeading;
-    const expanded = this.native._expanded, epoch = this.actionEpoch;
-    this.displayedHeader = () => this.headerActions(caption, expanded, epoch);
-    if (heading) return paintCaption(width, this.host.outputPad(),
-      columns => [titleLine(heading, !caption && this.native._expanded, columns, this.host.paintTitle)]);
-    return caption && width > 0 ? paintCaption(width, caption.paddingX, columns => caption.line.render(columns)) : [];
-  }
-
-  private activateHeader(event: TuiMouseEvent) {
-    if (this.transition || !this.showHeader || !this.host.isMounted(this)) return undefined;
-    const caption = this.caption;
-    if (caption && (!this.heading || !this.host.fullscreen())) {
-      const result = caption.region.handleMouse({ ...event, y: caption.paddingY, height: 2 * caption.paddingY + 1 });
-      if (result !== undefined) {
-        if (result.handled) this.host.requestRender();
-        return result;
+  protected override activateHeader(event: TuiMouseEvent) {
+    const display = this.displayed;
+    if (!display) return;
+    const {binding: {caption}, header} = display;
+    if (caption && (header.control === "caption" || !this.host.fullscreen())) {
+      if (!this.current(display)) return;
+      const response = caption.callback.call(caption.region, {...event, y: caption.paddingY, height: 2 * caption.paddingY + 1});
+      if (response?.handled || response?.capture || response?.focus) {
+        this.host.requestRender();
+        return response;
       }
     }
-    if (event.type !== "click" || event.button !== "left") return undefined;
-    this.applyFold(caption ? true : !this.native._expanded, "header", caption);
-    this.host.requestRender();
-    return { handled: true };
+    return super.activateHeader(event, display);
+  }
+
+  protected foldCommand(display: Displayed) {
+    const before = this.current(display);
+    if (!before) return;
+    return (desired: boolean) => {
+      this.applyFold(desired, before, display);
+      this.host.requestRender();
+    };
   }
 
   setExpanded(value: boolean): void {
-    this.applyFold(value, "bulk");
+    if (this.host.isMounted(this)) this.applyFold(value, this.observe());
   }
 
-  private applyFold(value: boolean, origin: "bulk" | "header", caption?: RendererCaption): void {
+  private applyFold(value: boolean, before: Observation, display?: Displayed): void {
     const screen = this.host.fullscreen();
-    if (screen && !this.host.isMounted(this)) return;
-    const currentCaption = () => outputCard(separateNoticeBody(this.native))?.caption;
-    const changed = this.native._expanded !== value;
-    const fullscreenHeader = screen !== undefined && origin === "header";
-    const reopen = fullscreenHeader && value && !changed && caption !== undefined;
-    if (fullscreenHeader) {
-      // A declining delegate may already have exposed the body in the same region.
-      const before = currentCaption();
-      if (caption && (before?.region !== caption.region || before.text !== caption.text)) return;
-      if (!value && before && before.text === this.foldedText) return;
-      if (!changed && !reopen) return;
-    }
+    const effect = display ? individualCommand(before.notice, value, !!screen) : "assign";
+    if (!effect) return;
 
-    // Even a bulk command that Pi ignores supersedes an in-flight reopen.
     const parent = this.transition;
     if (parent) parent.superseded = true;
-    if (!changed && !reopen) {
-      this.native.setExpanded(value);
-      if (!parent) this.rebuild();
-      return;
-    }
-
-    // The last visible line can be a body the renderer opened locally, not the folded reference.
-    const foldedText = screen ? this.foldedText : value ? currentCaption()?.text : undefined;
-    const hadCard = this.native.customComponent !== undefined;
     const command = {superseded: false};
     this.transition = command;
-    const current = (requested: boolean) => !command.superseded && this.native._expanded === requested &&
-      this.host.fullscreen() === screen && this.host.isMounted(this);
-    this.actionEpoch++;
-    this.closeHeading = undefined;
+    const current = () => !command.superseded && this.host.fullscreen() === screen && this.host.isMounted(this);
+    const changed = before.notice.requested !== value || effect === "reopen";
+    if (changed) {
+      this.epoch++;
+      this.assigned = undefined;
+    }
     try {
-      // Pi ignores a repeated true. Keep the original caption across this private close.
-      if (reopen) {
+      if (effect === "reopen") {
         this.native.setExpanded(false);
-        if (!current(false)) return;
+        if (!current() || this.observe().notice.requested) return;
       }
       this.native.setExpanded(value);
-      if (!value || !hadCard || !current(true)) return;
-
-      const missing = this.native.customComponent === undefined;
-      if (missing || (foldedText !== undefined && currentCaption()?.text === foldedText)) {
-        // Pi-Bolt can keep an immediately supplied folded card without another build.
-        if (missing || !screen) {
-          this.native.setExpanded(false);
-          if (!current(false)) return;
-        }
-        this.nativeOnly = true;
-      } else if (origin === "header") {
-        this.closeHeading = this.heading ?? (caption && {title: captionText(caption.text.split("\n", 1)[0]!).trim()});
+      if (!changed || !current()) return;
+      const after = this.observe();
+      if (after.notice.requested !== value) return;
+      if (!value) this.recordBuild("folded");
+      else if (before.body && (after.notice.mounted === "missing" || after.notice.mounted === "folded")) {
+        if (after.notice.mounted === "missing" || !screen) this.native.setExpanded(false);
+        if (current()) this.recordBuild("unknown");
+      } else if (display || before.notice.control === "button" && !before.caption) {
+        this.recordBuild("body", display?.header.control === "caption" ? captionText(display.header.title).trim() : undefined);
       }
     } finally {
       this.transition = parent;
-      if (!parent) this.rebuild(separateNoticeBody(this.native), !this.native._expanded);
     }
   }
 
   setOutputPad(padding: number): void {
     this.native.setOutputPad?.(padding);
-    this.rebuild();
+    this.afterRefresh();
   }
 
   override invalidate(): void {
     this.native.invalidate();
-    this.rebuild();
+    this.afterRefresh();
+  }
+
+  private afterRefresh(): void {
+    if (this.assigned) this.recordBuild(this.assigned.mounted, this.assigned.label);
   }
 
   override render(width: number): readonly string[] {
     if (this.transition) return [];
+    const measuring = this.host.measuring();
     const padding = this.host.outputPad();
-    // Some Pi hosts only forward the setting to specific native classes during a stream.
-    if (typeof padding === "number" && typeof this.native.outputPad === "number" && padding !== this.native.outputPad &&
+    if (!measuring && typeof padding === "number" && typeof this.native.outputPad === "number" && padding !== this.native.outputPad &&
         this.native.setOutputPad && this.host.isMounted(this)) this.setOutputPad(padding);
-    else this.rebuild();
-    return super.render(width);
-  }
-
-  private rebuild(body = separateNoticeBody(this.native), foldedByHost = false): void {
-    if (this.transition) return;
-    const card = outputCard(body);
-    const openedHere = body !== undefined && this.closeHeading !== undefined && this.native._expanded;
-    // A body opened by this header does not need the folded card's shape.
-    if (!card && !openedHere) this.nativeOnly = true;
-    const supplied = this.nativeOnly ? undefined : card?.caption;
-    if (supplied && (foldedByHost || (this.foldedText === undefined && !this.native._expanded)))
-      this.foldedText = supplied.text;
-    // A renderer can open a different one-line body or fold itself while Pi still requests expansion.
-    this.caption = supplied?.text === this.foldedText ? supplied : undefined;
-    if (!openedHere || this.nativeOnly || this.caption) this.closeHeading = undefined;
-    const sourceHeader = !this.nativeOnly && !supplied && this.foldedText === undefined && this.heading !== undefined;
-    this.showHeader = this.caption !== undefined || sourceHeader || this.closeHeading !== undefined;
-    if (!this.showHeader) this.displayedHeader = undefined;
-
-    const rows: Component[] = this.showHeader ? [this.header] : [];
-    if (!this.caption && (!sourceHeader || this.native._expanded)) rows.push(body ?? this.native);
-    const presentation = body ? this.boundary.before("start", rows) : rows;
-    if (presentation.length === this.children.length && presentation.every((row, i) => this.children[i] === row)) return;
-
-    this.clear();
-    for (const row of presentation) this.addChild(row);
+    if (this.transition) return [];
+    const {notice, caption, body} = this.observe();
+    const inset = notice.control === "caption" ? caption?.paddingX : padding;
+    return this.presentNotice(notice, width, inset, [body ?? this.native],
+      {body, caption, epoch: this.epoch}, measuring, !!body) ?? super.render(width);
   }
 }

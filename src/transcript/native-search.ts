@@ -59,10 +59,17 @@ function supportsSearch(index: object, lookup: Search) {
   return true;
 }
 
+function observeSelection(search: Record<string, unknown>) {
+  const {selectionMode: mode, selectedIndex: index, selectedKey: key} = search;
+  if (mode !== "query" && mode !== "retain" && mode !== "previous" && mode !== "next") return;
+  if (typeof index !== "number" || !Number.isInteger(index) || key !== undefined && typeof key !== "string") return;
+  return {mode, index, key};
+}
+
 // Native lookup chooses the first occurrence at this key, even if several hits
 // share a grapheme. The no-key fallback uses the old ordinal.
-function sameFirstHit(matches: SearchResult["matches"], index: unknown, key: unknown) {
-  if (typeof index !== "number" || !Number.isInteger(index) || !key) return false;
+function sameFirstHit(matches: SearchResult["matches"], index: number, key: string | undefined) {
+  if (!key) return false;
   const cells = matches[index]?.segments, first = cells?.[0], last = cells?.at(-1);
   if (!first || !last || key !== [first.row, first.startCol, last.row, last.endCol].join(":")) return false;
   if (index === 0) return true;
@@ -112,29 +119,32 @@ export function observeSearch(screen: { readonly activeSearch?: unknown; readonl
       if (!handover || screen.stopped || search.index !== index || index.search !== lookupNative) return;
 
       // A cold refresh can move a later occurrence in the same grapheme to the first.
-      if (search.selectionMode !== "query" && typeof search.query === "string" && search.query.trim() &&
-          search.selectedKey && Array.isArray(search.matches) &&
-          !sameFirstHit(search.matches, search.selectedIndex, search.selectedKey)) accelerated.restore(original);
-    }
-
-    function prepareSelection(matches: SearchResult["matches"]) {
-      const mode = search.selectionMode;
-      if (Object.getOwnPropertyDescriptor(search, "selectedKey")?.writable &&
-          (mode === "query" || (mode === "retain" || mode === "previous" || mode === "next") &&
-            sameFirstHit(matches, search.selectedIndex, search.selectedKey))) search.selectedKey = undefined;
+      const selection = observeSelection(search), published = accelerated.publication();
+      const query = search.query;
+      if (selection && selection.mode !== "query" && selection.key && typeof query === "string" && query.trim() &&
+          published && !sameFirstHit(published.matches, selection.index, selection.key))
+        original(published.lines, published.query);
     }
 
     function lookup(this: object, lines: readonly string[], query: string): SearchResult {
       if (this !== index || active?.detach !== detach) return lookupNative.call(this, lines, query);
+      let result: SearchResult | undefined;
       try {
-        if (screen.activeSearch === search && search.index === index && index.search === lookup &&
-            Object.getPrototypeOf(index).search === lookupNative && available())
-          return accelerated.search(lines, query, prepareSelection);
+        const selection = observeSelection(search);
+        if (selection && screen.activeSearch === search && search.index === index && index.search === lookup &&
+            Object.getPrototypeOf(index).search === lookupNative && available()) {
+          result = accelerated.search(lines, query);
+          if (result.changed && Object.getOwnPropertyDescriptor(search, "selectedKey")?.writable &&
+              (selection.mode === "query" || sameFirstHit(result.matches, selection.index, selection.key)))
+            search.selectedKey = undefined;
+          return result;
+        }
       } catch (error) { reportSafely(() => report(error)); }
 
       detach(false);
-      const { matches } = original(lines, query);
-      return { matches, changed: accelerated.changedSincePublication(lines, query) };
+      const changed = result?.changed ?? accelerated.changedSincePublication(lines, query);
+      const {matches} = original(lines, query);
+      return {matches, changed};
     }
     owner.install("search", lookup);
     active = { search, detach };

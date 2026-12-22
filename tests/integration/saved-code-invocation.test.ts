@@ -6,95 +6,13 @@ import { readFile, writeFile } from "node:fs/promises";
 import { getPackageDir, initTheme, ToolExecutionComponent, type ExtensionFactory, type MessageEndEventResult,
   type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
 import { MouseRegion, Text, getCapabilities, setCapabilities, stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
+import { CodemodeRuntime } from "../../src/codemode/pi.js";
 import { png } from "../fixtures/png.js";
-import { compactionFixture, usage } from "./fixtures/compaction.js";
+import { click, code, declaration, fixtureTool, kittyFrame, openItems, receipt, savedCodeFixture, text,
+  type HostFixture } from "./fixtures/saved-code.js";
 
-function savedCodeFixture(options: Parameters<typeof compactionFixture>[0]) {
-  return compactionFixture({codeLayout: "items", showCodeSections: true, ...options});
-}
-
-const code = 'text("USER SOURCE");';
-const text = (value: string) => ({type: "text" as const, text: value});
 const image = png();
 const imageReference = {contentIndex: 1, imageIndex: 0};
-
-function declaration(id: string, name = "exec", args: Record<string, string | boolean | null> = {code}) {
-  return {role: "assistant" as const, api: "openai-codex-responses" as const, provider: "openai-codex",
-    model: "fixture", usage: usage(), stopReason: "toolUse" as const, timestamp: 1,
-    content: [{type: "toolCall" as const, id, name, arguments: args}]};
-}
-
-function receipt(id = "call", toolName = "exec") {
-  return {role: "toolResult" as const, toolCallId: id, toolName, timestamp: 2, isError: false,
-    content: [text("OK"), text("INDEPENDENT SCRIPT PRINT")],
-    details: {codeMode: true, cellId: "cell", status: "result", statusPrefix: false, traces: [
-      {id: "trace-one", name: "script_alias", status: "done", nativeCallIds: [id + "/1"], input: {value: "reported"},
-        result: {content: [text("SAVED CHILD ONLY")], details: {notForRenderer: true}}},
-      {id: "trace-two", name: "fixture_fail", status: "error", nativeCallIds: [id + "/2"], input: {},
-        error: "CAUGHT CHILD FAILURE"},
-    ]},
-    nestedCalls: {complete: false, calls: [
-      {id: id + "/1", name: "fixture_read", status: "ok" as const, argumentsBytes: 5000, durationMs: 200},
-      {id: id + "/2", name: "fixture_fail", status: "error" as const, arguments: {}},
-    ]}};
-}
-
-const fixtureTool = (name = "exec", callbacks = {call: vi.fn(), result: vi.fn()}): ExtensionFactory => pi => {
-  pi.registerTool({
-    name, label: "Fixture code tool", description: "JavaScript computation/tool calls; source ONLY, NO JSON/fences",
-    parameters: {type: "object", properties: { code: {type: "string"} }},
-    execute: async () => { throw new Error("Rendering must not execute a tool"); },
-    renderCall(_args, _theme, ctx) {
-      callbacks.call(ctx.state);
-      if (ctx.state.showSource) return new Text("SOURCE CONTROL\n" + code, 0, 0);
-      return new MouseRegion(new Text("SOURCE CONTROL", 0, 0), event => {
-        if (event.type !== "click") return undefined;
-        ctx.state.showSource = true;
-        ctx.invalidate();
-        return {handled: true};
-      });
-    },
-    renderResult(_result, _options, _theme, ctx) {
-      callbacks.result(ctx.state);
-      return new Text("PROVIDER AGGREGATE RESULT", 0, 0);
-    },
-  });
-};
-
-function click(component: Component, label: string, width = 100) {
-  const lines = component.render(width).map(stripTerminalSequences);
-  const y = lines.findIndex(line => line.includes(label));
-  expect(y, lines.join("\n")).toBeGreaterThanOrEqual(0);
-  expect(component.handleMouse?.({
-    type: "click", button: "left", x: 2, y, width, height: lines.length,
-    screenX: 2, screenY: y, shift: false, ctrl: false, alt: false,
-  })).toMatchObject({handled: true});
-}
-
-function openItems(h: Awaited<ReturnType<typeof compactionFixture>>, ...labels: string[]) {
-  for (const label of labels) {
-    h.render();
-    const scope = h.mode.chatContainer.children.find(child => child.render(100).some(line =>
-      /[▸▾] (?:Ran code|Run code|Yielded)/.test(stripTerminalSequences(line))))!;
-    click(scope, label);
-  }
-}
-
-type HostFixture = Awaited<ReturnType<typeof compactionFixture>>;
-
-function kittyFrame(h: HostFixture) {
-  const lines = h.mode.chatContainer.render(100);
-  const images: string[] = [];
-  let payload = "";
-  for (const chunk of lines.join("").matchAll(/\x1b_G([^;\x1b]+);([A-Za-z0-9+/=]+)\x1b\\/g)) {
-    payload += chunk[2];
-    if (chunk[1]!.split(",").includes("m=1")) continue;
-    images.push(payload);
-    payload = "";
-  }
-  expect(payload).toBe("");
-  return {text: lines.map(stripTerminalSequences).join("\n"), images};
-}
 
 async function runCode(h: HostFixture, call: Omit<ReturnType<typeof declaration>, "stopReason"> &
   {stopReason: "toolUse" | "length"}, folded = false) {
@@ -435,6 +353,59 @@ it.each(["flat", "items"] as const)("keeps an exec with no surviving request or 
   expect(h.render()).not.toContain("Ran code (0.1s)");
 });
 
+it.each(["related", "same-operation"] as const)("groups all 74 saved edits with only seven retained requests (%s)", async groupingStyle => {
+  const h = await savedCodeFixture({codeLayout: "flat", groupingStyle, showCodeSections: false,
+    extraTools: ["exec"], beforeProduct: [fixtureTool()]});
+  const name = "apply_patch";
+  h.manager.appendMessage({role: "system", content: "", timestamp: 0, toolsAdded: [{name, description: "Patch files",
+    parameters: {type: "object", properties: {input: {type: "string"}}, required: ["input"]}}]});
+  h.manager.appendMessage(declaration("call"));
+  const retained = new Set([0, 1, 2, 15, 32, 52, 53]);
+  const calls = Array.from({length: 74}, (_, i) => ({
+    id: "call/" + (i + 1), name, status: "ok" as const,
+    ...(retained.has(i) ? {arguments: {input: `*** Begin Patch\n*** Update File: f${i}.txt\n@@\n-old\n+new\n*** End Patch`}}
+      : {argumentsBytes: 9000}),
+  }));
+  const saved = receipt();
+  const traces = calls.map(({id}) => ({id, name, status: "done", nativeCallIds: [id], result: {content: [text("OK")]}}));
+  h.manager.appendMessage({...saved, details: {...saved.details, traces}, nestedCalls: {complete: false, calls}});
+  h.draw();
+  const edits = () => h.lines().map(line => line.trim()).filter(line => line.includes("Edited") || line.includes(name));
+  expect(edits()).toEqual(["▸ Edited (74 calls)"]);
+  click(h.mode.chatContainer, "▸ Edited (74 calls)");
+  expect(edits()).toEqual(["▾ Edited (74 calls)", ...calls.map((_, i) =>
+    retained.has(i) ? `▸ Edited f${i}.txt (requested +1 -1)` : "▸ Edited file")]);
+});
+
+it.each(["flat", "items"] as const)("refreshes a restored command outcome even when the saved text stays the same (%s)", async codeLayout => {
+  const name = "exec_command";
+  const parameters = {type: "object" as const, properties: {cmd: {type: "string" as const}}, required: ["cmd"]};
+  const h = await savedCodeFixture({codeLayout, groupingStyle: "none", showCodeSections: false,
+    extraTools: ["exec"], beforeProduct: [fixtureTool()]});
+  h.manager.appendMessage({role: "system", content: "", timestamp: 0, toolsAdded: [{name, description: "Run", parameters}]});
+  h.manager.appendMessage(declaration("call"));
+  const saved = receipt();
+  const call = {id: "call/1", name, status: "ok" as const, arguments: {cmd: "echo hello"}};
+  const details = {output: "hello", exit_code: 0, wall_time_seconds: 1};
+  const trace = {id: "trace-1", name, status: "done", nativeCallIds: [call.id], result: {content: [text("hello")], details}};
+  h.manager.appendMessage({...saved, details: {...saved.details, traces: [trace]}, nestedCalls: {complete: true, calls: [call]}});
+  h.draw();
+  if (codeLayout === "items") click(h.mode.chatContainer, "▸ Ran code");
+  expect(h.render()).toContain("echo hello");
+  details.exit_code = 7;
+  h.mode.chatContainer.invalidate();
+  expect(h.render()).toContain("exit 7");
+  details.exit_code = 0;
+  h.mode.chatContainer.invalidate();
+  expect(h.render()).not.toContain("exit 7");
+
+  trace.result.content.length = 0; details.exit_code = 1;
+  h.mode.chatContainer.invalidate();
+  if (codeLayout === "items") openItems(h, "echo hello");
+  else click(h.mode.chatContainer, "echo hello");
+  expect(h.render()).toMatch(/echo hello \(exit 1\)[\s\S]*Recorded tool status: ok/);
+});
+
 it.each(["flat", "items"] as const)("groups all five historical launches after Pi omitted two requests (%s)", async codeLayout => {
   const name = "exec_command", parameters = {type: "object" as const, properties: {cmd: {type: "string" as const}}, required: ["cmd"]};
   const execute = vi.fn(() => { throw new Error("Rendering must not execute a command"); });
@@ -539,8 +510,8 @@ it.each([
   expectRows(initial);
 });
 
-it.each(["retained request", "unknown schema", "omitted arguments"] as const)("requires retained arguments and their schema for a requested diff: %s", async source => {
-  const h = await savedCodeFixture({extraTools: ["exec"], beforeProduct: [fixtureTool()]});
+async function savedPatch(source: "retained request" | "unknown schema" | "omitted arguments", codeLayout: "items" | "flat" = "items") {
+  const h = await savedCodeFixture({codeLayout, extraTools: ["exec"], beforeProduct: [fixtureTool()]});
   const input = "*** Begin Patch\n*** Update File: example.txt\n@@\n-old line\n+new \x1b[31mline\x1b[0m\n*** End Patch";
   const saved = receipt();
   if (source !== "unknown schema") h.manager.appendMessage({role: "system", content: "", timestamp: 0,
@@ -556,16 +527,56 @@ it.each(["retained request", "unknown schema", "omitted arguments"] as const)("r
     nestedCalls: {complete: source !== "omitted arguments", calls: [{id: "call/1", name: "apply_patch", status: "ok",
       ...(source === "omitted arguments" ? {argumentsBytes: 9_000} : {arguments: {input}})}]},
   });
+  return h;
+}
+
+it.each(["items", "flat"] as const)("checks a recorded patch independently when the whole request cannot be copied (%s)", async layout => {
+  const h = await savedPatch("retained request", layout);
+  const entry = h.manager.getBranch().find(row => row.type === "message" && row.message.role === "toolResult");
+  if (entry?.type !== "message" || entry.message.role !== "toolResult") throw Error("Expected a saved patch");
+  const args = entry.message.nestedCalls!.calls[0]!.arguments as {input: string; extra?: unknown};
+  args.extra = Array.from({length: 18}).reduce<object>(value => [value], {});
+  h.draw(); h.mode.setToolsExpanded(true);
+  const before = h.render();
+  expect(before).toContain("-old line");
+  args.input = args.input.replace("old line", "CORRECTED");
+  h.mode.chatContainer.invalidate();
+  const after = h.render();
+  expect(after).not.toContain("-old line");
+  expect(after).toContain("Saved preview");
+  expect(after).toContain("OK");
+  expect(after).toContain("-CORRECTED");
+});
+
+it.each(["items", "flat"] as const)("restyles the requested diff above a saved preview at the same width in %s", async layout => {
+  const h = await savedPatch("retained request", layout);
+  h.draw(); h.mode.setToolsExpanded(true);
+  const line = () => h.mode.chatContainer.render(100).find(row => row.includes("+new "));
+  const dark = line();
+  expect(dark).toBeDefined();
+  expect(h.render()).toContain("Saved preview");
+  try {
+    initTheme("light", false);
+    const first = line();
+    h.mode.ui.invalidate();
+    expect(first).toEqual(line());
+    expect(first).toBeDefined();
+    expect(first).not.toEqual(dark);
+  } finally { initTheme("dark", false); }
+});
+
+it.each(["retained request", "unknown schema", "omitted arguments"] as const)("requires retained arguments and their schema for a requested diff: %s", async source => {
+  const h = await savedPatch(source);
   h.draw(); openItems(h, "▸ Ran code");
   expect(h.render()).not.toContain("-old line");
-  openItems(h, source === "retained request" ? "▸ Edited example.txt" : "▸ apply_patch");
+  openItems(h, source === "retained request" ? "▸ Edited example.txt" : source === "omitted arguments" ? "▸ Edited file" : "▸ apply_patch");
   if (source === "retained request") {
-    expect(h.lines()).toEqual(expect.arrayContaining(["Requested patch", "Update example.txt", "@@", "-old line", "+new line", "OK"]));
+    expect(h.lines()).toEqual(expect.arrayContaining(["Requested changes", "Update example.txt", "@@", "-old line", "+new line", "OK"]));
     expect(h.render().indexOf("-old line")).toBeLessThan(h.render().indexOf("Saved preview"));
   } else {
     expect(h.render()).toContain("Saved preview");
     expect(h.lines()).not.toContain("-old line");
-    expect(h.render()).not.toContain("Requested patch");
+    expect(h.render()).not.toContain("Requested changes");
     if (source === "omitted arguments") {
       expect(h.render()).toContain("Reported input:");
       expect(h.lines().map(line => line.trim())).toEqual(expect.arrayContaining(["│ -old line", "│ [value truncated]"]));
@@ -602,6 +613,29 @@ it("keeps ordinary compound tools, mismatched continuations and ambiguous/uncove
   h.draw(); h.mode.setToolsExpanded(true);
   expect(h.render()).not.toMatch(/Ran code|Saved preview|Script output/);
   expect(h.render().match(/PROVIDER AGGREGATE RESULT/g)).toHaveLength(records.length);
+});
+
+it.each(["items", "flat"] as const)("replays a rejected request beside omitted arguments and an expired trace (%s)", async codeLayout => {
+  const h = await savedCodeFixture({codeLayout, showCodeSections: false, extraTools: ["exec"], beforeProduct: [fixtureTool()]});
+  h.manager.appendMessage(declaration("call"));
+  const saved = receipt();
+  const calls = [
+    {id: "call/1", name: "write", status: "ok" as const, argumentsBytes: 9100},
+    {id: "call/2", name: "read", status: "error" as const, arguments: {}},
+    {id: "call/3", name: "read", status: "ok" as const, arguments: {path: "a.txt"}},
+  ];
+  Object.assign(calls[1]!, {arguments: "b.txt"});
+  const details = {...saved.details, droppedTraceCount: 0, traces: [
+    {...saved.details.traces[0]!, name: "write"}, {...saved.details.traces[1]!, name: "read"},
+    {id: "third", name: "read", status: "done", nativeCallIds: ["call/3"], result: {content: [text("GOOD SIBLING")]}},
+  ]};
+  h.manager.appendMessage({...saved, nestedCalls: {complete: false, calls}, details});
+  h.draw();
+  const expected = codeLayout === "items" ? "1 read, 2 other recorded calls" : "Read a.txt";
+  expect(h.render()).toContain(expected);
+  details.traces.shift();
+  details.droppedTraceCount = 1;
+  expect(h.render()).toContain(expected);
 });
 
 it("keeps missing, empty and incomplete activity distinct, including after a later wait", async () => {
@@ -754,12 +788,11 @@ it("groups programs with omitted and Pi-stripped optional cell IDs on the first 
   expect(h.render()).toContain("Ran 2 scripts");
 });
 
-it("reuses an admitted program across redraws but rechecks changed controls and declarations", async () => {
+it("checks mounted controls directly and refreshes declarations on branch reload", async () => {
   const name = "run_cell";
   const h = await savedCodeFixture({codeLayout: "flat", extraTools: [name], beforeProduct: [fixtureTool(name)]});
   let type = "string";
-  const inspect = vi.fn(() => type);
-  const properties = {code: {get type() { return inspect(); }}, dry_run: {type: "boolean"}, note: {type: "string"}};
+  const properties = {code: {get type() { return type; }}, dry_run: {type: "boolean"}, note: {type: "string"}};
   const parameters = {type: "object", required: ["code"], properties};
   h.manager.appendMessage({role: "system", content: "", timestamp: 0, toolsAdded: [{name, description: "Run", parameters}]});
   h.manager.appendMessage(declaration("call", name));
@@ -771,39 +804,38 @@ it("reuses an admitted program across redraws but rechecks changed controls and 
   const args: Record<string, unknown> = {code, extra: {note: "opaque"}};
   card.updateArgs(args);
   expect(h.render()).toContain("SAVED CHILD ONLY");
-  expect(inspect).toHaveBeenCalled();
-  inspect.mockClear();
   args.extra = {note: "changed"};
+  card.updateArgs(args);
   expect(h.lines(77).join("\n")).toContain("SAVED CHILD ONLY");
-  expect(inspect).not.toHaveBeenCalled();
 
   args.note = null;
+  card.updateArgs(args);
   expect(h.render()).toContain("SAVED CHILD ONLY");
-  inspect.mockClear();
-  expect(h.lines(77).join("\n")).toContain("SAVED CHILD ONLY");
-  expect(inspect).not.toHaveBeenCalled();
   args.dry_run = true;
+  card.updateArgs(args);
   expect(h.render()).toContain("PROVIDER AGGREGATE RESULT");
   delete args.dry_run;
+  card.updateArgs(args);
   expect(h.render()).toContain("SAVED CHILD ONLY");
   args.code = "different";
+  card.updateArgs(args);
   expect(h.render()).toContain("PROVIDER AGGREGATE RESULT");
   args.code = code;
+  card.updateArgs(args);
   expect(h.render()).toContain("SAVED CHILD ONLY");
   args.cell_id = "different";
+  card.updateArgs(args);
   expect(h.render()).toContain("PROVIDER AGGREGATE RESULT");
   delete args.cell_id;
+  card.updateArgs(args);
   expect(h.render()).toContain("SAVED CHILD ONLY");
 
   delete args.note;
   Object.defineProperty(args, "cell_id", {value: "different", configurable: true});
+  card.updateArgs(args);
   expect(h.render()).toContain("PROVIDER AGGREGATE RESULT");
   delete args.cell_id;
-  expect(h.render()).toContain("SAVED CHILD ONLY");
-
-  Object.defineProperty(args, "extra", {get() { throw new Error("unreadable"); }});
-  expect(h.render()).toContain("PROVIDER AGGREGATE RESULT");
-  delete args.extra;
+  card.updateArgs(args);
   expect(h.render()).toContain("SAVED CHILD ONLY");
 
   const leaf = h.manager.getLeafId();
@@ -811,45 +843,14 @@ it("reuses an admitted program across redraws but rechecks changed controls and 
   type = "number";
   await refresh();
   expect(h.render()).toContain("PROVIDER AGGREGATE RESULT");
+  expect(h.lines(77).join("\n")).toContain("PROVIDER AGGREGATE RESULT");
   type = "string";
   await refresh();
   expect(h.render()).toContain("SAVED CHILD ONLY");
+  expect(h.lines(77).join("\n")).toContain("SAVED CHILD ONLY");
 });
 
-it("withdraws only the saved card whose mounted arguments become unreadable and recovers it", async () => {
-  const name = "run_cell";
-  const h = await savedCodeFixture({codeLayout: "flat", groupingStyle: "none", extraTools: [name], beforeProduct: [fixtureTool(name)]});
-  const parameters = {type: "object", properties: {code: {type: "string"}}, required: ["code"]};
-  h.manager.appendMessage({role: "system", content: "", timestamp: 0, toolsAdded: [{name, description: "Run", parameters}]});
-  for (const id of ["first", "second"]) {
-    h.manager.appendMessage(declaration(id, name));
-    h.manager.appendMessage(receipt(id, name));
-  }
-  h.draw();
-  h.mode.setToolsExpanded(true);
-
-  const card = h.mode.chatContainer.children.find((item): item is ToolExecutionComponent => item instanceof ToolExecutionComponent)!;
-  let mode: "original" | "unreadable" | "different" = "original";
-  card.updateArgs(new Proxy({code}, {
-    getOwnPropertyDescriptor(target, key) {
-      if (key === "code" && mode === "unreadable") throw new Error("unreadable");
-      return Reflect.getOwnPropertyDescriptor(target, key);
-    },
-    get(target, key) {
-      return key === "code" && mode === "different" ? "different" : Reflect.get(target, key);
-    },
-  }));
-  const bodies = () => h.render().match(/SAVED CHILD ONLY|PROVIDER AGGREGATE RESULT/g);
-  for (const problem of ["unreadable", "different"] as const) {
-    expect(bodies()).toEqual(["SAVED CHILD ONLY", "SAVED CHILD ONLY"]);
-    mode = problem;
-    expect(bodies()).toEqual(["PROVIDER AGGREGATE RESULT", "SAVED CHILD ONLY"]);
-    mode = "original";
-  }
-  expect(bodies()).toEqual(["SAVED CHILD ONLY", "SAVED CHILD ONLY"]);
-});
-
-it("rechecks a mounted continuation when its controls change in place", async () => {
+it("rechecks a mounted continuation on an updated request", async () => {
   const h = await savedCodeFixture({codeLayout: "flat", extraTools: ["resume_cell"], beforeProduct: [fixtureTool("resume_cell")]});
   const name = "resume_cell";
   h.manager.appendMessage({role: "system", content: "", timestamp: 0, toolsAdded: [{name, description: "Resume a cell",
@@ -863,18 +864,67 @@ it("rechecks a mounted continuation when its controls change in place", async ()
   card.updateArgs(args);
   expect(h.render()).toContain("ORIGINAL OUTPUT");
   args.cell_id = "different";
+  card.updateArgs(args);
   expect(h.render()).toContain("PROVIDER AGGREGATE RESULT");
   args.cell_id = "cell";
+  card.updateArgs(args);
   expect(h.render()).toContain("ORIGINAL OUTPUT");
   args.future = true;
+  card.updateArgs(args);
   expect(h.render()).toContain("PROVIDER AGGREGATE RESULT");
   delete args.future;
+  card.updateArgs(args);
   expect(h.render()).toContain("ORIGINAL OUTPUT");
 
-  Object.defineProperty(args, "cell_id", {get() { throw new Error("unreadable"); }});
-  expect(h.render()).toContain("PROVIDER AGGREGATE RESULT");
-  card.updateArgs({cell_id: "cell"});
-  expect(h.render()).toContain("ORIGINAL OUTPUT");
+});
+
+it.each(["flat", "items"] as const)("distinguishes a pending or delayed Read from one with an expired result (%s)", async codeLayout => {
+  const h = await savedCodeFixture({codeLayout, showCodeSections: false, extraTools: ["exec", "wait"],
+    beforeProduct: [fixtureTool(), fixtureTool("wait")]});
+  const read = (id: string) => ({id, name: "read", status: "running", nativeCallIds: [], input: {path: id + ".ts", limit: 2}});
+  const pending = read("pending"), delayed = read("delayed");
+  h.manager.appendMessage(declaration("start"));
+  h.manager.appendMessage({...receipt("start"), content: [text("Yielded.")],
+    details: {codeMode: true, cellId: "c", status: "yielded", statusPrefix: true, traces: [pending, delayed]},
+    nestedCalls: {complete: true, calls: [pending, delayed].map(({input}, index) => ({
+      id: "start/" + (index + 1), name: "read", arguments: input, status: "ok" as const}))}});
+  h.manager.appendMessage(declaration("next", "wait", {cell_id: "c"}));
+  h.manager.appendMessage({...receipt("next", "wait"), content: [text("OK")],
+    details: {codeMode: true, cellId: "c", status: "result", statusPrefix: true, traces: [
+      {...delayed, nativeCallIds: ["start/2"], status: "done", result: {content: [text("LATE READ")]}}]},
+    nestedCalls: {complete: true, calls: []}});
+  h.manager.appendMessage(declaration("final"));
+  h.manager.appendMessage({...receipt("final"), details: {codeMode: true, cellId: "d", status: "result", statusPrefix: false,
+    traces: [], droppedTraceCount: 1}, nestedCalls: {complete: true, calls: [
+      {id: "final/1", name: "read", arguments: read("expired").input, status: "ok"}]}});
+  h.draw(); h.mode.setToolsExpanded(true);
+  const lines = h.render();
+  expect(lines).toContain("LATE READ");
+  expect(lines).toContain("Read pending.ts");
+  expect(lines).toContain("Read delayed.ts");
+  expect(lines).toContain("Read expired.ts (requested lines 1–2)");
+  expect(lines.match(/requested lines/g)).toHaveLength(1);
+});
+
+it("distinguishes an absent saved Read result from a truncated trace with the same preview", async () => {
+  const h = await savedCodeFixture({codeLayout: "flat", showCodeSections: false, extraTools: ["exec"],
+    beforeProduct: [fixtureTool()]});
+  const id = "call/1", name = "read";
+  const trace = {id, name, status: "done", nativeCallIds: [id], trace_truncated: false};
+  const saved = receipt();
+  h.manager.appendMessage(declaration("call"));
+  h.manager.appendMessage({...saved, details: {...saved.details, traces: [trace]}, nestedCalls: {complete: true,
+    calls: [{id, name, arguments: {path: "restored.ts", limit: 2}, status: "ok"}]}});
+  h.draw();
+  expect(h.render()).toContain("Read restored.ts (requested lines 1–2)");
+  trace.trace_truncated = true;
+  h.mode.chatContainer.invalidate();
+  const unknown = h.render();
+  expect(unknown).toContain("Read restored.ts");
+  expect(unknown).not.toContain("requested lines");
+  trace.trace_truncated = false;
+  h.mode.chatContainer.invalidate();
+  expect(h.render()).toContain("Read restored.ts (requested lines 1–2)");
 });
 
 it.each(["flat", "items"] as const)("recovers a late preview only on its original branch and child (%s)", async codeLayout => {
@@ -910,14 +960,112 @@ it.each(["flat", "items"] as const)("recovers a late preview only on its origina
     return h.render();
   }
 
-  const end = resume([terminal], {yielded: true});
+  const custom = {...terminal, id: "custom", nativeCallIds: [], result: {content: [text("CUSTOM")]}};
+  const end = resume([terminal, custom], {yielded: true});
   h.draw(); h.mode.setToolsExpanded(true);
   if (codeLayout === "items") expect(h.render()).toContain("▾ Ran 2 commands");
-  expect(h.render().match(/FIRST RESULT|LATE RESULT/g)).toEqual(["FIRST RESULT", "LATE RESULT"]);
-  if (codeLayout === "items") return;
+  const both = () => expect(h.render().match(/FIRST RESULT|LATE RESULT/g)).toEqual(["FIRST RESULT", "LATE RESULT"]);
+  both();
+  const card = h.mode.chatContainer.children.find(child => child instanceof ToolExecutionComponent && Reflect.get(child, "toolCallId") === "start");
+  if (!(card instanceof ToolExecutionComponent)) throw Error("Expected the yielding card");
+  const input = Object.getOwnPropertyDescriptor(terminal, "input")!;
+  const busy = vi.fn(() => { throw Error("unavailable late input"); });
+  Object.defineProperty(terminal, "input", {configurable: true, get: busy});
+  try { card.updateArgs({code}); }
+  finally { Object.defineProperty(terminal, "input", input); }
+  expect(busy).toHaveBeenCalled();
+  both();
+
+  Object.assign(calls[1]!, {status: "error"});
+  const flagged = (isError: boolean) => ({...terminal, result: {...terminal.result, isError}});
+  for (const [first, second, visible] of [[terminal, flagged(true), true], [flagged(true), terminal, true],
+    [terminal, flagged(false), false], [flagged(false), terminal, false]] as const) {
+    await switchTo(start);
+    await switchTo(resume([first], {id: "partial", yielded: true}));
+    const repeated = await switchTo(resume([second], {id: "repeat", yielded: true}));
+    expect(repeated).toContain("FIRST RESULT");
+    expect.soft(repeated.includes("LATE RESULT")).toBe(visible);
+    const settled = await switchTo(resume([flagged(true)], {id: "final"}));
+    expect.soft(settled.includes("LATE RESULT")).toBe(visible);
+  }
+  Object.assign(calls[1]!, {status: "ok"});
+  await switchTo(start);
+  await switchTo(resume([flagged(false)], {id: "agreement", yielded: true}));
+  const later = flagged(false);
+  expect(await switchTo(resume([later], {id: "second", yielded: true}))).toContain("LATE RESULT");
+  later.result.isError = true;
+  h.mode.chatContainer.invalidate();
+  const afterCorrection = h.render();
+  expect(afterCorrection).not.toContain("LATE RESULT");
+  expect(afterCorrection).toContain("FIRST RESULT");
+
+  await switchTo(start);
+  const unreadable = {...terminal, id: "first", nativeCallIds: ["start/1"], get status(): never { throw Error("busy"); }};
+  resume([unreadable, terminal], {id: "partial", yielded: true});
+  both();
+
+  await switchTo(start);
+  const source = resume([terminal], {id: "supply", yielded: true});
+  h.manager.appendCustomEntry("tail", {});
+  both();
+  const get = h.manager.getEntry.bind(h.manager);
+  const unavailable = vi.spyOn(h.manager, "getEntry").mockImplementation(id => {
+    if (id === source) throw Error("late delivery unavailable");
+    return get(id);
+  });
+  h.mode.chatContainer.invalidate();
+  const local = h.render();
+  unavailable.mockRestore();
+  h.mode.chatContainer.invalidate();
+  expect(local).toContain("FIRST RESULT");
+  expect(local).not.toContain("LATE RESULT");
+  both();
 
   const different = {...terminal, result: {content: [text("CONFLICTING RESULT")]}};
+  for (const restart of [false, true]) {
+    await switchTo(start);
+    const fill = () => resume([terminal], {id: "supply", yielded: true});
+    if (!restart) fill();
+    h.manager.appendMessage(restart ? declaration("middle") : declaration("middle", "wait", {cell_id: "cell"}));
+    const details = {codeMode: true, cellId: "cell", status: "yielded", statusPrefix: true, traces: restart ? [] : [different]};
+    let unavailable = false;
+    h.manager.appendMessage({...receipt("middle", restart ? "exec" : "wait"), content: [text("Yielded.")],
+      get details() { if (unavailable) throw Error("busy"); return details; },
+      nestedCalls: {complete: true, calls: []}});
+    if (restart) fill();
+    // The intervening card is not mounted. Losing access to it must not make a disputed preview appear.
+    for (unavailable of [false, true, false]) {
+      h.mode.chatContainer.invalidate();
+      const shown = h.render();
+      expect(shown).toContain("FIRST RESULT");
+      expect.soft(shown).not.toContain("LATE RESULT");
+    }
+  }
+  await switchTo(end);
+  if (codeLayout === "items") return;
+
+  // A later wait fills, disputes and then loses the right to dispute the preview.
+  await switchTo(start);
+  h.mode.setToolsExpanded(false);
+  const folded = h.render();
+  function checkLate(available: boolean) {
+    expect(h.render()).toBe(folded);
+    h.mode.setToolsExpanded(true);
+    const opened = h.render();
+    expect(opened.includes("LATE RESULT")).toBe(available);
+    expect(opened).not.toContain("CONFLICTING RESULT");
+    h.mode.setToolsExpanded(false);
+    h.render();
+  }
+  resume([terminal], {id: "fill", yielded: true});
+  checkLate(true);
+  resume([different], {id: "dispute", yielded: true});
+  checkLate(false);
+  h.manager.appendMessage(declaration("dispute", "wait", {cell_id: "cell"}));
+  checkLate(true);
+
   for (const conflict of [different, {...terminal, status: "error"}, {...terminal, id: "other"},
+    {...terminal, status: "blocked", nativeCallIds: []},
     {...terminal, nativeCallIds: ["start/1"]}]) {
     expect(await switchTo(end)).toContain("LATE RESULT");
     const disputed = await switchTo(resume([conflict], {id: "dispute", yielded: true}));
@@ -1088,6 +1236,42 @@ const replaceBeforeSaveTool: ExtensionFactory = pi => {
   });
 };
 
+it("stops delivery to a withdrawn inner renderer before repaint without losing its children", async () => {
+  const wheel = vi.fn(() => ({handled: true}));
+  const interactive: ExtensionFactory = pi => {
+    pi.registerToolRenderer((name, next) => name !== "exec" ? next() : {...next(),
+      renderResult: (_value, _options, _theme, ctx) => new MouseRegion(new Text("LIVE " + ctx.toolCallId, 0, 0), wheel)});
+  };
+  const h = await savedCodeFixture({codeLayout: "items", groupingStyle: "none",
+    extraTools: ["exec", "fixture_kept", "fixture_inner", "fixture_peer", "fixture_changed"],
+    beforeProduct: [replaceBeforeSaveTool, interactive]});
+  await runCode(h, declaration("call", "exec", {code: "outer"}));
+  const entry = h.manager.getBranch().find(row => row.type === "message" && row.message.role === "toolResult");
+  if (entry?.type !== "message" || entry.message.role !== "toolResult") throw Error("Expected a saved result");
+  const outer = (entry.message.details as {traces: {result: {content: unknown}}[]}).traces[1]!.result;
+  const draw = vi.spyOn(CodemodeRuntime.prototype, "observeMounts");
+  const chat = h.mode.chatContainer, lines = chat.render(100).map(stripTerminalSequences);
+  const runtime = draw.mock.contexts.at(-1) as CodemodeRuntime, mounts = draw.mock.calls.at(-1)![0];
+  draw.mockRestore();
+  const y = lines.findIndex(line => line.includes("LIVE call/2"));
+  expect(y, lines.join("\n")).toBeGreaterThanOrEqual(0);
+  const scroll = () => chat.handleMouse({type: "wheel", button: "none", wheelDelta: -3, x: 5, y, width: 100,
+    height: lines.length, screenX: 5, screenY: y, shift: false, ctrl: false, alt: false});
+  scroll();
+  expect(wheel).toHaveBeenCalledOnce();
+  const original = outer.content;
+  outer.content = [text("REVISED SCRIPT")];
+  chat.invalidate();
+  runtime.observeMounts(mounts).refresh();
+  outer.content = original;
+  scroll();
+  expect(wheel).toHaveBeenCalledOnce();
+  chat.invalidate();
+  expect(h.render()).not.toContain("LIVE call/2");
+  await switchCodeLayout(h)("Separate (nested)", "Separate (flat)");
+  expect(h.render()).toContain("SELECTED RESULT fixture_inner");
+});
+
 it.each(["items", "flat", "Original", "changed invocation ID"] as const)("reconciles Pi's first saved exec delivery (%s)", async mode => {
   const replace: ExtensionFactory = pi => {
     pi.on("message_end", ({message}): MessageEndEventResult | undefined => {
@@ -1175,12 +1359,12 @@ function switchCodeLayout(h: HostFixture) {
   };
 }
 
-it("keeps native child renderers when a tool's private metadata cannot identify a script", async () => {
+it.each([true, false])("requires isolatable private metadata before supplying a native child renderer (opaque: %s)", async unreadable => {
   const opaque: ExtensionFactory = pi => pi.registerTool({
     name: "opaque", label: "Opaque", description: "Return tool-owned metadata",
     parameters: {type: "object", properties: {}},
     execute: async () => ({content: [text("DIRECT")],
-      details: Object.defineProperty({}, "codeMode", {get() { throw new Error("Unreadable metadata"); }})}),
+      details: Object.defineProperty({}, "codeMode", unreadable ? {get() { throw new Error("Unreadable metadata"); }} : {value: false})}),
     renderResult: () => new Text("OPAQUE RESULT", 0, 0),
   });
   const h = await savedCodeFixture({codeLayout: "flat", code: true, extraTools: ["opaque", "fixture_kept"],
@@ -1192,7 +1376,8 @@ it("keeps native child renderers when a tool's private metadata cannot identify 
   await runCode(h, declaration("call", "codemode", {code: script}));
   const frame = h.render();
   expect(onError).not.toHaveBeenCalled();
-  expect(frame).toContain("OPAQUE RESULT");
+  expect(frame).toContain(unreadable ? "DIRECT" : "OPAQUE RESULT");
+  if (unreadable) expect(frame).not.toContain("OPAQUE RESULT");
   expect(frame).toContain("SELECTED RESULT fixture_kept");
 });
 
@@ -1294,9 +1479,6 @@ it.each([
   {codeLayout: "flat", revision: "in place"},
   {codeLayout: "flat", revision: "replace"},
   {codeLayout: "flat", revision: "withdraw"},
-  {codeLayout: "flat", revision: "draw before event"},
-  {codeLayout: "items", revision: "replace message before event"},
-  {codeLayout: "flat", revision: "replace message before event"},
   {codeLayout: "flat", revision: "update card"},
   {codeLayout: "items", revision: "update card"},
 ] as const)("revokes only the changed child result on a saved exec recheck in $codeLayout ($revision)", async ({codeLayout, revision}) => {
@@ -1320,16 +1502,14 @@ it.each([
 
   if (revision === "withdraw") Reflect.deleteProperty(child, "result");
   else child.result = {content: [text("REVISED CHILD")]};
-  if (revision === "replace message before event") entry.message = {...entry.message, details};
-  else entry.message.details = details;
+  entry.message.details = details;
   if (revision === "update card") {
     const card = h.mode.chatContainer.children.map(slot => Reflect.get(slot, "original") ?? slot)
       .find(tool => tool instanceof ToolExecutionComponent && Reflect.get(tool, "toolCallId") === "call");
     if (!(card instanceof ToolExecutionComponent)) throw new Error("Expected a mounted exec");
     card.updateResult({...entry.message}, false);
   }
-  const beforeEvent = revision === "draw before event" || revision === "replace message before event";
-  if (!beforeEvent) {
+  if (revision !== "update card") {
     const cp = h.checkpoint("kept", undefined, entry.parentId);
     if (cp.type !== "compaction") throw new Error("Expected a checkpoint");
     await h.owner.session.extensionRunner.emit({type: "session_compact", compactionEntry: cp,
@@ -1343,11 +1523,8 @@ it.each([
 
   child.result = original;
   if (revision !== "in place") entry.message.content = structuredClone(entry.message.content);
-  if (beforeEvent) entry.message.details = structuredClone(details);
-  else {
-    const leaf = h.manager.getLeafId();
-    await h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
-  }
+  const leaf = h.manager.getLeafId();
+  await h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
   const restored = h.render();
   if (codeLayout === "flat") expect(restored).toContain("Script details");
   expect(restored).toContain("DETAIL fixture_kept");
@@ -1471,8 +1648,62 @@ it.each([
   for (const name of names) expect(h.render()).toContain("DETAIL " + name);
 
   const details = message.details as {traces: {result: {details: {traces: {result: unknown}[]}}}[]};
+  if (pressure === "none") {
+    const draw = vi.spyOn(CodemodeRuntime.prototype, "observeMounts");
+    h.render();
+    const runtime = draw.mock.contexts.at(-1) as CodemodeRuntime, mounts = draw.mock.calls.at(-1)![0];
+    draw.mockRestore();
+    const parent = message.nestedCalls!.calls.find(member => member.id === "call/2")!;
+    const outer = details.traces[1]!;
+    const original = parent.arguments!;
+    {
+      parent.arguments = {code: "tentative correction"};
+      const adopt = runtime.adoptSaved.bind(runtime);
+      const observed = vi.spyOn(runtime, "adoptSaved").mockImplementationOnce((...args) => {
+        const facts = adopt(...args);
+        runtime.branch();
+        return facts;
+      });
+      try {
+        expect(runtime.observeMounts(mounts).refresh()).toBe(false);
+        expect(observed).toHaveBeenCalled();
+      } finally {
+        observed.mockRestore();
+        parent.arguments = original;
+      }
+      const restored = h.render();
+      for (const name of names) expect(restored).toContain("DETAIL " + name);
+    }
+    {
+      const changed = outer.result.details.traces[0]!;
+      const peer = codeLayout === "items" ? outer.result.details.traces[1]! : details.traces[0]!;
+      const before = changed.result, intact = peer.result;
+      changed.result = {content: [text("REVISED INNER")]};
+      Object.assign(peer, {result: null});
+      h.mode.chatContainer.invalidate();
+      try { runtime.observeMounts(mounts).refresh(); }
+      finally { changed.result = before; Object.assign(peer, {result: intact}); }
+      h.mode.chatContainer.invalidate();
+      const recovered = h.render();
+      expect(recovered).toContain("DETAIL fixture_peer");
+      expect(recovered).not.toContain("SELECTED RESULT fixture_inner");
+    }
+  }
   const inner = details.traces[1]!.result.details.traces[0]!;
   const saved = inner.result;
+  if (pressure === "evicted text") {
+    const recorded = message.nestedCalls!;
+    Object.assign(message, {nestedCalls: {complete: true, calls: null}});
+    inner.result = {content: [text("REVISED WITHOUT INVENTORY")]};
+    h.mode.chatContainer.invalidate();
+    expect(h.render()).not.toContain("DETAIL fixture_inner");
+    message.nestedCalls = recorded;
+    inner.result = saved;
+    h.mode.chatContainer.invalidate();
+    const restored = h.render();
+    expect(restored).not.toContain("SELECTED RESULT fixture_inner");
+    expect(restored).toContain("DETAIL fixture_peer");
+  }
   inner.result = {content: [text("REVISED INNER")]};
   await recheck();
   const revised = h.render();
@@ -1491,20 +1722,19 @@ it.each([
   for (const name of surviving) click(h.mode.chatContainer, "SELECTED RESULT " + name);
   for (const name of surviving) expect(h.render()).toContain("DETAIL " + name);
 
-  // A changed enclosing request severs the subtree whether a draw or an event observes it first.
   const calls = message.nestedCalls;
   if (!calls) throw new Error("Missing nested calls");
   message.nestedCalls = structuredClone(calls);
   const parent = message.nestedCalls.calls.find(call => call.id === "call/2");
   if (!parent?.arguments) throw new Error("Missing nested exec request");
   parent.arguments = {code: "another script"};
+  await recheck();
   if (codeLayout === "flat") expect(h.render()).not.toContain("SELECTED RESULT fixture_peer");
-  else await recheck();
   message.nestedCalls = calls;
-  if (codeLayout === "items") await recheck();
+  await recheck();
   const restored = h.render();
-  expect(restored).toContain("CAPTURED fixture_peer");
-  expect(restored).not.toMatch(/SELECTED RESULT fixture_(inner|peer)|DETAIL fixture_(inner|peer)/);
+  expect(restored).toContain("SELECTED RESULT fixture_peer");
+  expect(restored).not.toContain("SELECTED RESULT fixture_inner");
   expect(restored).toContain("DETAIL fixture_kept");
   expect(restored).toContain("DETAIL fixture_changed");
   expect(starts).toEqual(["call", "call/1", "call/2", "call/2/1", "call/2/2", "call/3"]);
@@ -1638,11 +1868,11 @@ it.each(["exact", "redacted", "oversized-sibling"] as const)("keeps verified res
   openItems(h, "▸ Ran code", "▸ Edit");
   h.render();
   expect(offer.mock.calls.some(([name]) => name === "apply_patch")).toBe(true);
+  expect(h.render()).toContain("NATIVE PATCH REQUEST");
   if (encoding !== "redacted") {
     expect(h.render()).toContain("NATIVE PATCH RESULT: PRODUCER RESULT DETAIL");
-    expect(h.render()).not.toContain("Requested patch");
+    expect(h.render()).not.toContain("Requested changes");
   } else {
-    expect(h.render()).toContain("NATIVE PATCH REQUEST");
     expect(h.render()).toContain("Saved preview");
     expect(h.render()).toContain("PATCH RECEIPT");
     expect(h.render()).not.toMatch(/PRODUCER RESULT DETAIL|NATIVE PATCH RESULT/);
@@ -1761,7 +1991,7 @@ it.each([
   expect(screen.match(/RECEIPT \d+\/\d+/g)).toEqual(Array.from({length: count}, (_, i) => "RECEIPT " + i + "/" + entries));
 });
 
-it("retires a live result when an already recorded request is withdrawn, even if the record returns", async () => {
+it.each([true, false])("rechecks a restored patch after missing arguments (accounted: %s)", async accounted => {
   const h = await patchFixture([patchCall("exact")]);
   await runCode(h, declaration("call"));
   expect(h.render()).toContain("NATIVE PATCH RESULT: PRODUCER RESULT DETAIL");
@@ -1776,14 +2006,14 @@ it("retires a live result when an already recorded request is withdrawn, even if
   const {arguments: request, ...rest} = recorded.calls[0]!;
   expect(request).toEqual({input: patchInput});
 
-  entry.message.nestedCalls = {complete: false, calls: [{...rest, argumentsBytes: 5000}]};
+  entry.message.nestedCalls = {complete: false, calls: [accounted ? {...rest, argumentsBytes: 5000} : rest]};
   await recheck();
   expect(h.render()).toContain("Reported input:");
   expect(h.render()).not.toContain("NATIVE PATCH RESULT");
   entry.message.nestedCalls = recorded;
   await recheck();
   expect(h.render()).toContain("NATIVE PATCH REQUEST");
-  expect(h.render()).not.toContain("NATIVE PATCH RESULT");
+  expect(h.render().includes("NATIVE PATCH RESULT")).toBe(accounted);
 });
 
 it("keeps a live patch after a large sibling, without restoring the omitted request on replay", async () => {
@@ -1806,29 +2036,39 @@ it("keeps a live patch after a large sibling, without restoring the omitted requ
   }
 
   h.draw();
-  openItems(h, "▸ Ran code", "▸ apply_patch");
+  openItems(h, "▸ Ran code", "▸ Edited file");
   expect(h.render()).toContain("Reported input:");
   expect(h.render()).not.toMatch(/NATIVE PATCH|PRODUCER RESULT DETAIL/);
 });
 
 it.each([false, true])("keeps a linked saved preview when native and generic child displays fail (recheck: %s)", async recheck => {
   const nativeRender = ToolExecutionComponent.prototype.render;
+  let reject = !recheck;
   const attempts = vi.fn(() => { throw new Error("unavailable child display"); });
   const spy = vi.spyOn(ToolExecutionComponent.prototype, "render").mockImplementation(function (this: ToolExecutionComponent, width) {
-    return Reflect.get(this, "toolName") === "apply_patch" ? attempts() : nativeRender.call(this, width);
+    return reject && Reflect.get(this, "toolName") === "apply_patch" ? attempts() : nativeRender.call(this, width);
   });
   try {
     const h = await patchFixture([patchCall("exact")], []);
     await runCode(h, declaration("call"), true);
+    openItems(h, "▸ Ran code", "▸ Edit", "▸ Script output");
     if (recheck) {
+      expect(h.render()).toContain("NATIVE PATCH RESULT");
+      const entry = h.manager.getBranch().find(row => row.type === "message" && row.message.role === "toolResult");
+      if (entry?.type !== "message" || entry.message.role !== "toolResult") throw Error("Expected a saved result");
+      const details = entry.message.details as {traces: {error?: string}[]};
+      details.traces[0]!.error = "NEW DIAGNOSTIC";
       const leaf = h.manager.getLeafId();
       await h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: leaf, newLeafId: leaf});
+      expect(h.render()).not.toContain("NEW DIAGNOSTIC");
+      reject = true;
+      h.mode.chatContainer.invalidate();
     }
-    openItems(h, "▸ Ran code", "▸ Edit", "▸ Script output");
     const visible = h.render();
-    expect(visible).toContain("Requested patch");
+    expect(visible).toContain("Requested changes");
     expect(visible).toContain("Saved preview");
     expect(visible).toContain("PATCH RECEIPT");
+    if (recheck) expect(visible).toContain("NEW DIAGNOSTIC");
     expect(visible).toContain("INDEPENDENT SCRIPT OUTPUT");
     expect(visible).not.toMatch(/PRODUCER RESULT DETAIL|MIXED EXEC BODY/);
     const failedPaints = attempts.mock.calls.length;
@@ -1864,10 +2104,11 @@ it.each(requestRenderers)("groups direct and resumed web calls without replaying
   };
   direct("first", search);
   const traces = [];
+  const resumed = {...search, open: [{ref_id: "page"}]};
   for (const name of ["exec", "wait"]) {
     h.manager.appendMessage(declaration(name, name, name === "exec" ? {code} : {cell_id: "cell"}));
     const id = name + "/1";
-    const args = name === "exec" ? search : {...search, open: [{ref_id: "page"}]};
+    const args = name === "exec" ? search : resumed;
     traces.push({id: "trace-" + name, name: "web__run", status: "done", nativeCallIds: [id],
       result: {content: [text("BODY " + name)]}});
     h.manager.appendMessage({...receipt(name, name), content: [text("Information")],
@@ -1878,9 +2119,17 @@ it.each(requestRenderers)("groups direct and resumed web calls without replaying
   direct("after", search);
   await h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: null, newLeafId: h.manager.getLeafId()});
   h.draw();
-  expect(h.render()).toMatch(/Browsed the web · 3 searches, 1 page open[\s\S]*web_run[\s\S]*1 search "repeat"/);
+  expect(h.render()).toContain("Browsed the web · at least 4 searches, 1 page open");
   h.mode.setToolsExpanded(true);
   expect(h.render().match(/BODY (exec|wait)/g)).toEqual(["BODY exec", "BODY wait"]);
+  expect(h.render()).toContain("1 search, 1 page open");
+  Reflect.deleteProperty(resumed, "search_query");
+  resumed.search_query = search.search_query;
+  h.mode.chatContainer.invalidate();
+  expect(h.render()).toContain("1 page open, 1 search");
+  traces[1]!.result.content[0]!.text = "REVISED";
+  h.mode.chatContainer.invalidate();
+  expect(h.render().match(/BODY exec|BODY wait|REVISED/g)).toEqual(["BODY exec", "REVISED"]);
 });
 
 it.each(["items", "flat"] as const)("rejects a live child result wider than its delivery (%s)", async codeLayout => {
@@ -1956,7 +2205,7 @@ it("attributes a saved poll to its recorded request and reconciles only intact r
     {label: "Checked output", input: args, result: {details: empty, structuredContent: {session_id: 74}}},
     {label: "Checked output", input: {session_id: 74}, result: {details: empty}},
     {label: "Checked output", preview: true, result: {details: empty}},
-    {label: "Output check failed", preview: true, result: {details: {...empty, failure_message: "gone", wall_time_seconds: 1, exit_code: 19}}},
+    {label: "Output check failed", preview: true, result: {details: {...empty, failure_message: "gone", wall_time_seconds: 1, exit_code: 1}}},
     {label: "Checked output", preview: true, result: {details: {session_id: 74, failureMessage: "foreign"}}},
     {label: "Output check failed", result: {details: empty, structuredContent: {failureMessage: "unavailable"}}},
     {label: "Received output", result: {details: {output: "new", exit_code: 11, wall_time_seconds: 1}, structuredContent: {output: null}}},
@@ -1980,6 +2229,7 @@ it("attributes a saved poll to its recorded request and reconciles only intact r
     label === "Output check failed" ? "CALL FAILED" : "CALL OK"));
   expect(renderResult).not.toHaveBeenCalled();
   expect(h.render()).toContain("Received output (exit 11)");
+  expect(h.render()).toContain("Output check failed (exit 1)");
   expect(h.render()).toContain("Output check failed (exit 7)");
   expect(h.render()).not.toMatch(/exit (?:19|32)/);
 });
@@ -2090,12 +2340,13 @@ it.skipIf(!toolViews).each([
   h.draw(); h.mode.setToolsExpanded(true);
   const rendered = h.render();
   if (codeLayout === "items") expect(rendered).toContain("▾ Edited example.txt");
-  expect(rendered).toContain("Requested changes");
+  expect(rendered).toMatch(/Requested changes\s+example\.txt · updated/);
+  expect(rendered.match(/Requested changes/g)).toHaveLength(1);
   expect(rendered).toMatch(/-\s+old value/);
   expect(rendered).toMatch(/\+\s+new value/);
   expect(rendered.includes("PATCH RECEIPT")).toBe(recordedResult);
   expect(rendered.includes("Saved preview")).toBe(recordedResult);
-  expect(rendered).not.toMatch(/Requested patch\n|UNRELATED CURRENT FILE|ORIGINAL RESULT RENDERER/);
+  expect(rendered).not.toMatch(/Update example\.txt|UNRELATED CURRENT FILE|ORIGINAL RESULT RENDERER/);
   expect(renderResult).not.toHaveBeenCalled();
   expect(execute).not.toHaveBeenCalled();
 });
@@ -2117,7 +2368,8 @@ it.skipIf(!toolViews).each([
     expect(rendered).toContain("OBSERVED BEFORE");
   });
   const rendered = h.render();
-  expect(rendered).not.toMatch(/Requested patch\n|NATIVE PATCH REQUEST|MIXED EXEC BODY|Saved preview/);
+  expect(rendered.match(/Requested changes|Reported changes/g)).toHaveLength(1);
+  expect(rendered).not.toMatch(/Update example\.txt|NATIVE PATCH REQUEST|MIXED EXEC BODY|Saved preview/);
   expect(rendered).not.toContain("INDEPENDENT SCRIPT OUTPUT");
   openItems(h, "▸ Script output");
   expect(h.render().match(/INDEPENDENT SCRIPT OUTPUT/g)).toHaveLength(1);

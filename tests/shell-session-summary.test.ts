@@ -1,14 +1,26 @@
 import { expect, it } from "vitest";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { shellSessionSummary } from "../src/shell-session-summary.js";
+import type { CompactShell } from "../src/command-preview.js";
+import { shellReport } from "../src/shell-session-summary.js";
+import { captureSubmission, deliveredFacts, interpretToolSummary, summaryActivity, type SummaryResult } from "../src/tool-summary.js";
 import { addIntentSchema } from "../src/intent.js";
-import { displayFor, joinLine, runningLine, shellSessionLine, targetText } from "../src/display.js";
+import { displayFor, shellSessionLine } from "./fixtures/tool-display.js";
+import { joinLine, runningLine, targetText } from "../src/display.js";
+
+function sessionReport({toolName, parameters, args, result, completeRequest = true, missingShell}: {
+  toolName: string; parameters: unknown; args: unknown; completeRequest?: boolean;
+  result?: SummaryResult | undefined; missingShell?: CompactShell;
+}) {
+  const request = captureSubmission({toolName, parameters, request: {args, complete: completeRequest, source: "recorded"}});
+  const receipt = result ? deliveredFacts(toolName, result, request.replies).shell : undefined;
+  return shellReport(request.facts.shell, receipt, undefined, missingShell);
+}
 
 const schema = (name: string, extras: Record<string, unknown> = {}) => ({ type: "object",
   properties: { [name === "exec_command" ? "cmd" : "session_id"]: { type: name === "exec_command" ? "string" : "number" },
     ...(name === "write_stdin" ? {chars: {type: "string"}} : {}), ...extras }, required: [name === "exec_command" ? "cmd" : "session_id"] });
 const summarize = (name = "write_stdin", args: unknown = { session_id: 73 }, details?: unknown, parameters: unknown = schema(name)) =>
-  shellSessionSummary({ toolName: name, parameters, args, result: { details }, isPartial: false });
+  sessionReport({ toolName: name, parameters, args, result: { details } });
 
 it.each([
   ["conversion/mkaros", { shell: { type: "string" }, login: { type: "boolean" }, tty: { type: "boolean" }, max_output_tokens: { type: "number" } }, {}],
@@ -27,8 +39,8 @@ it("keeps fixed, renamed and strict launchers distinct from unresolved modes whe
   const strict = {...parameters, additionalProperties: false, required: ["cmd", "workdir", "tty", "on_exit", "displaySummary"],
     properties: {...parameters.properties, workdir: {type: ["string", "null"]},
       displaySummary: {description: "[pi-transcript-ui intent]", type: ["string", "null"]}}};
-  const missing = (declaration: unknown) => shellSessionSummary({toolName: "terminal", parameters: declaration,
-    args: undefined, completeRequest: false, isPartial: false, missingShell: "bash"});
+  const missing = (declaration: unknown) => sessionReport({toolName: "terminal", parameters: declaration,
+    args: undefined, completeRequest: false, missingShell: "bash"});
   expect(missing(strict)).toEqual({action: "Run", command: null});
   expect(summarize("terminal", {cmd: "pwd", tty: "yes"}, undefined, parameters)?.action).toBe("Run");
   expect(missing(schema("exec_command", {...options, cwd: string}))).toBeUndefined();
@@ -42,9 +54,9 @@ it("uses declared session and command roles independently of the exported name",
     displaySummary: {description: marker, anyOf: [{type: "null"}, {type: "string"}]}});
   expect(summarize("terminal", {session_id: 0, terminate: true, displaySummary: null}, undefined, session))
     .toEqual({action: "Request stop"});
-  const launch = (shell: string | null) => shellSessionSummary({toolName: "terminal", args: {cmd: "pwd", shell},
+  const launch = (shell: string | null) => sessionReport({toolName: "terminal", args: {cmd: "pwd", shell},
     parameters: schema("exec_command", {cmd: {type: "string", description: "Shell command to run"},
-      shell: {oneOf: [{type: "null"}, {type: "string"}]}}), isPartial: false, missingShell: "bash"});
+      shell: {oneOf: [{type: "null"}, {type: "string"}]}}), missingShell: "bash"});
   expect(launch("/bin/zsh")).toMatchObject({commandSyntax: "zsh"});
   expect(launch(null)).toMatchObject({commandSyntax: "bash"});
   const receipt = {tool: "write_stdin", status: "exited", output: "", exitCode: 7, durationMs: 2};
@@ -123,7 +135,7 @@ it("excludes only marked display metadata from a stop request", () => {
   const args = {session_id: 7, terminate: true, displaySummary: null};
   const parameters = schema("write_stdin", {terminate: {type: "boolean"}});
   const marked = addIntentSchema(parameters, {enabled: true, language: "en", maxLength: 64}, true);
-  expect(shellSessionSummary({toolName: "write_stdin", args, parameters: marked, isPartial: false})?.action).toBe("Request stop");
+  expect(sessionReport({toolName: "write_stdin", args, parameters: marked})?.action).toBe("Request stop");
   expect(summarize("write_stdin", {...args, displaySummary: "input"}, undefined,
     schema("write_stdin", {terminate: {type: "boolean"}, displaySummary: {type: "string"}}))?.action).toBe("Use shell session");
 });
@@ -144,8 +156,8 @@ it("does not infer a mode from an unobserved alternative, a default or an undecl
   }
   expect(summarize("write_stdin", args, undefined, {...parameters, required: ["session_id", "terminate"]})).toBeUndefined();
   for (const partial of [{chars: ""}, {chars: "x"}, {terminate: true}]) {
-    expect(shellSessionSummary({toolName: "write_stdin", parameters, args: {...args, ...partial},
-      isPartial: false, completeRequest: false})?.action).toBe("Use shell session");
+    expect(sessionReport({toolName: "write_stdin", parameters, args: {...args, ...partial},
+      completeRequest: false})?.action).toBe("Use shell session");
   }
 });
 
@@ -228,8 +240,8 @@ it("recognizes a declared session alias and distinguishes absent bytes from a bi
 });
 
 it("does not treat missing truncated stdin alternatives as an empty polling request", () => {
-  const partial = (args: unknown, parameters: unknown = schema("write_stdin")) => shellSessionSummary({
-    toolName: "write_stdin", parameters, args, result: undefined, isPartial: false, completeRequest: false,
+  const partial = (args: unknown, parameters: unknown = schema("write_stdin")) => sessionReport({
+    toolName: "write_stdin", parameters, args, result: undefined, completeRequest: false,
   });
   expect(partial({session_id: 1})).toEqual({action: "Use shell session"});
   expect(partial({session_id: 1, chars: ""})?.action).toBe("Check output");
@@ -294,7 +306,7 @@ it("borrows preview syntax only for a complete request without a shell field", (
   const parameters = schema("exec_command", { shell: { type: "string" } });
   const cmd = "npm test\nrepeat 2 printf x\nprintf after";
   const preview = (args: unknown, completeRequest = true) => {
-    const summary = shellSessionSummary({ toolName: "exec_command", parameters, args, isPartial: false,
+    const summary = sessionReport({ toolName: "exec_command", parameters, args,
       completeRequest, missingShell: "zsh" })!;
     return shellSessionLine(summary, false, "settled");
   };
@@ -308,7 +320,7 @@ it("borrows preview syntax only for a complete request without a shell field", (
 it.each([undefined, "", "/bin/fish", "sh", "pwsh", "cmd.exe", "/bin/mybash", "/bin/bash-wrapper",
   "/bin/bash -lc", "/usr/bin/env bash", "/bin/bash/", "/bin/bash\n", "/bin/myzsh", "/bin/zsh -fc", "/bin/zsh/", "/bin/zsh\n", 12])(
   "keeps unavailable or unsupported shell evidence opaque: %j", shell => {
-    const summary = shellSessionSummary({ toolName: "exec_command", args: { cmd: chain, shell }, isPartial: false,
+    const summary = sessionReport({ toolName: "exec_command", args: { cmd: chain, shell },
       parameters: schema("exec_command", { shell: { type: "string", default: "/bin/bash" } }), missingShell: "bash" })!;
     for (const width of [24, 72]) {
       expect(shellSessionLine(summary, false, "running", { layout: { width } })).toEqual(rawExecLine(chain, width));
@@ -333,8 +345,9 @@ it("does not promote inherited or accessor shell evidence to a Bash command", ()
   Object.setPrototypeOf(inherited, { shell: "/bin/bash" });
   let reads = 0;
   const accessor = Object.defineProperty({ cmd: chain }, "shell", { get() { reads++; return "/bin/bash"; } });
-  for (const args of [inherited, accessor]) {
-    const summary = shellSessionSummary({ toolName: "exec_command", parameters, args, isPartial: false, missingShell: "zsh" })!;
+  const enumerable = {cmd: chain, get shell() { reads++; return "/bin/bash"; }};
+  for (const args of [inherited, accessor, enumerable]) {
+    const summary = sessionReport({ toolName: "exec_command", parameters, args, missingShell: "zsh" })!;
     expect(shellSessionLine(summary, false, "running")).toEqual(rawExecLine(chain));
   }
   expect(reads).toBe(0);
@@ -353,8 +366,11 @@ it.each(["exec_command", "write_stdin"])("distinguishes required launch options 
     required: [name === "exec_command" ? "cmd" : "session_id", key] };
   const inherited = { ...base }; Object.setPrototypeOf(inherited, { [key]: value });
   for (const args of [base, { ...base, [key]: undefined }, inherited]) {
-    for (const isPartial of [true, false]) {
-      expect(shellSessionSummary({ toolName: name, parameters, args, isPartial })?.action).toBe(name === "exec_command" ? "Run" : undefined);
+    for (const phase of ["running", "settled"] as const) {
+      const call = interpretToolSummary({toolName: name, parameters, request: {args, complete: true, source: "recorded"},
+        result: undefined, lifecycle: {kind: "native", phase}});
+      expect(summaryActivity(call)).toBe(name === "exec_command" ? "Run" : undefined);
+      expect(!!call.shell).toBe(name === "exec_command");
     }
   }
   expect(summarize(name, { ...base, [key]: value }, undefined, parameters)?.action)
@@ -456,8 +472,8 @@ it("compares concrete reports before reducing a poll to an output claim", () => 
   const empty = {session_id: 0, output: "", wall_time_seconds: 1, exit_code: 0};
   const check = (a: unknown, b: unknown, facts: object) => {
     for (const result of [{details: a, structuredContent: b}, {details: b, structuredContent: a}]) {
-      expect(shellSessionSummary({toolName: "write_stdin", parameters: schema("write_stdin"), args: {session_id: 0},
-        isPartial: false, result})).toEqual({action: "Check output", ...facts});
+      expect(sessionReport({toolName: "write_stdin", parameters: schema("write_stdin"), args: {session_id: 0},
+        result})).toEqual({action: "Check output", ...facts});
     }
   };
   check({output: " "}, {session_id: null, output: null}, {outputReceived: true});
@@ -480,10 +496,23 @@ it("compares concrete reports before reducing a poll to an output claim", () => 
   check({output: "", wall_time_seconds: 1}, {exit_code: 0}, {outputReceived: false});
 });
 
+it("uses one observation of the receipt for attribution, output and exit even across aliases", () => {
+  const reads = new Map<string, number>();
+  const details = new Proxy({session_id: 3, wall_time_seconds: 1, output: "x", exit_code: 0}, {
+    get(target, key, receiver) {
+      if (typeof key === "string") reads.set(key, (reads.get(key) ?? 0) + 1);
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  expect(sessionReport({toolName: "write_stdin", parameters: schema("write_stdin"), args: {session_id: 3},
+    result: {details, structuredContent: details}})).toEqual({action: "Check output", outputReceived: true, exitCode: 0});
+  expect(Math.max(...reads.values())).toBe(1);
+});
+
 it("does not infer a continuing launch across conflicting reports", () => {
   const started = {chunk_id: "a", output: "", wall_time_seconds: 1, session_id: 4};
-  const launch = (details: unknown) => shellSessionSummary({toolName: "exec_command",
-    parameters: schema("exec_command"), args: {cmd: "pwd"}, isPartial: false, result: {details, structuredContent: started}});
+  const launch = (details: unknown) => sessionReport({toolName: "exec_command",
+    parameters: schema("exec_command"), args: {cmd: "pwd"}, result: {details, structuredContent: started}});
   expect(launch(undefined)).toMatchObject({action: "Run", continuing: true});
   expect(launch({failureMessage: "rejected", sessionId: 7})).toEqual({action: "Run", command: "pwd"});
   for (const contrary of [{sessionId: 7}, {running: false}, {exitCode: 0}, {signal: "TERM"}, {state: "stopped"}, {status: "failed"}]) {
@@ -519,13 +548,19 @@ it("refuses other input channels rather than treating their missing chars as a p
 });
 
 it("omits exit metadata from partial updates without losing the request", () => {
-  expect(shellSessionSummary({ toolName: "exec_command", parameters: schema("exec_command"), args: { cmd: "npm test" },
-    result: { details: { output: "", wall_time_seconds: 1, exit_code: 0 } }, isPartial: true })).toEqual({ action: "Run", command: "npm test" });
+  const details = {output: "", wall_time_seconds: 1, exit_code: 0};
+  for (const phase of ["running", "settled"] as const) {
+    const call = interpretToolSummary({toolName: "exec_command", parameters: schema("exec_command"),
+      request: {args: {cmd: "npm test"}, complete: true, source: "recorded"},
+      result: {details, isError: false}, lifecycle: {kind: "native", phase}});
+    expect(call).toMatchObject({operation: "run", target: {command: "npm test"},
+      shell: {exitCode: phase === "settled" ? 0 : undefined}});
+  }
 });
 
 it("refuses unknown names, schema meanings and malformed requests", () => {
   expect(summarize("other", { cmd: "x" })).toBeUndefined();
-  expect(shellSessionSummary({ toolName: "exec_command", parameters: undefined, args: { cmd: "x" }, isPartial: false })).toBeUndefined();
+  expect(sessionReport({ toolName: "exec_command", parameters: undefined, args: { cmd: "x" } })).toBeUndefined();
   for (const parameters of [{ ...schema("exec_command"), required: [] },
     { ...schema("exec_command"), anyOf: [] }, schema("write_stdin"),
     { type: "object", properties: { cmd: { type: "number" } }, required: ["cmd"] }]) {
@@ -590,7 +625,7 @@ it("does not grant a request mode via omitted defaults in references or conditio
 it("keeps required interpreter evidence separate from optional preview syntax", () => {
   const cmd = "repeat 2 pwd";
   const launch = (shell: unknown, input: Record<string, unknown>, required = ["cmd"]) =>
-    shellSessionSummary({toolName: "exec_command", args: {cmd, ...input}, isPartial: false, missingShell: "bash",
+    sessionReport({toolName: "exec_command", args: {cmd, ...input}, missingShell: "bash",
       parameters: {...schema("exec_command", {shell}), required}});
   const interpreter = {type: "string"};
   for (const choice of [{const: "/bin/fish"}, {enum: ["pwsh"]}, {enum: ["/bin/zsh"]}]) {

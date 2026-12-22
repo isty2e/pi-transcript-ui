@@ -1,6 +1,17 @@
-import { expect, it } from "vitest";
-import { recordedToolActivity } from "../src/tool-summary.ts";
-import { CodeActivityCapture, readCodeActivity, readSavedActivity, successfulDelivery } from "../src/codemode/activity.js";
+import { expect, it, vi } from "vitest";
+import * as savedDeliveries from "../src/codemode/saved-invocation.js";
+import { NO_DECLARATIONS } from "../src/tool-declarations.ts";
+import { interpretToolSummary, summaryActivity } from "../src/tool-summary.ts";
+import { CodeActivityCapture, projectActivity, readSavedActivity, readSavedRoot } from "../src/codemode/activity.js";
+
+function readCodeActivity(id: string, native: boolean, source: Record<string, unknown>, capture?: CodeActivityCapture,
+  context: Omit<Parameters<typeof projectActivity>[3], "inventory" | "witnesses"> & {commit?: boolean} = {declarations: NO_DECLARATIONS}) {
+  const inventory = savedDeliveries.readRecordedInventory(source.nestedCalls);
+  const witnesses = inventory && capture?.reconcileRequests(source, inventory, {
+    stage: context.commit === false ? undefined : write => write(),
+  });
+  return projectActivity(id, native, source, {...context, inventory, witnesses});
+}
 
 const chunk = (text: string) => ({type: "text", text});
 const call = (id: string, path: string) => ({id, name: "read", status: "ok", arguments: {path}});
@@ -93,7 +104,52 @@ it("keeps the recorded membership but rejects an unexplained missing request bef
   expect(row()?.input).toBeUndefined();
 });
 
-it("retires only the withdrawn nested request, even if identical arguments return", () => {
+it("does not commit a request correction seen only in a height check, but retires an actual withdrawal", () => {
+  const original = call("code/1", "a.txt");
+  const inventory: {complete: boolean; calls: unknown[]} = {complete: true, calls: [original]};
+  const source = {...delivery([original]), nestedCalls: inventory};
+  const capture = new CodeActivityCapture("code");
+  capture.start("code", original.id, original.name, original.arguments, "/fixture");
+  capture.end("code", original.id, original.name, {content: [chunk("result")]}, false);
+  capture.finish(source, false);
+  capture.publish(source);
+  const read = (commit: boolean) => readCodeActivity("code", true, source, capture,
+    {commit, declarations: NO_DECLARATIONS})?.publication?.rows[0]?.input;
+  inventory.calls = [call("code/1", "b.txt")];
+  expect(read(false)).toBeUndefined();
+  inventory.calls = [original];
+  expect(read(true)?.result.content).toEqual([chunk("result")]);
+  inventory.calls = [{id: original.id, name: original.name, status: original.status}];
+  expect(read(false)).toBeUndefined();
+  inventory.calls = [original];
+  expect(read(true)).toBeUndefined();
+});
+
+it("interprets an inner execution at delivery without decoding the captured result on later draws", () => {
+  const decode = vi.spyOn(savedDeliveries, "readExecDelivery");
+  const mid = {id: "code/1", name: "exec", status: "ok", arguments: {code: "middle"}};
+  const leaf = call("code/1/1", "inner.txt"), result = {content: [chunk("inner")]};
+  const capture = new CodeActivityCapture("code");
+  capture.start("code", mid.id, mid.name, mid.arguments, "/fixture");
+  capture.start(mid.id, leaf.id, leaf.name, leaf.arguments, "/fixture");
+  capture.end(mid.id, leaf.id, leaf.name, result, false);
+  capture.end("code", mid.id, mid.name, {content: [chunk("middle")],
+    details: {codeMode: true, status: "result", statusPrefix: false, cellId: "middle", traces: [
+      {id: "t", name: leaf.name, status: "done", nativeCallIds: [leaf.id], result},
+    ]}}, false);
+  expect(decode).toHaveBeenCalledOnce();
+  const source = {...delivery([mid]), nestedCalls: {complete: true, calls: [mid, leaf]}};
+  capture.finish(source, false);
+  capture.publish(source);
+  for (const commit of [true, false, true]) {
+    const current = readCodeActivity("code", true, source, capture, {commit, declarations: NO_DECLARATIONS});
+    expect(current?.publication?.rows[0]?.input?.result.content).toEqual(result.content);
+  }
+  expect(decode).toHaveBeenCalledOnce();
+  decode.mockRestore();
+});
+
+it("distinguishes a nested size omission from withdrawal when identical arguments return", () => {
   const mid = {id: "code/1", name: "exec", status: "ok", arguments: {code: "middle"}};
   const first = call("code/1/1", "first.txt"), second = call("code/1/2", "second.txt");
   const leaves = [first, second];
@@ -127,6 +183,11 @@ it("retires only the withdrawn nested request, even if identical arguments retur
   expect(read()).toEqual([undefined, second.arguments]);
   inventory.calls[1] = first;
   inventory.complete = true;
+  expect(read()).toEqual(both);
+
+  Reflect.deleteProperty(first, "arguments");
+  expect(read()).toEqual([undefined, second.arguments]);
+  first.arguments = both[0]!;
   expect(read()).toEqual([undefined, second.arguments]);
 });
 
@@ -219,7 +280,7 @@ it("does not promote a nested wait through a contradictory declaration or a prov
   expect(rows(false)).toMatchObject(retained);
   expect(rows(true, capture(true))).toMatchObject(expanded);
   expect(rows(true, undefined, true)).toMatchObject([{record: {id: wait.id, status: "ok", durationMs: 2100},
-    code: {identified: false, activity: {receipt: "Requested stop"}}}]);
+    code: {identified: false, receipt: "Requested stop"}}]);
   for (const denied of [rows(false, capture(true)), rows(true, capture(false))]) {
     expect(denied).toMatchObject(retained);
     expect(denied?.[0]?.input?.result.content).toEqual(result.content);
@@ -269,11 +330,13 @@ it("keeps a fixed launch but rejects a failure that conflicts with the recorded 
       result: {content: [chunk("saved")], details: {failure_message: "unavailable"}}};
     const source = {toolCallId: "code", nestedCalls: {complete, calls: [child]}, ...execResult("outer", [trace], 0)};
     return readCodeActivity("code", false, source, undefined)?.publication?.rows.map(row =>
-      recordedToolActivity(child.name, undefined, declaration, undefined, row.preview?.shellReceipt));
+      interpretToolSummary({toolName: child.name, request: undefined, parameters: declaration, result: undefined,
+        savedShell: row.preview?.shellReceipt, lifecycle: {kind: "activity", status: "ok", parentFinal: true}}))
+      .map(summary => ({activity: summaryActivity(summary), status: summary.status}));
   };
 
-  const failed = [{activity: "Run", verdict: "error"}];
-  const unconfirmed = [{activity: "Run", verdict: undefined}];
+  const failed = [{activity: "Run", status: "error"}];
+  const unconfirmed = [{activity: "Run", status: "ok"}];
   expect(read(input)).toEqual(failed);
   expect(read({cmd: ""}, {declaration: {type: "object", properties: {cmd: string}, required: ["cmd"]}})).toEqual(failed);
 
@@ -318,10 +381,11 @@ it.each([17, 18])("uses the historical role when a command and a session number 
     const source = {toolCallId: "code", nestedCalls: {complete: retained, calls: [child]}, ...execResult("outer", [trace], 0)};
     const preview = readCodeActivity("code", false, source, undefined)?.publication?.rows[0]?.preview;
     const request = retained ? {args, complete: true, source: "recorded" as const} : undefined;
-    const describe = (declaration: unknown) => recordedToolActivity(name, request, declaration, undefined, preview?.shellReceipt);
+    const describe = (parameters: unknown) => interpretToolSummary({toolName: name, request, parameters, result: undefined,
+      savedShell: preview?.shellReceipt, lifecycle: {kind: "activity", status: "ok", parentFinal: true}});
 
-    expect(describe(launch)).toEqual({activity: "Run", verdict: "error"});
-    expect(describe(session).verdict).toBe(retained && sessionId === args.session_id ? "error" : undefined);
+    expect(describe(launch)).toMatchObject({operation: "run", status: "error"});
+    expect(describe(session).status).toBe(retained && sessionId === args.session_id ? "error" : "ok");
     expect(preview?.content).toContainEqual(chunk("saved"));
     expect(JSON.stringify(preview?.content)).not.toContain(args.chars);
   }
@@ -342,17 +406,33 @@ it("keeps 51 calls despite an expired trace, a missing request and an oversized 
   expect(flat?.rows.map(row => row.record.id)).toEqual(calls.map(call => call.id));
   expect(flat?.rows[1]?.preview?.content).toEqual([chunk("Saved preview"), chunk("saved result")]);
   expect(deliveries).toEqual(calls.slice(1).map(call => call.id));
-  const retained = readSavedActivity("code", source, false);
+  const root = readSavedRoot("code", source, "program:outer")!;
+  const retained = readSavedActivity("code", root, false);
   expect(retained?.snapshot?.incomplete).toBe(false);
   expect(retained?.snapshot?.records).toHaveLength(51);
-  expect(successfulDelivery("code", source, "program:outer")).toBe(true);
+  expect(root.delivery.snapshot.outcome.isError).toBe(false);
 
+  expect(readSavedRoot("code", {...source, nestedCalls: {complete: true, calls: null}}, "program:outer")).toBeUndefined();
   const present = {...source, ...execResult("outer", traces, 0)};
   expect(readCodeActivity("code", false, present, undefined)).toBeUndefined();
-  for (const extra of [{...traces[0], id: "duplicate"}, {...traces[0], id: "wrong", status: "error", nativeCallIds: ["code/1"]}]) {
+  for (const extra of [{...traces[0], id: "duplicate"},
+    {...traces[0], id: "wrong", nativeCallIds: ["code/1"], result: {content: [], isError: true}}]) {
     const conflicting = {...source, ...execResult("outer", [...traces, extra], 1)};
-    expect(readSavedActivity("code", conflicting, false)).toBeUndefined();
+    expect(readSavedRoot("code", conflicting, "program:outer")).toBeNull();
   }
+});
+
+it("does not infer script success from a failed tool's receipt with no script error", () => {
+  const script = {id: "code/1", name: "exec", status: "error", arguments: {code: "inner"}};
+  const leaf = call("code/1/1", "leaf");
+  const inner = execResult("inner", [{id: "t", name: "read", status: "done", nativeCallIds: [leaf.id]}], 0);
+  const source = {toolCallId: "code", nestedCalls: {complete: true, calls: [script, leaf]},
+    ...execResult("outer", [{id: "p", name: "exec", status: "done", nativeCallIds: [script.id], result: inner}], 0)};
+  const rows = readCodeActivity("code", false, source)?.publication?.rows;
+  expect(rows?.map(row => row.record.id)).toEqual([script.id]);
+  expect(rows?.[0]?.code?.outcome).toBeUndefined();
+  script.status = "ok";
+  expect(readCodeActivity("code", false, source)?.publication?.rows.map(row => row.record.id)).toEqual([leaf.id]);
 });
 
 it("uses each inner script's own trace coverage, including aggregate-budget omissions", () => {
@@ -379,4 +459,22 @@ it("does not infer complete membership from unexplained loss, unfinished calls o
     Array.from({length: 256}, (_, i) => omitted("code/" + (i + 1)))]) {
     expect(view(calls)).toBeUndefined();
   }
+});
+
+it.each([true, false])("preserves interleaving without changing either script's direct membership (write first: %s)", writeFirst => {
+  const inner = {id: "code/1", name: "exec", status: "ok", arguments: {code: "inner"}};
+  const read = call("code/1/1", "source"), write = {...call("code/2", "destination"), name: "write"};
+  const ordered = writeFirst ? [write, read] : [read, write];
+  const trace = ({id, name}: {id: string; name: string}, result: unknown) => ({id, name, nativeCallIds: [id], status: "done", result});
+  const source = {
+    toolCallId: "code", nestedCalls: {complete: true, calls: [inner, ...ordered]},
+    ...execResult("outer", [trace(inner, execResult("inner", [trace(read, {content: [chunk("body")]})], 0)),
+      trace(write, {content: []})], 0),
+  };
+  const saved = readSavedActivity("code", readSavedRoot("code", source, "program:outer")!, false, undefined, new Map())!;
+  expect(saved.snapshot?.records?.map(record => record.id)).toEqual([inner.id, write.id]);
+  expect([...saved.children.values()].filter(child => child.parent === inner.id).map(child => child.request.record.id)).toEqual([read.id]);
+  const flat = readCodeActivity("code", false, source, undefined)?.publication;
+  expect(flat?.rows.map(row => row.record.id)).toEqual(ordered.map(child => child.id));
+  expect(flat?.scripts.map(script => script.after)).toEqual([read.id]);
 });

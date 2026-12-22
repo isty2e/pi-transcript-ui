@@ -16,6 +16,7 @@ export type WebAction = keyof typeof sections;
 export interface WebRequest {
   readonly actions: readonly {kind: WebAction; count: number}[];
   readonly otherInput: boolean;
+  readonly incomplete?: true;
   readonly query: string | undefined;
 }
 
@@ -48,11 +49,11 @@ function scalarOption(option: ReturnType<typeof inspectOption> | undefined, type
 
 // Pi walks literal properties and items when omitting nulls, not a chosen union branch.
 // The concrete branch proves the action shape, but not omission of its nested inputs.
-function knownOption(key: string, field: unknown, value: unknown, root: unknown, implicit: boolean): boolean {
+function knownOption(key: string, field: unknown, value: unknown, root: unknown, implicit: boolean,
+  section: ReturnType<typeof sectionItem>): boolean {
   if (key === INTENT_FIELD) return displayMetadata(inspectOption(field, key, root), value);
   if (Object.hasOwn(sections, key)) {
     if (value !== null && (!Array.isArray(value) || value.length)) return false;
-    const section = sectionItem(key as WebAction, field, root);
     return !!section && (value === null ? section.shape.nullable : validLength(section.shape.node, 0));
   }
   switch (key) {
@@ -66,7 +67,8 @@ function knownOption(key: string, field: unknown, value: unknown, root: unknown,
       if (value === null) return shape?.nullable === true;
       if (!isRecord(value) || !shape || !isRecord(shape.node.properties)) return false;
       const properties = shape.node.properties;
-      const settings = shape.node === field ? effectiveOptions({properties, required: shape.node.required}, value) : value;
+      const supplied = {...value};
+      const settings = shape.node === field ? effectiveOptions({properties, required: shape.node.required}, supplied) : supplied;
       const size = "search_context_size";
       const option = Object.hasOwn(properties, size) ? inspectOption(properties[size]) : undefined;
 
@@ -99,16 +101,32 @@ function otherDefaults(fields: Record<string, unknown>, args: Record<string, unk
   return false;
 }
 
+/** A compound web interface can identify a call before its action list arrives. */
+export function webInterface(parameters: unknown) {
+  if (!directObject(parameters)) return undefined;
+  const admitted = new Map<string, NonNullable<ReturnType<typeof sectionItem>>>();
+  let onlyActions = true;
+  for (const [key, field] of Object.entries(parameters.properties)) {
+    if (Object.hasOwn(sections, key)) {
+      const section = sectionItem(key as WebAction, field, parameters);
+      if (section) admitted.set(key, section);
+      else onlyActions = false;
+    } else if (!["response_length", "max_output_tokens", "settings"].includes(key) &&
+        !displayMetadata(inspectOption(field, key, parameters), undefined)) onlyActions = false;
+  }
+  return {parameters, admitted, fixed: onlyActions && admitted.size > 0};
+}
+
 /** Each section contributes independently; unknown input never becomes an action or a target. */
-export function webRequest(parameters: unknown, supplied: unknown): WebRequest | undefined {
+export function webActions(declaration: ReturnType<typeof webInterface>, args: Record<string, unknown> | undefined): WebRequest | undefined {
+  if (!declaration || !args) return undefined;
+  const {parameters, admitted} = declaration;
   try {
-    if (!directObject(parameters) || !isRecord(supplied)) return undefined;
-    const args = effectiveOptions(parameters, supplied);
     const fields = parameters.properties;
     const actions: {kind: WebAction; count: number}[] = [];
     const known = (key: string, value: unknown, implicit = false) =>
       (parameters.additionalProperties !== false || Object.hasOwn(fields, key)) &&
-      knownOption(key, fields[key], value, parameters, implicit);
+      knownOption(key, fields[key], value, parameters, implicit, admitted.get(key));
     let otherInput = !!parameters.required?.some(key => !Object.hasOwn(args, key)) ||
       otherDefaults(fields, args, parameters, known);
     let queryText: string | undefined;
@@ -122,8 +140,8 @@ export function webRequest(parameters: unknown, supplied: unknown): WebRequest |
       const kind = key as WebAction;
       const values = args[kind];
       const field = fields[kind];
-      const section = sectionItem(kind, field, parameters);
-      if (!Object.hasOwn(fields, kind) || !section || !Array.isArray(values)) {
+      const section = admitted.get(kind);
+      if (!section || !Array.isArray(values)) {
         otherInput = true;
         continue;
       }
@@ -152,8 +170,10 @@ export function webRequest(parameters: unknown, supplied: unknown): WebRequest |
       const distinct = section.shape.node.uniqueItems === true && values.length > 1 ? new Set<string>() : undefined;
       let count = 0;
       for (const raw of values) {
-        const value = isRecord(raw) && isRecord(field) && field.items === item ? effectiveOptions(item, raw) : raw;
-        if (!isRecord(value) || item.required?.some(name => !Object.hasOwn(value, name)) ||
+        if (!isRecord(raw)) { otherInput = true; continue; }
+        const entry = {...raw};
+        const value = isRecord(field) && field.items === item ? effectiveOptions(item, entry) : entry;
+        if (item.required?.some(name => !Object.hasOwn(value, name)) ||
             !required.every(name => Object.hasOwn(value, name) && modifiers.get(name)?.accepts(value[name]) &&
               (name === "id" ? webIndex(value[name])
               : typeof value[name] === "string" && value[name].trim()))) {
