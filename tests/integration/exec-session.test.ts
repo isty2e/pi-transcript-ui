@@ -34,7 +34,7 @@ it.each(["exec_command", "write_stdin"] as const)("keeps the original %s receipt
 
   const dispose = attachTranscriptPresentation(root, {getTheme: () => theme, requestRender: vi.fn()});
   try {
-    expect(stripTerminalSequences(chat.render(120).join("\n")).trim()).toBe(`▸ ${name}`);
+    expect(stripTerminalSequences(chat.render(120).join("\n")).trim()).toBe(name === "exec_command" ? "▸ Ran pwd" : "▸ Sent input");
     tool.setExpanded(true);
     expect(chat.render(120).slice(-original.length)).toEqual(original);
   } finally { dispose(); }

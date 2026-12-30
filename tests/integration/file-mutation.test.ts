@@ -176,11 +176,11 @@ it("labels read-shaped and definitionless tools from their evidence under explic
     expect(dispose.targets().map(target => target.kind)).toEqual(["group"]);
     dispose();
     dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: relatedGroupingPolicy({ edit: "mutation" }) });
-    expect(text(chat)).toContain(definition ? "Read (2 calls; 2 lines)" : "2 tool calls");
+    expect(text(chat)).toContain(definition ? "Read (2 calls; 2 lines)" : "Edited (2 calls; +2 -2)");
     expect(text(chat)).not.toContain("files");
     expect(text(chat)).not.toContain("(+");
     dispose.targets()[0]!.setExpanded(true);
-    expect(text(chat)).not.toContain("Edited same.txt");
+    expect(text(chat).includes("Edited same.txt")).toBe(!definition);
     dispose();
   }
 });

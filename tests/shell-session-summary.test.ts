@@ -560,7 +560,7 @@ it("omits exit metadata from partial updates without losing the request", () => 
 
 it("refuses unknown names, schema meanings and malformed requests", () => {
   expect(summarize("other", { cmd: "x" })).toBeUndefined();
-  expect(sessionReport({ toolName: "exec_command", parameters: undefined, args: { cmd: "x" } })).toBeUndefined();
+  expect(sessionReport({ toolName: "exec_command", parameters: undefined, args: { cmd: "x" } })).toMatchObject({action: "Run", command: "x"});
   for (const parameters of [{ ...schema("exec_command"), required: [] },
     { ...schema("exec_command"), anyOf: [] }, schema("write_stdin"),
     { type: "object", properties: { cmd: { type: "number" } }, required: ["cmd"] }]) {

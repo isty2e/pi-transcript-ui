@@ -27,13 +27,13 @@ describe("displayFor", () => {
     expect(displayFor("ls", {})?.action).toBe("List");
   });
 
-  it("fails to null on shape mismatch and hostile input", () => {
-    expect(displayFor("read", {})).toBeNull();
-    expect(displayFor("read", { path: 42 })).toBeNull();
-    expect(displayFor("bash", { command: 42 })).toBeNull();
+  it("keeps a known operation without a target and rejects unknown names", () => {
+    const untargeted = {action: "Read", target: {kind: "none"}};
+    expect(displayFor("read", {})).toEqual(untargeted);
+    expect(displayFor("read", { path: 42 })).toEqual(untargeted);
     expect(displayFor("custom", { anything: true })).toBeNull();
     for (const hostile of [undefined, null, 42, "x", []] as const) {
-      expect(displayFor("read", hostile)).toBeNull();
+      expect(displayFor("read", hostile)).toEqual(untargeted);
       expect(displayFor(hostile, {})).toBeNull();
     }
   });

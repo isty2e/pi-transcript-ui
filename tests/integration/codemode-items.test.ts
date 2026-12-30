@@ -741,19 +741,6 @@ it("counts the same live Write previews in the Code heading and the expanded gro
   expect(rendered).toContain("Detailed result unavailable");
 });
 
-it("does not borrow a current Write declaration for an unlinked saved Code result", () => {
-  const h = fixture({expanded: true, layout: "items"});
-  h.definitions.set("write", createWriteTool("/tmp"));
-  h.parent.updateResult(result([{
-    ...call("p/1", "write"), args: '{"path":"old.txt","content":"fixture"}',
-  }]), false);
-
-  const rendered = h.render();
-  expect(rendered).toContain("Ran code · 1 recorded call");
-  expect(rendered).toContain("Arguments preview");
-  expect(rendered).not.toContain("Write old.txt");
-});
-
 it("refreshes the live Original summary when a child ends before the next parent update", () => {
   const h = fixture({rules: {codemode: "explore", diagnostic: "explore"}});
   h.start();
@@ -1661,26 +1648,6 @@ describe("retained Codemode request summaries", () => {
     expect(h.targets().filter(target => target.kind === "group")).toHaveLength(2);
   });
 
-  it("matches a name-only Code record without labeling it as a recognized change", () => {
-    const grouping = groupingPolicy({...defaultSettings().grouping, style: "rules-only", rules: [
-      {matchAny: {operations: ["file-change"]}}, {matchAny: {tools: ["write"]}},
-    ]});
-    const history = SessionManager.inMemory("/tmp");
-    const records = [call("p/1", "write"), call("p/2", "write")];
-    const saved = savedParent(records, {complete: true, calls: records.map(({id, name}) => ({
-      id, name, status: "ok", arguments: {path: "a.txt", content: "contents"},
-    }))});
-    history.appendMessage(assistantCall("p"));
-    history.appendMessage(saved);
-    const h = fixture({grouping, history});
-    h.definitions.set("write", createWriteTool("/tmp"));
-    h.parent.updateResult(saved, false);
-    const screen = h.render();
-    expect(screen).toContain("▸ 2 tool calls");
-    expect(screen).not.toContain("Wrote ");
-    expect(h.targets().filter(target => target.kind === "group")).toHaveLength(1);
-  });
-
   it("keeps the failure label visible beside a clipped heading in indented Code groups", () => {
     const completed = "결과 확인 ".repeat(6).trim();
     const grouping = groupingPolicy({...defaultSettings().grouping, rules: [
@@ -1693,9 +1660,9 @@ describe("retained Codemode request summaries", () => {
     const render = (width: number) => h.chat.render(width).map(stripTerminalSequences)
       .find(line => /^ +[▸▾] 결과/.test(line))!;
     const narrow = render(60);
-    expect(narrow).toMatch(/… · Read fixture\.txt · 1 other tool call — 1 failed$/);
+    expect(narrow).toMatch(/… · Read fixture\.txt · Ran 1 command — 1 failed$/);
     expect(visibleWidth(narrow)).toBeLessThanOrEqual(60);
-    expect(render(120)).toContain(`${completed} · Read fixture.txt · 1 other tool call — 1 failed`);
+    expect(render(120)).toContain(`${completed} · Read fixture.txt · Ran 1 command — 1 failed`);
   });
 
   it("revises Read rows and their group when a measured call gives way to a retained request", () => {
@@ -1756,12 +1723,13 @@ describe("retained Codemode request summaries", () => {
       complete: true, calls: variant === "duplicate" ? [entry, {...entry}] : [entry],
     });
     h.parent.updateResult(message, false); h.render();
-    const label = h.targets().find(target => target.label.includes("/preview.ts"))!.label;
-    expect(label).not.toContain("Read /preview.ts"); expect(label).not.toContain("requested");
+    const labels = h.targets().map(target => target.label).join("\n");
+    expect(labels).toContain("Read file");
+    expect(labels).not.toMatch(/\/preview\.ts|\/saved\.ts|requested/);
     expect(h.targets()).toHaveLength(3);
   });
 
-  it.each([false, true])("uses complete preview fields only for an identified Read (declared: %s)", declared => {
+  it.each([false, true])("uses complete preview fields for a standard Read (declared: %s)", declared => {
     const history = SessionManager.inMemory("/tmp");
     if (declared) history.appendMessage({role: "system", content: "", timestamp: 0,
       toolsAdded: [{name: "read", description: "Read", parameters: createReadTool("/tmp").parameters}]});
@@ -1773,11 +1741,7 @@ describe("retained Codemode request summaries", () => {
     const h = fixture({history, layout: "items"});
     h.parent.updateResult(message, false);
     const screen = h.render();
-    if (declared) expect(screen).toContain("Read /preview.ts (requested lines 7–8)");
-    else {
-      expect(screen).toContain("▸ read");
-      expect(screen).not.toMatch(/Read \/preview|requested lines/);
-    }
+    expect(screen).toContain("Read /preview.ts (requested lines 7–8)");
   });
 
   const patchTool = "apply_patch";
@@ -2973,11 +2937,11 @@ describe("independent native codemode items", () => {
     h.parent.updateResult(saved, false);
     const expanded = h.render();
     const labels = h.targets().map(target => target.label.trim());
-    expect(labels).toEqual(expect.arrayContaining(["▾ apply_patch OPAQUE PREVIEW apply_patch", "▾ change_file OPAQUE PREVIEW change_file"]));
+    expect(labels).toEqual(expect.arrayContaining(["▾ Edited file", "▾ change_file OPAQUE PREVIEW change_file"]));
     expect(labels).toContain("▾ codemode");
     expect(labels).toContain("▾ Read file");
+    expect(labels).toEqual(expect.arrayContaining(["▾ Ran command", "▾ write_stdin", "▾ Browsed the web"]));
     for (const name of ["exec_command", "write_stdin", "web_run"]) {
-      expect(labels).toContain(`▾ ${name}`);
       expect(expanded).not.toContain(`Arguments preview: OPAQUE PREVIEW ${name}`);
     }
     expect(expanded).toContain("Detailed result unavailable");
@@ -3089,13 +3053,13 @@ describe("independent native codemode items", () => {
   it.each(["items", "flat"] as const)("preserves the Code summary in %s when only the original body is available", layout => {
     const h = fixture({ expanded: true, codemodeRegistered: false, layout });
     h.parent.updateResult(result([call("p/1")], "HISTORY-OUTPUT"), false);
-    expect(h.render()).toContain("Ran code · 1 recorded call"); expect(h.render()).toContain("HISTORY-OUTPUT");
+    expect(h.render()).toContain("Ran code · 1 read"); expect(h.render()).toContain("HISTORY-OUTPUT");
     expect(h.render()).not.toContain(" (original)");
     expect(h.render()).not.toContain("— error"); expect(h.targets()).toHaveLength(1);
     expect(h.chat.children[0]!.render(100)).toEqual(h.parent.render(100));
 
     h.layout("native");
-    expect(h.render()).toContain("Ran code · 1 recorded call"); expect(h.render()).toContain("HISTORY-OUTPUT");
+    expect(h.render()).toContain("Ran code · 1 read"); expect(h.render()).toContain("HISTORY-OUTPUT");
     expect(h.render()).not.toContain(" (original)");
   });
 

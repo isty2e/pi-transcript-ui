@@ -35,7 +35,7 @@ it("rejects unknown/nontext/failed/pending bodies and malformed or missing evide
     result("a\n\n[Showing lines 1-1 of 99. Use offset=2 to continue.]"),
   ]) expect(measuredRead(schema, args, output && captureResult(output))).toBeUndefined();
   expect(measuredRead(schema, args, result(""))).toEqual({ lines: 0, source: "body" });
-  expect(measuredRead(undefined, args, result("a"))).toBeUndefined();
+  expect(measuredRead(undefined, args, result("a"))).toEqual({ lines: 1, source: "body" });
   expect(measuredRead(schema, args, result("a"), true)).toBeUndefined();
   expect(measuredRead(schema, { path: 42 }, result("a"))).toBeUndefined();
   expect(measuredRead(schema, { ...args, limit: 1 }, result("a\n\n[9 more lines in file. Use offset=99 to continue.]"))).toBeUndefined();

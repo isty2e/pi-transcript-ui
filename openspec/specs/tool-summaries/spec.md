@@ -185,10 +185,9 @@ Reads SHALL count measured file text, not generic output lines, request limits o
 
 #### Scenario: A historical exploration call has no declaration
 
-- **WHEN** the historical record establishes that the declaration is absent and retains a complete request matching Pi's conventional `grep`, `find` or `ls` interface
-- **THEN** each search requires a string pattern, while `ls({})` establishes a listing of `.`
-- **AND** a missing or partial request, a parse-error placeholder, an unexplained option or a value outside that interface such as `path: null` does not qualify
-- **AND** this fallback never overrides an unreadable or contrary declaration; a compatible fixed declaration still identifies the operation independently of the request
+- **WHEN** Pi retained no declaration for `grep`, `find` or `ls`
+- **THEN** the standard search or listing operation still counts, even if arguments are missing, partial or include extra options
+- **AND** the summary uses only available patterns and paths; `ls({})` establishes a listing of `.`
 
 #### Scenario: A later text block changes
 
@@ -209,13 +208,13 @@ Reads SHALL count measured file text, not generic output lines, request limits o
 
 ### Requirement: Recognize bounded patch requests without inferring application
 
-A tool named `apply_patch` with a compatible, edit-only declaration SHALL count as one edit even without usable input. Otherwise, patch recognition requires a compatible declaration and a complete supported request. Only valid, bounded input SHALL supply requested paths or changes. Summaries SHALL distinguish requests from applied changes and SHALL NOT read files, infer application or use grouping preferences to identify edits.
+A tool named `apply_patch` with an absent or compatible edit-only declaration SHALL count as one edit even without usable input. Otherwise, patch recognition requires a compatible declaration and a complete supported request. Only valid, bounded input SHALL supply requested paths or changes. Summaries SHALL distinguish requests from applied changes and SHALL NOT read files, infer application or use grouping preferences to identify edits.
 
 #### Scenario: The declaration identifies an edit but the request is missing
 
 - **WHEN** `apply_patch` has a direct object declaration with one required string payload (`input`, `patch` or `patchText`), or requires string `type` and `path` and declares string `diff`, with no conflicting shape or competing mode
 - **THEN** the operation is Edit even if Pi retained no arguments; neither a target nor a change count follows from the declaration
-- **AND** the name alone without a compatible declaration does not establish an edit
+- **AND** when Pi stored no declaration, `apply_patch` still counts as Edit and only a supported `input` payload can supply requested changes
 
 #### Scenario: A complete patch envelope is submitted
 
@@ -338,10 +337,9 @@ Shell summaries SHALL use bounded declarations. File roles take precedence. A fi
 
 #### Scenario: A historical shell lacks a declaration
 
-- **WHEN** a historical `bash` or `powershell` call has no declaration and retains a complete request with a string `command` and only an optional numeric `timeout` apart from identified display metadata
-- **THEN** the summary can count one command by the historical request shape
-- **AND** neither the name alone nor a request with unexplained extra fields qualifies for this fallback
-- **AND** without a declaration an explicit `timeout: null` is not a numeric timeout or a known omission; an unsupported or conflicting declaration does not qualify as absent
+- **WHEN** no declaration is recorded for `bash` or `powershell`
+- **THEN** count a launch with or without command text, as for the standard declaration
+- **AND** an unrelated option does not disqualify the launch or establish a successful result
 
 #### Scenario: A command field does not select a mode
 
@@ -378,7 +376,7 @@ Operation labels and metric eligibility SHALL follow the evidenced operation, no
 
 ### Requirement: Describe compound web requests without inventing results
 
-A compatible compound web-only declaration SHALL identify a web call even without actions. A name alone cannot. Direct and Code captions SHALL distinguish web and image searches, page opens, link traversal and in-page lookup. They SHALL keep known actions, flag uninterpreted input and omit exact totals on partial evidence. Activity SHALL count each call once. Requests SHALL NOT establish result counts, execution order or success.
+A compatible compound web-only declaration SHALL identify a web call even without actions. Direct and Code captions SHALL distinguish web and image searches, page opens, link traversal and in-page lookup. They SHALL keep known actions, flag uninterpreted input and omit exact totals on partial evidence. Activity SHALL count each call once. Requests SHALL NOT establish result counts, execution order or success.
 
 #### Scenario: Several actions in one request
 
@@ -460,10 +458,13 @@ An identified call SHALL contribute its operation consistently to rows, grouping
 - **THEN** the row can still show exit zero or distinguish a start from an exit, respectively
 - **AND** an available zero duration is not missing; suppressing duration, changing width or changing preview style does not change the operation, membership or outcome
 
-#### Scenario: Only a historical name is available
+#### Scenario: A known tool has no recorded declaration
 
-- **WHEN** a restored custom tool lacks a usable declaration at the occurrence and only its name resembles a shell launcher
-- **THEN** today's registration cannot supply the missing operation and an explicit name-based group cannot turn it into a command
+- **WHEN** a declaration is absent at the call occurrence
+- **THEN** direct and nested calls use the standard interface for `read`, `edit`, `write`, `apply_patch`, `grep`, `find`, `ls`, `bash`, `powershell`, `exec_command`, `write_stdin`, `web_run` (including `web__run` and `web.run`) and `exec`
+- **AND** missing or unusable input leaves unknown values blank without changing a fixed operation
+- **AND** `exec` requires a string `code` to identify a script; `write_stdin` needs the request to select an action
+- **AND** no default replaces a present, conflicting or unreadable declaration; other names gain no operation from a current registration or a grouping rule
 
 #### Scenario: Detail policy and activity are independent
 

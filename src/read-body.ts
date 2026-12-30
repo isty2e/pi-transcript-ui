@@ -1,5 +1,5 @@
 import { type observeBody, UNREADABLE_REPORT } from "./tool-metrics.ts";
-import { INTENT_FIELD, isRecord } from "./intent.ts";
+import { isRecord } from "./intent.ts";
 import { displayMetadata, inspectOption } from "./control-options.ts";
 import type { ParameterSchema } from "./schema-capability.ts";
 
@@ -42,17 +42,6 @@ export function readOptions({direct, controls: parameters}: ParameterSchema): Re
 
 export function readCapability(options: ReadOptions | undefined): FileRead | undefined {
   return options?.offset && options.limit ? Object.freeze({kind: "native-compatible-read", ...options}) : undefined;
-}
-
-const stock: ReadOptions = {offset: "standard", limit: "standard"};
-
-export function historicalRead(args: Record<string, unknown> | undefined): ReadOptions | undefined {
-  if (!args || typeof args.path !== "string" || !Object.hasOwn(args, "path")) return undefined;
-  for (const [key, value] of Object.entries(args)) {
-    if (key === "path" || key === INTENT_FIELD && (value === null || typeof value === "string")) continue;
-    if ((key !== "offset" && key !== "limit") || !Number.isFinite(value)) return undefined;
-  }
-  return stock;
 }
 
 function firstLine(options: ReadOptions, args: Record<string, unknown>, omitted: boolean): number | undefined {

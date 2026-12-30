@@ -353,11 +353,12 @@ it.each(["flat", "items"] as const)("keeps an exec with no surviving request or 
   expect(h.render()).not.toContain("Ran code (0.1s)");
 });
 
-it.each(["related", "same-operation"] as const)("groups all 74 saved edits with only seven retained requests (%s)", async groupingStyle => {
+it.each([["related", true], ["related", false], ["same-operation", true], ["same-operation", false]] as const)(
+  "groups all 74 saved edits with only seven retained requests (%s, declared: %s)", async (groupingStyle, declared) => {
   const h = await savedCodeFixture({codeLayout: "flat", groupingStyle, showCodeSections: false,
     extraTools: ["exec"], beforeProduct: [fixtureTool()]});
   const name = "apply_patch";
-  h.manager.appendMessage({role: "system", content: "", timestamp: 0, toolsAdded: [{name, description: "Patch files",
+  if (declared) h.manager.appendMessage({role: "system", content: "", timestamp: 0, toolsAdded: [{name, description: "Patch files",
     parameters: {type: "object", properties: {input: {type: "string"}}, required: ["input"]}}]});
   h.manager.appendMessage(declaration("call"));
   const retained = new Set([0, 1, 2, 15, 32, 52, 53]);
@@ -565,22 +566,20 @@ it.each(["items", "flat"] as const)("restyles the requested diff above a saved p
   } finally { initTheme("dark", false); }
 });
 
-it.each(["retained request", "unknown schema", "omitted arguments"] as const)("requires retained arguments and their schema for a requested diff: %s", async source => {
+it.each(["retained request", "unknown schema", "omitted arguments"] as const)("uses retained patch input for a requested diff: %s", async source => {
   const h = await savedPatch(source);
   h.draw(); openItems(h, "▸ Ran code");
   expect(h.render()).not.toContain("-old line");
-  openItems(h, source === "retained request" ? "▸ Edited example.txt" : source === "omitted arguments" ? "▸ Edited file" : "▸ apply_patch");
-  if (source === "retained request") {
+  openItems(h, source === "omitted arguments" ? "▸ Edited file" : "▸ Edited example.txt");
+  if (source !== "omitted arguments") {
     expect(h.lines()).toEqual(expect.arrayContaining(["Requested changes", "Update example.txt", "@@", "-old line", "+new line", "OK"]));
     expect(h.render().indexOf("-old line")).toBeLessThan(h.render().indexOf("Saved preview"));
   } else {
     expect(h.render()).toContain("Saved preview");
     expect(h.lines()).not.toContain("-old line");
     expect(h.render()).not.toContain("Requested changes");
-    if (source === "omitted arguments") {
-      expect(h.render()).toContain("Reported input:");
-      expect(h.lines().map(line => line.trim())).toEqual(expect.arrayContaining(["│ -old line", "│ [value truncated]"]));
-    }
+    expect(h.render()).toContain("Reported input:");
+    expect(h.lines().map(line => line.trim())).toEqual(expect.arrayContaining(["│ -old line", "│ [value truncated]"]));
   }
 });
 
@@ -631,7 +630,8 @@ it.each(["items", "flat"] as const)("replays a rejected request beside omitted a
   ]};
   h.manager.appendMessage({...saved, nestedCalls: {complete: false, calls}, details});
   h.draw();
-  const expected = codeLayout === "items" ? "1 read, 2 other recorded calls" : "Read a.txt";
+  if (codeLayout === "flat") click(h.mode.chatContainer, "▸ Read (2 calls)");
+  const expected = codeLayout === "items" ? "1 write, 2 reads" : "Read a.txt";
   expect(h.render()).toContain(expected);
   details.traces.shift();
   details.droppedTraceCount = 1;

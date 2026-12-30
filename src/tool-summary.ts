@@ -3,7 +3,7 @@ import { isAbsolute, normalize, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { CommandTarget, type CompactShell } from "./command-preview.ts";
 import { isRecord } from "./intent.ts";
-import { conventionalOperation, effectiveOptions, nativeScript, parameterSchema, requestDeclaration, scriptInterface } from "./schema-capability.ts";
+import { conventionalOperation, effectiveOptions, nativeScript, parameterSchema, requestDeclaration, scriptInterface, standardParameters } from "./schema-capability.ts";
 import type { KnownToolOperation } from "./classify.ts";
 import { codemodeLine, recordedActivityLine, requestOnlyLine, runningLine, settledLine, shellSessionDisplay,
   type LineParts, type ProcessReceipt, type ToolDisplay, type DisplayTarget, type RowLayout } from "./display.ts";
@@ -12,8 +12,8 @@ import { countTextLines, observeBody, returnedOutput, summaryMetrics, UNAVAILABL
 import { fileMutationTarget, mutationCapability, submittedSize } from "./file-mutation.ts";
 import { countPatchChanges, type EditDelta } from "./edit-delta.ts";
 import { checkedReceipt, shellEvidence, shellRequest, shellReport, type ShellReceipt } from "./shell-session-summary.ts";
-import { webInterface, webActions } from "./web-request.ts";
-import { readCapability, historicalRead, readReport, readSelection, measureReadBody, observeReadBody, readOptions, readRequest, type ReadBodyEvidence, type ReadRequest } from "./read-body.ts";
+import { standardWeb, webInterface, webActions } from "./web-request.ts";
+import { readCapability, readReport, readSelection, measureReadBody, observeReadBody, readOptions, readRequest, type ReadBodyEvidence, type ReadRequest } from "./read-body.ts";
 import { patchInput, patchValues, decodePatch } from "./patch-request.ts";
 import type { ToolActivity } from "./activity-counts.ts";
 import type { CodeInvocationSummary, CodemodeSummary } from "./codemode/summary.ts";
@@ -138,7 +138,9 @@ export function callDeclaration(parameters: unknown) {
   return {schema, mutation, reader, read, shape};
 }
 
-export function callContract(name: string, {schema, mutation, reader, read, shape}: ReturnType<typeof callDeclaration>) {
+export function callContract(name: string, recorded: ReturnType<typeof callDeclaration>) {
+  const standard = recorded.schema.source === undefined ? standardParameters(name, standardWeb) : undefined;
+  const {schema, mutation, reader, read, shape} = standard ? callDeclaration(standard) : recorded;
   const {source: parameters, controls: options} = schema;
   const declaration = requestDeclaration(name, schema);
   const conventional = conventionalOperation(name, schema);
@@ -235,7 +237,7 @@ function requestFacts(input: Submission, refresh: Refresh) {
   const args = effective?.args, complete = effective?.complete === true;
   const native = nativeScript(toolName, parameters, args, complete, contract.script);
   const {mutation, read, shape, fixedOperation} = contract;
-  const reader = contract.readOptions ?? (toolName === "read" && parameters === undefined && complete ? historicalRead(args) : undefined);
+  const reader = contract.readOptions;
   const home = pathBase?.home ?? process.env["HOME"];
   const prior = refresh.current;
 
@@ -277,7 +279,7 @@ function requestFacts(input: Submission, refresh: Refresh) {
   else if (shell?.action === "Send input") operation = "send-input";
   else if (shell?.action === "Request stop") operation = "request-stop";
   else if (family === "web" && (web || contract.web?.fixed)) operation = "web";
-  else if (!family && (contract.script || native)) operation = "script";
+  else if (!family && (contract.script || native || toolName === "exec" && parameters === undefined && typeof args?.code === "string")) operation = "script";
   else if (!family && contract.conventional?.selected(args ?? {}, complete)) operation = contract.conventional.operation;
 
   const path = mutation ? fileMutationTarget(mutation, args) : operation === "read" ? args?.path : undefined;

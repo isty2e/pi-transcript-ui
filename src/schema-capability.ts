@@ -106,12 +106,13 @@ export function isShellSessionTool(name: string): boolean {
 }
 
 const webActions = ["search_query", "image_query", "open", "click", "find"] as const;
+const namedWeb = (name: string) => name === "web.run" || name === "web_run" || name === "web__run";
 
 /** A declaration can justify withholding input even when no action can be attributed. */
 export function requestDeclaration(name: string, {source: parameters, controls}: ParameterSchema): RequestDeclaration | undefined {
-  const namedWeb = name === "web.run" || name === "web_run" || name === "web__run";
+  const web = namedWeb(name);
   const historical = isShellSessionTool(name) ? {kind: "unresolved-session"} as const
-    : namedWeb ? {kind: "web"} as const : undefined;
+    : web ? {kind: "web"} as const : undefined;
   try {
     if (!isRecord(parameters) || !isRecord(parameters.properties)) return historical;
     const fields = parameters.properties;
@@ -134,7 +135,7 @@ export function requestDeclaration(name: string, {source: parameters, controls}:
     }
     if (historical?.kind === "unresolved-session" &&
         ["cmd", "session_id", "sessionId", "chars", "chars_b64", "binary"].some(key => Object.hasOwn(fields, key))) return historical;
-    if (compound || namedWeb && webActions.some(key => Object.hasOwn(fields, key))) return {kind: "web"};
+    if (compound || web && webActions.some(key => Object.hasOwn(fields, key))) return {kind: "web"};
   } catch {
     return historical;
   }
@@ -226,16 +227,32 @@ const conventional = {
   ls: {operation: "list", options: exploreOptions},
 } as const;
 
-/** Compile once per declaration. Only absence permits the historical shape rule. */
-export function conventionalOperation(name: string, {source, controls: parameters}: ParameterSchema) {
+const text = {type: "string"}, number = {type: "number"};
+const object = (properties: Record<string, unknown>, ...required: string[]) => ({type: "object", properties, required});
+const standard = new Map([
+  ["read", object({path: text, offset: number, limit: number}, "path")],
+  ["write", object({path: text, content: text}, "path", "content")],
+  ["edit", object({path: text, edits: {type: "array", items: object({oldText: text, newText: text}, "oldText", "newText")}}, "path", "edits")],
+  ["apply_patch", object({input: text}, "input")],
+  ["exec_command", object({cmd: text, shell: text}, "cmd")],
+  ["write_stdin", object({session_id: number, chars: text, chars_b64: text, terminate: {type: "boolean"},
+    yield_time_ms: number, yield_until: text, max_output_tokens: number, max_output_bytes: number}, "session_id")],
+]);
+for (const [name, {options, operation}] of Object.entries(conventional)) {
+  const fields = Object.fromEntries(Object.entries(options).map(([key, type]) => [key, {type}]));
+  standard.set(name, object(fields, ...operation === "run" ? ["command"] : operation === "list" ? [] : ["pattern"]));
+}
+
+export function standardParameters(name: string, web: unknown) {
+  return namedWeb(name) ? web : standard.get(name);
+}
+
+export function conventionalOperation(name: string, {controls: parameters}: ParameterSchema) {
   if (!Object.hasOwn(conventional, name)) return undefined;
   const {operation, options: fieldsByName} = conventional[name as keyof typeof conventional];
   const options: Readonly<Record<string, string>> = fieldsByName;
   const launch = operation === "run";
   const target = launch ? "command" : operation === "list" ? undefined : "pattern";
-  if (source === undefined) return {operation, selected: (args: Record<string, unknown>, complete: boolean) =>
-    complete && (!target || Object.hasOwn(args, target)) && Object.entries(args).every(([key, value]) =>
-      Object.hasOwn(options, key) && typeof value === options[key] && (typeof value !== "number" || Number.isFinite(value)))};
   if (!parameters) return undefined;
   const required = parameters.required ?? [];
   const fields = inspectControls(parameters);

@@ -25,7 +25,7 @@ model {
       '''
     }
     operation = fact 'Recognized operation' {
-      description 'A fixed declaration can identify an operation without its target. A tool with several modes needs a request that selects one. A compatible patch declaration identifies an Edit even without arguments. Its request can supply targets independently of measured changes. Search and list use Pi conventions. Recognized web requests form one operation regardless of the number of searches or page actions. Shell launches and Code executions are separate operations; a Code scope with separately browsable calls is not an atomic execution member.'
+      description 'A fixed declaration can identify an operation without its target. A tool with several modes needs a request that selects one. Known tools use standard declarations only when none was recorded. An apply_patch call can count as Edit even without arguments. Its request can supply targets independently of measured changes. Search and list use Pi conventions. Recognized web requests form one operation regardless of the number of searches or page actions. Shell launches and Code executions are separate operations; a Code scope with separately browsable calls is not an atomic execution member.'
     }
     classification = fact 'Grouping admission' {
       description 'Grouping needs the exact tool name, recognized operation and settings, not a fitted label or a complete result. An exclusion, first matching rule or fallback chooses a key or a barrier.'

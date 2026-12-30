@@ -126,7 +126,7 @@ it.each([
   const parameters = {type: "object", properties: {cmd: {type: "string"}}, required: ["cmd"]};
   const render = (exitCode: number | undefined, recognized = true, isError = false) => styled(summarize("read", {cmd: "git status"}, {
     toolName: "exec_command", lifecycle: {kind: "native", phase: "settled"},
-    parameters: recognized ? parameters : undefined,
+    parameters: recognized ? parameters : null,
     result: {details: {chunkId: "fixture", wallTimeSeconds: 0.1, exitCode}, isError},
   }), style);
 
@@ -215,7 +215,7 @@ it.each([["exec_command", "cmd"], ["bash", "command"], ["powershell", "command"]
     const parameters = {...fixed, properties: {...properties, dry_run: {type: "boolean"}}};
     const request = {args: {[field]: "pwd"}, source: "live" as const, complete: true};
     expect(summaryActivity(launch(undefined, {toolName, parameters: fixed}))).toBe("Run");
-    expect(summaryActivity(launch(undefined, {toolName, parameters: undefined}))).toBeUndefined();
+    expect(summaryActivity(launch(undefined, {toolName, parameters: undefined}))).toBe("Run");
     for (const input of [undefined, {...request, complete: false},
       {...request, args: {...request.args, dry_run: true}}]) {
       expect(summaryActivity(launch(input, {toolName, parameters}))).toBeUndefined();
@@ -281,7 +281,7 @@ it("uses a Read start convention only when the declaration supports it", () => {
     expect(measured(withIntent)).toBe("known");
   }
   expect(summaryActivity(read({...schema, properties: {...fields, limit: {type: "string"}}}))).toBeUndefined();
-  expect(summaryActivity(read(undefined, {path: "a", delete: true}))).toBeUndefined();
+  expect(summaryActivity(read(undefined, {path: "a", delete: true}))).toBe("Read");
   expect(line(read(undefined))).toBe("▸ Read a (requested lines 1–10)");
 });
 
@@ -445,6 +445,10 @@ it("counts a fixed script without arguments only when extra controls are identif
   const policy = {enabled: true, language: "auto", maxLength: 48} as const;
   const activity = (schema: unknown) => summaryActivity(launch(undefined, {toolName: "exec", parameters: schema}));
 
+  expect(activity(undefined)).toBeUndefined();
+  const script = {toolName: "exec", parameters: undefined};
+  expect(summaryActivity(launch({args: {code: "1"}, complete: true, source: "recorded"}, script))).toBe("Code");
+  expect(summaryActivity(launch({args: {cell_id: "1"}, complete: true, source: "recorded"}, script))).toBeUndefined();
   expect(activity({...parameters, properties: {...parameters.properties, displaySummary: {type: "string"}}})).toBeUndefined();
   expect(activity(addIntentSchema(parameters, policy))).toBe("Code");
   expect(activity(addIntentSchema(parameters, policy, true))).toBe("Code");
@@ -466,16 +470,14 @@ it("keeps independent Read bounds, defaults and measurements", () => {
 });
 
 it.each([["ls", "List"], ["grep", "Search"], ["find", "Find"]])(
-  "uses the full historical %s shape only when a declaration is absent", (toolName, activity) => {
+  "defaults to the standard %s operation only when the declaration is absent", (toolName, activity) => {
     const query = toolName === "ls" ? {} : {pattern: "test"};
     const select = (args: unknown, parameters?: unknown) => summaryActivity(launch({args, complete: true, source: "recorded"}, {toolName, parameters}));
     expect(select(query)).toBe(activity);
     expect(select({...query, limit: 0})).toBe(activity);
-    expect(select({...query, path: null})).toBeUndefined();
-    expect(select({...query, extra: 0})).toBeUndefined();
+    expect(select({...query, extra: 0})).toBe(activity);
     expect(select(query, {type: "string"})).toBeUndefined();
-    expect(summaryActivity(launch(undefined, {toolName, parameters: undefined}))).toBeUndefined();
-    if (toolName !== "ls") expect(select({})).toBeUndefined();
+    expect(summaryActivity(launch(undefined, {toolName, parameters: undefined}))).toBe(activity);
   });
 
 it("derives Call labels and success from the operation even when a name belongs to another family", () => {
@@ -533,6 +535,7 @@ it("keeps fixed edit identity for missing arguments but requires a selected mode
     expect(styled(row)).toContain("Edit");
     expect(styled(row)).not.toContain("apply_patch");
   }
+  expect(summarize("edit", undefined, {...call, parameters: null}).operation).toBeUndefined();
   expect(summarize("edit", undefined, {...call, toolName: "transport"}).operation).toBeUndefined();
   const mixed = {...parameters, properties: {...parameters.properties, inspect: {type: "boolean"}}};
   expect(summarize("edit", undefined, {...call, parameters: mixed}).operation).toBeUndefined();

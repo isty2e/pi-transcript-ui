@@ -12,6 +12,10 @@ const sections = {
   find: {required: ["ref_id", "pattern"], options: []},
 } satisfies Record<string, Section>;
 
+export const standardWeb = {type: "object", properties: Object.fromEntries(
+  Object.entries(sections).map(([key, {required}]) => [key, {type: "array", items: {type: "object", required,
+    properties: Object.fromEntries(required.map(name => [name, {type: name === "id" ? "number" : "string"}]))}}]))};
+
 export type WebAction = keyof typeof sections;
 export interface WebRequest {
   readonly actions: readonly {kind: WebAction; count: number}[];

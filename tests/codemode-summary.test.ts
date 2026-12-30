@@ -39,13 +39,13 @@ it("does not treat a nested result container as a completed script", () => {
   }
 });
 
-it("counts every observation without interpreting tool names alone", () => {
+it("counts known calls with omitted requests and preserves unknown names as unclassified", () => {
   const calls = Array.from({ length: 1000 }, (_, index) => ({ name: ["read", "bash", "models.classify", "edit"][index % 4],
     status: ["ok", "running", "error", "cancelled"][index % 4] }));
   const before = structuredClone(calls);
   const summary = summarize(calls, true);
   expect(summary.calls).toEqual({ total: 1000, running: 250, errors: 250, cancelled: 250,
-    kinds: new Map([[undefined, 1000]]) });
+    kinds: new Map([["Read", 250], ["Run", 250], [undefined, 250], ["Edit", 250]]) });
   expect(calls).toEqual(before);
 });
 
@@ -56,7 +56,7 @@ it("reports unconfirmed final activity as unknown, unless a matched terminal rec
   }));
   const final = summarizeActivity(children(false), "settled");
   expect(final.calls).toMatchObject({running: 0, completionUnknown: 2, errors: 0});
-  expect(joinLine(codemodeLine({summary: final, isError: false}))).toBe("▸ Ran code · 2 recorded calls");
+  expect(joinLine(codemodeLine({summary: final, isError: false}))).toBe("▸ Ran code · 2 reads");
   expect(summarizeActivity(children(true), "settled").calls)
     .toMatchObject({running: 0, errors: 1});
   expect(records.map(record => record.status)).toEqual(["running", "running"]);

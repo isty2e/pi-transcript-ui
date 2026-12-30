@@ -105,7 +105,7 @@ For unmatched calls, Related SHALL use exact exploration and mutation lists firs
 
 #### Scenario: An exact-name rule matches unavailable operation evidence
 
-- **WHEN** a historical call has a known name but its file-operation definition is unavailable
+- **WHEN** a historical call has a familiar name but an unreadable file-operation declaration
 - **THEN** an exact-name rule can match it but an operation selector cannot infer a file operation from that name
 
 #### Scenario: Web requests across deliveries

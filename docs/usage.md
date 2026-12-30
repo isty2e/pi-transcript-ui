@@ -140,7 +140,7 @@ If no applied measurement is available, **Edit** can show `requested +2 -1` when
 
 ### Patch requests
 
-A compatible `apply_patch` declaration identifies an **Edit** even if Pi saved no arguments. These calls group with other edits. The original renderer still controls the expanded output.
+If Pi didn’t save a tool declaration, Transcript UI treats `apply_patch` as an **Edit** and looks for a patch in `input`. Calls without arguments still group with other edits, but won’t supply a filename or requested line count. A recorded declaration takes precedence. The original renderer still controls the expanded output.
 
 ```text
 Edited src/config.ts (requested +2 -1)
@@ -162,7 +162,7 @@ Requests can use LF or CRLF and are limited to 65,536 UTF-16 code units, 4,096 l
 
 ### Shell sessions
 
-Transcript UI uses the tool declaration to recognize a shell launcher. It assumes that `bash`, `powershell` and `exec_command` with a fixed launch signature run commands. It can’t detect a mode switch the tool doesn’t declare. If the declaration offers an inspection mode, the row needs enough information to rule it out before counting a command.
+When Pi saves no tool declaration, Transcript UI uses the standard interfaces for `bash`, `powershell`, `exec_command` and `write_stdin`. It assumes that `bash`, `powershell` and `exec_command` with a fixed launch signature run commands. It can’t detect a mode switch the tool doesn’t declare. If the declaration offers an inspection mode, the row needs enough information to rule it out before counting a command.
 
 Transcript UI also recognizes launchers by their options. Even a renamed tool can qualify, for example if it requires a `cmd` string and offers a `tty` switch. A `cmd` field alone on an unfamiliar tool isn’t enough. For a tool with several actions, such as `write_stdin`, the arguments determine which action to show.
 

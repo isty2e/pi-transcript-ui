@@ -26,8 +26,8 @@ it("recognizes actual native schemas independent of names, never read by its edi
   const read = callDeclaration(createReadToolDefinition("/tmp").parameters).mutation;
   expect(read).toBeUndefined();
   expect(relatedGroupingRole({ toolName: "edit" })).toBe("mutation");
-  expect(displayFor("edit", { path: "file", edits: [] })).toBeNull();
-  expect(displayFor("write", { path: "file", content: "new" })).toBeNull();
+  expect(displayFor("edit", { path: "file", edits: [] })).toEqual({ action: "Edit", target: { kind: "path", path: "file" } });
+  expect(displayFor("write", { path: "file", content: "new" })).toEqual({ action: "Write", target: { kind: "path", path: "file" } });
 });
 
 it.each(["path", "file_path"])("projects bounded write/replacement aliases using %s", (pathKey) => {
