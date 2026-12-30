@@ -1,7 +1,52 @@
 import { expect, vi } from "vitest";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { MouseRegion, Text, stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
 import { compactionFixture, usage } from "./compaction.js";
+
+export async function observeToolViews(source: string) {
+  const {default: views} = await import(pathToFileURL(join(source, "src/index.ts")).href) as {default: ExtensionFactory};
+  const resolved = new Set<string>();
+  const calls = new Map<string, {name: string; args: unknown; component: Component}>();
+  const results = new Map<string, {name: string; result: unknown}>();
+  const install: ExtensionFactory = pi => views({...pi, registerToolRenderer(resolve) {
+    pi.registerToolRenderer((name, next) => {
+      resolved.add(name);
+      const selected = resolve(name, next);
+      if (!selected) return;
+      const {renderCall, renderResult} = selected;
+      const tracked = {...selected};
+      if (renderCall) tracked.renderCall = (args, theme, ctx) => {
+        const component = renderCall(args, theme, ctx);
+        if (!vi.isMockFunction(component.render)) vi.spyOn(component, "render");
+        calls.set(ctx.toolCallId, {name, args: structuredClone(args), component});
+        return component;
+      };
+      if (renderResult) tracked.renderResult = (result, options, theme, ctx) => {
+        results.set(ctx.toolCallId, {name, result});
+        return renderResult(result, options, theme, ctx);
+      };
+      return tracked;
+    });
+  }});
+  function expectRequest(id: string, name: string, args: unknown) {
+    const call = calls.get(id);
+    expect(call?.name).toBe(name);
+    expect(call?.args).toStrictEqual(args);
+  }
+  function expectCallOnce(id: string, screen: string) {
+    const {component} = calls.get(id)!;
+    const paint = vi.mocked(component.render).mock.results.at(-1);
+    if (paint?.type !== "return") throw new Error("Missing call body: " + id);
+    const lines = (rows: readonly string[]) => rows.map(line => stripTerminalSequences(line).trim()).filter(Boolean);
+    const body = lines(paint.value);
+    expect(body.length).toBeGreaterThan(0);
+    const shown = lines(screen.split("\n"));
+    expect(shown.filter((_, i) => body.every((line, j) => shown[i + j] === line))).toHaveLength(1);
+  }
+  return {install, resolved, expectRequest, results, expectCallOnce};
+}
 
 export const savedCodeFixture: typeof compactionFixture = options =>
   compactionFixture({codeLayout: "items", showCodeSections: true, ...options});

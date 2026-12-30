@@ -3,7 +3,6 @@ import { InteractiveMode, AssistantMessageComponent, ToolExecutionComponent, Ses
   type ExtensionAPI, type ExtensionContext, type ToolDefinition, type ToolRenderers, type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
 import { Box, Container, Image, MouseRegion, Text, stripTerminalSequences, visibleWidth, getCapabilities, setCapabilities, type Component } from "@earendil-works/pi-tui";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { attachTranscriptPresentation, type NativeToolComponent } from "../../src/wiring.js";
@@ -26,6 +25,7 @@ import { nextPresentation } from "../fixtures/chat-presentation.js";
 import { fullscreenInput } from "../fixtures/native-fullscreen.js";
 import { png } from "../fixtures/png.js";
 import { theme } from "../fixtures/pi-theme.js";
+import { observeToolViews } from "./fixtures/saved-code.js";
 initTheme("dark", false);
 const cleanups: (() => void)[] = [];
 const isImageLine = (line: string) => line.includes("\x1b_G");
@@ -3443,7 +3443,7 @@ describe("independent native codemode items", () => {
 
 const toolViewsSource = process.env["PI_TOOL_VIEWS_SOURCE"];
 it.skipIf(!toolViewsSource).each([true, false])("reconciles actual Tool Views child callbacks at final-source replacement (Tool Views first: %s)", async installFirst => {
-  const {default: install} = await import(pathToFileURL(join(toolViewsSource!, "src/index.ts")).href) as {default(pi: ExtensionAPI): void};
+  const {install, resolved, expectRequest, results} = await observeToolViews(toolViewsSource!);
   const root = await mkdtemp(join(tmpdir(), "transcript-tool-views-")), previous = process.env["PI_CODING_AGENT_DIR"];
   process.env["PI_CODING_AGENT_DIR"] = join(root, "agent");
   const history = SessionManager.inMemory(root), read = createReadTool(root);
@@ -3456,21 +3456,30 @@ it.skipIf(!toolViewsSource).each([true, false])("reconciles actual Tool Views ch
     const args = {path: "src/pair.ts"}, body = "const pair = 1;";
     h.start(); h.nestedStart("p/1", "read", args); h.nestedEnd("p/1", "read", body);
 
+    const native = result([call("p/1")], '{"pair":true}'), before = structuredClone(native);
+    h.parent.updateResult(native, false);
+    const rendered = h.render();
+    expect(rendered.split(body)).toHaveLength(2);
+    expect(rendered.match(/"pair"\s*:\s*true/g)).toHaveLength(1);
+    expect(resolved).toEqual(new Set(["codemode", "read"]));
+    expect(rendered).not.toContain("pi-transcript-ui:codemode-output");
+    expect(native).toEqual(before);
+    expectRequest("p", "codemode", {code: "USER-CODE"});
+    expectRequest("p/1", "read", args);
+    expect(results.get("p/1")).toMatchObject({name: "read", result: {content: [{type: "text", text: body}]}});
+
     // The selected renderer decides whether a parent revision withdraws its result.
     const direct = h.tool("read", "p/1", args);
     direct.updateResult({content: [{type: "text", text: body}], isError: false, durationMs: 3});
     direct.setExpanded(true);
     const directLines = () => direct.render(100).map(stripTerminalSequences).map(line => line.trim()).filter(Boolean);
-    expect(directLines().join("\n")).toContain("1 const pair = 1;");
-
-    h.parent.updateResult(result([call("p/1")], '{"pair":true}'), false);
-    expect(h.render()).toContain("Read src/pair.ts"); expect(h.render()).toContain("1 const pair = 1;");
+    expect(directLines().join("\n").split(body)).toHaveLength(2);
     h.emit("tool_execution_end", {toolCallId: "p", toolName: "codemode", isError: false, result: result([call("p/1")])});
     const message = {...savedParent([call("p/1")], {complete: true,
       calls: [{id: "p/1", name: "read", arguments: {path: "src/pair.ts"}, status: "ok"}]}),
       content: [header, {type: "text" as const, text: '{"pair":true}'}]};
     history.appendMessage(message); h.emit("message_end", {message}); h.emit("turn_end", {});
-    expect(h.render()).toContain("Read src/pair.ts"); expect(h.render()).toContain("1 const pair = 1;");
+    expect(h.render().split(body)).toHaveLength(2);
     const leaf = history.getLeafId();
 
     message.content = [header, {type: "text", text: "CURRENT-PARENT"}];
@@ -3478,10 +3487,10 @@ it.skipIf(!toolViewsSource).each([true, false])("reconciles actual Tool Views ch
     const refreshed = h.render();
     expect(history.getLeafId()).toBe(leaf); expect(refreshed).toContain("CURRENT-PARENT");
     const expected = directLines();
-    expect(expected.join("\n")).toContain("Read src/pair.ts");
+    expect(expected.join("\n")).toContain(args.path);
     expect(refreshed.split("\n").map(line => line.trim())).toEqual(expect.arrayContaining(expected));
     expect(refreshed.includes(body)).toBe(expected.some(line => line.includes(body)));
-    expect(refreshed).not.toContain('"pair": true');
+    expect(refreshed).not.toMatch(/"pair"\s*:\s*true/);
 
     message.details.calls = []; message.nestedCalls.calls = []; message.content = [header, {type: "text", text: "WITHDRAWN"}];
     h.emit("message_end", {message}); h.emit("turn_end", {});
@@ -3494,31 +3503,6 @@ it.skipIf(!toolViewsSource).each([true, false])("reconciles actual Tool Views ch
     if (previous === undefined) delete process.env["PI_CODING_AGENT_DIR"]; else process.env["PI_CODING_AGENT_DIR"] = previous;
     await rm(root, {recursive: true, force: true});
   }
-});
-
-it.skipIf(!toolViewsSource)("keeps actual Tool Views call renderers while output uses the native display path", async () => {
-  const {default: install} = await import(pathToFileURL(join(toolViewsSource!, "src/index.ts")).href) as {default(pi: ExtensionAPI): void};
-  let renderer: ToolRendererResolver | undefined;
-  const shutdown: (() => void)[] = [];
-  install({
-    registerToolRenderer(value: ToolRendererResolver) { renderer = value; },
-    registerCommand() {},
-    on(event: string, callback: () => void) { if (event === "session_shutdown") shutdown.push(callback); return () => {}; },
-  } as unknown as ExtensionAPI);
-  cleanups.push(() => { for (const stop of shutdown) stop(); });
-  expect(renderer).toBeDefined();
-  const names: string[] = [];
-  const h = fixture({expanded: true, renderer: (name, next) => { names.push(name); return renderer!(name, next); }});
-  h.start(); h.nestedStart("p/1"); h.nestedEnd("p/1");
-  const native = result([call("p/1")], '{"value":1}'), before = structuredClone(native);
-  h.parent.updateResult(native, false);
-  const rendered = h.render().split("\n").map(line => line.trimEnd()).join("\n");
-  expect(rendered).toContain("Call"); expect(rendered).toContain("Script output");
-  expect(rendered).toContain('{\n  "value": 1\n}');
-  expect(names).toContain("codemode"); expect(names).toContain("read");
-  expect(names).not.toContain("pi-transcript-ui:codemode-output");
-  expect(rendered).not.toContain("pi-transcript-ui:codemode-output");
-  expect(native).toEqual(before);
 });
 
 it.each(["new call", "renamed call", "layout change"])("cancels a Code click across a %s", change => {

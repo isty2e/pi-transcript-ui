@@ -3,12 +3,11 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findPackageJSON } from "node:module";
 import { readFile, writeFile } from "node:fs/promises";
-import { getPackageDir, initTheme, ToolExecutionComponent, type ExtensionFactory, type MessageEndEventResult,
-  type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
+import { getPackageDir, initTheme, ToolExecutionComponent, type ExtensionFactory, type MessageEndEventResult } from "@earendil-works/pi-coding-agent";
 import { MouseRegion, Text, getCapabilities, setCapabilities, stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
 import { CodemodeRuntime } from "../../src/codemode/pi.js";
 import { png } from "../fixtures/png.js";
-import { click, code, declaration, fixtureTool, kittyFrame, openItems, receipt, savedCodeFixture, text,
+import { click, code, declaration, fixtureTool, kittyFrame, observeToolViews, openItems, receipt, savedCodeFixture, text,
   type HostFixture } from "./fixtures/saved-code.js";
 
 const image = png();
@@ -431,6 +430,7 @@ it.each(["flat", "items"] as const)("groups all five historical launches after P
     return h.manager.appendMessage({...saved, details: {...saved.details, traces}, nestedCalls: {complete: false, calls}});
   };
   const original = append(parameters.properties);
+  await h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: base, newLeafId: original});
   h.draw();
   if (codeLayout === "items") {
     expect(h.render()).toContain("Ran code · 5 commands — 2 children failed");
@@ -2083,14 +2083,14 @@ it.each([false, true])("keeps a linked saved preview when native and generic chi
 const toolViews = process.env["PI_TOOL_VIEWS_SOURCE"];
 const requestRenderers = toolViews ? ["standalone", "views first", "views last"] : ["standalone"];
 it.each(requestRenderers)("groups direct and resumed web calls without replaying earlier results (%s)", async order => {
-  const install = order === "standalone" ? undefined
-    : (await import(pathToFileURL(join(toolViews!, "src/index.ts")).href) as {default: ExtensionFactory}).default;
+  const views = order === "standalone" ? undefined : await observeToolViews(toolViews!);
+  const install = views?.install;
   const section = (key: string) => ({type: "array" as const, items: {type: "object" as const,
     properties: {[key]: {type: "string" as const}}, required: [key]}});
   const web = {name: "web_run", description: "Search and browse the web", parameters: {type: "object" as const,
     properties: {search_query: section("q"), open: section("ref_id")}}};
-  const register: ExtensionFactory = pi => pi.registerTool<typeof web.parameters>({...web, label: web.name,
-    execute: async () => { throw new Error("Reopening must not execute a tool"); }});
+  const execute = vi.fn(() => { throw new Error("Reopening must not execute a tool"); });
+  const register: ExtensionFactory = pi => pi.registerTool<typeof web.parameters>({...web, label: web.name, execute});
   const h = await savedCodeFixture({codeLayout: "flat", groupingStyle: "related", showCodeSections: false,
     extraTools: ["web_run", "exec", "wait"],
     beforeProduct: [fixtureTool(), fixtureTool("wait"), register, ...(install && order === "views first" ? [install] : [])],
@@ -2120,9 +2120,16 @@ it.each(requestRenderers)("groups direct and resumed web calls without replaying
   await h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: null, newLeafId: h.manager.getLeafId()});
   h.draw();
   expect(h.render()).toContain("Browsed the web · at least 4 searches, 1 page open");
+  expect(h.render()).not.toMatch(/BODY (exec|wait)|DIRECT/);
   h.mode.setToolsExpanded(true);
   expect(h.render().match(/BODY (exec|wait)/g)).toEqual(["BODY exec", "BODY wait"]);
   expect(h.render()).toContain("1 search, 1 page open");
+  if (views) {
+    views.expectRequest("exec/1", web.name, search);
+    views.expectRequest("wait/1", web.name, resumed);
+    expect(views.results.has("exec/1")).toBe(false);
+    expect(views.results.has("wait/1")).toBe(false);
+  }
   Reflect.deleteProperty(resumed, "search_query");
   resumed.search_query = search.search_query;
   h.mode.chatContainer.invalidate();
@@ -2130,6 +2137,7 @@ it.each(requestRenderers)("groups direct and resumed web calls without replaying
   traces[1]!.result.content[0]!.text = "REVISED";
   h.mode.chatContainer.invalidate();
   expect(h.render().match(/BODY exec|BODY wait|REVISED/g)).toEqual(["BODY exec", "REVISED"]);
+  expect(execute).not.toHaveBeenCalled();
 });
 
 it.each(["items", "flat"] as const)("rejects a live child result wider than its delivery (%s)", async codeLayout => {
@@ -2235,8 +2243,8 @@ it("attributes a saved poll to its recorded request and reconciles only intact r
 });
 
 it.each(requestRenderers)("preserves shell and compound web requests in saved rows and Code (%s)", async order => {
-  const install = order === "standalone" ? undefined
-    : (await import(pathToFileURL(join(toolViews!, "src/index.ts")).href) as {default: ExtensionFactory}).default;
+  const views = order === "standalone" ? undefined : await observeToolViews(toolViews!);
+  const install = views?.install;
   const string = {type: "string" as const}, number = {type: "number" as const};
   const section = (properties: Record<string, typeof string | typeof number>) => ({
     type: "array" as const, items: {type: "object" as const, properties, required: Object.keys(properties)},
@@ -2254,18 +2262,20 @@ it.each(requestRenderers)("preserves shell and compound web requests in saved ro
     }},
   ];
   const execute = vi.fn(() => { throw new Error("Reopening must not execute a tool"); });
+  const original = vi.fn((name: string) => new Text("ORIGINAL " + name, 0, 0));
   const register: ExtensionFactory = pi => {
     for (const tool of tools) pi.registerTool<typeof tool.parameters>({...tool, label: tool.name, execute,
-      renderCall: () => new Text("ORIGINAL " + tool.name, 0, 0)});
+      renderCall: () => original(tool.name)});
   };
   const h = await savedCodeFixture({groupingStyle: "none", extraTools: ["exec", "write_stdin", "web_run"],
     beforeProduct: [fixtureTool(), register, ...(install && order === "views first" ? [install] : [])],
     afterProduct: install && order === "views last" ? [install] : []});
   h.manager.appendMessage({role: "system", content: "", timestamp: 0, toolsAdded: tools});
-  for (const [name, args] of [
+  const direct = [
     ["write_stdin", {sessionId: 73, chars: ""}],
     ["web_run", {search_query: [{q: "visible"}], video_query: [{q: "other value"}]}],
-  ] as const) {
+  ] as const;
+  for (const [name, args] of direct) {
     h.manager.appendMessage({...declaration(name), content: [{type: "toolCall", name, id: name, arguments: args}]});
     h.manager.appendMessage({role: "toolResult", toolName: name, toolCallId: name, timestamp: 2,
       isError: false, content: [text("DIRECT " + name)]});
@@ -2300,12 +2310,16 @@ it.each(requestRenderers)("preserves shell and compound web requests in saved ro
     expect(expanded.split("SAVED " + name)).toHaveLength(2);
     expect(expanded.split("DIRECT " + name)).toHaveLength(2);
   }
-  expect(expanded).not.toMatch(/Polled|Stopped/);
-  if (install) {
-    expect(expanded).toContain("Search images");
-    expect(expanded).toContain("Other input");
-    expect(expanded).toContain("Stop request");
-    expect(expanded).not.toContain("ORIGINAL");
+  if (views) {
+    for (const {id, name, arguments: args} of calls) {
+      views.expectRequest(id, name, args);
+      expect(views.results.has(id)).toBe(false);
+    }
+    for (const [name, args] of direct) {
+      views.expectRequest(name, name, args);
+      expect(views.results.get(name)).toMatchObject({name, result: {content: [text("DIRECT " + name)]}});
+    }
+    expect(original).not.toHaveBeenCalled();
   } else {
     expect(expanded).toContain("ORIGINAL write_stdin");
     expect(expanded).toContain("ORIGINAL web_run");
@@ -2316,7 +2330,7 @@ it.each(requestRenderers)("preserves shell and compound web requests in saved ro
 it.skipIf(!toolViews).each([
   ["items", true], ["flat", true], ["items", false], ["flat", false],
 ] as const)("renders a saved patch request with Tool Views in %s (saved result: %s)", async (codeLayout, recordedResult) => {
-  const {default: install} = await import(pathToFileURL(join(toolViews!, "src/index.ts")).href) as {default: ExtensionFactory};
+  const {install, expectRequest, results, expectCallOnce} = await observeToolViews(toolViews!);
   const execute = vi.fn(() => { throw new Error("Reopening must not execute the patch"); });
   const renderResult = vi.fn(() => new Text("ORIGINAL RESULT RENDERER", 0, 0));
   const parameters = {type: "object" as const, properties: {input: {type: "string" as const, description: "Codex-style apply_patch text"}}, required: ["input"]};
@@ -2337,16 +2351,17 @@ it.skipIf(!toolViews).each([
     nestedCalls: {complete: true, calls: [{id: "call/1", name: "apply_patch", status: "ok", arguments: {input: patchInput}}]},
   });
   await h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: null, newLeafId: h.manager.getLeafId()});
-  h.draw(); h.mode.setToolsExpanded(true);
+  h.draw();
+  expect(h.render()).not.toMatch(/old value|new value|PATCH RECEIPT/);
+  h.mode.setToolsExpanded(true);
   const rendered = h.render();
-  if (codeLayout === "items") expect(rendered).toContain("▾ Edited example.txt");
-  expect(rendered).toMatch(/Requested changes\s+example\.txt · updated/);
-  expect(rendered.match(/Requested changes/g)).toHaveLength(1);
-  expect(rendered).toMatch(/-\s+old value/);
-  expect(rendered).toMatch(/\+\s+new value/);
-  expect(rendered.includes("PATCH RECEIPT")).toBe(recordedResult);
-  expect(rendered.includes("Saved preview")).toBe(recordedResult);
-  expect(rendered).not.toMatch(/Update example\.txt|UNRELATED CURRENT FILE|ORIGINAL RESULT RENDERER/);
+  expectRequest("call/1", "apply_patch", {input: patchInput});
+  expect(results.has("call/1")).toBe(false);
+  expectCallOnce("call/1", rendered);
+  expect(rendered.match(/old value/g)).toHaveLength(1);
+  expect(rendered.match(/new value/g)).toHaveLength(1);
+  expect(rendered.match(/PATCH RECEIPT/g) ?? []).toHaveLength(recordedResult ? 1 : 0);
+  expect(rendered).not.toContain("UNRELATED CURRENT FILE");
   expect(renderResult).not.toHaveBeenCalled();
   expect(execute).not.toHaveBeenCalled();
 });
@@ -2354,47 +2369,59 @@ it.skipIf(!toolViews).each([
 it.skipIf(!toolViews).each([
   ["exec", true], ["exec", false], ["codemode", true], ["codemode", false],
 ] as const)("draws the selected Tool Views patch body after folded %s (Tool Views first: %s)", async (name, first) => {
-  const {default: install} = await import(pathToFileURL(join(toolViews!, "src/index.ts")).href) as {default: ExtensionFactory};
-  const h = await patchFixture([patchCall("exact"), ...(first ? [install] : [])], first ? [] : [install], name === "codemode");
+  const {install, expectRequest, results} = await observeToolViews(toolViews!);
+  let patchId: string | undefined;
+  const observe: ExtensionFactory = pi => {
+    pi.on("tool_execution_start", event => { if (event.toolName === "apply_patch") patchId = event.toolCallId; });
+  };
+  const h = await patchFixture([observe, patchCall("exact"), ...(first ? [install] : [])], first ? [] : [install], name === "codemode");
   const source = 'await tools.apply_patch({input: ' + JSON.stringify(patchInput) + '}); text("INDEPENDENT SCRIPT OUTPUT");';
   await runCode(h, declaration("call", name, {code: source}), true);
-  expect(h.render()).not.toMatch(/Requested changes|NATIVE PATCH REQUEST|INDEPENDENT SCRIPT OUTPUT/);
+  expect(h.render()).not.toMatch(/old value|new value|PATCH RECEIPT|INDEPENDENT SCRIPT OUTPUT/);
   openItems(h, "▸ Ran code", "▸ Edit");
   await vi.waitFor(() => {
     const rendered = h.render();
-    expect(rendered).toMatch(/Requested changes|Reported changes/);
-    expect(rendered).toMatch(/-\s+old value/);
-    expect(rendered).toMatch(/\+\s+new value/);
+    expect(rendered.match(/old value/g)).toHaveLength(1);
+    expect(rendered.match(/new value/g)).toHaveLength(1);
     expect(rendered).toContain("OBSERVED BEFORE");
   });
   const rendered = h.render();
-  expect(rendered.match(/Requested changes|Reported changes/g)).toHaveLength(1);
-  expect(rendered).not.toMatch(/Update example\.txt|NATIVE PATCH REQUEST|MIXED EXEC BODY|Saved preview/);
+  expect(patchId).toBeDefined();
+  expectRequest(patchId!, "apply_patch", {input: patchInput});
+  expect(results.get(patchId!)).toMatchObject({name: "apply_patch",
+    result: {content: [text("PATCH RECEIPT")], details: {witness: "PRODUCER RESULT DETAIL"}}});
+  expect(rendered).not.toMatch(/NATIVE PATCH REQUEST|NATIVE PATCH RESULT|MIXED EXEC BODY/);
   expect(rendered).not.toContain("INDEPENDENT SCRIPT OUTPUT");
   openItems(h, "▸ Script output");
   expect(h.render().match(/INDEPENDENT SCRIPT OUTPUT/g)).toHaveLength(1);
 });
 
 it.skipIf(!toolViews).each([true, false])("keeps actual Tool Views slots and avoids synthetic tool dispatch (Tool Views first: %s)", async installFirst => {
-  const {default: install} = await import(pathToFileURL(join(toolViews!, "src/index.ts")).href) as {default: ExtensionFactory};
-  const resolved: string[] = [];
-  const external: ExtensionFactory = pi => install({...pi, registerToolRenderer(resolve: ToolRendererResolver) {
-    pi.registerToolRenderer((name, next) => { resolved.push(name); return resolve(name, next); });
-  }});
-  const h = await savedCodeFixture({extraTools: ["exec"], beforeProduct: [fixtureTool(), ...(installFirst ? [external] : [])],
-    afterProduct: installFirst ? [] : [external]});
+  const {install, resolved, expectRequest, results, expectCallOnce} = await observeToolViews(toolViews!);
+  const callbacks = {call: vi.fn(), result: vi.fn()};
+  const h = await savedCodeFixture({extraTools: ["exec"], beforeProduct: [fixtureTool("exec", callbacks), ...(installFirst ? [install] : [])],
+    afterProduct: installFirst ? [] : [install]});
   h.manager.appendMessage(declaration("call"));
   h.manager.appendMessage(receipt());
-  h.draw(); h.mode.setToolsExpanded(true);
+  await h.owner.session.extensionRunner.emit({type: "session_tree", oldLeafId: null, newLeafId: h.manager.getLeafId()});
+  h.draw();
+  expect(h.render()).not.toMatch(/INDEPENDENT SCRIPT PRINT|SAVED CHILD ONLY|CAUGHT CHILD FAILURE/);
+  h.mode.setToolsExpanded(true);
   const rendered = h.render();
-  expect(rendered).toMatch(/▾ Call[\s\S]*▾ fixture_read[\s\S]*▾ Script output/);
-  expect(rendered).toMatch(/Ran code.*2 recorded calls/);
-  expect(rendered).toContain("Called exec");
+  expectRequest("call", "exec", {code});
+  expectRequest("call/2", "fixture_fail", {});
+  expect(results.has("call/2")).toBe(false);
+  expectCallOnce("call", rendered);
+  expectCallOnce("call/2", rendered);
+  expect(callbacks.call).not.toHaveBeenCalled();
+  expect(callbacks.result).not.toHaveBeenCalled();
   expect(rendered.match(/INDEPENDENT SCRIPT PRINT/g)).toHaveLength(1);
   expect(rendered.match(/SAVED CHILD ONLY/g)).toHaveLength(1);
-  expect(rendered).toContain("CAUGHT CHILD FAILURE");
+  expect(rendered.match(/CAUGHT CHILD FAILURE/g)).toHaveLength(1);
+  expect(rendered.indexOf("SAVED CHILD ONLY")).toBeLessThan(rendered.indexOf("CAUGHT CHILD FAILURE"));
+  expect(rendered.indexOf("CAUGHT CHILD FAILURE")).toBeLessThan(rendered.indexOf("INDEPENDENT SCRIPT PRINT"));
   // Only fixture_fail has a retained request. The other child and Script output use text/media.
-  expect(new Set(resolved)).toEqual(new Set(["exec", "fixture_fail"]));
+  expect(resolved).toEqual(new Set(["exec", "fixture_fail"]));
 });
 
 type CodeMountCase = "unique" | "duplicate at message_start" | "different card at message_start" | "duplicate at turn_end";
