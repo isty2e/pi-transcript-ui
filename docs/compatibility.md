@@ -58,7 +58,7 @@ When Pi-Bolt compacts the transcript, open outputs stay open, folded groups stay
 
 A click follows the header you pressed. Transcript UI cancels the click if you switch Code layouts or if a different call or Script output section replaces the one you pressed.
 
-The tests cover opening a saved transcript in fullscreen, changing spacing while scrolled up and switching modes on Pi-Bolt 1.4.0 (Pi 1.7.0), 1.4.1 (Pi 1.9.0), 1.4.9 and 1.5.0 (both Pi 1.10.0) on `darwin-arm64-jit`.
+On macOS (`darwin-arm64-jit`), the 0.9.0 tests covered opening a saved transcript in fullscreen, changing spacing while scrolled up and switching modes on Pi-Bolt 1.7.3 (Pi 1.11.0). Earlier test runs covered Pi-Bolt 1.4.0 (Pi 1.7.0), 1.4.1 (Pi 1.9.0), 1.4.9 and 1.5.0 (both Pi 1.10.0).
 
 ## PiG
 
@@ -83,7 +83,7 @@ Mouse behavior can also depend on the terminal. These modes do not establish sup
 
 ## Tool and provider support
 
-Built-in, custom and MCP tools can receive compact summaries. A matching name does not guarantee a specialized summary. See [using summaries](usage.md#counts-and-status) for examples, [tool summaries](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/tool-summaries/spec.md) for recognized requests and result measurements, and [code invocation presentation](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/code-invocation-presentation/spec.md) for rules on nested tool rendering.
+Built-in, custom and MCP tools can receive compact summaries. If a saved call has no tool declaration, Transcript UI assumes the standard inputs for familiar tools such as `read` and `apply_patch`. A recorded declaration takes precedence, even if the name matches a built-in tool. See [using summaries](usage.md#counts-and-status) for examples, [tool summaries](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/tool-summaries/spec.md) for recognized requests and result measurements, and [code invocation presentation](https://github.com/isty2e/pi-transcript-ui/blob/master/openspec/specs/code-invocation-presentation/spec.md) for rules on nested tool rendering.
 
 Pi Transcript UI and renderer extensions such as Tool Views can be used separately. Expanding a verified tool call keeps the body and controls of the renderer Pi selects. A recorded exec child can use the selected renderer for its request and show the saved reply separately. If a Code renderer includes results in its Call component, separate Call and Script output can repeat that content. Choose **Tools & groups → Tool calls in Codemode → Original** to see the whole renderer as one card.
 
