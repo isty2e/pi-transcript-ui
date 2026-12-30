@@ -2,6 +2,12 @@ import { expect, it } from "vitest";
 import { normalizeIntent } from "../src/intent.js";
 import { INTENT_ENTRY, IntentTransport } from "../src/intent-transport.js";
 
+function purpose(transport: IntentTransport, message: object) {
+  const card = {toolCallId: "call", toolName: "read", args: {}};
+  transport.calls.bind(card, {lastMessage: message});
+  return transport.calls.prepare(undefined).observation(card)?.purpose;
+}
+
 const parameters = { type: "object", properties: { path: { type: "string" } }, required: ["path"] };
 
 for (const limit of [16, 48, 256]) {
@@ -17,12 +23,12 @@ for (const limit of [16, 48, 256]) {
       expect(prepared).toEqual({ role: "assistant", stopReason: "toolUse", content: [
         { type: "toolCall", id: "call", name: "read", arguments: { path: "source.ts" } },
       ] });
-      expect(transport.calls.purpose(prepared, "call")?.text).toBe(text);
+      expect(purpose(transport, prepared)).toBe(text);
 
       const restored = new IntentTransport(() => {});
       const saved = JSON.parse(JSON.stringify([...entries, {type: "message", message: prepared}]));
       restored.restore(saved);
-      expect(restored.calls.purpose(saved.at(-1).message, "call")?.text).toBe(text);
+      expect(purpose(restored, saved.at(-1).message)).toBe(text);
     });
   }
 }
@@ -31,5 +37,5 @@ it.each(["x".repeat(257), "🔎".repeat(257), "x".repeat(1_000_000)])("rejects o
   const transport = new IntentTransport(() => {});
   const message = {role: "assistant", stopReason: "stop", content: [{type: "toolCall", name: "read", id: "call", arguments: {}}]};
   transport.restore([{ type: "custom", customType: INTENT_ENTRY, data: [{ toolCallId: "call", text, source: "model" }] }, {type: "message", message}]);
-  expect(transport.calls.purpose(message, "call")).toBeUndefined();
+  expect(purpose(transport, message)).toBeUndefined();
 });

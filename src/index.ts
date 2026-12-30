@@ -1,3 +1,5 @@
+import { executionReply } from "./tool-summary.ts";
+import { livePathBase } from "./transcript/rows.ts";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { appendFileSync, readFileSync } from "node:fs";
@@ -84,7 +86,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
   let nativeContext: ExtensionContext | undefined;
   const compaction = new CompactionRuntime((kind, title) =>
     paintNoticeTitle(nativeContext?.ui.theme, resolveNoticeTitleColors(runningProfile.settings.display)[kind], title),
-    () => resolveAppearance(runningProfile.settings.display).layout.blockSpacing);
+    () => resolveAppearance(runningProfile.settings.display).layout.blockSpacing, () => detach);
   let detach: PresentationAttachment | undefined;
   let closeNavigator: (() => void) | undefined;
   let reconfigure: (() => void) | undefined;
@@ -95,17 +97,27 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     if (ctx.mode !== "tui" || closeNavigator) return;
     if (toolAttachmentFailure === "unsupported") { notify(ctx, NATIVE_HOST_NOTICE, "info"); return; }
     if (!detach) { notify(ctx, "Tool presentation is not attached", "warning"); return; }
-    const navigation = new ToolNavigation(() => detach?.targets() ?? []);
+    const attachment = detach;
+    const navigation = new ToolNavigation(attachment.targets);
+    let close: (() => void) | undefined;
     try {
-      await ctx.ui.custom<void>((tui, _theme, keybindings, done) => {
-        closeNavigator = () => done();
+      await ctx.ui.custom<void>((_tui, _theme, keybindings, done) => {
+        closeNavigator = close = () => {
+          if (closeNavigator !== close) return;
+          closeNavigator = undefined;
+          attachment.menuRendered(true);
+          done();
+        };
         return navigationComponent(navigation, {
-          close: () => done(), requestRender: () => tui.requestRender(),
+          close, current: () => closeNavigator === close && attachment === detach,
+          input: attachment.delivered, requestRender: attachment.requestRender, menuRendered: attachment.menuRendered,
           isBulkToggle: (data) => keybindings.matches(data, "app.tools.expand"),
           toggleAll: () => ctx.ui.setToolsExpanded(!ctx.ui.getToolsExpanded()),
         });
       });
-    } finally { closeNavigator = undefined; }
+    } finally {
+      if (closeNavigator === close) { attachment.menuRendered(true); closeNavigator = undefined; }
+    }
   };
   const reportNativeFailure = (error: unknown): void => {
     nativeFailure = error;
@@ -157,7 +169,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     if (settingsWrite?.admission.replacing) await settingsWrite.result.catch(() => {});
     try { runningProfile = selectedProfile((await file.load()).document); }
     catch (error) { notify(ctx, `Settings not loaded: ${String(error)}`, "error"); }
-    intents.restore(ctx.sessionManager.getBranch());
+    intents.restore();
     codemode.start(ctx);
     if (ctx.mode !== "tui") { stopNative(); return; }
     applyWorkingIndicator(ctx, resolveWorkingIndicator(runningProfile.settings.display));
@@ -171,6 +183,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
         if (!live) { retireToolPresentation(); return; }
         if (hostIsQuitting(nativeObservation?.mode)) return;
         try {
+          compaction.useNativeDraw(false);
           closeNavigator?.();
           if (toolAttachmentFailure) { codemode.start(ctx); codemode.captureMode(nativeObservation?.mode); codemode.setRoot(tui); }
           const {settings} = runningProfile;
@@ -197,6 +210,7 @@ export default function transcriptUi(pi: ExtensionAPI): void {
         } catch (error) {
           toolAttachmentFailure = error instanceof UnsupportedTranscriptContainerError ? "unsupported" : "error";
           retireToolPresentation();
+          compaction.useNativeDraw(true);
           stopCodePresentation();
           if (toolAttachmentFailure === "error") {
             ctx.ui.notify(`transcript-ui tool presentation attachment failed: ${String(error)}`, "error");
@@ -217,9 +231,11 @@ export default function transcriptUi(pi: ExtensionAPI): void {
       return { render: () => [], invalidate: () => {} };
     });
   });
-  pi.on("session_tree", (_event, ctx) => {
+  pi.on("session_compact", () => detach?.orderChanged());
+  pi.on("session_tree", () => {
+    detach?.orderChanged();
     reading?.reset();
-    intents.restore(ctx.sessionManager.getBranch());
+    intents.restore();
   });
   pi.on("session_shutdown", async (event, ctx) => {
     if (retiringSession) return retiringSession;
@@ -280,20 +296,23 @@ export default function transcriptUi(pi: ExtensionAPI): void {
     });
   });
   pi.on("agent_settled", () => { runPurpose = undefined; intents.resetRun(); });
-  pi.on("message_start", ({message}) => {
-    if (message.role === "assistant") intents.start(message, pi.getAllTools());
+  pi.on("message_start", ({message}, ctx) => {
+    detach?.delivered();
+    if (message.role === "assistant") intents.start(message, pi.getAllTools(), livePathBase(ctx?.cwd));
   });
   pi.on("message_update", ({message, assistantMessageEvent}) => {
-    if (message.role === "assistant") intents.calls.update(message, assistantMessageEvent);
+    if (message.role === "assistant") { detach?.delivered(); intents.calls.update(message, assistantMessageEvent); }
   });
-  pi.on("tool_execution_start", event => intents.calls.execution(event));
-  pi.on("tool_execution_update", event => intents.calls.execution(event));
+  pi.on("tool_execution_start", event => { detach?.delivered(); intents.calls.execution(event); });
+  pi.on("tool_execution_update", event => { detach?.delivered(); intents.calls.execution(event); });
   pi.on("tool_execution_end", event => {
+    detach?.delivered();
     if (intents.calls.awaitingExecution) intents.calls.execution(event,
-      {...event.result, isError: event.isError, durationMs: event.durationMs});
+      executionReply(event.result, event.isError, event.durationMs));
   });
   pi.on("turn_end", () => intents.calls.closeTurn());
   pi.on("message_end", (event) => {
+    detach?.delivered();
     const message = intents.prepareMessage(event.message);
     return message === event.message ? undefined : { message: message as typeof event.message };
   });

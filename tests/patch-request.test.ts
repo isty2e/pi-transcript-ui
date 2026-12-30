@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { createPatchRequestParser } from "../src/patch-request.js";
+import { directParameters } from "../src/schema-capability.js";
+import { decodePatch, patchInput, patchValues } from "../src/patch-request.js";
+
+function createPatchRequestParser(parameters: unknown) {
+  const shape = patchInput(directParameters(parameters));
+  if (!shape) return undefined;
+  return (args: unknown) => {
+    try {
+      const values = patchValues(shape, args);
+      return values && decodePatch(values);
+    } catch { return undefined; }
+  };
+}
 
 const string = { type: "string" };
 const schema = (key = "input") => ({ type: "object", properties: { [key]: string }, required: [key] });
@@ -110,13 +122,13 @@ it("is bounded by source, line, target and path counts", () => {
   expect(parse({ input: patch(...Array.from({ length: 256 }, (_, index) => `*** Add File: a${index}`)) })?.targets).toHaveLength(256);
 });
 
-it("keys its bounded cache by values and recovers after invalid/throwing inputs", () => {
+it("decodes each request independently and recovers after invalid/throwing inputs", () => {
   const parse = createPatchRequestParser(schema())!;
   const args = { input: edit };
   const original = parse(args);
-  expect(parse({ ...args })).toBe(original);
+  expect(parse({ ...args })).toEqual(original);
   args.input = patch("*** Add File: other", "+two");
-  expect(parse(args)).not.toBe(original);
+  expect(parse(args)).not.toEqual(original);
   expect(parse(args)?.targets[0]?.path).toBe("other");
   expect(parse(new Proxy({}, { getOwnPropertyDescriptor() { throw new Error("opaque"); } }))).toBeUndefined();
   expect(parse({ input: edit })).toEqual(original);

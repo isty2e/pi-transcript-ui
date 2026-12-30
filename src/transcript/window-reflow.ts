@@ -3,7 +3,7 @@ import type { TranscriptAppearance } from "../transcript-appearance.ts";
 import { NativeMethods, type CleanupOutcome } from "./hooks.ts";
 import { heightProjection } from "./messages.ts";
 import { isRun, messageWindow, type Factory, type MeasuredRow, type MeasuredRun, type WindowedChat } from "./native-chat.ts";
-import { lastPaint, uniquePassageLines, type Passage } from "./passage.ts";
+import { lastPaint, passageOwner, uniquePassageLines, type Passage } from "./passage.ts";
 
 export interface ReflowChat extends WindowedChat {
   readonly width: number;
@@ -28,6 +28,15 @@ export function reflowChat(chat: WindowedChat): chat is ReflowChat {
 
 export type RunConstructor = new (rows: MeasuredRow[], height: number) => MeasuredRun;
 
+interface RunLayout {
+  readonly index: number;
+  readonly old: MeasuredRun;
+  readonly owners: readonly MeasuredRow[];
+  readonly heights: readonly number[];
+  readonly factories: readonly Factory[];
+  readonly total: number;
+}
+
 export interface RunChange {
   readonly index: number;
   readonly old: MeasuredRun;
@@ -35,53 +44,36 @@ export interface RunChange {
   readonly total: number;
 }
 
-export function inspectRuns(chat: ReflowChat): RunConstructor | undefined {
+export function inspectRuns(chat: ReflowChat) {
   const slots = chat.mountedRows;
-  let runs = 0, count = 0, last = -1;
+  const runs: RunLayout[] = [];
+  let count = 0, last = -1;
   let Run: RunConstructor | undefined;
 
   for (const [index, old] of slots.entries()) {
     if (!isRun(old)) continue;
     const prototype = Object.getPrototypeOf(old);
-    if (Object.getPrototypeOf(prototype) !== Spacer.prototype || Object.getPrototypeOf(old.constructor) !== Spacer ||
-        old.constructor.prototype !== prototype ||
-        Run && Run !== old.constructor || chat.factories.has(old) || !old.rows.length ||
-        Reflect.get(old, "lines") !== old.height) return;
-    Run = old.constructor as RunConstructor;
+    const {constructor, rows, height: reported} = old;
+    if (Object.getPrototypeOf(prototype) !== Spacer.prototype || Object.getPrototypeOf(constructor) !== Spacer ||
+        constructor.prototype !== prototype ||
+        Run && Run !== constructor || chat.factories.has(old) || !rows.length ||
+        Reflect.get(old, "lines") !== reported) return;
+    Run = constructor as RunConstructor;
     last = index;
-    runs++;
-    count += old.rows.length;
-
-    let sum = 0;
-    for (const row of old.rows) {
-      if (typeof row.create !== "function" || !Number.isSafeInteger(row.height) || row.height < 0) return;
-      sum += row.height;
-    }
-    if (sum !== old.height) return;
-  }
-  if (Run && runs === chat.measuredRuns && count === chat.measuredCount + runs &&
-      chat.childFromEnd(slots.length - 1 - last) === undefined) return Run;
-}
-
-function projectRuns(chat: ReflowChat, project: NonNullable<ReturnType<typeof heightProjection>>) {
-  const changes: RunChange[] = [];
-  for (const [index, old] of chat.mountedRows.entries()) {
-    if (!isRun(old)) continue;
+    const owners = rows.slice(), heights: number[] = [], factories: Factory[] = [];
     let total = 0;
-    let rows: MeasuredRow[] | undefined;
-    for (let i = 0; i < old.rows.length; i++) {
-      const row = old.rows[i]!;
-      const height = project(row.create, row.height);
-      if (height === undefined || !Number.isSafeInteger(height) || height < 0) return;
+    for (const {create, height} of owners) {
+      if (typeof create !== "function" || !Number.isSafeInteger(height) || height < 0) return;
+      heights.push(height);
+      factories.push(create);
       total += height;
-      if (height !== row.height) {
-        rows ??= old.rows.slice();
-        rows[i] = { create: row.create, height };
-      }
     }
-    if (rows) changes.push({ index, old, rows, total });
+    if (total !== reported) return;
+    count += owners.length;
+    runs.push({index, old, owners, heights, factories, total});
   }
-  return changes;
+  if (Run && runs.length === chat.measuredRuns && count === chat.measuredCount + runs.length &&
+      chat.childFromEnd(slots.length - 1 - last) === undefined) return {Run, runs};
 }
 
 export function publishRuns(chat: ReflowChat, Run: RunConstructor, changes: RunChange[]): boolean {
@@ -122,9 +114,24 @@ export function projectWindow(container: Component, previous: TranscriptAppearan
   }
   const project = heightProjection(chat.width, padding, previous, next);
   if (!project) return local?.() ?? false;
-  const Run = inspectRuns(chat);
-  const changes = Run && projectRuns(chat, project);
-  return !!Run && !!changes && publishRuns(chat, Run, changes);
+  const layout = inspectRuns(chat);
+  if (!layout) return false;
+  const changes: RunChange[] = [];
+  for (const {index, old, owners, heights, factories} of layout.runs) {
+    let total = 0;
+    let rows: MeasuredRow[] | undefined;
+    for (const [i, create] of factories.entries()) {
+      const height = project(create, heights[i]!);
+      if (height === undefined || !Number.isSafeInteger(height) || height < 0) return false;
+      total += height;
+      if (height !== heights[i]) {
+        rows ??= owners.slice();
+        rows[i] = {create, height};
+      }
+    }
+    if (rows) changes.push({ index, old, rows, total });
+  }
+  return publishRuns(chat, layout.Run, changes);
 }
 
 interface ReturnWindow {
@@ -134,17 +141,18 @@ interface ReturnWindow {
 
 export function prepareReturn(container: Component, passage: Passage, width: number, rows: number): ReturnWindow | undefined {
   const chat = messageWindow(container);
-  if (!chat || width !== passage.width) return;
+  if (!chat) return;
   const complete = (chat as Partial<ReflowChat>).completeNow;
   if (typeof complete !== "function") return;
   const whole = () => { complete.call(chat); return passage; };
   const paint = lastPaint(chat);
-  if (!reflowChat(chat) || !paint?.offsets || !paint.heights || chat.isHoldingBack || chat.childCount !== paint.children.length)
+  if (!reflowChat(chat) || !paint || chat.isHoldingBack || chat.childCount !== paint.children.length)
     return { resume: whole };
 
   const count = chat.childCount;
-  for (const {line, index} of uniquePassageLines(paint, passage.lines)) {
-    if (chat.mountedRows[index] !== line.child) continue;
+  for (const {line, index} of uniquePassageLines(paint.positions, passage.lines)) {
+    const child = chat.mountedRows[index];
+    if (!child || passageOwner(child) !== line.owner || !paint.heights[index]) continue;
     const fromEnd = paint.total - paint.offsets[index]! + line.row;
     // renderEndFirst enables trimming; the next renderer invalidates the regular paint immediately afterwards.
     const distance = fromEnd - Math.min(line.line, paint.heights[index]! - 1);
@@ -158,9 +166,9 @@ export function prepareReturn(container: Component, passage: Passage, width: num
       if (!active || this !== chat) return;
       active = false;
       try {
-        if (this.width !== paint.width || this.childCount !== count || this.mountedRows[index] !== line.child) return;
+        if (this.width !== paint.width || this.childCount !== count || this.mountedRows[index] !== child) return;
         this.ensureRowsFromEnd(distance, rows);
-        prepared = this.childFromEnd(count - 1 - index) === line.child;
+        prepared = this.childFromEnd(count - 1 - index) === child;
       } catch { /* Let Pi finish switching before falling back to the whole document. */ }
     });
     return {

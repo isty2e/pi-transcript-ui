@@ -69,7 +69,7 @@ class RenderedText {
   readonly text: string;
 
   constructor(lines: readonly string[], before: RenderedText | undefined, from: number) {
-    this.lines = lines.slice();
+    this.lines = lines;
     // Do not keep a large discarded suffix alive through a substring.
     if (before && (before.ends[from - 1] ?? 0) < before.text.length / 2) from = 0;
     const ends = before && from ? before.ends.slice(0, from) : [];
@@ -180,39 +180,46 @@ export class TranscriptSearchIndex {
   private query = "";
   private matches: readonly Occurrence[] = [];
 
-  private compare(lines: readonly string[], input: string) {
+  // Observe mutable host lines once. Keep an unchanged prefix from the verified
+  // publication; no new document is needed just to move to the next hit.
+  private observe(lines: readonly string[], input: string) {
     const before = this.source;
-    let from = 0;
-    if (before) {
-      const common = Math.min(before.lines.length, lines.length);
-      while (from < common && before.lines[from] === lines[from]) from++;
+    const length = lines.length;
+    let from = 0, observed: string[] | undefined;
+    for (let i = 0; i < length; i++) {
+      const line = lines[i]!;
+      if (!observed && before && i < before.lines.length && before.lines[i] === line) {
+        from++;
+        continue;
+      }
+      observed ??= before?.lines.slice(0, from) ?? [];
+      observed.push(line);
     }
     const query = input.replace(/\s+/gu, " ").trim();
-    const same = before && from === before.lines.length && from === lines.length ? before : undefined;
-    return { from, query, same, changed: !same || query !== this.query };
+    const same = !observed && before?.lines.length === length ? before : undefined;
+    // A truncation is also a new document, even without a differing line.
+    const rows = observed ?? same?.lines ?? before?.lines.slice(0, from) ?? [];
+    return {from, query, same, rows, changed: !same || query !== this.query};
   }
 
-  search(lines: readonly string[], input: string, prepare?: (matches: SearchResult["matches"]) => void): SearchResult {
-    const { from, query, same, changed } = this.compare(lines, input);
-    if (!changed) return { matches: this.matches, changed };
+  search(lines: readonly string[], input: string): SearchResult {
+    const {from, query, same, rows, changed} = this.observe(lines, input);
+    if (!changed) return {matches: this.matches, changed};
 
-    const source = same ?? new RenderedText(lines, this.source, from);
+    const source = same ?? new RenderedText(rows, this.source, from);
     const prefix = query === this.query ? this.source?.ends[from - 1] ?? 0 : 0;
     const matches = find(source, query, this.matches, prefix, this.mapping);
-    // Resolving the selection can still fail. Only a returned result advances the baseline.
-    prepare?.(matches);
-
     this.source = source;
     this.query = query;
     this.matches = matches;
-    return { matches, changed };
+    return {matches, changed};
   }
 
   changedSincePublication(lines: readonly string[], input: string) {
-    return this.compare(lines, input).changed;
+    return this.observe(lines, input).changed;
   }
 
-  restore(native: (lines: readonly string[], query: string) => SearchResult) {
-    if (this.source) native(this.source.lines, this.query);
+  publication() {
+    if (this.source) return {lines: this.source.lines, query: this.query, matches: this.matches};
   }
 }

@@ -8,7 +8,26 @@ Make recorded checkpoints easy to recognize and inspect without changing compact
 
 ### Requirement: Preserve checkpoint details and ordering
 
-A supported checkpoint SHALL have a compact header that follows the configured block spacing. Expansion SHALL preserve the original summary, native billing and recognized linked details. Unknown or unlinked entries SHALL remain visible in place. Recorded pre-compaction context size SHALL NOT be presented as billed tokens, a reduction or an after-count. An unsupported compaction source or host attachment SHALL keep the native checkpoint and its controls.
+A supported checkpoint SHALL have a compact header that follows the configured block spacing. Expansion SHALL use the current recorded summary without modifying it and preserve native billing and recognized linked details. Unknown or unlinked entries SHALL remain visible in place. Recorded pre-compaction context size SHALL NOT be presented as billed tokens, a reduction or an after-count. An unsupported compaction source or host attachment SHALL keep the native checkpoint and its controls.
+
+#### Scenario: Expand a checkpoint with Pi’s Markdown settings
+
+- **WHEN** the user expands a supported checkpoint
+- **THEN** the extension SHALL apply Pi’s selected Markdown transformations in order to the summary alone, with the available body width, non-streaming summary context and only the message metadata Pi supplies
+- **AND** each string replaces the displayed text, including an empty string; a throw or non-string leaves the last text in effect for the next transformation
+- **AND** on hosts without summary transformations the recorded summary is displayed as Markdown
+
+#### Scenario: Transform an expanded checkpoint
+
+- **WHEN** a summary transformation changes the text, the next one fails and another uses the available width
+- **THEN** the last transformation receives the changed text and the width available to the summary
+- **AND** resizing the body or changing Pi’s output padding updates the displayed result without transforming the heading, billing or linked notices
+
+#### Scenario: A transformation hides the live summary
+
+- **WHEN** Pi provides no persisted message metadata for a live checkpoint and the last transformation returns an empty string
+- **THEN** the extension does not supply a message ID or timestamp from a later lookup or display the untransformed summary instead
+- **AND** the recorded summary is unchanged and the other details remain available
 
 #### Scenario: Some extension entries are not linked
 
@@ -32,7 +51,7 @@ Checkpoints SHALL NOT be counted as tool calls or grouped with tools. The curren
 
 ### Requirement: Place linked checkpoint notices with their checkpoint
 
-The extension SHALL recognize `codex-native-compaction-display` custom entries with text content and an explicit `compactionEntryId`. An entry with no kind is an explanation; the kind `usage` denotes a usage notice, distinct from Pi billing. Both kinds SHALL link only to the matching checkpoint in the same session. Provider and API metadata SHALL NOT affect this link or placement.
+For a `codex-native-compaction-display` custom entry with text content, the extension SHALL link only to the same session’s checkpoint named by its explicit `compactionEntryId`, regardless of provider or API. An omitted kind means an explanation; `usage` is separate from Pi billing. The extension SHALL use Pi’s expanded context, retry a refusal on opening, bulk assignment, a change in supported padding or invalidation, and restore Pi’s current expansion, theme and supported padding on return.
 
 #### Scenario: Linked notices lack provider route information
 
@@ -44,6 +63,34 @@ The extension SHALL recognize `codex-native-compaction-display` custom entries w
 
 - **WHEN** a notice cannot be linked, its renderer cannot supply the embedded body, or its original display position cannot be replaced
 - **THEN** its native presentation remains in place instead of adding another copy under the checkpoint
+
+#### Scenario: An expanded renderer needs Pi’s key hints
+
+- **WHEN** a linked explanation uses the key helpers Pi supplies to its renderer
+- **THEN** the folded checkpoint hides the explanation and opening it shows the full explanation with the same hints as Pi
+
+#### Scenario: A linked renderer stops supplying its body
+
+- **WHEN** all output is expanded and a refresh of a linked detail fails
+- **THEN** Pi handles the notice in its original position, showing its error on a throw or no body on an empty response, without substituting the folded line
+- **AND** the checkpoint keeps its summary and any billing details
+
+#### Scenario: The renderer recovers without a change to the link
+
+- **WHEN** the same renderer can supply the body again and the user opens the checkpoint, Pi assigns expansion to all output, the padding changes or Pi invalidates the display
+- **THEN** the detail rejoins its checkpoint on the next placement check and no longer appears separately
+- **AND** measuring or repainting an unchanged refusal does not trigger repeated placement attempts
+
+#### Scenario: Pi resumes drawing a previously hidden notice
+
+- **WHEN** the theme or output padding changes while the notice is embedded and the link ends or Transcript UI detaches
+- **THEN** the first native draw uses the current display settings even if the renderer reuses a cached body
+
+#### Scenario: A restored notice cannot redraw
+
+- **WHEN** Transcript UI restores the native slots and one notice fails to apply a display setting or refresh its body
+- **THEN** the other originals still receive their display updates
+- **AND** if all slots and hooks are restored, the redraw failure alone neither retains ownership nor produces an incomplete cleanup warning
 
 ### Requirement: Warn only for an incompatible known active route
 

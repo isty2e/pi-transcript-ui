@@ -11,6 +11,7 @@ import { defaultSettings, singleProfileSettings } from "../../../src/settings.js
 
 type TuiMode = "regular" | "fullscreen";
 interface WindowedChat extends Component {
+  readonly prefix: readonly (Component | (() => Component))[];
   readonly mountedRows: readonly Component[];
   readonly isHoldingBack: boolean;
   completeNow(): boolean;
@@ -445,7 +446,8 @@ function checkGestures(chat: WindowedChat, screen: PointerScreen, input: (data: 
   }
 }
 
-function checkComposition(chat: WindowedChat, screen: PointerScreen, input: (data: string) => void) {
+function checkComposition(chat: WindowedChat, screen: PointerScreen, input: (data: string) => void,
+    emptyReply: AssistantMessageComponent) {
   const actions: string[] = [];
   const tail = new Text("Tail", 0, 0);
   const press = () => {
@@ -469,6 +471,28 @@ function checkComposition(chat: WindowedChat, screen: PointerScreen, input: (dat
   refresh();
   press();
   assert.deepEqual(actions.splice(0), ["height:1", "height:1"]);
+
+  // Measuring an empty body cannot move the button below it. A renderer
+  // taking over the body can claim that cell only after the next paint.
+  const button = (name: string) => new MouseRegion(new Text("Action " + name, 0, 0), event => {
+    if (event.type === "click") actions.push(name);
+    return {handled: true};
+  });
+  chat.clear();
+  chat.addChild(emptyReply);
+  chat.addChild(button("below"));
+  refresh();
+  const body: Container = Reflect.get(emptyReply, "content");
+  const width = Reflect.get(emptyReply, "lastRendered").width;
+  assert.equal(body.render(width - 9).length, 0);
+  refresh();
+  assert.equal(Reflect.get(body, "rendered").width, width);
+  const inside = button("inside");
+  Object.assign(body, {render: inside.render.bind(inside), handleMouse: inside.handleMouse.bind(inside)});
+  press();
+  refresh();
+  press();
+  assert.deepEqual(actions.splice(0), ["below", "inside"]);
 
   // A render can replace a button without changing the parent's live lines.
   let sequence = 0;
@@ -755,7 +779,7 @@ function noticeCases() {
     let open = expanded && supply !== "folded";
     const update = () => {
       box.clear();
-      box.addChild(new TruncatedText((open ? "Body " : "Notice ") + id, 0, 0));
+      box.addChild(open ? new Text("Body " + id, 0, 0) : new TruncatedText("Notice " + id, 0, 0));
     };
     update();
     return new MouseRegion(box, event => {
@@ -903,7 +927,8 @@ function noticeCases() {
   return {register, check};
 }
 
-async function checkWindowing(directory: string, scenario: TuiMode | "reading" | "reused" | "wheel" | "notices"): Promise<void> {
+async function checkWindowing(directory: string, scenario: TuiMode | "reading" | "reused" | "wheel" | "notices" | "demand" | "items" | "flat"): Promise<void> {
+  const code = scenario === "items" || scenario === "flat";
   const installation = process.env.PI_TRANSCRIPT_UI_TEST_PACKAGE;
   assert.ok(installation, "Missing transcript package to load");
   const initial = scenario === "regular" ? "regular" : "fullscreen";
@@ -915,17 +940,40 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading" |
   const compactionEntryId = manager.appendCompaction(checkpoint, user, 42_123);
   const displayType = "codex-native-compaction-display";
   const detail = (content: string) => manager.appendCustomEntry(displayType, { compactionEntryId, content });
+  const readRequest = (i: number, id = "saved-" + i): Parameters<AssistantMessageComponent["updateContent"]>[0] => ({
+    role: "assistant", timestamp: 2, api: "openai-completions", provider: "fixture", model: "fixture",
+    usage, stopReason: "toolUse", content: [{ type: "toolCall", id, name: "read", arguments: { path: "saved-" + i + ".txt" } }],
+  });
   const appendRead = (i: number, id = "saved-" + i) => {
-    manager.appendMessage({ role: "assistant", timestamp: 2, api: "openai-completions", provider: "fixture", model: "fixture",
-      usage, stopReason: "toolUse", content: [{ type: "toolCall", id, name: "read", arguments: { path: "saved-" + i + ".txt" } }] });
+    const request = readRequest(i, id);
+    if (scenario === "flat" && i === 0) request.content.unshift({type: "text", text: "A separate group"});
+    manager.appendMessage(request);
     manager.appendMessage({ role: "toolResult", toolCallId: id, toolName: "read", timestamp: 3,
       content: [{ type: "text", text: "SAVED BODY " + i }], isError: false });
   };
+  const appendExec = (id: string) => {
+    const name = "exec", child = id + "/1", input = {path: id + ".txt"};
+    manager.appendMessage({...readRequest(0), content: [{type: "toolCall", id, name, arguments: {code: "read()"}}]});
+    let reads = 0;
+    const preview = {type: "text" as const, text: "PREVIEW " + id};
+    const traces = [{id: "trace-" + id, name: "read", status: "done", nativeCallIds: [child], input,
+      result: {content: [preview]}}];
+    const calls = [{id: child, name: "read", status: "ok" as const, arguments: input}];
+    manager.appendMessage({role: "toolResult", toolName: name, toolCallId: id, timestamp: 3, isError: false,
+      content: [{type: "text", text: "OUTPUT " + id}],
+      details: {codeMode: true, cellId: id, status: "result", statusPrefix: false,
+        get traces() { reads++; return traces; }},
+      nestedCalls: {complete: true, calls}});
+    return {reads: () => reads, preview, traces, calls};
+  };
+  const earlierCode = code && appendExec("earlier");
+  if (scenario === "items") manager.appendMessage({role: "user", timestamp: 4, content: "A separate group"});
   if (scenario === "reused") {
     appendRead(1, "same");
     manager.appendMessage({role: "user", timestamp: 4, content: "Read another file"});
     appendRead(2, "same");
   } else for (let i = 0; i < 32; i++) appendRead(i);
+  const recentCode = code && appendExec("recent");
   const savedReply: Parameters<AssistantMessageComponent["updateContent"]>[0] = {
     role: "assistant", timestamp: 4, api: "openai-completions", provider: "fixture", model: "fixture", usage, stopReason: "stop",
     content: [{ type: "text", text: "Saved prose before thinking" }, { type: "thinking", thinking: "Saved reasoning" }],
@@ -941,6 +989,10 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading" |
     resourceLoaderOptions: { noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
       extensionFactories: [(api: ExtensionAPI) => {
         notices?.register(api);
+        if (code) api.registerTool({name: "exec", label: "Exec", description: "Display only",
+          parameters: {type: "object", properties: {code: {type: "string"}}, required: ["code"]},
+          execute: async () => { throw Error("Unexpected execution"); },
+          renderCall: () => new Text("Call", 0, 0), renderResult: () => new Text("Native result", 0, 0)});
         if (scenario === "wheel") api.registerTool({name: "innerlist", label: "List", description: "Display only",
           parameters: {type: "object", properties: {}},
           execute: async () => { throw Error("Unexpected execution"); },
@@ -953,7 +1005,7 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading" |
     baseUrl: "http://127.0.0.1:1", reasoning: false, input: ["text" as const], contextWindow: 10_000, maxTokens: 100,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
   const { session } = await createAgentSessionFromServices({ services, sessionManager: manager, model,
-    tools: scenario === "wheel" ? ["read", "innerlist"] : ["read"] });
+    tools: scenario === "wheel" ? ["read", "innerlist"] : code ? ["read", "exec"] : ["read"] });
   const owner = new AgentSessionRuntime(session, services, async () => { throw Error("Unexpected session replacement"); });
   let writes: string[] | undefined;
   let input: ((data: string) => void) | undefined, terminalRows = viewport.height;
@@ -1004,6 +1056,9 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading" |
 
   try {
     const settings = defaultSettings();
+    if (code) settings.display.codemode = scenario;
+    if (scenario === "regular") settings.grouping.style = "same-operation";
+    if (scenario === "wheel") settings.grouping.exploration.push("innerlist");
     settings.display.toolOutputSpacing = initial === "fullscreen" ? "inline" : "native";
     let file = singleProfileSettings(settings);
     if (scenario === "reading") {
@@ -1020,6 +1075,211 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading" |
     }
     writeFileSync(process.env.PI_TRANSCRIPT_UI_SETTINGS!, JSON.stringify({ version: 2, ...file }));
     await mode.bindCurrentSessionExtensions();
+
+    if (earlierCode && recentCode) {
+      replay();
+      let afterBodies: (() => void) | undefined;
+      const paint = Reflect.get(chat, "renderLiveChildren");
+      Object.defineProperty(chat, "renderLiveChildren", {configurable: true, value(width: number) {
+        const rows = paint.call(this, width);
+        const action = afterBodies;
+        afterBodies = undefined;
+        action?.();
+        return rows;
+      }});
+      mode.setToolsExpanded(true);
+      draw();
+      const first = draw();
+      assert.ok(chat.isHoldingBack && earlierCode.reads() && recentCode.reads(), "Both lists must have been read");
+      const earlier = chat.prefix.find(row => Reflect.get(row, "toolCallId") === "earlier");
+      assert.ok(earlier && typeof earlier !== "function", "The first execution must be in the prefix");
+      assert.match(first, /PREVIEW recent/);
+      assert.doesNotMatch(first, /PREVIEW earlier/);
+      const before = earlierCode.reads(), recent = recentCode.reads();
+      draw();
+      assert.equal(earlierCode.reads(), before, "An open but offscreen list must not be read on every draw");
+      assert.equal(recentCode.reads(), recent, "An unchanged visible list must not be read on every draw");
+
+      const earlierOutput = () => stripTerminalSequences(earlier.render(viewport.width).join("\n"));
+      assert.match(earlierOutput(), /PREVIEW earlier/);
+      mode.setToolsExpanded(false);
+      assert.doesNotMatch(earlierOutput(), /PREVIEW earlier/);
+      mode.setToolsExpanded(true);
+      const assigned = earlierCode.reads();
+      assert.ok(chat.prefix.includes(earlier));
+      assert.match(draw(), /PREVIEW recent/);
+      assert.equal(earlierCode.reads(), assigned, "A bulk command does not require a second read of a held list");
+      assert.match(earlierOutput(), /PREVIEW earlier/);
+
+      const screen = mode.renderer as PointerScreen;
+      screen.start();
+      screen.requestRender();
+      screen.renderNow();
+      assert.ok(input);
+      const pressHeader = (file: string) => {
+        const y = screen.getScreenLines().findIndex(line => {
+          const text = stripTerminalSequences(line);
+          return /[▸▾] Read /.test(text) && text.includes(file);
+        });
+        assert.ok(y >= 0, file + " header must be visible");
+        const mouse = "\x1b[<0;6;" + (y + 1);
+        input!(mouse + "M");
+        return () => { input!(mouse + "m"); screen.renderNow(); };
+      };
+      const distant = earlierCode.reads();
+      for (const [file, body] of [["saved-31.txt", "SAVED BODY 31"], ["recent.txt", "PREVIEW recent"]] as const) {
+        const release = pressHeader(file);
+        screen.requestRender();
+        screen.renderNow();
+        release();
+        assert.ok(!draw().includes(body), "The pressed row must fold");
+        pressHeader(file)();
+        assert.ok(draw().includes(body), "The next click must reopen the same row");
+      }
+      assert.equal(earlierCode.reads(), distant, "Press, release and repaint must leave unrelated lists alone");
+
+      const edge = draw().split("\n").length;
+      const held = chat.prefix.length, beforeScroll = earlierCode.reads();
+      chat.ensureRowsFromEnd(edge, 3);
+      assert.ok(chat.prefix.length < held && chat.prefix.includes(earlier), "A short scroll must grow the window");
+      assert.match(draw(), /PREVIEW recent/);
+      assert.equal(earlierCode.reads(), beforeScroll, "Do not decode the distant list for a few new rows");
+      chat.followEnd();
+      draw();
+
+      // With the direct Reads folded, many adjacent slots contribute no lines.
+      const filler = new Text("Temporary line\n".repeat(120), 0, 0);
+      chat.addChild(filler);
+      mode.setToolsExpanded(false);
+      chat.ensureRowsFromEnd(1_000, viewport.height);
+      const captions = draw().split("\n");
+      const cut = captions.findIndex(line => /Read (?:3[23] files|\(3[23] calls)/.test(line));
+      assert.ok(cut >= 0, "Expected a heading for the group of saved Reads");
+      if (captions[cut]!.includes("▾")) click(captions.length, cut);
+      assert.doesNotMatch(draw(), /saved-31\.txt/);
+      (earlier as CompactableTool).setExpanded(true);
+      chat.followEnd();
+      draw();
+      const foldedHeight = draw().split("\n").length;
+      assert.ok(chat.prefix.includes(earlier));
+      earlierCode.preview.text = "BEHIND FOLDED ROWS";
+      earlier.invalidate();
+      chat.ensureRowsFromEnd(foldedHeight, 22);
+      assert.ok(chat.mountedRows.includes(earlier));
+      assert.match(draw(), /BEHIND FOLDED ROWS/);
+
+      chat.removeChild(filler);
+      mode.setToolsExpanded(true);
+      chat.followEnd();
+      draw();
+      screen.requestRender();
+      screen.renderNow();
+
+      // Pi-Bolt asks for the same interval on every streaming frame while reading above the tail.
+      const checkWindow = () => chat.ensureRowsFromEnd(viewport.height + 1, viewport.height);
+      checkWindow();
+      draw();
+      const buffered = earlierCode.reads();
+      checkWindow();
+      draw();
+      assert.ok(chat.prefix.includes(earlier));
+      assert.equal(earlierCode.reads(), buffered, "Reusing the native window must not reread the held list");
+
+      const tail = new Text("Initial line", 0, 0);
+      chat.addChild(tail);
+      draw();
+      checkWindow();
+      draw();
+      const steady = earlierCode.reads();
+      tail.setText("Initial line\nStreamed line");
+      draw();
+      chat.ensureRowsFromEnd(viewport.height + 2, viewport.height);
+      assert.match(draw(), /Streamed line/);
+      assert.ok(chat.prefix.includes(earlier));
+      assert.equal(earlierCode.reads(), steady, "Remeasuring mounted rows must not decode a held list");
+
+      // Start with enough height for Pi to stay within the mounted rows.
+      tail.setText("Long line\n".repeat(512));
+      draw();
+      earlierCode.preview.text = "NESTED PREVIEW\nSECOND LINE";
+      earlier.invalidate();
+      chat.ensureRowsFromEnd(1_000, viewport.height);
+      assert.ok(chat.mountedRows.includes(earlier));
+      const moved = draw();
+      assert.match(moved, /NESTED PREVIEW/);
+      assert.match(moved, /SECOND LINE/);
+      chat.followEnd();
+      draw();
+      assert.ok(chat.prefix.includes(earlier));
+
+      // An unexpected shrink after discovery can also force Pi to prepend.
+      tail.setText("Short line");
+      earlierCode.preview.text = "MEASURED PREVIEW";
+      earlier.invalidate();
+      chat.ensureRowsFromEnd(360, viewport.height);
+      assert.ok(chat.mountedRows.includes(earlier));
+      assert.match(draw(), /MEASURED PREVIEW/);
+      chat.followEnd();
+      draw();
+      assert.ok(chat.prefix.includes(earlier));
+
+      earlierCode.preview.text = "CURRENT PREVIEW";
+      earlier.invalidate();
+      afterBodies = () => chat.ensureRowsFromEnd(1_000, viewport.height);
+      assert.doesNotMatch(draw(), /MEASURED PREVIEW/);
+      assert.ok(chat.mountedRows.includes(earlier), "Scrolling during paint must reveal the held execution");
+      const restored = draw();
+      assert.match(restored, /CURRENT PREVIEW/);
+      assert.doesNotMatch(restored, /MEASURED PREVIEW/);
+
+      chat.followEnd();
+      draw();
+      assert.ok(chat.prefix.includes(earlier));
+      manager.appendMessage({role: "toolResult", toolName: "exec", toolCallId: "earlier",
+        timestamp: 6, content: [], isError: false});
+      chat.ensureRowsFromEnd(1_000, viewport.height);
+      const disputed = draw();
+      assert.doesNotMatch(disputed, /CURRENT PREVIEW/);
+      assert.match(disputed, /PREVIEW recent/);
+
+      chat.followEnd();
+      screen.requestRender();
+      screen.renderNow();
+      const stale = pressHeader("recent.txt");
+      replay();
+      mode.setToolsExpanded(true);
+      screen.requestRender();
+      screen.renderNow();
+      stale();
+      assert.match(draw(), /PREVIEW recent/, "A replacement does not inherit the earlier press");
+
+      if (scenario === "flat") {
+        // Only the second member of a two-Read group is in the native window.
+        const neighbor = appendExec("neighbor");
+        appendRead(32);
+        replay();
+        mode.setToolsExpanded(true);
+        chat.addChild(filler);
+        chat.followEnd();
+        const height = draw().split("\n").length;
+        chat.ensureRowsFromEnd(height + 1, 1);
+        const shown = draw().split("\n");
+        const member = shown.findIndex(line => line.includes("▾ Read saved-32.txt"));
+        const previous = chat.prefix.find(row => Reflect.get(row, "toolCallId") === "neighbor");
+        assert.ok(member >= 0 && previous && typeof previous !== "function");
+        neighbor.traces.length = neighbor.calls.length = 0;
+        previous.invalidate();
+        click(shown.length, member);
+        const regrouped = draw().split("\n");
+        assert.ok(regrouped.some(line => line.includes("SAVED BODY 32")), "The old parent no longer owns this click");
+        const current = regrouped.findIndex(line => line.includes("▾ Read saved-32.txt"));
+        assert.ok(current >= 0);
+        click(regrouped.length, current);
+        assert.doesNotMatch(draw(), /SAVED BODY 32/);
+      }
+
+      return;
+    }
 
     if (notices) {
       const screen = mode.renderer as PointerScreen;
@@ -1329,12 +1589,12 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading" |
       }
 
       checkGestures(chat, screen, input);
-      checkComposition(chat, screen, input);
+      checkComposition(chat, screen, input, new AssistantMessageComponent(readRequest(72)));
 
       chat.clear();
       const events: string[] = [];
       const widget = (name: string) => new MouseRegion(new Text("List item", 0, 0), event => {
-        if (event.type === "wheel" || event.type === "move") {
+        if (event.type === "wheel" || event.type === "move" || event.type === "press" || event.type === "click") {
           events.push(name + ":" + event.type + ":" + event.y);
           return {handled: true};
         }
@@ -1372,6 +1632,32 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading" |
       screen.renderNow();
       point(64);
       assert.deepEqual(events, ["B:wheel:0"]);
+
+      // A split after paint invalidates the widget’s displayed parent.
+      const separator = readRequest(70), other = readRequest(71);
+      const follower = new AssistantMessageComponent(other);
+      const bridge = new AssistantMessageComponent(separator);
+      chat.addChild(bridge);
+      chat.addChild(follower);
+      await read("widget-peer", "peer.txt");
+      screen.renderNow();
+      const clickItem = () => {
+        const line = position("List item");
+        assert.ok(line > 0);
+        left(line, "M"); left(line, "m");
+      };
+      events.length = 0;
+      clickItem();
+      assert.deepEqual(events.splice(0), ["B:press:0", "B:click:0"]);
+      separator.content.push({type: "text", text: "New barrier"});
+      bridge.updateContent(separator, false);
+      clickItem();
+      assert.deepEqual(events, []);
+      separator.content.pop();
+      bridge.updateContent(separator, false);
+      screen.renderNow();
+      clickItem();
+      assert.deepEqual(events, ["B:press:0", "B:click:0"]);
 
       let nativeWidth = 0;
       for (const timing of ["before", "during", "separate mount"]) {
@@ -1444,6 +1730,129 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading" |
       chat.ensureRowsFromEnd(viewport.height, viewport.height);
       input(over);
       assert.equal(wheels, 2, "Repacking older messages must not retire the displayed widget");
+      return;
+    }
+
+    if (scenario === "demand") {
+      // Grow only the prefix. Ask Pi for the same end of the document and
+      // compare both the lines and the click with a fully loaded replay.
+      let previous: string[] | undefined, completionChecks: number | undefined;
+      for (const size of [64, 192]) {
+        for (let i = size === 64 ? 0 : 64; i < size; i++) {
+          const suffix = i % 64;
+          manager.appendMessage({role: "user", timestamp: 6, content: "Question " + suffix});
+          appendRead(1000 + suffix, "separate-" + i);
+        }
+        const sample = async (complete: boolean) => {
+          replay();
+          if (complete) {
+            // Pi measures every newly materialized row here. The active
+            // path must not be re-read once per row in that one operation.
+            const leaf = manager.getLeafId;
+            let visits = 0;
+            manager.getLeafId = () => { visits++; return leaf.call(manager); };
+            try { chat.completeNow(); }
+            finally { manager.getLeafId = leaf; }
+            completionChecks ??= visits;
+            assert.equal(visits, completionChecks, "An extra prefix must not add full branch checks");
+          }
+          const tail = (lines: string[]) => lines.slice(-viewport.height);
+          const lines = draw().split("\n");
+          const initial = tail(lines);
+          assert.deepEqual(tail(draw().split("\n")), initial);
+          if (!complete) assert.ok(chat.isHoldingBack);
+          const index = lines.findLastIndex(line => line.includes("saved-1063.txt"));
+          assert.ok(index >= lines.length - viewport.height && index >= 0);
+          click(lines.length, index);
+          const opened = tail(draw().split("\n"));
+          assert.ok(opened.some(line => line.includes("SAVED BODY 1063")));
+          await mode.handleEvent({type: "message_start", message: {role: "user", content: "Next question", timestamp: 7}});
+          const updated = tail(draw().split("\n"));
+          assert.ok(updated.some(line => line.includes("Next question")));
+          return {initial, opened, updated};
+        };
+        const windowed = await sample(false);
+        assert.deepEqual(windowed, await sample(true));
+        if (previous) assert.deepEqual(windowed.initial, previous);
+        previous = windowed.initial;
+      }
+
+      replay();
+      draw();
+      assert.ok(chat.isHoldingBack);
+      const earlier = chat.prefix.find(row => row instanceof AssistantMessageComponent);
+      const recent = chat.mountedRows.find(row => row instanceof AssistantMessageComponent);
+      assert.ok(earlier instanceof AssistantMessageComponent && recent instanceof AssistantMessageComponent);
+      const watch = (reply: AssistantMessageComponent) => {
+        const original = Object.getOwnPropertyDescriptor(reply, "lastMessage");
+        assert.ok(original && "value" in original && Reflect.get(reply, "hasToolCalls"));
+        let reads = 0;
+        Object.defineProperty(reply, "lastMessage", {
+          configurable: true, get() { reads++; return original.value; }, set(value) { original.value = value; },
+        });
+        return {reads: () => reads, restore: () => Object.defineProperty(reply, "lastMessage", original)};
+      };
+      const prefix = watch(earlier), mounted = watch(recent);
+      try {
+        draw();
+        assert.equal(prefix.reads(), 0, "A draw must not poll completed replies before the mounted rows");
+        assert.equal(mounted.reads(), 0, "A draw must not poll mounted completed replies either");
+        earlier.invalidate();
+        const notified = prefix.reads();
+        draw();
+        assert.ok(prefix.reads() > notified, "Invalidating a reply outside the window must reach the next draw");
+        const settled = prefix.reads();
+        draw();
+        assert.equal(prefix.reads(), settled);
+
+        // Open the first group. Each merge outside the mounted rows
+        // passes its open state to the next group, leaving the fourth folded.
+        const replies = chat.prefix.filter(row => row instanceof AssistantMessageComponent);
+        const first = chat.prefix.find(row => row instanceof ToolExecutionComponent);
+        assert.ok(first instanceof ToolExecutionComponent);
+        const split = (index: number) => {
+          const reply = readRequest(index);
+          reply.content.unshift({type: "text", text: "Separate reads"});
+          replies[index]!.updateContent(reply, false);
+        };
+        split(8); split(16); split(24);
+        draw();
+        first.setExpanded(true);
+        replies[8]!.updateContent(readRequest(8), false);
+        draw();
+        split(8);
+        draw();
+        assert.ok(chat.isHoldingBack && chat.prefix.includes(replies[8]!));
+
+        // A failed final update can leave the old no-tool flag in place.
+        // Pi finishes the pending streaming build on render, without another update.
+        const recovering = replies[16]!;
+        recovering.updateContent(savedReply, false);
+        recovering.updateContent(savedReply, true);
+        const final = readRequest(16);
+        const failure = new Error("interrupted final reply");
+        final.content.push({type: "text", get text(): string { throw failure; }});
+        assert.throws(() => recovering.updateContent(final, false), failure);
+        final.content.pop();
+        draw();
+        assert.equal(Reflect.get(recovering, "hasToolCalls"), false);
+        recovering.render(viewport.width);
+        assert.equal(Reflect.get(recovering, "hasToolCalls"), true);
+        // Pi can compact the newly built body before the next boundary check.
+        assert.ok((recovering as CompactableReply).compact());
+        draw();
+        split(16);
+        draw();
+        assert.ok(chat.isHoldingBack && chat.prefix.includes(recovering));
+
+        chat.completeNow();
+        const before = prefix.reads();
+        const restored = draw();
+        assert.equal(prefix.reads(), before, "Loading the whole chat must not resume polling completed replies");
+        assert.match(restored, /saved-8\.txt/);
+        assert.match(restored, /saved-16\.txt/);
+        assert.doesNotMatch(restored, /saved-24\.txt/);
+      } finally { prefix.restore(); mounted.restore(); }
       return;
     }
 
@@ -1601,9 +2010,13 @@ async function checkWindowing(directory: string, scenario: TuiMode | "reading" |
 
       navigator.handleInput("\x1b[A");
       navigator.handleInput("\r");
-      assert.ok(!draw().includes("saved-0.txt"));
+      const folded = draw();
+      assert.ok(!folded.includes("saved-0.txt"));
       assert.equal(relocateTools().length, 1);
       assert.match(navigation(), /1\/1\b/, "Moving just the open member must not unfold its group");
+      assert.equal(relocateTools().length, 1);
+      assert.equal(draw(), folded, "The first paint must classify the copy before transferring the group fold");
+      assert.equal(relocateTools().length, 1);
       navigator.handleInput("\r");
       assert.equal(draw(), selected);
 
@@ -1823,6 +2236,8 @@ export default function fixture(pi: ExtensionAPI): void {
       await checkWindowing(join(ctx.cwd, "reused"), "reused");
       await checkWindowing(join(ctx.cwd, "wheel"), "wheel");
       await checkWindowing(join(ctx.cwd, "notices"), "notices");
+      await checkWindowing(join(ctx.cwd, "demand"), "demand");
+      for (const layout of ["flat", "items"] as const) await checkWindowing(join(ctx.cwd, layout), layout);
       await checkWindowing(join(ctx.cwd, "reading"), "reading");
       writeFileSync(output, JSON.stringify({ ok: true, version: VERSION, executed: 0 }));
     } catch (error) {

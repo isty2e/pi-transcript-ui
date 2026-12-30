@@ -8,5 +8,6 @@ export function piCapabilities(version: string) {
     promptApi,
     codemode: gte(version, "0.99.0"),
     recordedToolDuration: gte(version, "1.1.0"),
+    summaryTransforms: gte(version, "1.5.1"),
   } as const;
 }

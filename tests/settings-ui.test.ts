@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { defaultSettings, SettingsFile, type Settings } from "../src/settings.js";
 import { editSingleProfile as editSettings, loadSelectedSettings, saveSingleSettings } from "./fixtures/single-profile-settings.js";
 import { initTheme } from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { settingsChooser } from "./fixtures/settings-chooser.js";
 
 const dirs: string[] = [];
@@ -126,6 +127,34 @@ it("adds a rule and resets one heading phase without discarding the other", asyn
   expect((await loadSelectedSettings(file)).settings.grouping.rules).toEqual([
     {matchAny: {tools: ["bash"]}, heading: {inProgress: "Scanning"}},
   ]);
+});
+
+it("offers one Edit choice when changing a legacy patch rule", async () => {
+  const file = await store(), settings = defaultSettings();
+  const rules = [{matchAny: {operations: ["patch"]}}];
+  await writeFile(file.path, JSON.stringify({version: 1, ...settings, grouping: {...settings.grouping, rules}}));
+  const choose = settingsChooser([
+    {title: "Rules", choose: "Rule 01 · Edit — Auto"},
+    {title: "Rule 01", choose: "Operation: Edit"},
+    {title: "Operation", choose: "Edit"},
+    {title: "Rule 01", choose: "Done"},
+    {title: "Rules", choose: "Back"},
+  ]);
+  const operations: string[] = [];
+  const custom: typeof choose = factory => choose(async (...args) => {
+    const component = await factory(...args);
+    const [title, ...lines] = component.render(52).map(stripTerminalSequences);
+    if (title === "Operation") operations.push(...lines.map(line => line.replace(/^→ /, "").trim()));
+    return component;
+  });
+  const ui = {
+    custom, select: vi.fn().mockResolvedValueOnce("Tools & groups").mockResolvedValueOnce("Rules (1)")
+      .mockResolvedValueOnce("Edit").mockResolvedValueOnce("Change…").mockResolvedValueOnce("Back").mockResolvedValueOnce("Save"),
+    input: vi.fn(), editor: vi.fn(), notify: vi.fn(),
+  };
+  const saved = await editSettings(ui, file);
+  expect(operations.filter(label => label === "Edit" || label === "Patch")).toEqual(["Edit"]);
+  expect(saved?.grouping.rules).toEqual([{matchAny: {operations: ["edit"]}}]);
 });
 
 it("preserves inactive settings and discards a tentatively edited rule on Escape", async () => {

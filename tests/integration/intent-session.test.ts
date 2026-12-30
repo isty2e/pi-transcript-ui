@@ -142,7 +142,7 @@ it("preserves native arguments and saved purpose with no attached tool view", as
 }, 30000);
 
 it("keeps the purpose and result on the successful retry across a replay and remount", async () => {
-  const f = await compactionFixture({extraTools: ["bash"]});
+  const f = await compactionFixture({extraTools: ["bash"], groupingStyle: "none"});
   for (const stopReason of ["aborted", "toolUse"] as const) {
     f.manager.appendCustomEntry(INTENT_ENTRY, [{toolCallId: "retry", text: stopReason === "aborted" ? "discarded purpose" : "retry purpose", source: "model"}]);
     f.manager.appendMessage({role: "assistant", content: [{type: "toolCall", name: "bash", id: "retry", arguments: {command: "echo repeated"}}],

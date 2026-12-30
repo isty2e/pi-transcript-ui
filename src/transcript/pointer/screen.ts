@@ -19,7 +19,7 @@ interface Chat extends Component {
 }
 
 interface Delivery extends Output {
-  readonly passage: Pick<PassageLayout, "paint" | "geometry"> | undefined;
+  readonly passage: Pick<PassageLayout, "paint" | "readable"> | undefined;
 }
 
 interface Source {
@@ -33,7 +33,8 @@ const observers = new WeakMap<Component, () => void>();
 const drawing = new WeakMap<Renderer, {overlap: boolean; withdraw(): void}>();
 
 function sample(live: BoltLiveLines, width: number, hit: Surface): Output {
-  return {live, lines: live.lines, revision: live.revision, width, height: live.lines.length, hit};
+  const {lines, revision} = live;
+  return {live, lines, revision, width, height: lines.length, hit};
 }
 
 export function attachOutput(chat: Chat, active: Source["active"], measure: (width: number) => BoltLiveLines,
@@ -89,28 +90,35 @@ interface Candidate extends Output {
   readonly source: Source;
 }
 
+function documentSlot(document: Container, chat: Component, live: BoltLiveLines) {
+  const state = Reflect.get(document, "rendered");
+  if (!state || state.live !== live) return;
+  const {children, heights, offsets, width} = state;
+  const index = children?.indexOf(chat) ?? -1;
+  if (index < 0 || children.lastIndexOf(chat) !== index || !heights) return;
+  let start = 0;
+  for (let i = 0; i < index; i++) start += heights[i];
+  if (offsets?.[index] !== start) return;
+  return {width, start, height: heights[index],
+    live: state.lives?.[index], revision: state.revisions?.[index], lines: state.arrays?.[index]};
+}
+
 function accept(capture: SurfaceCapture, document: Container, chat: Component, source: Source,
     deliveries: readonly Delivery[], live: BoltLiveLines): Candidate | undefined {
-  const state = Reflect.get(document, "rendered");
-  const index = state?.children?.indexOf(chat) ?? -1;
-  if (index < 0 || state.children.lastIndexOf(chat) !== index || state.live !== live) return;
-  let start = 0;
-  for (let i = 0; i < index; i++) start += state.heights[i];
-  if (state.offsets?.[index] !== start) return;
-
+  const slot = documentSlot(document, chat, live);
+  if (!slot) return;
   let selected: Delivery | undefined;
   for (const output of deliveries) {
-    if (state.width !== output.width || state.heights[index] !== output.height ||
-        state.lives?.[index] !== output.live || state.revisions?.[index] !== output.revision ||
-        state.arrays?.[index] !== output.lines) continue;
+    if (slot.width !== output.width || slot.height !== output.height || slot.live !== output.live ||
+        slot.revision !== output.revision || slot.lines !== output.lines) continue;
     if (selected) return;
     selected = output;
   }
   if (!selected) return;
   const {width, hit: chatHit, passage} = selected;
   const hit = capture.container(document, width, {capture: child => child === chat ? chatHit : undefined});
-  return {...sample(live, width, hit), source,
-    passage: passage && {...passage, start, documentHeight: live.lines.length}};
+  const output = sample(live, width, hit);
+  return {...output, source, passage: passage && {...passage, start: slot.start, documentHeight: output.height}};
 }
 
 function primaryBox(box: LayoutBox, view: ScrollView): LayoutBox | undefined {
@@ -122,7 +130,9 @@ function primaryBox(box: LayoutBox, view: ScrollView): LayoutBox | undefined {
   return undefined;
 }
 
-function visible(event: TuiMouseEvent, box: LayoutBox) {
+type DisplayedBox = Pick<LayoutBox, "rect" | "clip">;
+
+function visible(event: TuiMouseEvent, box: DisplayedBox) {
   const {rect, clip} = box;
   const {screenX: x, screenY: y} = event;
   return x >= clip.x && x < clip.x + clip.width && y >= clip.y && y < clip.y + clip.height &&
@@ -154,7 +164,7 @@ export function observePointer(renderer: object, view: ScrollView, document: Com
   const input = new NativeMethods(document, ["handleMouse", "renderLiveChildren"]);
   const draw = screen.doRender, original = document.handleMouse;
   let work: Pass | undefined;
-  let painted: {output: Candidate; box: LayoutBox; layout: Renderer["currentLayout"]} | undefined;
+  let painted: {output: Candidate; box: DisplayedBox; layout: Renderer["currentLayout"]} | undefined;
   let repair: (() => void) | undefined;
   let retry = false, disturbed = false, disposed = false, lifetime = {};
   const mouse = gestures(screen, view, current, release, report);
@@ -263,7 +273,7 @@ export function observePointer(renderer: object, view: ScrollView, document: Com
       const selected = output && (saved?.width === output.width ? saved.lines : saved?.others?.get(output.width));
       if (!box || box.component !== document || !output || selected !== output.lines || box.lines !== output.lines ||
           box.rect.width !== output.width || box.rect.height !== output.height) return;
-      painted = {output, box: {...box, rect: {...box.rect}, clip: {...box.clip}}, layout: next};
+      painted = {output, box: {rect: {...box.rect}, clip: {...box.clip}}, layout: next};
       disturbed = !!pass.pending || !intact(output);
       mouse.publish(output === previous ? undefined :
         event => output.hit({...event, width: output.width, height: output.height}));

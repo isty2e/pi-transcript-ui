@@ -1,5 +1,5 @@
 import { isRecord } from "./intent.ts";
-import { controlObject, effectiveOptions, supportedDirectSchema } from "./schema-capability.ts";
+import type { directParameters } from "./schema-capability.ts";
 import type { EditDelta } from "./edit-delta.ts";
 
 export type PatchTarget = Readonly<{ path: string } & (
@@ -13,29 +13,14 @@ export interface PatchRequest {
   readonly delta: EditDelta | undefined;
 }
 
-export interface RequestedPatchSummary {
-  readonly targetCount: number;
-  readonly single: Readonly<{ path: string; moveTo: string | undefined }> | undefined;
-  readonly delta: EditDelta | undefined;
-}
-
-export function summarizePatchRequest(request: PatchRequest): RequestedPatchSummary {
-  const entry = request.targets.length === 1 ? request.targets[0] : undefined;
-  return {
-    targetCount: request.targets.length,
-    single: entry && { path: entry.path, moveTo: entry.kind === "update" ? entry.moveTo : undefined },
-    delta: request.delta,
-  };
-}
-
-type PatchInput = { kind: "envelope"; key: "input" | "patch" | "patchText" } | { kind: "operation" };
+export type PatchInput = { kind: "envelope"; key: "input" | "patch" | "patchText" } | { kind: "operation" };
 const payloadKeys = ["input", "patch", "patchText"] as const;
 const SOURCE_LIMIT = 65536;
 const LINE_LIMIT = 4096;
 const TARGET_LIMIT = 256;
 
-function inputFor(parameters: unknown): PatchInput | undefined {
-  if (!supportedDirectSchema(parameters) || !isRecord(parameters) || parameters.type !== "object" || !isRecord(parameters.properties)) return undefined;
+export function patchInput(parameters: ReturnType<typeof directParameters>): PatchInput | undefined {
+  if (!parameters) return undefined;
   const properties = parameters.properties;
   const field = (key: string, required = true) => Object.hasOwn(properties, key) &&
     isRecord(properties[key]) && properties[key].type === "string" &&
@@ -142,47 +127,26 @@ function operation(type: string, path: string, diff: string | undefined): PatchR
   return delta ? { targets: [{ kind: type === "create_file" ? "add" : "update", path, lines }], delta } : undefined;
 }
 
-function inputValues(shape: PatchInput, args: unknown): (string | undefined)[] | undefined {
+export function patchValues(shape: PatchInput, args: unknown): (string | undefined)[] | undefined {
   if (!isRecord(args)) return undefined;
   const supplied = payloadKeys.filter(key => Object.hasOwn(args, key));
   let values: (string | undefined)[];
 
   if (shape.kind === "envelope") {
-    if (supplied.length !== 1 || supplied[0] !== shape.key || typeof args[shape.key] !== "string" || ["type", "path", "diff"].some(key => Object.hasOwn(args, key))) return undefined;
-    values = [args[shape.key] as string];
+    if (supplied.length !== 1 || supplied[0] !== shape.key || ["type", "path", "diff"].some(key => Object.hasOwn(args, key))) return undefined;
+    const text = args[shape.key];
+    if (typeof text !== "string") return undefined;
+    values = [text];
   } else {
+    if (supplied.length || !Object.hasOwn(args, "type") || !Object.hasOwn(args, "path")) return undefined;
+    const {type, path} = args;
     const diff = Object.hasOwn(args, "diff") ? args.diff : undefined;
-    if (supplied.length || !Object.hasOwn(args, "type") || !Object.hasOwn(args, "path") || typeof args.type !== "string" || typeof args.path !== "string" || (diff !== undefined && typeof diff !== "string")) return undefined;
-    values = [args.type, args.path, diff];
+    if (typeof type !== "string" || typeof path !== "string" || (diff !== undefined && typeof diff !== "string")) return undefined;
+    values = [type, path, diff];
   }
   return values.some(value => value !== undefined && value.length > SOURCE_LIMIT) ? undefined : values;
 }
 
-/** One bounded value-keyed cache per attachment; unsupported schemas have no parser. */
-export function createPatchRequestParser(parameters: unknown): ((args: unknown) => PatchRequest | undefined) | undefined {
-  let input: PatchInput | undefined;
-  try { input = inputFor(parameters); } catch { return undefined; }
-  if (!input) return undefined;
-  const shape = input;
-  let previous: readonly (string | undefined)[] | undefined;
-  let request: PatchRequest | undefined;
-
-  return (args) => {
-    try {
-      const values = inputValues(shape, controlObject(parameters) && isRecord(args) ? effectiveOptions(parameters, args) : args);
-      if (!values) {
-        previous = undefined;
-        request = undefined;
-        return undefined;
-      }
-      if (previous && previous.length === values.length && previous.every((value, index) => value === values[index])) return request;
-      previous = values;
-      request = shape.kind === "envelope" ? envelope(values[0]!) : operation(values[0]!, values[1]!, values[2]);
-      return request;
-    } catch {
-      previous = undefined;
-      request = undefined;
-      return undefined;
-    }
-  };
+export function decodePatch(values: readonly (string | undefined)[]): PatchRequest | undefined {
+  return values.length === 1 ? envelope(values[0]!) : operation(values[0]!, values[1]!, values[2]);
 }

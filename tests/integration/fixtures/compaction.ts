@@ -27,6 +27,7 @@ interface NativeAccess {
   };
   readonly documentContainer: Container;
   readonly chatContainer: Container;
+  outputPad?: number;
   readonly sessionManager: SessionManager;
   streamingComponent?: Component | undefined;
   isInitialized: boolean;
@@ -51,10 +52,10 @@ afterEach(async () => {
 });
 
 export async function compactionFixture(options: { product?: boolean; code?: boolean; imageInput?: boolean;
-  renderer?: (entry: { data?: unknown }, theme: Theme, expanded: boolean) => Component | undefined;
+  renderer?: (entry: { data?: unknown }, theme: Theme, expanded: boolean, options: Pi.EntryRenderOptions) => Component | undefined;
   beforeProduct?: ExtensionFactory[]; afterProduct?: ExtensionFactory[]; extraTools?: string[];
   codeLayout?: CodeLayout; groupingStyle?: GroupingStyle; showCodeSections?: boolean;
-  rejectToolAttachment?: boolean } = {}) {
+  requestRender?: () => void; rejectToolAttachment?: boolean; lockChat?: boolean } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "transcript-compaction-"));
   vi.stubEnv("PI_CODING_AGENT_DIR", directory);
   const settingsPath = join(directory, "transcript-settings.json");
@@ -85,7 +86,7 @@ export async function compactionFixture(options: { product?: boolean; code?: boo
         ...(options.code ? [Pi.createCodemodeExtension({ models: false })] : []),
         (api: ExtensionAPI) => {
           api.registerEntryRenderer(COMPACTION_DISPLAY_TYPE, (entry, optionsForEntry, theme) => {
-            if (options.renderer) return options.renderer(entry, theme, optionsForEntry.expanded);
+            if (options.renderer) return options.renderer(entry, theme, optionsForEntry.expanded, optionsForEntry);
             const data = entry.data as { content: string; kind?: "usage" };
             if (data.kind === "usage") return new Text(theme.fg("dim", data.content), 0, 0);
             const box = new Box(1, 1, text => theme.bg("customMessageBg", text));
@@ -113,10 +114,11 @@ export async function compactionFixture(options: { product?: boolean; code?: boo
     start() { starts++; }, stop() {}, drainInput: async () => {}, write() { writes++; }, moveBy() {}, hideCursor() {}, showCursor() {},
     clearLine() {}, clearFromCursor() {}, clearScreen() {}, setTitle() {}, setProgress() {}, setProgramStatus() {} } satisfies Terminal;
   const mode = new InteractiveMode(owner, { terminal }) as unknown as NativeAccess;
-  mode.ui.requestRender = () => {};
+  mode.ui.requestRender = options.requestRender ?? (() => {});
   mode.ui.queryTerminalColors = async () => ({});
   mode.updateAvailableProviderCount = async () => {};
   mode.ui.addChild(mode.documentContainer); mode.isInitialized = true;
+  if (options.lockChat) Object.defineProperty(mode.chatContainer, "render", {value: mode.chatContainer.render, writable: false});
   if (options.rejectToolAttachment) {
     Object.defineProperty(mode.chatContainer, "addChild", {
       value: mode.chatContainer.addChild, configurable: false, writable: false,

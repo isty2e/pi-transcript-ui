@@ -1,24 +1,74 @@
+import type { CallBatch } from "./observation.ts";
 import * as Pi from "@earendil-works/pi-coding-agent";
 import { Box, Container, Markdown, type Component } from "@earendil-works/pi-tui";
+import { isRecord } from "../intent.ts";
 import { GROUP_BARRIER, GROUP_BRIDGE } from "../adjacent-runs.ts";
 import { hasBlockGap, isNativeBlockSpacer } from "../block-boundary.ts";
 import type { RowTheme } from "../summary-style.ts";
 import type { TranscriptAppearance } from "../transcript-appearance.ts";
 import { addMessageGutter, MessageDecoration, hasBlankEdges, leadingShellZones, messageGutter, omitUserPadding, userMessageBackground, type MessageRole } from "../message-appearance.ts";
 import { boltMessageRendering, messageChildren, type BoltLiveLines } from "../bolt-message-render.ts";
-import { BoltAssistantSpacing, assistantSpacing, spaceThinking } from "../assistant-spacing.ts";
+import { BoltReplyLayouts, assistantContent, assistantSpacing, observeReplyLayout, spaceThinking } from "../assistant-spacing.ts";
 import { followWindowCopy, isWindowMessage, messageFactory, orderedChat, type ChatContainer, type Factory } from "./native-chat.ts";
 import { NativeMethods, COMPLETE, attemptCleanup, combineCleanup, restoreDescriptor, restoreIfOwned, type CleanupOutcome } from "./hooks.ts";
 import { bindSurface, guard, type Surface } from "./pointer/target.ts";
 import { producingMessage } from "./pointer/frame.ts";
 import { bindRestore, contentChanged, noteCopy, noteReply, restorable } from "./pointer/compaction.ts";
 
-interface NativeAssistantComponent extends Component {
+export interface MessageInsertion {
+  readonly role: string | undefined;
+  readonly deferredBarrier: boolean;
+}
+
+interface ReplyContent {
+  readonly toolCalls: boolean;
+  readonly prose: boolean;
+  readonly thinking: boolean;
+}
+
+function replyContent(value: unknown): ReplyContent | undefined {
+  if (!Array.isArray(value)) return;
+  let toolCalls = false, prose = false, thinking = false;
+  for (const part of value as unknown[]) {
+    if (!isRecord(part)) return;
+    switch (part.type) {
+      case "toolCall": toolCalls = true; break;
+      case "text": {
+        const text = part.text;
+        if (typeof text !== "string") return;
+        prose ||= !!text.trim();
+        break;
+      }
+      case "thinking": {
+        const text = part.thinking;
+        if (typeof text !== "string") return;
+        thinking ||= !!text.trim();
+        break;
+      }
+      default: return;
+    }
+  }
+  return {toolCalls, prose, thinking};
+}
+
+export function observeInsertion(message: unknown, options: unknown, userText?: (message: unknown) => unknown): MessageInsertion {
+  const role = isRecord(message) ? message.role : undefined;
+  const immediate = {role: typeof role === "string" ? role : undefined, deferredBarrier: false};
+  if (!isRecord(message) || !isRecord(options) || options.defer !== true || options.isStreaming || message.isStreaming) return immediate;
+  if (role === "user") {
+    const text = userText?.(message);
+    return {role, deferredBarrier: typeof text === "string" && !!text && !Pi.parseSkillBlock(text)};
+  }
+  if (role !== "assistant") return immediate;
+  const content = replyContent(message.content);
+  return {role, deferredBarrier: content?.toolCalls === false};
+}
+
+interface NativeAssistantComponent extends Container {
   updateContent(...args: unknown[]): unknown;
-  isStreaming: boolean;
-  hasToolCalls: boolean;
-  children: Component[];
-  contentContainer: Component & { children: Component[] };
+  isStreaming: unknown;
+  hasToolCalls: unknown;
+  lastMessage?: unknown;
 }
 
 type BoundaryRole = typeof GROUP_BARRIER | typeof GROUP_BRIDGE;
@@ -35,23 +85,48 @@ const boxRender = Box.prototype.render;
 
 function isAssistant(component: Component): component is NativeAssistantComponent {
   if (!assistantPrototype || Reflect.getPrototypeOf(component) !== assistantPrototype) return false;
-  const value = component as Partial<NativeAssistantComponent>;
-  return typeof value.updateContent === "function" &&
-    typeof value.isStreaming === "boolean" && typeof value.hasToolCalls === "boolean";
+  // Only the shape has to be stable for attachment. Read the flags with the reply.
+  return typeof (component as Partial<NativeAssistantComponent>).updateContent === "function" &&
+    "isStreaming" in component && "hasToolCalls" in component;
 }
 
-function assistantGroupingRole(component: Component, ownsAppearance = false, prior: BoundaryRole = GROUP_BARRIER): BoundaryRole {
-  if (!isAssistant(component) || component.isStreaming || !component.hasToolCalls) return GROUP_BARRIER;
-  if ((!ownsAppearance && component.render !== assistantRender) || Container.prototype.render !== containerRender)
-    return GROUP_BARRIER;
-  // In Pi-Bolt the content getter thaws the message. Only reuse proof from this reply or its native compacted copy.
-  if (boltMessageRendering?.isCompacted.call(component)) return prior;
-  const content = component.contentContainer;
-  const children = component.children;
-  return content && Reflect.getPrototypeOf(content) === Container.prototype && content.render === containerRender &&
-    Array.isArray(children) && children.length === 1 && children[0] === content &&
-    Array.isArray(content.children) && content.children.length === 0
-    ? GROUP_BRIDGE : GROUP_BARRIER;
+interface ReplyFacts {
+  readonly role: BoundaryRole;
+  readonly empty: boolean;
+}
+
+interface ReplyRead extends ReplyFacts {
+  readonly retry: boolean;
+}
+
+const UNRESOLVED_REPLY: ReplyRead = {role: GROUP_BARRIER, empty: false, retry: true};
+
+function observeReply(component: NativeAssistantComponent, ownsAppearance: boolean, verifiedEmpty: boolean,
+    layouts: BoltReplyLayouts): ReplyRead {
+  // A failed final update can leave Pi-Bolt waiting to rebuild the body
+  // and its tool flag on render, without another updateContent call.
+  if (component.isStreaming !== false || boltMessageRendering && Reflect.get(component, "contentIsStale") === true)
+    return UNRESOLVED_REPLY;
+  const hasToolCalls = component.hasToolCalls;
+  if (typeof hasToolCalls !== "boolean") return UNRESOLVED_REPLY;
+  if (!hasToolCalls) return {role: GROUP_BARRIER, empty: false, retry: false};
+  const message = component.lastMessage;
+  const content = isRecord(message) && message.role === "assistant" ? replyContent(message.content) : undefined;
+  const supported = (ownsAppearance || component.render === assistantRender) && Container.prototype.render === containerRender;
+  let empty = false;
+  if (supported && isRecord(message) && message.stopReason !== "length") {
+    if (boltMessageRendering?.isCompacted.call(component)) {
+      const frame = Reflect.get(component, "compacted");
+      // Pi can finish a delayed build and compact it before the next grouping pass.
+      if (frame?.live?.lines?.length === 0) empty = layouts.observed(frame.width, frame.live)?.empty ?? verifiedEmpty;
+    } else {
+      const body = assistantContent(component);
+      if (!body) return UNRESOLVED_REPLY;
+      empty = messageChildren(body).length === 0;
+    }
+  }
+  const role = content?.toolCalls && !content.prose && !content.thinking && empty ? GROUP_BRIDGE : GROUP_BARRIER;
+  return {role, empty, retry: !content || !supported};
 }
 
 interface MessagePaint {
@@ -149,32 +224,39 @@ function nativeMessage(component: Component, role: MessageRole) {
 
 type NativeMessage = NonNullable<ReturnType<typeof nativeMessage>>;
 
-function gutterFor({ component, role }: NativeMessage, appearance: TranscriptAppearance, width: number) {
-  const padding: unknown = Reflect.get(component, "outputPad");
-  return typeof padding === "number" ? messageGutter(appearance.preset, role, width, padding) : undefined;
+function observePadding({ component, role }: NativeMessage, appearance: TranscriptAppearance, width: number) {
+  const value: unknown = Reflect.get(component, "outputPad");
+  const padding = typeof value === "number" ? value : undefined;
+  return {padding, gutter: padding === undefined ? undefined : messageGutter(appearance.preset, role, width, padding)};
 }
 
-function messageLayout({ component, role, factory }: NativeMessage, appearance: TranscriptAppearance,
-    native: readonly string[], width: number, columns: number, facts?: ReturnType<typeof assistantSpacing>): MessagePaint {
+function messageLayout(role: MessageRole, appearance: TranscriptAppearance, height: number, padded: boolean,
+    width: number, columns: number, facts?: ReturnType<typeof assistantSpacing>) {
   const gaps = facts?.beforeThinking ?? [];
-  const normal = native.length + gaps.length;
+  const normal = height + gaps.length;
   const trim = role === "user" ? appearance.layout.userMessagePadding === "flush"
     : !hasBlockGap(appearance.layout.blockSpacing);
-  const removable = role === "assistant" ? facts?.leading ?? 0
-    : (trim || factory) && hasNativeUserPadding(component) && hasBlankEdges(native) ? 2 : 0;
+  const removable = role === "assistant" ? facts?.leading ?? 0 : padded ? 2 : 0;
   const removed = trim ? removable : 0;
+  return {normal, removable, paint: { width, height: normal - removed, columns, nativeHeight: height,
+    top: role === "user" ? removed / 2 : removed, gaps }};
+}
 
+function observeLayout({component, role, factory}: NativeMessage, appearance: TranscriptAppearance,
+    native: readonly string[], width: number, {padding, gutter}: ReturnType<typeof observePadding>,
+    facts?: ReturnType<typeof assistantSpacing>): MessagePaint {
+  const columns = gutter?.columns ?? 0;
+  const padded = role === "user" && hasNativeUserPadding(component) && hasBlankEdges(native);
+  const {normal, removable, paint} = messageLayout(role, appearance, native.length, padded, width, columns, facts);
   if (factory) {
-    const padding: unknown = Reflect.get(component, "outputPad");
-    if (typeof padding === "number") measures.set(factory, {role, innerWidth: width - columns, padding, normal, removable});
+    if (padding !== undefined) measures.set(factory, {role, innerWidth: width - columns, padding, normal, removable});
     else measures.delete(factory);
   }
-  return { width, height: normal - removed, columns, nativeHeight: native.length,
-    top: role === "user" ? removed / 2 : removed, gaps };
+  return paint;
 }
 
 function bindMessageAppearance(message: NativeMessage, appearance: () => TranscriptAppearance,
-    getTheme: () => RowTheme, spacing: BoltAssistantSpacing,
+    getTheme: () => RowTheme, layouts: BoltReplyLayouts,
     onFailure: (failure: CleanupOutcome) => void): MessageAppearanceBinding {
   const { component, role, prototype, render, mouse, assistant, bolt, hasNativeLiveRender, factory } = message;
 
@@ -182,15 +264,18 @@ function bindMessageAppearance(message: NativeMessage, appearance: () => Transcr
   const compatible = () => active && prototype.render === render && prototype.handleMouse === mouse &&
     Container.prototype.render === containerRender && Container.prototype.handleMouse === containerMouse &&
     component.render === paint && component.handleMouse === handleMouse && hasNativeLiveRender();
-  const gutter = (width: number) => gutterFor(message, appearance(), width);
+  const padding = (width: number) => {
+    const style = appearance();
+    return {style, ...observePadding(message, style, width)};
+  };
 
   let decoration: MessageDecoration | undefined;
 
-  const paintRows = (native: readonly string[], width: number, layout: ReturnType<typeof gutter>,
+  const paintRows = (native: readonly string[], width: number, inset: ReturnType<typeof padding>,
     facts?: ReturnType<typeof assistantSpacing>): string[] | undefined => {
-    const style = appearance();
+    const {style, gutter: layout} = inset;
     const background = style.layout.userMessageBackground;
-    const geometry = messageLayout(message, style, native, width, layout?.columns ?? 0, facts);
+    const geometry = observeLayout(message, style, native, width, inset, facts);
     let lines = spaceThinking(native, geometry.gaps);
     if (geometry.top && role === "user") lines = omitUserPadding(native);
     else if (geometry.top) {
@@ -216,7 +301,7 @@ function bindMessageAppearance(message: NativeMessage, appearance: () => Transcr
   // A native render may replace a control without changing a line. Reuse its
   // captured children only while Pi reuses that render without calling it.
   let interactions: Surface | undefined;
-  let frame: { source: BoltLiveLines; revision: number; marker: string | undefined; compact: boolean; width: number; styled: BoltLiveLines } | undefined;
+  let frame: { source: BoltLiveLines; revision: number; marker: string | undefined; spacing: ReturnType<typeof assistantSpacing>; compact: boolean; width: number; styled: BoltLiveLines } | undefined;
   const live = bolt && assistant && function (this: Component, width: number): BoltLiveLines | undefined {
     producingMessage(component);
     interactions = undefined;
@@ -225,23 +310,25 @@ function bindMessageAppearance(message: NativeMessage, appearance: () => Transcr
       paints.delete(component);
       return undefined;
     }
-    const layout = gutter(width);
-    const innerWidth = width - (layout?.columns ?? 0);
+    const inset = padding(width);
+    const innerWidth = width - (inset.gutter?.columns ?? 0);
     const source = bolt.renderLive.call(component, innerWidth);
-    noteReply(assistant, innerWidth, source);
-    const compact = !hasBlockGap(appearance().layout.blockSpacing);
+    const facts = layouts.fromLive(assistant, innerWidth, source, noteReply(assistant, innerWidth, source));
+    const compact = !hasBlockGap(inset.style.layout.blockSpacing);
     if (frame?.source === source && frame.revision === source.revision &&
-        frame.marker === layout?.marker && frame.compact === compact && frame.width === width)
+        frame.marker === inset.gutter?.marker && frame.compact === compact && frame.width === width &&
+        frame.spacing.leading === facts.leading && frame.spacing.beforeThinking.length === facts.beforeThinking.length &&
+        facts.beforeThinking.every((row, i) => frame?.spacing.beforeThinking[i] === row))
       return frame.styled;
 
-    const rows = paintRows(source.lines, width, layout, spacing.fromLive(assistant, innerWidth, source));
+    const rows = paintRows(source.lines, width, inset, facts);
     let styled = source;
     if (rows) {
       const projected = new bolt.Lines();
       projected.lines = rows;
       styled = projected;
     }
-    frame = { source, revision: source.revision, marker: layout?.marker, compact, width, styled };
+    frame = { source, revision: source.revision, marker: inset.gutter?.marker, spacing: facts, compact, width, styled };
     return styled;
   };
   const paint: Component["render"] = function (this: Component, width) {
@@ -255,10 +342,10 @@ function bindMessageAppearance(message: NativeMessage, appearance: () => Transcr
       paints.delete(component);
       return Reflect.apply(active ? prototype.render : render, this, [width]);
     }
-    const layout = gutter(width);
-    const innerWidth = width - (layout?.columns ?? 0);
+    const inset = padding(width);
+    const innerWidth = width - (inset.gutter?.columns ?? 0);
     const lines = Reflect.apply(render, this, [innerWidth]);
-    return paintRows(lines, width, layout, assistant ? assistantSpacing(assistant, innerWidth, lines) : undefined) ?? lines;
+    return paintRows(lines, width, inset, assistant ? assistantSpacing(observeReplyLayout(assistant, innerWidth, lines)) : undefined) ?? lines;
   };
   const handleMouse: typeof containerMouse = function (this: Component, event) {
     if (this !== component || !compatible()) return (active ? prototype.handleMouse : mouse)?.call(this, event);
@@ -316,20 +403,20 @@ function bindMessageAppearance(message: NativeMessage, appearance: () => Transcr
 
 export interface AssistantPresentationHandoff {
   readonly chat: ChatContainer;
-  readonly bridges: WeakSet<Component>;
-  readonly spacing: BoltAssistantSpacing;
+  readonly empty: WeakSet<Component>;
+  readonly layouts: BoltReplyLayouts;
 }
 
 interface AssistantObservation {
   readonly update: NativeAssistantComponent["updateContent"];
-  role: BoundaryRole;
+  facts: ReplyFacts;
 }
 
 interface MessageContext {
   active(): boolean;
   appearance(): TranscriptAppearance;
   getTheme(): RowTheme;
-  regroup(): void;
+  updated(roleChanged: boolean): void;
   unsupported(name: string, error: unknown): void;
   cleanup(outcome: CleanupOutcome): void;
   failed(child: Component, error: unknown, rollback?: CleanupOutcome): void;
@@ -337,17 +424,41 @@ interface MessageContext {
 
 export function observeMessages(container: ChatContainer, handoff: AssistantPresentationHandoff | undefined, context: MessageContext) {
   const assistantObservations = new Map<Component, AssistantObservation>();
-  const pendingAssistantBridges = handoff?.chat === container ? handoff.bridges : new WeakSet<Component>();
-  const spacing = handoff?.chat === container ? handoff.spacing : new BoltAssistantSpacing();
+  const pending = new Set<Component>();
+  const empty = handoff?.chat === container ? handoff.empty : new WeakSet<Component>();
+  const layouts = handoff?.chat === container ? handoff.layouts : new BoltReplyLayouts();
   const messageLooks = new Map<Component, MessageAppearanceBinding>();
 
-  const readAssistantRole = (child: Component): BoundaryRole => {
-    const observation = assistantObservations.get(child);
-    if (!observation) return GROUP_BARRIER;
-    const prior = Reflect.get(child, "updateContent") === observation.update ? observation.role : GROUP_BARRIER;
-    observation.role = assistantGroupingRole(child, messageLooks.get(child)?.ownsRender(), prior);
-    return observation.role;
-  };
+  function currentReply(child: Component, observation: AssistantObservation): ReplyRead {
+    try {
+      if (isAssistant(child) && child.updateContent === observation.update)
+        return observeReply(child, !!messageLooks.get(child)?.ownsRender(), observation.facts.empty, layouts);
+    } catch { /* An unreadable reply cannot establish an empty body. */ }
+    return UNRESOLVED_REPLY;
+  }
+
+  function prepare(batch: CallBatch) {
+    const checked = new Map<Component, BoundaryRole>();
+    let changed = false;
+    for (const child of pending) {
+      if (!batch.current()) break;
+      const observation = assistantObservations.get(child);
+      if (!observation) continue;
+      const facts = currentReply(child, observation);
+      checked.set(child, facts.role);
+      const roleChanged = facts.role !== observation.facts.role;
+      if (roleChanged) changed = true;
+      const acknowledge = !facts.retry;
+      if (!roleChanged && facts.empty === observation.facts.empty && !acknowledge) continue;
+      batch.stage(() => {
+        observation.facts = facts;
+        if (acknowledge) pending.delete(child);
+      });
+    }
+    return {changed, role(child: Component): BoundaryRole {
+      return checked.get(child) ?? assistantObservations.get(child)?.facts.role ?? GROUP_BARRIER;
+    }};
+  }
 
   function candidate(child: Component) {
     if (isAssistant(child)) return nativeMessage(child, "assistant");
@@ -367,19 +478,18 @@ export function observeMessages(container: ChatContainer, handoff: AssistantPres
     const message = candidate(child);
     if (!message || Container.prototype.render !== containerRender || Container.prototype.handleMouse !== containerMouse)
       return;
-    const columns = gutterFor(message, appearance, width)?.columns ?? 0;
-    const inner = width - columns;
+    const inset = observePadding(message, appearance, width);
+    const inner = width - (inset.gutter?.columns ?? 0);
     if (message.role === "user") {
       const native = message.render.call(child, inner);
-      return messageLayout(message, appearance, native, width, columns).height;
+      return observeLayout(message, appearance, native, width, inset).height;
     }
 
     const { assistant, bolt } = message;
-    if (!assistant || !bolt || !isAssistant(child) || child.isStreaming || child.hasToolCalls) return;
+    if (!assistant || !bolt || !isAssistant(child) || child.isStreaming !== false || child.hasToolCalls !== false) return;
     const live = bolt.renderLive.call(assistant, inner);
-    noteReply(assistant, inner, live);
-    const facts = spacing.fromLive(assistant, inner, live);
-    return messageLayout(message, appearance, live.lines, width, columns, facts).height;
+    const facts = layouts.fromLive(assistant, inner, live, noteReply(assistant, inner, live));
+    return observeLayout(message, appearance, live.lines, width, inset, facts).height;
   }
 
   const observeMessageAppearance = (child: Component) => {
@@ -387,7 +497,7 @@ export function observeMessages(container: ChatContainer, handoff: AssistantPres
     try {
       const message = candidate(child);
       if (!message) return;
-      const binding = bindMessageAppearance(message, context.appearance, context.getTheme, spacing, context.cleanup);
+      const binding = bindMessageAppearance(message, context.appearance, context.getTheme, layouts, context.cleanup);
       messageLooks.set(child, binding);
     } catch (error) {
       context.unsupported("message appearance", error);
@@ -410,7 +520,7 @@ export function observeMessages(container: ChatContainer, handoff: AssistantPres
       measures.set(factory, "separator");
       return () => methods.release();
     }
-    const prior = pendingAssistantBridges.delete(child) ? GROUP_BRIDGE : GROUP_BARRIER;
+    const verifiedEmpty = empty.delete(child);
     observeMessageAppearance(child);
     if (factory && !messageLooks.has(child)) measures.delete(factory);
     if (!isAssistant(child)) return undefined;
@@ -421,18 +531,31 @@ export function observeMessages(container: ChatContainer, handoff: AssistantPres
     let unbindRestore: (() => void) | undefined;
     const update: typeof original = function (this: NativeAssistantComponent, ...args) {
       if (!context.active() || !observing) return original.apply(this, args);
-      const previous = assistantObservations.get(child)?.role;
       if (bolt) contentChanged(this, args[0]);
-      const result = original.apply(this, args);
+      let changed = false;
       try {
-        if (context.active() && observing && previous !== readAssistantRole(child)) context.regroup();
-      } catch (error) { context.failed(child, error); }
-      return result;
+        const result = original.apply(this, args);
+        const previous = assistantObservations.get(child);
+        if (previous && context.active() && observing) {
+          const facts = currentReply(child, previous);
+          changed = facts.role !== previous.facts.role;
+          previous.facts = facts;
+        }
+        return result;
+      } finally {
+        // Pi may have rebuilt only part of the reply before throwing.
+        if (observing && context.active()) {
+          pending.add(child);
+          try { context.updated(changed); }
+          catch (error) { context.failed(child, error); }
+        }
+      }
     };
     const release = () => {
       observing = false;
-      unbindRestore?.();
+      pending.delete(child);
       assistantObservations.delete(child);
+      unbindRestore?.();
       return methods.release();
     };
     const bolt = boltMessageRendering;
@@ -444,8 +567,9 @@ export function observeMessages(container: ChatContainer, handoff: AssistantPres
             if (isAssistant(copy) && bolt.isCompacted.call(copy)) {
               followWindowCopy(child, copy);
               noteCopy(child, copy);
-              spacing.followCopy(child, copy);
-              if (bolt.isCompacted.call(child) && readAssistantRole(child) === GROUP_BRIDGE) pendingAssistantBridges.add(copy);
+              layouts.followCopy(child, copy);
+              const observation = assistantObservations.get(child);
+              if (observation && bolt.isCompacted.call(child) && currentReply(child, observation).empty) empty.add(copy);
             }
           } catch (error) { context.unsupported("assistant compaction", error); }
         }
@@ -462,7 +586,11 @@ export function observeMessages(container: ChatContainer, handoff: AssistantPres
         });
       }
       if (followCopy) methods.install("compactedCopy", followCopy);
-      assistantObservations.set(child, { update, role: assistantGroupingRole(child, messageLooks.get(child)?.ownsRender(), prior) });
+      const observation: AssistantObservation = {update, facts: {role: GROUP_BARRIER, empty: verifiedEmpty}};
+      const facts = currentReply(child, observation);
+      observation.facts = facts;
+      assistantObservations.set(child, observation);
+      if (facts.retry) pending.add(child);
       return release;
     } catch (error) {
       context.failed(child, error, release());
@@ -471,7 +599,9 @@ export function observeMessages(container: ChatContainer, handoff: AssistantPres
   }
 
   return {
-    observe, measure, role: readAssistantRole, releaseAppearance: releaseMessageAppearance,
+    get pending() { return pending.size > 0; },
+    observe, measure, prepare, releaseAppearance: releaseMessageAppearance,
+    isWindowBarrier: (child: Component) => isWindowMessage(child) && assistantObservations.get(child)?.facts.role !== GROUP_BRIDGE,
     styled: () => messageLooks.keys(),
     repaint(children: readonly Component[]) {
       const next = context.appearance();
@@ -483,15 +613,12 @@ export function observeMessages(container: ChatContainer, handoff: AssistantPres
       }
     },
     handoff(): AssistantPresentationHandoff {
-      const bridges = new WeakSet<Component>();
       // Only carry observations for instances still in this chat into the synchronous successor.
       for (const child of orderedChat(container)) {
         const observation = assistantObservations.get(child);
-        if (pendingAssistantBridges.has(child) ||
-            observation?.role === GROUP_BRIDGE && Reflect.get(child, "updateContent") === observation.update)
-          bridges.add(child);
+        if (observation && currentReply(child, observation).empty) empty.add(child);
       }
-      return { chat: container, bridges, spacing };
+      return {chat: container, empty, layouts};
     },
   };
 }

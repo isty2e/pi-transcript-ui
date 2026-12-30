@@ -1,15 +1,14 @@
 import { GROUP_BARRIER } from "./adjacent-runs.ts";
-import { relatedGroupingRole, validGroupingName,
+import { DEFAULT_EXPLORATION, DEFAULT_MUTATION, relatedFamily, relatedGroupingRole, validGroupingName,
   type KnownToolOperation, type ToolFamily, type ToolGroupingRules } from "./classify.ts";
 
 const selectorOperations = {
   read: ["read"],
   search: ["content-search", "path-search"],
   list: ["list"],
-  "file-change": ["write", "edit", "patch"],
+  "file-change": ["write", "edit"],
   write: ["write"],
   edit: ["edit"],
-  patch: ["patch"],
 } as const satisfies Readonly<Record<string, readonly KnownToolOperation[]>>;
 
 export type OperationSelector = keyof typeof selectorOperations;
@@ -57,17 +56,15 @@ export function relatedGroupingPolicy(rules?: ToolGroupingRules) {
   return { select: (toolName: string, operation: KnownToolOperation | undefined) => relatedGroupingRole({toolName, operation}, rules) };
 }
 
-/** Resolve configured rules before the legacy family policy. */
 export function groupingPolicy(settings: GroupingSettings): GroupingPolicy {
   const style = settings.style ?? "related";
   if (style === "none") return {disabled: true, select: () => GROUP_BARRIER};
 
   const standalone = new Set(settings.standalone);
   const families: Record<string, ToolGroupingRules[string]> = Object.create(null);
-  for (const name of ["read", "grep", "find", "ls", "edit", "write"]) families[name] = "standalone";
+  for (const name of [...DEFAULT_EXPLORATION, ...DEFAULT_MUTATION]) families[name] = "standalone";
   for (const name of settings.exploration) families[name] = "explore";
   for (const name of settings.mutation) families[name] = "change";
-  const {select: related} = relatedGroupingPolicy(families);
 
   const headings = new Map<GroupingKey, RuleHeading>();
   const byName = new Map<string, number>(), byOperation = new Map<KnownToolOperation, number>();
@@ -89,7 +86,7 @@ export function groupingPolicy(settings: GroupingSettings): GroupingPolicy {
     if (rule !== undefined) return ruleKey(rule);
     if (style === "rules-only") return GROUP_BARRIER;
 
-    const family = related(toolName, operation);
+    const family = relatedFamily(toolName, operation, families);
     if (style !== "same-operation" || family === GROUP_BARRIER) return family;
     return operation === undefined ? GROUP_BARRIER : `operation:${family}:${operation}`;
   } };

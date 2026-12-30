@@ -4,13 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { createReadToolDefinition, createWriteToolDefinition, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import { measuredRead } from "../fixtures/tool-display.js";
 import * as readBody from "../../src/read-body.js";
 import { groupingPolicy, relatedGroupingPolicy } from "../../src/grouping-policy.js";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
 import { defaultSettings } from "../../src/settings.js";
 import { png } from "../fixtures/png.js";
 
-const { fileReadFor, readBodyCount } = readBody;
 const footer = "[9 more lines in file. Use offset=5 to continue.]";
 const cases: [string, string, { offset?: number; limit?: number }, number | undefined, string?][] = [
   ["empty", "", {}, 0, "body"],
@@ -54,7 +54,7 @@ it.each(cases)("counts native read %s without rereading or changing returned bod
     const result = await def.execute("read", args, undefined, undefined, {} as never);
     const before = structuredClone(result);
     await rm(path); // Counts have only returned evidence; no presentation-time file exists.
-    const count = readBodyCount(fileReadFor(def.parameters), args, result);
+    const count = measuredRead(def.parameters, args, {...result, isError: false});
     expect(count?.lines).toBe(lines);
     expect(count?.source).toBe(source);
     expect(result).toEqual(before);
@@ -69,13 +69,13 @@ it("keeps native image/error results unknown, including offset beyond EOF", asyn
     await writeFile(path, Buffer.from(png().data, "base64"));
     const image = await def.execute("image", { path }, undefined, undefined, {} as never);
     expect(image.content.some((block) => block.type === "image")).toBe(true);
-    expect(readBodyCount(fileReadFor(def.parameters), { path }, image)).toBeUndefined();
+    expect(measuredRead(def.parameters, { path }, {...image, isError: false})).toBeUndefined();
     await writeFile(join(dir, "empty"), "");
     for (const args of [{ path: join(dir, "missing") }, { path: join(dir, "empty"), offset: 2 }]) {
       let error: unknown;
       try { await def.execute("error", args, undefined, undefined, {} as never); } catch (caught) { error = caught; }
       expect(error).toBeInstanceOf(Error);
-      expect(readBodyCount(fileReadFor(def.parameters), args, { content: [{ type: "text", text: String(error) }], isError: true })).toBeUndefined();
+      expect(measuredRead(def.parameters, args, { content: [{ type: "text", text: String(error) }], isError: true })).toBeUndefined();
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -117,7 +117,7 @@ it("sums repeated/overlapping real reads, preserves native bodies, updates/remov
     members[2]!.updateResult({ content: [{ type: "text", text: "untrusted update" }], isError: false }, true);
     expect(render(chat)).toContain(`Reading ${path} (280 lines from 2 reads)`);
     members[2]!.updateResult({ content: [{ type: "text", text: "failure" }], isError: true });
-    expect(render(chat)).toContain("Read (3 calls; 280 lines from 2 reads) — 1 failed");
+    expect(render(chat)).toContain(`Read ${path} (280 lines from 2 reads) — 1 failed`);
     expect(members[2]!.render(120).join("\n")).toContain(errorColor);
     expect(members[2]!.render(120).join("\n")).not.toContain("1 line");
     dispose(); dispose = undefined;
@@ -137,6 +137,7 @@ it("sums repeated/overlapping real reads, preserves native bodies, updates/remov
     members[1]!.updateArgs({ path }); members[1]!.updateResult(mutable);
     expect(render(chat)).toContain(`Read ${path} (142 lines)`);
     mutable.content[0]!.text = "";
+    members[1]!.updateResult(mutable);
     expect(render(chat)).toContain(`Read ${path} (140 lines)`);
     chat.clear(); chat.addChild(members[0]!); chat.addChild(members[1]!);
     expect(render(chat)).toContain(`Read ${path} (140 lines)`);
@@ -174,20 +175,18 @@ it("uses compatible renamed readers but not path-only lookalikes; respects saved
   dispose();
 });
 
-it("keeps pending/image/unknown members uncounted, knows empty zero, and snapshots read schema only on attachment", () => {
+it("keeps pending/image/unknown members uncounted, knows empty zero, and rechecks the only authoritative Read declaration", () => {
   initTheme();
   const root = new Container(), chat = new Container(); root.addChild(chat);
   const original = createReadToolDefinition("/tmp");
-  let parameters: unknown = original.parameters, reads = 0;
-  const def = { ...original, get parameters() { reads++; return parameters as typeof original.parameters; } };
+  let parameters: unknown = original.parameters;
+  const def = { ...original, get parameters() { return parameters as typeof original.parameters; } };
   const a = native(def, "a", { path: "a" }), b = native(def, "b", { path: "b" });
   chat.addChild(a); chat.addChild(b);
   a.markExecutionStarted(); b.setArgsComplete();
   a.updateResult({ content: [{ type: "text", text: "" }], isError: false });
-  reads = 0;
   const attach = () => attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn() });
-  let dispose = attach();
-  expect(reads).toBe(2);
+  const dispose = attach();
   expect(render(chat)).toContain("Reading (2 calls; 0 lines from 1 read)");
   b.markExecutionStarted();
   b.updateResult({ content: [{ type: "text", text: "Read image file [image/png]" }], isError: false });
@@ -196,13 +195,12 @@ it("keeps pending/image/unknown members uncounted, knows empty zero, and snapsho
   expect(render(chat).split("\n")).toContain("  ▸ Read b");
   expect(a.render(120).join("\n")).toContain("(0 lines)");
   parameters = { type: "object", properties: { path: { type: "string" } }, required: ["path"] };
-  expect(render(chat)).toContain("Read 2 files (0 lines from 1 read)");
-  expect(reads).toBe(2);
-  dispose(); dispose = attach();
-  expect(reads).toBe(4);
+  a.invalidate();
+  expect(dispose.targets()[0]!.label).not.toContain("0 lines");
   expect(render(chat)).toContain("Read 2 files");
   expect(render(chat)).not.toContain("(0 lines)");
-  dispose(); parameters = original.parameters; dispose = attach();
+  parameters = original.parameters;
+  a.invalidate();
   expect(render(chat)).toContain("Read 2 files (0 lines from 1 read)");
   a.updateResult({ content: [{ type: "text", text: "failed" }], isError: true });
   expect(render(chat)).toContain("Read (2 calls) — 1 failed");
@@ -253,6 +251,7 @@ it("does not recount a returned Read body for different widths, group disclosure
     expect(measure).toHaveBeenCalledTimes(2);
 
     result.content[0]!.text = "";
+    members[0]!.updateResult(result);
     expect(render(chat, 100)).toContain("Read same (2 lines)");
     expect(render(chat, 100)).toContain("Read same (0 lines)");
     expect(measure).toHaveBeenCalledTimes(3);

@@ -41,11 +41,9 @@ Enter one exact tool name per line, not the displayed label: for example, `read`
 | Mutation tools | `grouping.mutation` | `edit`, `write` |
 | Standalone tools | `grouping.standalone` | Empty |
 
-Compatible custom file-writing and editing tools can group automatically, even if their names are not listed. To keep a tool separate, add it to **Standalone tools**. If it appears in Exploration or Mutation, remove it from that list first.
+A custom Edit or Write can join the Mutation group automatically even if its name is unlisted. The six default names work differently: if you remove `edit` from Mutation and leave it out of Exploration, only an explicit rule can group it. To keep a tool separate even when a rule matches, remove it from both lists and add it to **Standalone tools**.
 
-Removing a built-in tool from its default list excludes it from automatic grouping. An explicit rule can still group it. The Standalone list excludes a tool from both rules and automatic grouping.
-
-The lists decide which calls can group together. Two file reads in the Mutation list still show a Read summary. In a mixed group, Activity describes each kind of work and Call counts it.
+The lists control grouping, not what a call did. Suppose two adjacent calls are both Edits, but their tool names are `read` and `edit`. The default lists keep them separate under both **Related activities** and **Same operation**. A rule matching the **Edit** operation can group them together. Both calls still count as edits. In a mixed group, Activity describes each kind of work and Call counts it.
 
 ### Grouping styles and rules in the settings file
 
@@ -74,7 +72,11 @@ For example, this `grouping` object keeps the default lists and adds separate ru
 
 A rule accepts exact tool names (`tools`), recognized operations (`operations`), or both. One matching entry is enough. If several rules match the same call, the first matching rule in the array wins. The Standalone list still takes precedence. Calls assigned to the same rule group only when adjacent. A call that falls back to the automatic style does not join a rule's group, even if both groups have the same heading.
 
-Operation selectors are `read`, `search`, `list`, `file-change`, `write`, `edit`, and `patch`. `file-change` covers recognized Write, Edit and Patch calls. `search` covers both content and path searches. A name-only match does not establish a file operation, and the contents of shell commands are not examined to classify file changes.
+Operation selectors are `read`, `search`, `list`, `file-change`, `write`, and `edit`. `file-change` covers Writes and Edits, including edits submitted as patches. `search` covers both content and path searches. A name-only match does not establish a file operation, and Transcript UI does not inspect shell commands for file changes.
+
+**Older `patch` rules:** The editor offers one **Edit** operation. In a settings file, `"operations": ["patch"]` now means `"operations": ["edit"]`. If you had separate rules for `patch` and `edit`, the first one now matches both kinds of request. To give `apply_patch` its own group, put a rule with `"tools": ["apply_patch"]` above the Edit rule. This matches the exact tool name, even when the operation is unknown.
+
+Loading settings leaves the file untouched. The next time Transcript UI saves the file, it writes `edit` in place of the old operation selector in every profile, even if you changed only an unrelated setting. It keeps the rules in order, with their own headings and exact tool names.
 
 To prefix a group's summary, add `"heading": { "inProgress": "Checking", "completed": "Checked" }` next to the rule's `matchAny`. A finished Activity group could show `Checked · Read 2 files`. Omit either field to use the automatic wording for that phase. Each heading is one line of up to 48 characters and can shorten to fit. Cancelled groups and groups with unknown completion use the automatic wording.
 

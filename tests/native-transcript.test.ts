@@ -51,7 +51,7 @@ it.each(["regular", "fullscreen"])("presents the complete saved and live group f
   const chat = new WindowedChat(), root = rootFor(chat, initial);
   const mode = { isShuttingDown: false, chatContainer: chat, ui: root };
   const discovery = vi.spyOn(nativeMode, "observeNativeMode").mockReturnValue({ mode, error: undefined, dispose() {} });
-  const on = vi.fn<ExtensionAPI["on"]>();
+  const on = vi.fn<(name: string, notify: (event: {reason?: string}, context: typeof ctx) => unknown) => void>();
   const api = { on, registerCommand: vi.fn(), registerShortcut: vi.fn(), getAllTools: () => [] };
   const getEntries = vi.fn(() => []);
   const ctx = { mode: "tui", hasUI: true, sessionManager: { getBranch: () => [], getEntries },
@@ -60,8 +60,10 @@ it.each(["regular", "fullscreen"])("presents the complete saved and live group f
   const draw = () => stripTerminalSequences(chat.render(100).join("\n"));
   try {
     transcriptUi(api as unknown as ExtensionAPI);
-    const handler = (name: string) => on.mock.calls.find(([key]) => key === name)![1] as (event: unknown, ctx: unknown) => Promise<void>;
-    await handler("session_start")({ reason: "startup" }, ctx);
+    async function report(name: string, event: {reason?: string} = {}) {
+      for (const [key, notify] of on.mock.calls) if (key === name) await notify(event, ctx);
+    }
+    await report("session_start", {reason: "startup"});
     try {
       chat.addDeferredChild(() => finishedTool("saved.txt"));
       chat.addChild(finishedTool("live.txt"));
@@ -74,6 +76,13 @@ it.each(["regular", "fullscreen"])("presents the complete saved and live group f
         chat.renderEndFirst();
         expect(draw()).toMatch(group);
       }
+
+      chat.children[1] = {render: () => ["divider"], invalidate() {}};
+      await report("session_tree");
+      expect(draw()).not.toMatch(group);
+      chat.children[1] = finishedTool("compacted.txt");
+      await report("session_compact");
+      expect(draw()).toMatch(group);
       chat.clear();
       chat.addChild(finishedTool("next.txt"));
       expect(draw()).toContain("▸ Read next.txt");
@@ -85,7 +94,7 @@ it.each(["regular", "fullscreen"])("presents the complete saved and live group f
       chat.renderWholeDocument();
       expect(draw()).toContain("▸ Read next.txt");
       expect(getEntries).not.toHaveBeenCalled();
-    } finally { await handler("session_shutdown")({ reason: "quit" }, ctx); }
+    } finally { await report("session_shutdown", {reason: "quit"}); }
   } finally {
     discovery.mockRestore();
     vi.unstubAllEnvs();
@@ -105,6 +114,7 @@ it("does not carry a group fold to unrelated tools with the same call IDs", () =
     const next = calls();
     for (const call of next) call.setExpanded(true);
     chat.children.splice(0, 2, ...next);
+    detach.orderChanged();
     expect(detach.targets().map(target => target.expanded)).toEqual([true, true, true]);
     expect(chat.render(80).join("\n").match(/NATIVE TOOL RESULT/g)).toHaveLength(2);
   } finally { detach(); }

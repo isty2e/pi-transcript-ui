@@ -107,26 +107,33 @@ Within the transcript's content area, total row width SHALL include indentation,
 
 ### Requirement: Keep read, write and applied change measurements distinct
 
-Reads SHALL count measurable returned file text, not generic output lines, request limits or file size. A recognized successful write MAY count submitted lines without counting a trailing LF as an extra line. Applied change metrics SHALL require a usable result diff, exclude submitted write lengths and requested deltas, and SHALL NOT claim to be the net filesystem diff. Equivalent direct and Code evidence SHALL use the same measurements.
+Reads SHALL count measured file text, not generic output lines, request limits or file size. A successful Write MAY count submitted lines, ignoring a final LF as an extra line. Losing the body alone SHALL NOT relabel that size as requested. Applied changes SHALL require a usable result diff, exclude write sizes and requested deltas, and SHALL NOT claim a net filesystem diff. Equivalent direct and Code evidence SHALL use the same measurements.
+
+#### Scenario: Measure a generic output
+
+- **WHEN** the extension measures a generic tool’s returned output
+- **THEN** it SHALL omit the count for no blocks, an unreadable block or any non-text block
+- **AND** otherwise it SHALL count logical lines as if all blocks were joined in order with one LF between adjacent blocks
+- **AND** one empty text block measures zero; a final LF adds an empty line. Screen wrapping and output omitted by the tool do not contribute
 
 #### Scenario: Grouped reads overlap or some cannot be measured
 
 - **WHEN** all reads succeed and their requested paths are comparable
 - **THEN** the caption can count distinct requested paths without resolving filesystem aliases
-- **AND** repeated reads count their returned lines again and can show the read count separately from the file count
+- **AND** each distinct call contributes its returned lines, even for the same path. Multiple displays of one proven call within that group contribute once to both the subtotal and its coverage
 - **AND** a line subtotal states how many reads supplied the measurement
 
 #### Scenario: Relative Read paths cannot be compared
 
-- **WHEN** a read group lacks a known path base for a relative path or includes an unconfirmed or unsuccessful read
-- **THEN** it uses the read count instead of a distinct file count
+- **WHEN** a read group lacks a required path base or contains a Read that is neither confirmed active (queued or running) nor confirmed successful
+- **THEN** it uses the read count instead of a distinct file count; it can still name a target known to cover the whole Read clause
 - **AND** a line subtotal states how many reads supplied the measurement
 
 #### Scenario: Successful edits have the same comparable target
 
 - **WHEN** repeated successful edits share a comparable target
 - **THEN** Activity can name the edited file even if some or all result deltas are unavailable
-- **AND** Call can name the file when the applied changes are known and retain the number of edit calls
+- **AND** in an edit-only group Call can name the common target alongside the edit count, with or without measured changes
 
 #### Scenario: A Read returns empty text
 
@@ -135,10 +142,22 @@ Reads SHALL count measurable returned file text, not generic output lines, reque
 
 #### Scenario: A request survives without a returned body
 
-- **WHEN** a Read start, Read limit or Write size is known and the call has closed without an available result body
+- **WHEN** a Read with a known start or limit, or a Write with known submitted size but no confirmed success, has closed without an available result body
 - **THEN** the row can label that information as requested, including after confirmed cancellation or closure without a known outcome
 - **AND** an active call or a restored call with no evidence of closure does not get this substitute
 - **AND** a returned error body prevents the substitution even when it gives no measurement
+
+#### Scenario: A successful Write loses its result body
+
+- **WHEN** a Write of 42 submitted lines has confirmed success and only its result body expires
+- **THEN** the size remains `42 lines`, not `requested 42 lines`; an empty submission likewise retains `0 lines`
+- **AND** if success is no longer established but closure and submission size remain known and there is no body, the row can instead say `requested 42 lines` for the first submission
+
+#### Scenario: A result measures changes independently of the request
+
+- **WHEN** a successful call identified as an Edit by its declaration has a complete, usable result diff and a different requested change count
+- **THEN** it retains both measurements for their respective uses; withdrawing the requested changes alone leaves the applied measurement intact
+- **AND** a partial, failed or unmeasurable result supplies no applied measurement even when the request is complete
 
 #### Scenario: A Read specifies a start or a limit
 
@@ -166,10 +185,15 @@ Reads SHALL count measurable returned file text, not generic output lines, reque
 
 #### Scenario: A historical exploration call has no declaration
 
-- **WHEN** the historical record establishes that the declaration is absent and retains a complete request matching Pi's conventional `grep`, `find` or `ls` interface
-- **THEN** each search requires a string pattern, while `ls({})` establishes a listing of `.`
-- **AND** a missing or partial request, a parse-error placeholder, an unexplained option or a value outside that interface such as `path: null` does not qualify
-- **AND** this fallback never overrides an unreadable or contrary declaration; a compatible fixed declaration still identifies the operation independently of the request
+- **WHEN** Pi retained no declaration for `grep`, `find` or `ls`
+- **THEN** the standard search or listing operation still counts, even if arguments are missing, partial or include extra options
+- **AND** the summary uses only available patterns and paths; `ls({})` establishes a listing of `.`
+
+#### Scenario: A later text block changes
+
+- **WHEN** a generic call returns one line in the first block and three lines in the second
+- **THEN** its output measurement is four lines
+- **AND** a reported change to two lines in the second block alone changes the measurement to three lines
 
 #### Scenario: A generic result has no usable text measurement
 
@@ -184,7 +208,13 @@ Reads SHALL count measurable returned file text, not generic output lines, reque
 
 ### Requirement: Recognize bounded patch requests without inferring application
 
-Patch summaries SHALL require a compatible bounded declaration and a complete valid request. Unsupported formats SHALL stay generic/native. Additions and removals SHALL stay labeled as requested. Recognition SHALL NOT read files or infer application. Exact-name preferences govern grouping, not patch recognition. Patch captions and counts SHALL use edit wording. Grouping and requested-change metrics SHALL retain the patch kind.
+A tool named `apply_patch` with an absent or compatible edit-only declaration SHALL count as one edit even without usable input. Otherwise, patch recognition requires a compatible declaration and a complete supported request. Only valid, bounded input SHALL supply requested paths or changes. Summaries SHALL distinguish requests from applied changes and SHALL NOT read files, infer application or use grouping preferences to identify edits.
+
+#### Scenario: The declaration identifies an edit but the request is missing
+
+- **WHEN** `apply_patch` has a direct object declaration with one required string payload (`input`, `patch` or `patchText`), or requires string `type` and `path` and declares string `diff`, with no conflicting shape or competing mode
+- **THEN** the operation is Edit even if Pi retained no arguments; neither a target nor a change count follows from the declaration
+- **AND** when Pi stored no declaration, `apply_patch` still counts as Edit and only a supported `input` payload can supply requested changes
 
 #### Scenario: A complete patch envelope is submitted
 
@@ -194,7 +224,7 @@ Patch summaries SHALL require a compatible bounded declaration and a complete va
 #### Scenario: A patch has an unsupported update
 
 - **WHEN** an update does not establish a valid hunk in a supported patch format
-- **THEN** it retains generic/native presentation; updated arguments can establish or revoke recognition and regroup adjacent calls
+- **THEN** it supplies no requested changes; an independently identified edit stays an edit, otherwise presentation stays generic or native until the input establishes the operation
 
 #### Scenario: A supported structured request is submitted
 
@@ -204,12 +234,27 @@ Patch summaries SHALL require a compatible bounded declaration and a complete va
 #### Scenario: Addition and deletion without old text
 
 - **WHEN** a valid patch request adds and deletes files but does not establish what was deleted
-- **THEN** the target count can remain but the complete delta is unavailable; a patch-only group may aggregate only requests, never application
+- **THEN** the target count can remain, but neither the call nor a group containing it has a complete requested delta
 
 #### Scenario: Inspect input limits
 
 - **WHEN** the request is incomplete, exceeds the supported limits, or has control-bearing or ambiguous envelope paths
-- **THEN** it retains generic/native presentation; a retained prefix is not treated as a complete target list or delta
+- **THEN** a retained prefix does not supply a target list or delta, and an edit identified by its definition still counts
+
+#### Scenario: An edit fails before its request can be read
+
+- **WHEN** a call identified as an edit by its definition has unusable input and a reported failure
+- **THEN** it counts as one edit and one failure, with no invented path, requested delta or applied change
+
+#### Scenario: A name does not settle the operation
+
+- **WHEN** a tool named apply_patch has a definition that establishes a Read instead
+- **THEN** its name cannot make the call an edit
+
+#### Scenario: A general string input
+
+- **WHEN** an unrelated tool takes a required string called `input` and no usable request is available
+- **THEN** accepting the same input shape does not make it an edit
 
 ### Requirement: Use shell-session facts without inferring a session history
 
@@ -292,10 +337,9 @@ Shell summaries SHALL use bounded declarations. File roles take precedence. A fi
 
 #### Scenario: A historical shell lacks a declaration
 
-- **WHEN** a historical `bash` or `powershell` call has no declaration and retains a complete request with a string `command` and only an optional numeric `timeout` apart from identified display metadata
-- **THEN** the summary can count one command by the historical request shape
-- **AND** neither the name alone nor a request with unexplained extra fields qualifies for this fallback
-- **AND** without a declaration an explicit `timeout: null` is not a numeric timeout or a known omission; an unsupported or conflicting declaration does not qualify as absent
+- **WHEN** no declaration is recorded for `bash` or `powershell`
+- **THEN** count a launch with or without command text, as for the standard declaration
+- **AND** an unrelated option does not disqualify the launch or establish a successful result
 
 #### Scenario: A command field does not select a mode
 
@@ -332,7 +376,7 @@ Operation labels and metric eligibility SHALL follow the evidenced operation, no
 
 ### Requirement: Describe compound web requests without inventing results
 
-For compatible compound web requests, direct and Code captions SHALL distinguish web search, image search, page opening, link traversal and in-page lookup. They SHALL preserve known actions alongside an indication of additional uninterpreted input, not claim an exact total on partial evidence, and count each call once in activity summaries. A request SHALL NOT establish a result count, an execution order or the success of its parts.
+A compatible compound web-only declaration SHALL identify a web call even without actions. Direct and Code captions SHALL distinguish web and image searches, page opens, link traversal and in-page lookup. They SHALL keep known actions, flag uninterpreted input and omit exact totals on partial evidence. Activity SHALL count each call once. Requests SHALL NOT establish result counts, execution order or success.
 
 #### Scenario: Several actions in one request
 
@@ -349,7 +393,14 @@ For compatible compound web requests, direct and Code captions SHALL distinguish
 #### Scenario: No action is established
 
 - **WHEN** only empty lists, options or unsupported inputs are supplied, or the request is not yet complete
-- **THEN** the caption does not assert a specific web action or count
+- **THEN** the caption does not assert a specific web action or action count
+- **AND** a web-only declaration still identifies the call; a declaration offering other operations needs separate evidence selecting the web operation
+
+#### Scenario: A web call loses its action list
+
+- **WHEN** two adjacent calls use a declaration that supports only compound web requests and only the first retains a search
+- **THEN** the group can count two web calls without claiming that both searched or that one search accounts for all actions
+- **AND** an incompatible tool named web_run does not join the group by name alone
 
 ### Requirement: Describe actual follow-up output
 
@@ -407,18 +458,46 @@ An identified call SHALL contribute its operation consistently to rows, grouping
 - **THEN** the row can still show exit zero or distinguish a start from an exit, respectively
 - **AND** an available zero duration is not missing; suppressing duration, changing width or changing preview style does not change the operation, membership or outcome
 
-#### Scenario: Only a historical name is available
+#### Scenario: A known tool has no recorded declaration
 
-- **WHEN** a restored custom tool lacks a usable declaration at the occurrence and only its name resembles a shell launcher
-- **THEN** today's registration cannot supply the missing operation and an explicit name-based group cannot turn it into a command
+- **WHEN** a declaration is absent at the call occurrence
+- **THEN** direct and nested calls use the standard interface for `read`, `edit`, `write`, `apply_patch`, `grep`, `find`, `ls`, `bash`, `powershell`, `exec_command`, `write_stdin`, `web_run` (including `web__run` and `web.run`) and `exec`
+- **AND** missing or unusable input leaves unknown values blank without changing a fixed operation
+- **AND** `exec` requires a string `code` to identify a script; `write_stdin` needs the request to select an action
+- **AND** no default replaces a present, conflicting or unreadable declaration; other names gain no operation from a current registration or a grouping rule
 
 #### Scenario: Detail policy and activity are independent
 
 - **WHEN** a conflicting shell request and an ordinary opaque tool both lack a known operation
-- **THEN** the shell restrictions on output counts, opaque input and success survive; the generic tool retains its own summary policy
+- **THEN** neither can acquire an operation from an input preview or output line count
+- **AND** a recognized shell-session interface still excludes stdin, session IDs and opaque argument previews, supplies no generic output-line total and requires a validated zero exit as well as success for a positive mark
+- **AND** the ordinary tool can still show permitted input and measurable text output; its success mark depends on its own outcome, not the availability of either preview
 
 #### Scenario: A fixed operation is not an optional target
 
 - **WHEN** a known file operation or built-in command lacks its target
 - **THEN** the caption can use a noun and count the operation without guessing a path, quantity or command
-- **AND** a patch declaration by itself does not establish a requested edit
+- **AND** identifying an edit from its definition alone does not establish which changes were requested
+
+#### Scenario: A recognized edit uses a different tool name
+
+- **WHEN** two tools with different names supply equivalent edits, with or without a known target
+- **THEN** both use Edit in Call format and the same phase-appropriate edit verb in Activity format, including in folded previews
+
+#### Scenario: A familiar name conflicts with the operation
+
+- **WHEN** the tool is named read but the declaration establishes a write
+- **THEN** the Call and Activity labels both describe a write and the call counts as a write, even when it matches a literal name rule
+
+#### Scenario: Success decoration is independent of the Read file count
+
+- **WHEN** an explicit Read rule groups two successful Reads of distinct absolute paths, each returning one measured line, with room for all counts
+- **THEN** the group can report two files and two lines in both formats, regardless of whether a success mark is shown
+- **AND** changing only the literal name from `load_sample` to `codemode` without changing the declaration, outcomes or grouping leaves those counts intact
+- **AND** if one path instead becomes relative with no known base, the group can still report two reads and two lines but not a distinct file count
+
+#### Scenario: A mixed group includes one Read with no path base
+
+- **WHEN** one successful Read of `notes.md` with no known base and one search for `TODO` share an explicit rule and fit in the heading
+- **THEN** Activity names `notes.md` without comparing paths; changing only the tool name from `load_sample` to `codemode` preserves `notes.md` and the individual Read's success mark in Codex-like and Claude-like styles
+- **AND** losing success confirmation removes the positive mark, not the requested name or the search clause

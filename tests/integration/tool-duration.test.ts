@@ -1,3 +1,4 @@
+import { withPurpose } from "../fixtures/purpose.js";
 import { expect, it, vi } from "vitest";
 import { defineTool, initTheme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
@@ -46,12 +47,12 @@ it.each(cases)("uses the same timing option for native $name without changing it
 
   for (const toolDuration of [true, false]) {
     const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(),
-      displayLimits: { toolDuration }, resolveIntent: () => "Inspect output" });
+      displayLimits: { toolDuration }, ...withPurpose("Inspect output") });
     try {
       const row = stripTerminalSequences(tool.render(120)[1]!);
       expect(row.includes("(2m 5s)")).toBe(toolDuration);
       expect(row.split("2m 5s")).toHaveLength(toolDuration ? 2 : 1);
-      if (entry.name === "codemode") expect(row).toContain("1 recorded call");
+      if (entry.name === "codemode") expect(row).toContain("1 read");
       if (entry.name === "apply_patch") expect(row).toContain("requested");
       for (const width of widths) {
         const rendered = tool.render(width);

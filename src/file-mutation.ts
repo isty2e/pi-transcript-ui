@@ -1,5 +1,5 @@
 import { isRecord } from "./intent.ts";
-import { supportedDirectSchema } from "./schema-capability.ts";
+import type { ParameterSchema } from "./schema-capability.ts";
 
 export type FileMutation = Readonly<{ pathKey: "path" | "file_path" } & (
   { action: "Write"; shape: "content" } |
@@ -8,10 +8,9 @@ export type FileMutation = Readonly<{ pathKey: "path" | "file_path" } & (
 
 const mutationKeys = ["content", "edits", "oldText", "newText", "old_string", "new_string"];
 
-/** Bounded direct schemas only: no references, compositions or unknown validation keywords. */
-export function fileMutationFor(parameters: unknown): FileMutation | undefined {
+export function mutationCapability(parameters: ParameterSchema["direct"]): FileMutation | undefined {
+  if (!parameters) return undefined;
   try {
-    if (!supportedDirectSchema(parameters) || !isRecord(parameters) || parameters.type !== "object" || !isRecord(parameters.properties)) return undefined;
     const properties = parameters.properties;
     const requiredField = (schema: Record<string, unknown>, key: string, type: string): boolean =>
       Array.isArray(schema.required) && schema.required.includes(key) && isRecord(schema.properties) &&
@@ -39,46 +38,13 @@ export function fileMutationFor(parameters: unknown): FileMutation | undefined {
   } catch { return undefined; }
 }
 
-const contentCounts = new WeakMap<object, { content: string; lines: number }>();
-
-/** Successful compatible writers report full content size, never a patch delta or receipt size. */
-export function writtenLineCount(capability: FileMutation | undefined, args: unknown, result: unknown, isPartial: boolean): number | undefined {
-  try {
-    if (isPartial || !isRecord(result) || !Array.isArray(result.content) || (result.isError !== undefined && result.isError !== false) ||
-      !capability || !fileMutationPath(capability, args)) return undefined;
-    return requestedWrittenLineCount(capability, args);
-  } catch { return undefined; }
-}
-
-export function requestedWrittenLineCount(capability: FileMutation | undefined, args: unknown): number | undefined {
-  try {
-    if (capability?.shape !== "content" || !isRecord(args) || typeof args.content !== "string") return undefined;
-    const content = args.content;
-    const cached = contentCounts.get(args);
-    if (cached?.content === content) return cached.lines;
-
-    let lines = content.length ? 1 : 0;
-    for (let at = content.indexOf("\n"); at !== -1; at = content.indexOf("\n", at + 1)) lines++;
-    if (content.endsWith("\n")) lines--;
-
-    contentCounts.set(args, { content, lines });
-    return lines;
-  } catch { return undefined; }
+export function submittedSize(content: string): number {
+  let lines = content.length ? 1 : 0;
+  for (let at = content.indexOf("\n"); at !== -1; at = content.indexOf("\n", at + 1)) lines++;
+  return content.endsWith("\n") ? lines - 1 : lines;
 }
 
 export function fileMutationTarget(capability: FileMutation, args: unknown): string | undefined {
   return isRecord(args) && Object.hasOwn(args, capability.pathKey) && typeof args[capability.pathKey] === "string"
     ? args[capability.pathKey] as string : undefined;
-}
-
-export function fileMutationPath(capability: FileMutation, args: unknown): string | undefined {
-  try {
-    const path = fileMutationTarget(capability, args);
-    if (!isRecord(args) || path === undefined) return undefined;
-    const replacement = (value: unknown): boolean => capability.action === "Edit" && isRecord(value) && typeof value[capability.oldKey] === "string" && typeof value[capability.newKey] === "string";
-    const valid = capability.shape === "content" ? typeof args.content === "string"
-      : capability.shape === "replacement" ? replacement(args)
-      : Array.isArray(args.edits) && args.edits.length <= 4096 && args.edits.every(replacement);
-    return valid ? path : undefined;
-  } catch { return undefined; }
 }

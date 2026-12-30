@@ -1,5 +1,6 @@
 import * as Pi from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
+import type { ExpansionCommand } from "../navigation.ts";
 import { isRecord } from "../intent.ts";
 import { inlineNativeToolBody, toolActions } from "../native-tool-body.ts";
 import { bindRestore, contentChanged, noteCompaction, noteCopy, noteProduction } from "./pointer/compaction.ts";
@@ -14,7 +15,7 @@ export interface NativeToolComponent extends Component {
   args: unknown;
   cwd?: string;
   toolDefinition?: { parameters?: unknown };
-  result?: { role?: string; content?: unknown; isError?: boolean; details?: unknown; structuredContent?: unknown; durationMs?: unknown };
+  result?: { role?: string; terminate?: boolean; content?: unknown; isError?: boolean; details?: unknown; structuredContent?: unknown; durationMs?: unknown };
   expanded: boolean;
   isPartial: boolean;
   readonly argsComplete?: boolean;
@@ -45,7 +46,7 @@ export function matchesToolId(child: Component, ids: ReadonlySet<string>): child
 
 export interface NativeToolAppearance { showImages: boolean; imageWidthCells: number; outputPad: number }
 export interface DisplayTool extends NativeToolComponent {
-  setOutputPad(value: number): void;
+  setOutputPad?(value: number): void;
   setShowImages(value: boolean): void;
   setImageWidthCells(value: number): void;
 }
@@ -60,12 +61,19 @@ export function nativeCall(tool: NativeToolComponent): Component | undefined {
 }
 
 export function setNativeOutputPad(tool: NativeToolComponent, value: number): void {
-  (tool as DisplayTool).setOutputPad(value);
+  const parent = tool as DisplayTool;
+  if (parent.setOutputPad === undefined && !("outputPad" in parent)) return;
+  if (!parent.setOutputPad) throw new Error("Native output padding cannot be changed");
+  parent.setOutputPad(value);
+}
+
+export function syncNativeOutputPad(tool: NativeToolComponent, value: number): void {
+  if (Reflect.get(tool, "outputPad") !== value) setNativeOutputPad(tool, value);
 }
 
 export function syncNativeAppearance(tool: NativeToolComponent, value: NativeToolAppearance): void {
   const parent = tool as DisplayTool;
-  if (Reflect.get(parent, "outputPad") !== value.outputPad) parent.setOutputPad(value.outputPad);
+  syncNativeOutputPad(parent, value.outputPad);
   if (Reflect.get(parent, "showImages") !== value.showImages) parent.setShowImages(value.showImages);
   if (Reflect.get(parent, "imageWidthCells") !== value.imageWidthCells) parent.setImageWidthCells(value.imageWidthCells);
 }
@@ -126,9 +134,11 @@ interface ToolPresentation {
   handleMouse: NonNullable<Component["handleMouse"]>;
   dirty(): void;
   displayChanged(): void;
-  dataChanged(): void;
+  changing(input: "args" | "result" | "progress"): (completed: boolean) => void;
   invalidated(): void;
-  expanded(value: boolean, outermost: boolean): void;
+  expansion(): ExpansionCommand;
+  accepts(command: ExpansionCommand): boolean;
+  expanded(outermost: boolean, command: ExpansionCommand): void;
   copied(copy: NativeToolComponent): void;
 }
 
@@ -142,7 +152,9 @@ export function captureTool(tool: NativeToolComponent) {
       (typeof descriptor.value !== "function" && !(key === "handleMouse" && descriptor.value === undefined))
       : key !== "handleMouse";
   })) throw new Error("Unsupported non-writable tool component; native rendering retained");
+  let preserve: (() => boolean) | undefined;
   let nativeDepth = 0;
+  let nextExpansion: ExpansionCommand | undefined;
   let active = true;
   const native = <T>(fn: () => T): T => {
     nativeDepth++;
@@ -188,6 +200,17 @@ export function captureTool(tool: NativeToolComponent) {
   let unbindRestore: (() => void) | undefined;
   const childrenGet = () => nativeDepth > 0 || !active ? children.read() : presentation.children();
   const childrenSet = (next: Component[]) => children.write(next);
+  let complete = tool.argsComplete, started = tool.executionStarted;
+  function change(input: "args" | "result" | "progress", apply: () => void) {
+    const finish = active ? presentation.changing(input) : undefined;
+    let completed = false;
+    try {
+      if (input !== "progress") contentChanged(tool);
+      presentation.dirty();
+      native(apply);
+      completed = true;
+    } finally { finish?.(active && completed); }
+  }
   const replacements = {
     render: (width: number) => active && !nativeDepth ? presentation.render(width) : body.render(width),
     handleMouse: (event: Parameters<NonNullable<Component["handleMouse"]>>[0]) =>
@@ -198,26 +221,31 @@ export function captureTool(tool: NativeToolComponent) {
       if (active) presentation.invalidated();
     },
     updateDisplay() {
-      presentation.dirty();
-      native(() => originalUpdate.call(tool));
+      const argsComplete = tool.argsComplete, executionStarted = tool.executionStarted;
+      if (complete !== argsComplete || started !== executionStarted) {
+        complete = argsComplete; started = executionStarted;
+        change("progress", () => originalUpdate.call(tool));
+      } else {
+        // Folds and the first paint after updateArgs only materialize an existing delivery.
+        if (!nativeDepth && !tool.argsPending) presentation.dirty();
+        native(() => originalUpdate.call(tool));
+      }
       if (active && nativeTool && observesToolCopies) noteShellUpdate(tool);
       if (active && !nativeDepth) presentation.displayChanged();
     },
     updateArgs(args: unknown) {
-      contentChanged(tool);
-      presentation.dirty();
-      native(() => originalArgs.call(tool, args));
-      if (active) presentation.dataChanged();
+      change("args", () => originalArgs.call(tool, args));
     },
     updateResult(result: unknown, partial?: boolean) {
-      contentChanged(tool);
-      presentation.dirty();
-      native(() => originalResult.call(tool, result, partial));
-      if (active) presentation.dataChanged();
+      change("result", () => originalResult.call(tool, result, partial));
     },
     setExpanded(expanded: boolean) {
+      // Consume the intent before Pi can make a nested assignment.
+      const command = nextExpansion ?? presentation.expansion();
+      nextExpansion = undefined;
+      if (active && !presentation.accepts(command)) return;
       native(() => originalExpanded.call(tool, expanded));
-      if (active) presentation.expanded(expanded, nativeDepth === 0);
+      if (active) presentation.expanded(nativeDepth === 0, command);
     },
     addChild: (child: Component) => native(() => originalAdd.call(tool, child)),
     removeChild: (child: Component) => native(() => originalRemove.call(tool, child)),
@@ -229,7 +257,13 @@ export function captureTool(tool: NativeToolComponent) {
 
   return {
     body, inlineBody,
-    get active() { return active; },
+    isActive: () => active,
+    expand(value: boolean, command: ExpansionCommand) {
+      // Pi and other wrappers see the ordinary one-argument setter.
+      const previous = nextExpansion;
+      nextExpansion = command;
+      try { tool.setExpanded(value); } finally { nextExpansion = previous; }
+    },
     install(view: ToolPresentation): void {
       presentation = view;
       Object.defineProperty(tool, "children", { configurable: true, enumerable: children.enumerable, get: childrenGet, set: childrenSet });
@@ -258,11 +292,13 @@ export function captureTool(tool: NativeToolComponent) {
         });
       }
     },
-    retainWhile(needed: () => boolean): void {
+    preserve(value: () => boolean): void {
+      preserve = value;
+      if (methods.has("compact")) return;
       if (methods.has("compactedCopy") && typeof nativeCompact === "function" &&
           !Object.hasOwn(tool, "compact") && Reflect.get(tool, "compact") === nativeCompact) {
         methods.install("compact", function (this: NativeToolComponent): boolean {
-          if (active && this === tool && needed()) return false;
+          if (active && this === tool && preserve?.()) return false;
           return nativeCompact.call(this);
         });
       }

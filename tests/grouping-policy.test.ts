@@ -1,23 +1,71 @@
 import { expect, it } from "vitest";
 import { adjacentRuns, GROUP_BARRIER } from "../src/adjacent-runs.js";
 import type { KnownToolOperation } from "../src/classify.js";
-import { groupingPolicy, retainedCodeRole } from "../src/grouping-policy.js";
+import { groupingPolicy, retainedCodeRole, type GroupingSettings } from "../src/grouping-policy.js";
 import { defaultSettings, parseSettings } from "../src/settings.js";
 
 it("uses the first name or operation match and keeps different rules separate", () => {
   const {grouping} = defaultSettings();
-  const exact = {matchAny: {tools: ["write", "bash"], operations: ["patch"]}} as const;
+  const exact = {matchAny: {tools: ["write", "bash"], operations: ["edit"]}} as const;
   const broad = {matchAny: {operations: ["file-change"]}} as const;
   const {select: first} = groupingPolicy({...grouping, rules: [exact, broad]});
   const {select: second} = groupingPolicy({...grouping, rules: [broad, exact]});
 
-  const sequence = [["write", "write"], ["patch_tool", "patch"], ["bash", "run"], ["edit", "edit"]] as const;
+  const sequence = [["write", "write"], ["apply_patch", "edit"], ["bash", "run"], ["remote_writer", "write"]] as const;
   expect([...adjacentRuns(sequence, ([name, operation]) => first(name, operation))].map(run => run.members.length)).toEqual([3, 1]);
   expect([...adjacentRuns(sequence, ([name, operation]) => second(name, operation))].map(run => run.members.length)).toEqual([2, 1, 1]);
-  expect(first("remote_writer", "write")).toBe(first("edit", "edit"));
+  expect(first("apply_patch", "edit")).toBe(first("edit", "edit"));
   expect(first("remote_writer", "write")).not.toBe(first("write", "write"));
   expect(second("write", undefined)).toBe(second("bash", "run"));
   expect(second("edit", "edit")).not.toBe(second("edit", undefined));
+});
+
+it.each(["related", "same-operation"] as const)("keeps Edit calls in their named families until a rule joins them under %s", style => {
+  const {grouping} = defaultSettings();
+  const edits = ["read", "edit", "apply_patch", "custom_edit"];
+  const runs = (settings: GroupingSettings) => {
+    const {select} = groupingPolicy(settings);
+    return [...adjacentRuns(edits, name => select(name, "edit"))].map(run => run.members);
+  };
+  expect(runs({...grouping, style})).toEqual([["read"], ["edit", "apply_patch", "custom_edit"]]);
+
+  const removed = {...grouping, style, mutation: ["write"]};
+  expect(runs(removed)).toEqual([["read"], ["apply_patch", "custom_edit"]]);
+  const explicit: GroupingSettings = {...removed, rules: [{matchAny: {operations: ["edit"]}}]};
+  expect(runs(explicit)).toEqual([edits]);
+  expect(runs({...explicit, standalone: ["edit"]})).toEqual([["read"], ["apply_patch", "custom_edit"]]);
+  expect(runs({...explicit, style: "none"})).toEqual([]);
+});
+
+it.each([false, true])("gives the first overlapping Edit rule its own heading (reversed: %s)", reversed => {
+  const settings = defaultSettings();
+  const rules = [
+    {matchAny: {operations: ["patch"]}, heading: {completed: "Patched"}},
+    {matchAny: {operations: ["edit"]}, heading: {completed: "Edited"}},
+  ];
+  if (reversed) rules.reverse();
+  const {grouping} = parseSettings({...settings, grouping: {...settings.grouping, style: "rules-only", rules}});
+  const policy = groupingPolicy(grouping);
+  for (const name of ["edit", "apply_patch", "read"]) {
+    const key = policy.select(name, "edit");
+    expect(key === GROUP_BARRIER ? undefined : policy.headings?.get(key)?.completed).toBe(reversed ? "Edited" : "Patched");
+  }
+  expect(policy.select("apply_patch", undefined)).toBe(GROUP_BARRIER);
+});
+
+it("matches an exact apply_patch name independently of the identified operation", () => {
+  const settings = defaultSettings();
+  const rules = [{matchAny: {tools: ["apply_patch"]}}, {matchAny: {operations: ["patch"]}}];
+  const {grouping} = parseSettings({...settings, grouping: {...settings.grouping, style: "rules-only", rules}});
+  const {select} = groupingPolicy(grouping);
+  const exact = select("apply_patch", undefined), edit = select("edit", "edit");
+  expect(exact).not.toBe(GROUP_BARRIER);
+  expect(edit).not.toBe(GROUP_BARRIER);
+  expect(edit).not.toBe(exact);
+  expect(select("apply_patch", "read")).toBe(exact);
+  expect(select("apply_patch", "edit")).toBe(exact);
+  expect(select("custom_edit", "edit")).toBe(edit);
+  expect(select("APPLY_PATCH", undefined)).toBe(GROUP_BARRIER);
 });
 
 it("separates standalone vetoes from removal from a default list", () => {
@@ -58,7 +106,9 @@ it("groups verified launches together only under the related default, with the u
   const related = groupingPolicy(grouping);
   expect(related.select("bash", "run")).toBe(related.select("codemode", "script"));
   expect(related.select("exec", undefined)).toBe(GROUP_BARRIER);
-  expect(related.select("write_stdin", undefined)).toBe(GROUP_BARRIER);
+  for (const operation of [undefined, "check-output", "send-input", "request-stop"] as const) {
+    expect(related.select("write_stdin", operation)).toBe(GROUP_BARRIER);
+  }
 
   const same = groupingPolicy({...grouping, style: "same-operation"});
   expect(same.select("bash", "run")).not.toBe(same.select("codemode", "script"));

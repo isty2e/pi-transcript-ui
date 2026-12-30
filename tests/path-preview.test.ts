@@ -1,10 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { createReadToolDefinition, createWriteToolDefinition, createEditToolDefinition } from "@earendil-works/pi-coding-agent";
-import { displayFor, targetText } from "../src/display.js";
+import { displayFor } from "./fixtures/tool-display.js";
+import { targetText } from "../src/display.js";
 import { commandPreview } from "../src/command-preview.js";
-import { fileReadFor } from "../src/read-body.js";
-import { fileMutationFor } from "../src/file-mutation.js";
 
 const preview = (path: string, width: number) => targetText({ kind: "path", path }, {}, width);
 afterEach(() => vi.unstubAllEnvs());
@@ -72,12 +71,12 @@ it("does not treat a home-prefix sibling as the home directory", () => {
 it("uses the path projection for built-ins and renamed compatible tools, not queries or commands", () => {
   const path = "packages/ui/src/components/forms/Button.tsx";
   const expected = "packages/…/Button.tsx", width = visibleWidth(expected);
-  const reader = fileReadFor(createReadToolDefinition("/tmp").parameters)!;
-  const writer = fileMutationFor(createWriteToolDefinition("/tmp").parameters)!;
-  const editor = fileMutationFor(createEditToolDefinition("/tmp").parameters)!;
-  const aliasWriter = fileMutationFor({ type: "object", properties: { file_path: { type: "string" }, content: { type: "string" } }, required: ["file_path", "content"] })!;
+  const reader = createReadToolDefinition("/tmp").parameters;
+  const writer = createWriteToolDefinition("/tmp").parameters;
+  const editor = createEditToolDefinition("/tmp").parameters;
+  const aliasWriter = { type: "object", properties: { file_path: { type: "string" }, content: { type: "string" } }, required: ["file_path", "content"] };
   for (const display of [displayFor("read", { path }), displayFor("ls", { path }),
-    displayFor("renamed_read", { path }, undefined, reader),
+    displayFor("renamed_read", { path }, reader),
     displayFor("renamed_write", { path, content: "text" }, writer),
     displayFor("renamed_edit", { path, edits: [] }, editor),
     displayFor("mcp_writer", { file_path: path, content: "text" }, aliasWriter)]) {

@@ -106,8 +106,10 @@ it("recomputes partial coverage for running/errors/missing patches, in-place upd
     c.updateResult(result());
     expect(text(chat)).toContain("Edited (3 calls; +3 -3)");
     (c as any).result.details.patch = generateUnifiedPatch("same.txt", "old\n", "new\nextra\n");
+    c.invalidate();
     expect(text(chat)).toContain("; +4 -3)");
     (c as any).result.details.patch = "malformed";
+    c.invalidate();
     expect(text(chat)).toContain("; partial 2/3: +2 -2)");
     chat.removeChild(a);
     expect(text(chat)).toContain("Edited (2 calls; partial 1/2: +1 -1)");
@@ -140,25 +142,27 @@ it("keeps partial provenance before every visible group delta under legal narrow
   }
 });
 
-it("reads the original schema only on attachment while arguments and results stay live", () => {
+it("refreshes the live card's definition and arguments without reattachment", () => {
   initTheme();
   const { chat, root } = tree();
   const definition = { ...createWriteToolDefinition("/tmp"), name: "external_write" };
-  const parameters = definition.parameters;
-  const readSchema = vi.fn(() => parameters);
-  Object.defineProperty(definition, "parameters", { get: readSchema });
   const tool = component(definition, "a", { path: "first.txt", content: "old" });
   tool.updateResult(result()); chat.addChild(tool);
-  let dispose = attach(root);
-  for (let i = 0; i < 5; i++) expect(text(chat)).toContain("Wrote first.txt (1 line)");
-  expect(readSchema).toHaveBeenCalledTimes(1);
-  tool.updateArgs({ path: "second.txt", content: "new" });
-  expect(text(chat)).toContain("Wrote second.txt (1 line)");
-  expect(readSchema).toHaveBeenCalledTimes(1);
-  dispose(); dispose = attach(root);
-  expect(readSchema).toHaveBeenCalledTimes(2);
-  expect((tool as any).toolDefinition).toBe(definition);
-  dispose();
+  const dispose = attach(root);
+  try {
+    expect(text(chat)).toContain("Wrote first.txt (1 line)");
+    tool.updateArgs({ path: "second.txt", content: "new" });
+    expect(text(chat)).toContain("Wrote second.txt (1 line)");
+    const field = definition.parameters.properties.content;
+    Reflect.set(field, "type", "number");
+    tool.invalidate();
+    expect(dispose.targets()[0]!.label).not.toContain("Wrote");
+    expect(text(chat)).not.toContain("Wrote");
+    Reflect.set(field, "type", "string");
+    tool.invalidate();
+    expect(text(chat)).toContain("Wrote second.txt (1 line)");
+    expect(Reflect.get(tool, "toolDefinition")).toBe(definition);
+  } finally { dispose(); }
 });
 
 it("labels read-shaped and definitionless tools from their evidence under explicit mutation grouping", () => {
@@ -169,14 +173,14 @@ it("labels read-shaped and definitionless tools from their evidence under explic
     a.updateResult(result()); b.updateResult(result()); chat.addChild(a); chat.addChild(b);
     let dispose = attach(root);
     expect(text(chat)).not.toContain("(+");
-    expect(dispose.targets().filter((t) => t.kind === "group")).toHaveLength(0);
+    expect(dispose.targets().map(target => target.kind)).toEqual(["group"]);
     dispose();
     dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), grouping: relatedGroupingPolicy({ edit: "mutation" }) });
-    expect(text(chat)).toContain(definition ? "Read (2 calls; 2 lines)" : "2 tool calls");
+    expect(text(chat)).toContain(definition ? "Read (2 calls; 2 lines)" : "Edited (2 calls; +2 -2)");
     expect(text(chat)).not.toContain("files");
     expect(text(chat)).not.toContain("(+");
     dispose.targets()[0]!.setExpanded(true);
-    expect(text(chat)).not.toContain("Edited same.txt");
+    expect(text(chat).includes("Edited same.txt")).toBe(!definition);
     dispose();
   }
 });

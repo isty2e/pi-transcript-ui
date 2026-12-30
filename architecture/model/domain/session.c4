@@ -3,19 +3,19 @@ model {
     description 'Session-backed display facts and separate configuration; neither defines execution or model history.'
 
     checkpoint = fact 'Recorded checkpoint' {
-      description 'Pi compaction entry with ID, ancestry, tokensBefore, original summary and provider details. The active checkpoint is determined by the current branch, not whichever row was most recently painted.'
+      description 'Session and entry identity, pre-compaction size, summary, portability evidence and declared native route. Branch position establishes which checkpoint is active; the current model route is a separate observation.'
     }
-    notice = fact 'Notice source' {
-      description 'A normalized observation scoped to the session and the exact Pi source passed to the mount call. Custom entries carry their recorded ID; custom messages are bound by the supplied object, without inferring a recorded ID. Heading, checkpoint link and renderer body are separate.'
+    notice = fact 'Notice presentation' {
+      description 'One presentation per mounted occurrence. The role selects title color. The current supported heading takes precedence over the renderer’s folded line. Status, mounted face, requested expansion, displayed action and body availability are independent. Ordinary notices and checkpoints share the header and fold decision. Measurement cannot replace the displayed action.'
     }
     noticeRow = projection 'Ordinary notice row' {
-      description 'One mounted Pi component. Its requested expansion can differ from the visible card when the renderer folds itself. A source heading can replace the renderer’s folded caption. The body keeps its native controls. See input-reopen for individual and bulk commands in Pi-Bolt fullscreen.'
+      description 'A folded renderer face or explicit Pi transition establishes disclosure, not a text change or a handled click. The body keeps its native controls. An unknown face stays native. See input-reopen for individual and bulk commands in Pi-Bolt fullscreen.'
     }
     checkpointReference = fact 'Recorded checkpoint notice reference' {
       description 'The codex-native-compaction-display format supplies a compactionEntryId. The placement adapter resolves it against a mounted checkpoint in the same session; provider route is not part of the link.'
     }
     checkpointRow = projection 'Checkpoint row and route diagnostic' {
-      description 'Presentation keyed by session and checkpoint entry. Compares the declared provider/API of the active provider-native checkpoint with the current model route. The route diagnostic is not checkpoint validation or a reuse decision.'
+      description 'Presentation keyed by session and checkpoint entry. Warns only for a known route mismatch on the active native checkpoint without a portable summary. The warning does not determine disclosure, billing, explanation or linked usage.'
     }
     intent = fact 'Call purpose record' {
       description 'Purpose belongs to one finalized call in its response. A reused ID in another response does not inherit it. The transport saves and restores it through Pi custom entries. A tool-owned argument with the same name does not supply caption purpose.'
@@ -39,7 +39,8 @@ model {
     notice -> checkpointReference 'Can supply an explicit checkpoint reference'
     notice -> noticeRow 'Supplies heading and status for a supported native occurrence'
     checkpointReference -> checkpoint 'Resolves against the checkpoint ID in the same session'
-    checkpoint -> checkpointRow 'Supplies native summary and pre-compaction size'
+    checkpoint -> notice 'Supplies the checkpoint heading and evidence for a current route warning'
+    checkpoint -> checkpointRow 'Supplies the summary independently of linked details'
     notice -> checkpointRow 'Places its full Pi renderer body through a resolved link when its original slot can be replaced'
     profiles -> profile 'Contains named profiles and identifies the next start'
     profile -> settings 'Owns complete settings, including inactive choices'

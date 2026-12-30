@@ -52,15 +52,12 @@ export function normalizeIntent(value: unknown, maxLength = INTENT_MAX_LENGTH): 
   }
   return end ? normalized.slice(0, end) : undefined;
 }
-export function intentFromArgs(args: unknown, maxLength = INTENT_MAX_LENGTH): string | undefined {
-  return isRecord(args) && Object.hasOwn(args, INTENT_FIELD) ? normalizeIntent(args[INTENT_FIELD], maxLength) : undefined;
-}
-
 
 export function hasIntentParameter(parameters: unknown): boolean {
   return isRecord(parameters) && isRecord(parameters.properties) && Object.hasOwn(parameters.properties, INTENT_FIELD);
 }
-export function addIntentSchema(schema: Record<string, unknown>, policy: IntentPolicy, nullableRequired = false): Record<string, unknown> {
+export function addIntentSchema(schema: Record<string, unknown>, policy: IntentPolicy, nullableRequired = false):
+  Record<string, unknown> & {properties: Record<typeof INTENT_FIELD, object>} {
   const properties = isRecord(schema.properties) ? schema.properties : {};
   const nextProperties = Object.create(Object.getPrototypeOf(properties), {
     ...Object.getOwnPropertyDescriptors(properties),

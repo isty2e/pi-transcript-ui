@@ -1,6 +1,11 @@
 import { expect, it, vi } from "vitest";
 import { AssistantMessageComponent, UserMessageComponent, initTheme } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, Text, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { GROUP_BARRIER, GROUP_BRIDGE } from "../../src/adjacent-runs.js";
+import { observeInsertion, observeMessages } from "../../src/transcript/messages.js";
+import { CallBatch } from "../../src/transcript/observation.js";
+import { bindRestore, compacted, contentChanged, noteCopy, noteReply, restorable, restore, sameAction, takeContentTransfer }
+  from "../../src/transcript/pointer/compaction.js";
 import { attachTranscriptPresentation } from "../../src/wiring.js";
 import { resolveAppearance } from "../../src/transcript-appearance.js";
 import { fullscreenInput } from "../fixtures/native-fullscreen.js";
@@ -357,4 +362,175 @@ it("copies the displayed cells through the native fullscreen selection", () => {
     screen.dragLine(row, 0, visibleWidth("❯ Copy this") - 1);
     expect(copies).toEqual(["❯ Copy this"]);
   } finally { screen.stop(); look(); }
+});
+
+it("defers known message barriers without deferring skills, streams, unknown content or possible bridges", () => {
+  const deferred = {defer: true};
+  const prose = assistant([text("Before"), {type: "thinking", thinking: "After"}]);
+  expect(observeInsertion(prose, deferred).deferredBarrier).toBe(true);
+  expect(observeInsertion(prose, {defer: true, isStreaming: true}).deferredBarrier).toBe(false);
+  expect(observeInsertion(assistant([call("c", "path")], "toolUse"), deferred).deferredBarrier).toBe(false);
+  expect(observeInsertion({...prose, content: [{type: "unknown"}]}, deferred).deferredBarrier).toBe(false);
+  expect(observeInsertion({role: "user"}, deferred, () => "hello").deferredBarrier).toBe(true);
+  expect(observeInsertion({role: "user"}, deferred, () => '<skill name="help" location="/help">\ntext\n</skill>').deferredBarrier).toBe(false);
+});
+
+function observedReply(beforeMount?: (reply: AssistantMessageComponent) => void) {
+  initTheme("dark", false);
+  const {chat} = nativeTranscript();
+  const tool = call("a", "first");
+  const message = assistant([tool], "toolUse");
+  const reply = new AssistantMessageComponent(message, true);
+  chat.addChild(reply);
+  const messages = observeMessages(chat, undefined, {
+    active: () => true, appearance: () => resolveAppearance(), getTheme: () => theme, updated() {},
+    unsupported(_name, error) { throw error; }, cleanup() {}, failed(_child, error) { throw error; },
+  });
+  beforeMount?.(reply);
+  const release = messages.observe(reply);
+  function read() {
+    const batch = new CallBatch(() => true);
+    const prepared = messages.prepare(batch);
+    expect(batch.publish()).toBe("current");
+    return prepared;
+  }
+  function dispose() {
+    release?.();
+    messages.releaseAppearance(reply);
+  }
+  return {message, reply, tool, read, messages, dispose};
+}
+
+it("inspects current reply boundaries without rereading a card for a role", () => {
+  const {message, reply, tool, read, dispose} = observedReply();
+  try {
+    expect(read().role(reply)).toBe(GROUP_BRIDGE);
+    const unknown = {type: "new-content"};
+    Reflect.set(message.content, 1, unknown);
+    reply.updateContent(message, false);
+    expect(read().role(reply)).toBe(GROUP_BARRIER);
+    message.content.splice(1);
+    reply.updateContent(message, false);
+    const current = read();
+    let reads = 0;
+    Object.defineProperty(reply, "lastMessage", {configurable: true, get() { reads++; return message; }});
+    expect(current.role(reply)).toBe(GROUP_BRIDGE);
+    expect(reads).toBe(0);
+    Object.defineProperty(reply, "lastMessage", {configurable: true, writable: true, value: message});
+    expect(read().role(reply)).toBe(GROUP_BRIDGE);
+    reply.updateContent(assistant([tool, text("Before"), {type: "thinking", thinking: "After"}]), false);
+    expect(read().role(reply)).toBe(GROUP_BARRIER);
+    const rows = reply.render(72).map(line => stripTerminalSequences(line).trim());
+    expect(rows.slice(rows.indexOf("Before"))).toEqual(["Before", "", "Thinking..."]);
+  } finally {
+    dispose();
+  }
+});
+
+it("keeps a notified reply pending across an interrupted draw", () => {
+  const {message, reply, read, messages, dispose} = observedReply();
+  try {
+    reply.updateContent(message, true);
+    Reflect.set(reply, "isStreaming", false);
+    let active = true;
+    const batch = new CallBatch(() => active);
+    expect(messages.prepare(batch).role(reply)).toBe(GROUP_BRIDGE);
+    active = false;
+    expect(batch.publish()).toBe("interrupted");
+    const current = read();
+    expect(current.changed).toBe(true);
+    expect(current.role(reply)).toBe(GROUP_BRIDGE);
+  } finally { dispose(); }
+});
+
+it.each(["lastMessage", "isStreaming", "hasToolCalls"])("recovers from an unreadable %s at attachment without an update", field => {
+  let original: PropertyDescriptor;
+  const {reply, read, dispose} = observedReply(child => {
+    original = Object.getOwnPropertyDescriptor(child, field)!;
+    Object.defineProperty(child, field, {configurable: true, get() {
+      if (field === "hasToolCalls") return undefined;
+      throw new Error("busy");
+    }});
+  });
+  try {
+    expect(read().role(reply)).toBe(GROUP_BARRIER);
+    Object.defineProperty(reply, field, original!);
+    expect(read().role(reply)).toBe(GROUP_BRIDGE);
+  } finally { dispose(); }
+});
+
+it("keeps streaming and unreadable replies under observation and preserves a native update failure", () => {
+  const {message, reply, read, dispose} = observedReply();
+  try {
+    reply.updateContent(message, true);
+    expect(read().role(reply)).toBe(GROUP_BARRIER);
+    Reflect.set(reply, "isStreaming", false);
+    expect(read().role(reply)).toBe(GROUP_BRIDGE);
+
+    const body = Reflect.get(reply, "contentContainer");
+    reply.updateContent(message, false);
+    Reflect.set(reply, "contentContainer", undefined);
+    expect(read().role(reply)).toBe(GROUP_BARRIER);
+    Reflect.set(reply, "contentContainer", body);
+    expect(read().role(reply)).toBe(GROUP_BRIDGE);
+
+    const failure = new Error("interrupted reply");
+    const bad = text("unreadable");
+    Object.defineProperty(bad, "text", {get() { throw failure; }});
+    message.content.push(bad);
+    expect(() => reply.updateContent(message, false)).toThrow(failure);
+    expect(read().role(reply)).toBe(GROUP_BARRIER);
+    message.content.pop();
+    expect(read().role(reply)).toBe(GROUP_BRIDGE);
+  } finally { dispose(); }
+});
+
+it.each(["same", "separate", "different", "replaced"])("restores a thinking control only across a verified compacted copy (%s)", timing => {
+  initTheme("dark", false);
+  const message = assistant([text("Prose"), {type: "thinking", thinking: "Private reasoning"}]);
+  const original = new AssistantMessageComponent(message, true), copy = new AssistantMessageComponent(message, true);
+  const width = 64, lines = original.render(width);
+  const live = {lines, revision: 1, changedSince: () => 0};
+  const frame = {width, live, current: true};
+  Object.assign(original, {lastRendered: frame, content: original.children[0]});
+  noteReply(original, width, live);
+  const event = {type: "click", button: "left", x: 1, y: lines.findIndex(line => line.includes("Thinking...")),
+    width, height: lines.length, screenX: 1, screenY: 1, shift: false, alt: false, ctrl: false} as const;
+  const restoreCopy = vi.fn(() => {
+    Reflect.deleteProperty(copy, "compacted");
+    contentChanged(copy, message);
+    copy.invalidate();
+  });
+  const release = bindRestore(original, {kind: "reply", valid: () => true, restore() { throw new Error("retired"); }});
+  const remove = bindRestore(copy, {kind: "reply", valid: () => true, restore: restoreCopy});
+  try {
+    const press = restorable(original, () => undefined)(event)!.offer!;
+    expect(press.span?.action.kind).toBe("thinking");
+    const next = lines.slice();
+    if (timing === "different") next[0] = "changed";
+    Object.assign(original, {compacted: frame});
+    Object.assign(copy, {compacted: {width, live: {...live, lines: next}}});
+    noteCopy(original, copy);
+    if (timing === "separate") takeContentTransfer(copy);
+    takeContentTransfer(copy)?.(original);
+    const displayed = restorable(copy, () => undefined)(event)!.offer!;
+    if (timing === "different" || timing === "separate") {
+      expect(sameAction(press, displayed)).toBe(false);
+      expect(press.restoreOwner()).toBe(original);
+      return;
+    }
+    expect(sameAction(press, displayed)).toBe(true);
+    expect(press.restoreOwner()).toBe(copy);
+    expect(compacted(press)).toBe(true);
+    if (timing === "replaced") Reflect.set(copy, "lastMessage", {...message});
+    const response = restore(press, event, () => true);
+    if (timing === "replaced") {
+      expect(response).toBe("interrupted");
+      expect(restoreCopy).not.toHaveBeenCalled();
+    } else {
+      expect(response).toMatchObject({handled: true});
+      expect(restoreCopy).toHaveBeenCalledTimes(1);
+      expect(copy.render(width).join("\n")).toContain("Private reasoning");
+    }
+  } finally { remove(); release(); }
 });

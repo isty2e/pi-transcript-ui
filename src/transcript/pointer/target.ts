@@ -1,7 +1,8 @@
 import { Box, Container, MouseRegion, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { disclosurePath, ownsDisclosure, resolveDisclosure, type DisclosureControls, type DisclosureTarget } from "../../navigation.ts";
+import { consumeMouse, disclosurePath, ownsDisclosure, type DisclosureControls, type DisclosureTarget } from "../../navigation.ts";
+import { reportSafely } from "../hooks.ts";
 import type { Offer } from "./compaction.ts";
-import { adapters, data, nativeChildren, nativePlacement, placement, ReuseChecks, type Capture } from "./frame.ts";
+import { adapters, data, nativeChildren, nativePlacement, observedStack, placement, ReuseChecks, type Capture } from "./frame.ts";
 
 export type Dispatch = NonNullable<ReturnType<Container["handleMouse"]>>;
 export type Handler = NonNullable<Component["handleMouse"]>;
@@ -20,7 +21,7 @@ export interface Binding {
 
 export interface Participant extends Binding {
   readonly kind?: "disclosure";
-  readonly invoke: Handler;
+  resolve(phase: TuiMouseEvent["type"]): Handler | undefined;
   readonly failed?: () => void;
 }
 
@@ -44,7 +45,9 @@ export function bindSurface(component: Component, capture: Capture) {
   return () => { if (adapters.get(component) === capture) adapters.delete(component); };
 }
 
-export function sameRole(a: Participant, b: Participant, moving = false): boolean {
+type DisplayedRole = Pick<Participant, "path" | "local">;
+
+export function sameRole(a: DisplayedRole, b: DisplayedRole, moving = false): boolean {
   const u = a.local, v = b.local;
   return (moving || u.x === v.x && u.y === v.y && u.width === v.width && u.height === v.height) &&
     a.path.length === b.path.length && a.path.every((part, i) => part === b.path[i]);
@@ -57,12 +60,20 @@ export function guard(surface: Surface, valid: () => boolean, mountedOnly = fals
 
 export function forward(component: Component, event: TuiMouseEvent, result: ReturnType<Handler>): Dispatch | undefined {
   if (!result) return;
+  // A delegate may mutate its reply during onChildMouseHandled. The claim and
+  // transform belong to this return, not to any subsequent notification.
+  const {handled, capture, focus, render} = result;
+  const effects = {...(capture !== undefined && {capture}), ...(focus !== undefined && {focus}),
+    ...(render !== undefined && {render})};
   if ("target" in result) {
     const forwarded = result as Dispatch;
-    return forwarded.focus && component.handleInput ? {...forwarded, focusTarget: component} : forwarded;
+    const {component: receiver, originX, originY, width, height} = forwarded.target;
+    const focusTarget = focus && component.handleInput ? component : forwarded.focusTarget;
+    return {handled: true, ...effects, ...(focusTarget && {focusTarget}),
+      target: {component: receiver, originX, originY, width, height}};
   }
-  if (!result.handled && !result.capture && !result.focus) return;
-  return {...result, handled: true, ...(result.focus ? {focusTarget: component} : {}),
+  if (!handled && !capture && !focus) return;
+  return {handled: true, ...effects, ...(focus ? {focusTarget: component} : {}),
     target: {component, originX: event.screenX - event.x, originY: event.screenY - event.y,
       width: event.width, height: event.height}};
 }
@@ -87,35 +98,122 @@ export function notifyClaim(role: Binding, result: Dispatch, scope: Participant 
   return result;
 }
 
-export function leaf(component: Component, handle = component.handleMouse, path: readonly Key[] = [component, handle]): Surface {
-  if (!handle) return () => undefined;
-  return local => ({roles: [{path, local, component, valid: () => true, invoke: event => handle.call(component, event)}]});
+function localEvent(event: TuiMouseEvent, original: TuiMouseEvent): TuiMouseEvent {
+  return {...event, x: event.screenX - original.screenX + original.x,
+    y: event.screenY - original.screenY + original.y, width: original.width, height: original.height};
 }
 
-export function disclosure(component: Component, target: DisclosureTarget, controls: DisclosureControls,
-    expanded = target.expanded): Surface {
-  const path = disclosurePath(target), desired = !expanded;
+export function targetScope(route: Route, target: Dispatch["target"], event: TuiMouseEvent): Route {
+  const issuer = route.at(-1)!;
+  const {component, originX, originY, width, height} = target;
+  const point = issuer.local;
+  if (component === issuer.component && point.screenX - point.x === originX && point.screenY - point.y === originY &&
+      point.width === width && point.height === height) return route;
+
+  const local = {...event, x: event.screenX - originX, y: event.screenY - originY, width, height};
+  if (component === issuer.component) return [...route.slice(0, -1), {...issuer, local}];
+  const handle = component.handleMouse;
+  return [{component, local, path: [...issuer.path, component, handle],
+    valid: issuer.valid,
+    resolve(phase) {
+      if (issuer.resolve(phase) && handle && component.handleMouse === handle) return handle.bind(component);
+    }, ...(issuer.failed && {failed: issuer.failed})}];
+}
+
+export function continueGesture(phase: TuiMouseEvent["type"], right: {click: boolean}): boolean {
+  if (phase === "click" && !right.click) return false;
+  if (phase === "click" || phase === "drag" || phase === "press") right.click = false;
+  return true;
+}
+
+type RetainTarget = (result: Dispatch, route: Route) => Dispatch;
+
+// A native press and a fullscreen gesture have different owners. Both must
+// validate the entire displayed path and stop at the first claim or failure.
+export function deliverRoute<T>(event: TuiMouseEvent, route: Route, effects: {
+  live(): boolean; failed(): T; report(error: unknown): void; retain?: RetainTarget | undefined;
+}, direct?: Route, displayed?: Route): Dispatch | T | undefined {
+  const {live, failed, report, retain} = effects;
+  const phase = event.type, press = phase === "press", click = phase === "click";
+  const free = phase === "wheel" || phase === "move";
+  for (let index = 0; index < route.length; index++) {
+    const role = route[index]!;
+    if (role.kind && !press && !click) continue;
+    const point = displayed?.[index];
+    if (displayed && (!point || !sameRole(role, point, phase === "drag"))) return;
+    let invoke: Handler | undefined;
+    try { if (role.valid() && live()) invoke = role.resolve(phase); }
+    catch (error) {
+      reportSafely(() => role.failed?.());
+      report(error);
+    }
+    if (!live()) return failed();
+    if (!invoke) {
+      if (free || direct && !click && !press) continue;
+      return press || direct && click ? failed() : undefined;
+    }
+    const local = localEvent(event, point?.local ?? role.local);
+    try {
+      let result = forward(role.component, local, invoke(local));
+      if (!live()) return failed();
+      if (!result) continue;
+      result = notifyClaim(role, result, direct?.at(-1), report, live);
+      if (!live()) return failed();
+      if (retain && (press || result.capture)) result = retain(result, route.slice(0, index + 1));
+      return live() ? result : failed();
+    } catch (error) {
+      reportSafely(() => role.failed?.());
+      report(error);
+      return failed();
+    }
+  }
+}
+
+export function directInput(event: TuiMouseEvent, hit: Hit | undefined, live: () => boolean, retain?: RetainTarget) {
+  if (hit?.stop && (event.type === "press" || event.type === "click")) return consumeMouse(event);
+  return deliverRoute(event, hit?.roles ?? [], {live, retain, failed: () => consumeMouse(event), report(error) { throw error; }});
+}
+
+export function leaf(component: Component, handle = component.handleMouse, path: readonly Key[] = [component, handle]): Surface {
+  if (!handle) return () => undefined;
+  const invoke = handle.bind(component);
+  return local => ({roles: [{path, local, component, valid: () => true, resolve: () => invoke}]});
+}
+
+export function disclosure(component: Component, target: DisclosureTarget,
+    controls: Pick<DisclosureControls, "hitDisclosure" | "resolveClick">, expanded: boolean): Surface {
+  const path = disclosurePath(target);
   return local => {
     if (local.button !== "left") return;
-    let owner: DisclosureTarget | undefined;
-    return {roles: [{component, path, local, kind: "disclosure",
-      valid: () => !!(owner = resolveDisclosure(controls.targets(), path)),
-      invoke(event) {
-        if (event.type === "click" && owner && event.button === "left") {
-          if (owner.expanded !== desired) owner.setExpanded(desired);
-          controls.requestRender();
-        }
-        return {handled: true};
+    return {roles: [{component, path, local, kind: "disclosure", valid: () => true,
+      resolve(phase) {
+        if (phase !== "click") return controls.hitDisclosure(path) && (() => ({handled: true}));
+        const activate = controls.resolveClick(path, expanded);
+        if (!activate) return;
+        return event => {
+          if (event.type === "click" && event.button === "left") activate();
+          return {handled: true};
+        };
       }}]};
   };
 }
 
-export function detail(target: DisclosureTarget, inner: Surface, controls?: DisclosureControls): Surface {
+export function detailGuard(target: DisclosureTarget) {
   const path = disclosurePath(target), epoch = target.childEpoch;
+  return {path, epoch, current: () => target.expanded && epoch === target.childEpoch && ownsDisclosure(target, path)};
+}
+
+export function detail(target: DisclosureTarget, inner: Surface, controls?: DisclosureControls): Surface {
+  const {path, epoch, current: stillDisplayed} = detailGuard(target);
   return event => scope(inner(event), role => ({path: [...path, epoch, ...role.path],
     valid: () => {
-      const current = role.kind === "restore" && controls ? resolveDisclosure(controls.targets(), path) : target;
-      return !!current?.expanded && epoch === current.childEpoch && ownsDisclosure(current, path) && role.valid();
+      // Wheel and pointer motion stay local: never prepare transcript order to scroll.
+      if (controls && event.type !== "wheel" && event.type !== "move") {
+        const current = controls.hitDisclosure(path);
+        return !!current?.expanded && epoch === current.childEpoch &&
+          (role.kind === "restore" || current.owner === target) && role.valid();
+      }
+      return stillDisplayed() && role.valid();
     }}));
 }
 
@@ -136,6 +234,7 @@ export function stack(children: readonly Component[], heights: readonly number[]
   let start = 0;
   for (let index = 0; index < children.length; index++) {
     const height = heights[index]!;
+    if (!Number.isSafeInteger(height) || height < 0) return unavailable(new Error("Unverified displayed height"));
     if (height > 0) {
       let hit: Surface;
       try { hit = capture(children[index]!, index, height); }
@@ -172,22 +271,24 @@ function region(capture: SurfaceCapture, component: MouseRegion, width: number, 
   const key = replacement ? child : component;
   return local => {
     const hit = scope(inner(local), role => ({path: [key, ...role.path]}));
-    let receiver: MouseRegion | undefined;
     const parent: Participant = {component, local, path: replacement ? [key] : [key, onMouse],
-      valid() {
-        receiver = current();
-        return !!receiver && (receiver !== component || data(receiver, "onMouse") === onMouse);
-      },
-      invoke: event => receiver && data(receiver, "onMouse").call(receiver, event)};
+      valid: () => true,
+      resolve() {
+        const receiver = current();
+        if (!receiver) return;
+        const invoke = data(receiver, "onMouse");
+        if (typeof invoke !== "function" || receiver === component && invoke !== onMouse) return;
+        return invoke.bind(receiver);
+      }};
     return {...hit, roles: [...(hit?.roles ?? []), parent]};
   };
 }
 
-interface Layout {
-  width: number;
-  children: Component[];
-  heights: number[];
-  reports?: readonly boolean[];
+export function shellContainer(tool: Component): Component | undefined {
+  const shell = data(tool, "shell");
+  if (shell) return shell.container;
+  const definition = data(tool, "toolDefinition"), self = data(tool, "selfRenderContainer");
+  if (definition && self) return definition.renderShell === "self" ? self : data(tool, "contentBox");
 }
 
 // Pi builds the call first, then the optional result. Some builds reuse
@@ -195,7 +296,7 @@ interface Layout {
 // before a renderer can replace a region or its callback during layout.
 const shellRegions = new WeakMap<Component, readonly {region: Component; child: Component; callback: unknown}[]>();
 export function noteShellUpdate(tool: Component) {
-  const shell = data(tool, "shell")?.container;
+  const shell = shellContainer(tool);
   if (!shell) return;
   shellRegions.delete(shell);
   try {
@@ -214,6 +315,7 @@ export function shellChild(shell: Component, index: number, region: Component): 
 
 export class SurfaceCapture {
   readonly checks = new ReuseChecks();
+  constructor(readonly scope: "document" | "direct" = "document") {}
 
   container(component: Component, width: number, options: {
     children?(): readonly Component[];
@@ -225,8 +327,8 @@ export class SurfaceCapture {
     const x: number = box ? Reflect.get(component, "paddingX") : 0;
     const y: number = box ? Reflect.get(component, "paddingY") : 0;
     const innerWidth = box ? Math.max(1, width - 2 * x) : width;
-    const frame = Reflect.get(component, "rendered") as Layout | undefined;
-    if (frame?.width !== innerWidth || !frame.heights || !frame.children)
+    const frame = observedStack(component);
+    if (frame?.width !== innerWidth)
       return unavailable(new Error("Missing displayed container layout"));
     this.checks.record(component, frame);
     const children = options.children ?? (() => nativeChildren(component));

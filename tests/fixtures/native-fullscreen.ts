@@ -24,15 +24,17 @@ export function fullscreenInput(document: Container, copySelection?: (text: stri
 
   return {
     tui, view: viewport.transcript,
-    clickLine(line: number, changes?: { beforePress?(): void; afterPress?(): void; redrawBeforeRelease?: boolean }) {
-      tui.renderNow();
+    clickLine(line: number, changes?: { beforePress?(): void; afterPress?(): void;
+      redrawBeforePress?: boolean; redrawBeforeRelease?: boolean; redrawAfterRelease?: boolean }) {
+      if (changes?.redrawBeforePress !== false) tui.renderNow();
       changes?.beforePress?.();
       input(`\x1b[<0;2;${line + 1}M`);
       changes?.afterPress?.();
       if (changes?.afterPress && changes.redrawBeforeRelease !== false) tui.renderNow();
       input(`\x1b[<0;2;${line + 1}m`);
-      tui.renderNow();
+      if (changes?.redrawAfterRelease !== false) tui.renderNow();
     },
+    wheelLine(line: number) { input("\x1b[<64;2;" + (line + 1) + "M"); },
     dragLine(line: number, from: number, to: number) {
       tui.renderNow();
       input("\x1b[<0;" + (from + 1) + ";" + (line + 1) + "M");

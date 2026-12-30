@@ -3,8 +3,9 @@ import { join } from "node:path";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { toolDurationMs } from "../src/tool-duration.js";
-import { codemodeSummary } from "../src/codemode/summary.js";
-import { codemodeLine, displayFor, joinLine, settledLine, shellSessionLine } from "../src/display.js";
+import { nativeResult } from "../src/codemode/summary.js";
+import { displayFor, shellSessionLine } from "./fixtures/tool-display.js";
+import { codemodeLine, joinLine, settledLine } from "../src/display.js";
 import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
 import { styleLine } from "../src/summary-style.js";
 
@@ -39,8 +40,7 @@ it("does not invent time for missing results and never reads a partial or throwi
 
 it.each([true, false])("uses one duration policy across row families when toolDuration is %s", toolDuration => {
   const context = { durationMs: 125300, intent: "Verify output", layout: { limits: { toolDuration } } };
-  const code = codemodeSummary({ toolName: "codemode", args: { code: "return 1" },
-    result: { details: { calls: [{ name: "read", status: "ok" }] } }, phase: "settled" })!;
+  const code = nativeResult({details: {calls: [{name: "read", status: "ok"}]}}, "settled", false)!.activity;
   const parts = [
     ...["read", "write", "edit", "bash", "powershell", "custom"].map(toolName => settledLine({ toolName,
       display: displayFor(toolName, { path: "f.txt", command: "npm test" }), outputLines: 1, isError: false,
@@ -61,7 +61,7 @@ it.each([true, false])("uses one duration policy across row families when toolDu
   }
   expect(joinLine(parts[6]!)).toContain("(exit 0)");
   expect(parts[7]!.accent).toEqual({kind: "failed-summary"});
-  expect(joinLine(parts[9]!)).toContain("1 recorded call");
+  expect(joinLine(parts[9]!)).toContain("1 read");
 });
 
 it("does not show a final time on partial shell or codemode rows even if a caller supplies one", () => {
@@ -75,7 +75,7 @@ it("keeps mutation, purpose and error styling aligned after the common time metr
   for (const isError of [false, true]) {
     const parts = settledLine({ toolName: "edit", display: { action: "Edit", target: { kind: "path", path: "f.txt" } },
       outputLines: 1, isError, durationMs: 1234, intent: "Inspect changes", metrics: { ...NO_SUMMARY_METRICS,
-        patch: { kind: "known", value: { added: 3, removed: 1 } } } });
+        applied: { kind: "known", value: { added: 3, removed: 1 } } } });
     const styled = styleLine({ bold: text => text, fg: (_kind, text) => `\u001b[31m${text}\u001b[0m` }, parts);
     expect(stripTerminalSequences(styled)).toBe(joinLine(parts));
     expect(joinLine(parts)).toContain("(1.2s) — Inspect changes");

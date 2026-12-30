@@ -1,7 +1,8 @@
 import type { CompactShell } from "./command-preview.ts";
+import { UNREADABLE_REPORT } from "./tool-metrics.ts";
 import { isRecord } from "./intent.ts";
 import { activeControls, type Control, type Controls } from "./control-options.ts";
-import { effectiveOptions, launchReportGuard, launchRequest, requestDeclaration } from "./schema-capability.ts";
+import { isShellSessionTool, launchReportGuard, launchRequest, type requestDeclaration } from "./schema-capability.ts";
 
 export type ShellSessionSummary = (
   | Readonly<{ action: "Run"; command: string | null; commandSyntax?: CompactShell; continuing?: true }>
@@ -22,7 +23,8 @@ function validDeadline(value: unknown): boolean {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 19) === value.slice(0, 19);
 }
 
-function stdinAction(fields: Controls, target: string, args: Record<string, unknown>, complete: boolean) {
+function stdinAction(fields: Controls, target: string, args: Record<string, unknown>, complete: boolean):
+  "Send input" | "Request stop" | "Check output" | undefined {
   const roles = new Map(sessionOptions);
   roles.set(target, "number");
   let bytes: string | undefined;
@@ -81,49 +83,92 @@ function nonblank(value: unknown): boolean {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-function shellOutcome(result: ShellResult, toolName: string, target: number | "launch",
-  source: "direct" | "saved" | "preview" = "direct"): ShellOutcome | undefined {
-  // Conversion can trim an object before it serializes the trace, dropping even
-  // the ID that would have disqualified a diagnostic in that object.
-  const supplied = [result.details, result.structuredContent].filter(isRecord);
-  const reports = source === "direct" ? supplied : supplied.filter(r => r.trace_truncated !== true);
-  const preview = source === "preview" || reports.length !== supplied.length;
-  if (!reports.length) return undefined;
+function receiptFields(details: Record<string, unknown>, toolName: string) {
+  const {session_id, sessionId, output, running, signal, status, state, exit_code, exitCode} = details;
+  const snake = Object.hasOwn(details, "exit_code");
+  const camel = Object.hasOwn(details, "exitCode");
+  const wall = typeof output === "string" ? details.wall_time_seconds : undefined;
+  const timed = isFiniteNumber(wall) && wall >= 0;
+  const failed = nonblank(details.failure_message) || nonblank(details.failureMessage);
 
-  // A clipped trace can lose a conflicting ID. A launch, unlike a poll,
-  // has no requested session to disambiguate it.
-  const ids = new Set(reports.flatMap(r => [r.session_id, r.sessionId]).filter(id => id != null));
-  const launchId = !preview && ids.size === 1 ? ids.values().next().value : undefined;
-  const expected = target === "launch" ? launchId : target;
-  const belongs = (id: unknown) => id == null || isSafeInteger(id) && id >= 0 && id === expected;
+  // The receipt families are alternatives. Establish the protocol once, even
+  // when the request that will select launch or session hasn't arrived yet.
+  let launch: number | undefined, session: number | undefined;
+  if (!(snake && camel)) {
+    if (timed) {
+      if (isSafeInteger(exit_code)) launch = session = exit_code;
+    } else if (isSafeInteger(exitCode)) {
+      const chunk = details.chunkId;
+      const seconds = typeof chunk === "string" && chunk.length ? details.wallTimeSeconds : undefined;
+      if (isFiniteNumber(seconds) && seconds >= 0) launch = session = exitCode;
+      else if (status === "exited" && typeof output === "string") {
+        const {tool, durationMs} = details;
+        if (isFiniteNumber(durationMs) && durationMs >= 0) {
+          const named = tool === toolName && !isShellSessionTool(toolName);
+          if (named || tool === "exec_command") launch = exitCode;
+          if (named || tool === "write_stdin") session = exitCode;
+        }
+      }
+    }
+  }
+  const chunk = timed && isSafeInteger(session_id) && session_id > 0 && !snake && !camel &&
+    !Object.hasOwn(details, "chunkId") && !Object.hasOwn(details, "status") ? details.chunk_id : undefined;
+  return {session_id, sessionId, output, running, signal, status, state, exit_code, exitCode, failed,
+    launch, session, continuing: typeof chunk === "string" && chunk.length > 0};
+}
 
-  // Judge each call diagnostic locally. Process and output facts need agreement across reports.
-  const failed = reports.some(r => belongs(r.session_id) && belongs(r.sessionId) &&
-    (nonblank(r.failure_message) || nonblank(r.failureMessage)));
-  if (preview || ![...ids].every(belongs)) return failed ? {failed} : undefined;
-
-  const receipt: ShellOutcome = failed ? {failed} : {};
-  const outputs = reports.map(r => r.output).filter(value => value != null);
-  const output = outputs[0];
-  const agreed = typeof output === "string" && outputs.every(value => value === output);
-  const poll = target !== "launch" && agreed && !failed && !result.isError
-    ? {...receipt, outputReceived: output.length > 0} : receipt;
-
-  // One channel must independently establish an exit. The other can contradict it.
-  const codes = reports.flatMap(r => [r.exit_code, r.exitCode]).filter(code => code != null);
-  if (codes.length) {
+// The result can arrive before a session target is known. Keep only attribution
+// and receipt facts, never the output text or the delivery object.
+export function shellEvidence(result: ShellResult, toolName: string, resultError: boolean | undefined,
+  source: "direct" | "saved" | "preview" = "direct") {
+  try {
+    const channels = [result.details, result.structuredContent];
+    const supplied = [...new Set(channels.filter(isRecord))];
+    const reports = supplied.filter(r => source === "direct" || r.trace_truncated !== true).map(r => receiptFields(r, toolName));
+    if (!reports.length) return undefined;
+    const identities = new Set<number>();
+    const failures = new Set<number | undefined>();
+    let disputed = reports.length !== supplied.length || channels.includes(UNREADABLE_REPORT);
+    for (const report of reports) {
+      const ids = new Set([report.session_id, report.sessionId].filter(id => id != null));
+      const id = ids.values().next().value;
+      if (ids.size > 1 || id !== undefined && (!isSafeInteger(id) || id < 0)) { disputed = true; continue; }
+      if (id !== undefined) identities.add(id);
+      if (report.failed) failures.add(id);
+    }
+    const target = identities.values().next().value;
+    const conflict = disputed || identities.size > 1;
+    const outputs = reports.map(r => r.output).filter(value => value != null);
+    const output = outputs[0];
+    const received = source !== "preview" && typeof output === "string" && outputs.every(value => value === output) && !resultError
+      ? output.length > 0 : undefined;
+    const codes = reports.flatMap(r => [r.exit_code, r.exitCode]).filter(code => code != null);
     const exit = codes[0];
-    const protocol = target === "launch" ? "exec_command" : "write_stdin";
     const running = reports.some(r => r.running === true || [r.status, r.state].some(s => s === "running" || s === "active"));
     const signals = new Set(reports.map(r => r.signal).filter(nonblank));
-    if (!running && signals.size <= 1 && isSafeInteger(exit) && codes.every(code => code === exit) &&
-        reports.some(r => receiptExitCode(r, toolName, protocol) === exit)) return {...poll, exitCode: exit};
-  } else if (target === "launch" && !failed && !result.isError && agreed && reports.some(isContinuingLaunch) &&
+    const agreedExit = !running && signals.size <= 1 && isSafeInteger(exit) && codes.every(code => code === exit);
+    const launchExit = agreedExit && reports.some(r => r.launch === exit) ? exit : undefined;
+    const sessionExit = agreedExit && reports.some(r => r.session === exit) ? exit : undefined;
+    const continuing = !codes.length && received !== undefined && reports.some(r => r.continuing) &&
       !reports.some(r => r.running === false || nonblank(r.signal) ||
-        [r.status, r.state].some(s => nonblank(s) && s !== "running" && s !== "active"))) {
-    return {...receipt, continuing: true};
-  }
-  return poll;
+        [r.status, r.state].some(s => nonblank(s) && s !== "running" && s !== "active"));
+    return {target, conflict, failures, received, launchExit, sessionExit, continuing};
+  } catch { return undefined; }
+}
+
+type ShellEvidence = ReturnType<typeof shellEvidence>;
+
+function shellOutcome(evidence: ShellEvidence, subject: number | "launch"): ShellOutcome | undefined {
+  if (!evidence) return undefined;
+  const {conflict, failures, target, received, launchExit, sessionExit, continuing} = evidence;
+  const expected = subject === "launch" ? conflict ? undefined : target : subject;
+  const failed = failures.has(undefined) || failures.has(expected);
+  if (conflict || target !== undefined && target !== expected) return failed ? {failed} : undefined;
+  const exitCode = subject === "launch" ? launchExit : sessionExit;
+  return {...(failed ? {failed: true as const} : {}),
+    ...(exitCode !== undefined ? {exitCode} : {}),
+    ...(!failed && subject !== "launch" && received !== undefined ? {outputReceived: received} : {}),
+    ...(!failed && subject === "launch" && continuing ? {continuing: true as const} : {})};
 }
 
 export function savedShellReceipt(result: ShellResult, toolName: string, {args, reported, preview}: {
@@ -131,9 +176,9 @@ export function savedShellReceipt(result: ShellResult, toolName: string, {args, 
   reported: unknown;
   preview: boolean;
 }): ShellReceipt | undefined {
-  const source = preview ? "preview" : "saved";
+  const evidence = shellEvidence(result, toolName, result.isError, preview ? "preview" : "saved");
   if (args === undefined) {
-    const launch = shellOutcome(result, toolName, "launch", source);
+    const launch = shellOutcome(evidence, "launch");
     if (!launch) return undefined;
     if (reported === undefined) return {launch};
     if (!isRecord(reported) || !Object.hasOwn(reported, "cmd") || typeof reported.cmd !== "string") return undefined;
@@ -142,43 +187,14 @@ export function savedShellReceipt(result: ShellResult, toolName: string, {args, 
 
   // An open declaration can admit both keys. Only the historical role
   // determines whether the session number was a requested target.
-  const launch = Object.hasOwn(args, "cmd") ? shellOutcome(result, toolName, "launch", source) : undefined;
+  const launch = Object.hasOwn(args, "cmd") ? shellOutcome(evidence, "launch") : undefined;
   const key = sessionTarget(args);
   const target = key && args[key];
   if (isSafeInteger(target) && target >= 0) {
-    const session = shellOutcome(result, toolName, target, source);
+    const session = shellOutcome(evidence, target);
     if (session) return {launch, session: {...session, target}};
   }
   return launch ? {launch} : undefined;
-}
-
-function receiptExitCode(details: unknown, toolName: string, protocol: "exec_command" | "write_stdin"): number | undefined {
-  if (!isRecord(details)) return undefined;
-
-  // The inspected receipt families are alternatives, not aliases to merge.
-  if (Object.hasOwn(details, "exit_code") && Object.hasOwn(details, "exitCode")) return undefined;
-  if (typeof details.output === "string" && isFiniteNumber(details.wall_time_seconds) && details.wall_time_seconds >= 0) {
-    return isSafeInteger(details.exit_code) ? details.exit_code : undefined;
-  }
-  if (typeof details.chunkId === "string" && details.chunkId.length > 0 && isFiniteNumber(details.wallTimeSeconds) && details.wallTimeSeconds >= 0) {
-    return isSafeInteger(details.exitCode) ? details.exitCode : undefined;
-  }
-  if ((details.tool === protocol || details.tool === toolName && !isShellSessionTool(toolName)) && details.status === "exited" && typeof details.output === "string" &&
-    isFiniteNumber(details.durationMs) && details.durationMs >= 0) return isSafeInteger(details.exitCode) ? details.exitCode : undefined;
-
-  return undefined;
-}
-
-function isContinuingLaunch(details: unknown): boolean {
-  return isRecord(details) && typeof details.chunk_id === "string" && details.chunk_id.length > 0 &&
-    typeof details.output === "string" && isFiniteNumber(details.wall_time_seconds) && details.wall_time_seconds >= 0 &&
-    isSafeInteger(details.session_id) && details.session_id > 0 &&
-    !Object.hasOwn(details, "exit_code") && !Object.hasOwn(details, "exitCode") &&
-    !Object.hasOwn(details, "chunkId") && !Object.hasOwn(details, "status");
-}
-
-export function isShellSessionTool(name: string): boolean {
-  return name === "exec_command" || name === "write_stdin";
 }
 
 export function compactShell(shell: unknown): CompactShell | undefined {
@@ -188,65 +204,60 @@ export function compactShell(shell: unknown): CompactShell | undefined {
   return undefined;
 }
 
-/** Project the common request subset; unknown schemas, input channels and receipts stay opaque. */
-export function shellSessionSummary({ toolName, parameters, args: supplied, result, savedShell, isPartial, completeRequest = true, missingShell }: {
-  readonly toolName: string;
-  readonly parameters: unknown;
-  readonly args: unknown;
-  readonly result?: ShellResult | undefined;
-  readonly savedShell?: ShellReceipt | undefined;
-  readonly isPartial: boolean;
-  readonly completeRequest?: boolean;
-  readonly missingShell?: CompactShell | undefined;
-}, declaration = requestDeclaration(toolName, parameters)): ShellSessionSummary | undefined {
+type ShellInterface = Extract<NonNullable<ReturnType<typeof requestDeclaration>>, {fields: Controls}>;
+
+export function shellRequest(supplied: unknown, complete: boolean, declaration: ShellInterface) {
   try {
-    if (!declaration || !("fields" in declaration)) return undefined;
     const {kind: family, fields, schema} = declaration;
     const requiredKeys = schema.required;
     const present = isRecord(supplied);
-    const args = present ? effectiveOptions(schema, supplied) : {};
-    if (family === "session" && (!present || requiredKeys.some(key => !Object.hasOwn(args, key) || args[key] === undefined))) return undefined;
-    const target = family === "session" ? sessionTarget(args) : undefined;
-    const subject = family === "launch" ? "launch" : target && args[target];
-
-    let receipt: ShellOutcome | undefined;
-    if (!isPartial && (subject === "launch" || isSafeInteger(subject))) {
-      if (result) receipt = shellOutcome(result, toolName, subject);
-      else if (subject === "launch") {
-        if (savedShell?.launch?.matches?.(declaration) !== false) receipt = savedShell?.launch;
-      } else if (savedShell?.session?.target === subject) receipt = savedShell.session;
-    }
-    const outcome = {...(receipt?.failed ? {failed: true as const} : {}),
-      ...(receipt?.exitCode === undefined ? {} : {exitCode: receipt.exitCode})};
-
+    const args = present ? supplied : {};
     if (family === "launch") {
-      const launch = launchRequest(fields, args, requiredKeys, present && completeRequest);
+      const launch = launchRequest(fields, args, requiredKeys, present && complete);
       if (!launch) return undefined;
-      const {command} = launch;
-
       const shape = fields.get("shell");
-      const shell: unknown = Object.getOwnPropertyDescriptor(args, "shell")?.value;
+      const shell = args.shell;
       const interpreter = shape !== undefined && shape.scalar("string") && !shape.encoded;
       const compatible = interpreter && shape.accepts(shell);
-      const omitted = !("shell" in args) || shell === null && compatible;
-      const borrow = present && completeRequest && omitted && (!requiredKeys.includes("shell") || shell === null) && missingShell && (!shape ||
-        interpreter && shape.defaults.every(value => value === null) &&
-        (shape.accepts(missingShell) ||
-          shape.stringChoices?.some(choice => compactShell(choice) === missingShell && shape.accepts(choice))));
-      const commandSyntax = borrow ? missingShell : compatible ? compactShell(shell) : undefined;
-      const continuing = receipt?.continuing;
-      return { action: "Run", command, ...(commandSyntax ? { commandSyntax } : {}), ...outcome,
-        ...(continuing ? {continuing: true as const} : {}) };
+      const omitted = !Object.hasOwn(args, "shell") || shell === null && compatible;
+      const defaults = present && complete && omitted && (!requiredKeys.includes("shell") || shell === null)
+        ? (["bash", "zsh"] as const).filter(syntax => !shape ||
+          interpreter && shape.defaults.every(value => value === null) &&
+          (shape.accepts(syntax) || shape.stringChoices?.some(choice => compactShell(choice) === syntax && shape.accepts(choice))))
+        : [];
+      return {action: "Run" as const, command: launch.command, syntax: compatible ? compactShell(shell) : undefined,
+        defaults, subject: "launch" as const};
     }
-
-    if (!target || !requiredKeys.includes(target) || !fields.has(target) ||
-        !isSafeInteger(args[target]) || args[target] < 0) return undefined;
-
+    if (!present || requiredKeys.some(key => !Object.hasOwn(args, key) || args[key] === undefined)) return undefined;
+    const target = sessionTarget(args);
+    if (!target || !requiredKeys.includes(target) || !fields.has(target)) return undefined;
+    const id = args[target];
+    if (!isSafeInteger(id) || id < 0) return undefined;
     const other = target === "session_id" ? "sessionId" : "session_id";
-    const attributable = !fields.get(other)?.possible("number") && fields.get(target)!.accepts(args[target]);
-    const action = stdinAction(fields, target, args, completeRequest);
-    if (!action) return {action: "Use shell session", ...(attributable ? outcome : {})};
-    const received = action === "Check output" ? receipt?.outputReceived : undefined;
-    return received === undefined ? {action, ...outcome} : {action, ...outcome, outputReceived: received};
+    const attributable = !fields.get(other)?.possible("number") && fields.get(target)!.accepts(id);
+    const action = stdinAction(fields, target, args, complete);
+    return {action: action ?? "Use shell session", subject: action || attributable ? id : undefined} as const;
   } catch { return undefined; }
+}
+
+export function shellReport(request: ReturnType<typeof shellRequest>, evidence: ShellEvidence,
+  saved: ShellReceipt | undefined, missingShell: CompactShell | undefined): ShellSessionSummary | undefined {
+  if (!request) return undefined;
+  const {action, subject} = request;
+  const receipt = subject === undefined ? undefined : evidence ? shellOutcome(evidence, subject)
+    : subject === "launch" ? saved?.launch : saved?.session?.target === subject ? saved.session : undefined;
+  const outcome = {...(receipt?.failed ? {failed: true as const} : {}),
+    ...(receipt?.exitCode === undefined ? {} : {exitCode: receipt.exitCode})};
+  if (action === "Run") {
+    const commandSyntax = missingShell && request.defaults.includes(missingShell) ? missingShell : request.syntax;
+    return {action, command: request.command, ...(commandSyntax ? {commandSyntax} : {}), ...outcome,
+      ...(receipt?.continuing ? {continuing: true as const} : {})};
+  }
+  const received = action === "Check output" ? receipt?.outputReceived : undefined;
+  return received === undefined ? {action, ...outcome} : {action, ...outcome, outputReceived: received};
+}
+
+export function checkedReceipt(saved: ShellReceipt | undefined, declaration: ShellInterface | undefined) {
+  const matches = saved?.launch?.matches;
+  return matches && (!declaration || !matches(declaration)) ? {session: saved?.session} : saved;
 }

@@ -96,7 +96,7 @@ Style none SHALL leave every call separate. Otherwise standalone SHALL veto grou
 
 ### Requirement: Use the selected fallback grouping style
 
-Related SHALL keep the exploration and mutation families, group adjacent recognized web requests together, and group adjacent shell launches and single-row Code executions. Code scopes with separate child activity SHALL NOT join the fallback execution group. Same-operation SHALL narrow fallback groups to identical recognized operations. Rules-only SHALL leave unmatched calls separate. Rules and same-operation SHALL NOT infer an unavailable operation.
+For unmatched calls, Related SHALL use exact exploration and mutation lists first and exclude default names absent from both. For other unlisted names it SHALL group Writes and Edits as mutations, web calls together, and shell launches with single-row Code only. Same-operation SHALL also require identical known operations within a family. Rules-only SHALL leave unmatched calls separate. Rules and fallback SHALL NOT infer an operation.
 
 #### Scenario: Adjacent operations differ
 
@@ -105,7 +105,7 @@ Related SHALL keep the exploration and mutation families, group adjacent recogni
 
 #### Scenario: An exact-name rule matches unavailable operation evidence
 
-- **WHEN** a historical call has a known name but its file-operation definition is unavailable
+- **WHEN** a historical call has a familiar name but an unreadable file-operation declaration
 - **THEN** an exact-name rule can match it but an operation selector cannot infer a file operation from that name
 
 #### Scenario: Web requests across deliveries
@@ -113,29 +113,59 @@ Related SHALL keep the exploration and mutation families, group adjacent recogni
 - **WHEN** a direct web call and a promoted web call are adjacent with no grouping override
 - **THEN** Related and Same-operation can group them together without including unrelated file searches
 
+#### Scenario: The name list and the operation disagree
+
+- **WHEN** two eligible adjacent Edits are named `read` and `edit` with the default lists and no explicit rule
+- **THEN** the first belongs to exploration and the second to mutation, so neither Related nor Same-operation joins them; both still count and display as edits
+- **AND** an explicit Edit rule can join them before either fallback applies, unless grouping is disabled or a standalone exclusion applies
+
+#### Scenario: An unlisted custom edit and an excluded built-in
+
+- **WHEN** a recognized custom Edit is absent from all lists and the built-in `edit` has been removed from both grouping families
+- **THEN** only the custom Edit qualifies for automatic mutation grouping; an explicit rule can still match either call unless excluded by standalone
+
 ### Requirement: Recognize operations without inferring effects
 
-Recognized Read, Write and Edit operations SHALL use applicable tool definitions; Patch SHALL use supported patch requests. File-change SHALL match Write, Edit or Patch; search SHALL cover content and path search. Commands SHALL NOT be inspected for file changes. Selection or success SHALL NOT establish applied file changes.
+Recognized Read, Write and Edit operations SHALL follow the tool summary rules. An edit submitted as a patch SHALL be the same operation as any other edit. File-change SHALL match Write or Edit; search SHALL cover content and path search. Commands SHALL NOT be inspected for file changes. Selection or success SHALL NOT establish applied file changes.
 
 #### Scenario: A shell call modifies a file
 
 - **WHEN** a Bash command might change a file
 - **THEN** it can match a Bash name rule but does not qualify for file-change based on its command text
 
+#### Scenario: Adjacent edits have different amounts of detail
+
+- **WHEN** an ordinary `edit` and two calls identified as edits through their `apply_patch` definitions are adjacent under default lists with no overrides, and only one of the latter has a complete request
+- **THEN** Related and Same operation each form one group of three edits, as does a matching edit or file-change rule
+- **AND** completing or withdrawing the optional details changes only the claims those details support
+
 ### Requirement: Summarize actual members of configured groups
 
-Call headings SHALL count activities by kind. Activity SHALL join clauses by first occurrence and prefer known targets to call counts. Each clause SHALL be progressive for any queued or running call, past if all have confirmed non-cancelled endings, and neutral otherwise. Both formats SHALL count unclassified calls last and retain a failure tally when it fits. Edit and Patch SHALL share wording without mixing requested and applied measurements.
+Call SHALL count by kind. Activity SHALL order clauses by first occurrence and prefer common targets to counts. Use progressive tense for any queued or running call, past for all confirmed non-cancelled endings, otherwise neutral. Both SHALL count unclassified calls last and retain a failure tally when it fits. Count all edits. A change count SHALL use the applied sum and label any partial coverage. Only if none was measured may it show a complete sum labeled requested.
+
+#### Scenario: Display membership and activity counts
+
+- **WHEN** either caption format summarizes a group
+- **THEN** membership, order, previews and controls follow display items, but failures, targets and measurements count each verified call once per group
+- **AND** matching IDs, payloads or captions alone do not merge calls. A Flat group does not count replaced Code parents alongside their promoted children
+
+#### Scenario: Two copies and a retry
+
+- **WHEN** two adjacent cards show one verified two-line Read
+- **THEN** both remain available with independent disclosure controls, but the group counts one Read and two lines, or one failure if that call fails
+- **AND** a second two-line Read of the same path brings the group to two reads and four lines, even if it reused the ID
+- **AND** a copy in another group contributes to that group independently
 
 #### Scenario: Group different file tools and shell calls
 
-- **WHEN** a Write and a Patch form one group and two shell commands form another
-- **THEN** Call can show "1 write, 1 edit call" and "2 commands"; Activity can show "Wrote notes.md · Edited (1 call)" and "Ran 2 commands" for completed calls with the applicable target evidence
+- **WHEN** a Write targeting `notes.md` and an Edit with no known target form one group and two shell commands form another
+- **THEN** Call can show "1 write, 1 edit call" and "2 commands"; Activity can show "Wrote notes.md · Edited (1 call)" and "Ran 2 commands" for completed calls without a continuing session
 - **AND** this does not claim the file operations touched two different files or that the shell processes exited successfully
 - **AND** Activity uses Started for confirmed continuing shell launches
 
 #### Scenario: A rule groups different known operations
 
-- **WHEN** reads of two different files have finished and a search for TODO is running
+- **WHEN** two Reads of distinct comparable paths have succeeded and a search for TODO is running
 - **THEN** Activity can show `Read 2 files · Searching "TODO"` and may include a measurement belonging only to the reads
 - **AND** Call can show "2 reads, 1 search" without attaching an unscoped measurement to the group
 
@@ -161,6 +191,48 @@ Call headings SHALL count activities by kind. Activity SHALL join clauses by fir
 - **WHEN** an Activity group has too little space for all its targets and measurements
 - **THEN** it leaves out measurements before shortening or omitting targets and preserves as much of the action wording as fits
 - **AND** if it cannot show all action clauses, it marks the omission when space permits
+
+#### Scenario: File counts during progress and after completion
+
+- **WHEN** two calls of one kind target different comparable files, one succeeds and the other is confirmed running
+- **THEN** Activity can show `Reading 2 files`, `Editing 2 files` or `Writing 2 files` for that kind even without measurements
+- **AND** past-tense file counts require both calls to succeed; if one fails the heading counts calls and reports the failure instead
+- **AND** a call with neither a confirmed outcome nor current queue or progress evidence does not qualify as active
+
+#### Scenario: A common edit target does not require a change count
+
+- **WHEN** two successful edits each request a single target, the paths compare equal and neither call has a usable result diff
+- **THEN** Activity names the common target when it fits and Call can retain that name with the edit count in an edit-only group
+- **AND** losing success confirmation for one edit removes its success mark and prevents a distinct file count, without changing the requested name
+- **AND** if one request loses its target, the other still names that path individually but the heading can no longer claim a common target
+
+#### Scenario: Edit calls, requested targets and distinct paths have different counts
+
+- **WHEN** two successful edits have complete target lists `[a, b]` and `[a, c]` under the same known base, where the three path names are distinct
+- **THEN** there are two calls, four requested entries and three distinct targeted files; Activity can say `Edited 3 files` even without a measured delta
+- **AND** the same paths and outcomes give the same file count however the edits were submitted; the count does not assert verified filesystem effects
+- **AND** if one edit fails or a necessary base is missing, the heading can still count two calls and four requested targets but cannot state a distinct file count
+- **AND** withdrawing a target list loses the exact entry count too, not the edit count
+
+#### Scenario: A move has two paths but one requested target
+
+- **WHEN** one edit requests a move from `a` to `b` and a second requests an update to `b`
+- **THEN** the heading can count two edits and two requested targets, not a common target or a distinct file count
+- **AND** a clause with just the move can name `a → b`
+
+#### Scenario: Requested and applied changes in the same group
+
+- **WHEN** a clause has two edits, one with only an applied `+2 -1` and one with only a requested `+5 -2`
+- **THEN** at sufficient width the edit clause reports `partial 1/2: +2 -1`, never `+7 -3`; the members retain their own measurements
+- **AND** adding a requested `+1 -1` to the first edit completes the requested sum without displacing the applied subtotal
+- **AND** withdrawing the applied measurement then changes the count to `requested +6 -3`; if either request measurement is also lost, no delta remains in the heading
+
+#### Scenario: An unmeasured edit contributes no zero
+
+- **WHEN** one of two edits has a measured applied `+2 -1` and the other has neither a requested nor an applied delta
+- **THEN** the clause can show `partial 1/2: +2 -1` regardless of submission format
+- **AND** a measured `+0 -0` for the other edit completes the applied total without changing its numeric value; at sufficient width the clause shows `+2 -1` without `partial`
+- **AND** with no measured results and only one known request delta the clause has no change total
 
 ### Requirement: Apply user wording independently of grouping
 
@@ -276,8 +348,14 @@ Pi Transcript UI SHALL fold a supported, visibly mounted ordinary notice to an u
 
 #### Scenario: Pi cannot supply a supported notice presentation
 
-- **WHEN** the source binding, folded line or native body cannot be established, or Pi does not mount any row
+- **WHEN** Pi mounts no row, neither a supported heading nor a folded line is available, or the source binding, disclosure state or native body cannot be established
 - **THEN** the extension does not add a folded replacement
+
+#### Scenario: The producer repaints a folded line
+
+- **WHEN** a supported folded card's selected heading changes text or color without the renderer opening it
+- **THEN** the current title stays on one unboxed line at the same spacing
+- **AND** a one-line body that the renderer actually opens still uses its native layout
 
 ### Requirement: Open an ordinary notice to its native body
 
@@ -760,3 +838,150 @@ A recognized shell completion notice SHALL use the same received or empty output
 
 - **WHEN** a notice reports new output from one session and an unsuccessful exit for another
 - **THEN** the folded receipt reports two sessions and one failure without adding a poll
+
+### Requirement: Use the same transcript facts across views and actions
+
+Transcript UI SHALL make the same decisions and transitions from equal normalized facts and inputs, including during recovery. Distinguish presence, value and fitness for each use. Missing facts affect only dependent decisions. Pi updates, invalidations and session changes SHALL refresh affected cards and groups. Process changes reported during paint on the next draw, without an exit scan. Unreported changes are unsupported; the next relevant update or reload brings the display back in sync.
+
+#### Scenario: A request has more than one source
+
+- **WHEN** a request position appears in an attempt, whether or not the tool runs
+- **THEN** a live delivery and its record identify one call only with a verified link. A display cannot borrow a request, result or failure by ID
+- **AND** one-time evidence retains the facts needed within its lifetime, including for calls in folded groups
+- **AND** omission from an update, confirmed absence, unavailable evidence and a confirmed value (including zero) remain distinct
+
+#### Scenario: A new arrangement differs from the last draw
+
+- **WHEN** arranging the transcript would change the displayed targets or their groups
+- **THEN** disclosure and navigation choices follow verified display continuity, not call IDs. Committing the arrangement does not replace the last painted controls
+- **AND** an interrupted publication cannot undo a real delivery, withdrawal or user choice
+
+#### Scenario: A session or card changes through Pi
+
+- **WHEN** Pi appends a record, changes branches, compacts or reloads the session, or reports a card update or invalidation
+- **THEN** all affected readers follow the current session and card state, even if Pi reused the object
+- **AND** an update to one display also refreshes the other displays of that call. An unmounted record can affect an earlier call, including a late reply or a competing claim
+- **AND** the selected control must still belong to the displayed call. Changing a fold, including with Ctrl+O, does not itself report new content
+
+#### Scenario: The mounted transcript changes
+
+- **WHEN** Pi adds, removes or replaces a row, rebuilds the chat, or changes the identity or length of a list holding transcript rows
+- **THEN** the next successful layout reflects the complete order, including offscreen rows. An insertion before a streaming reply need not pass through the usual append hook
+- **AND** moving a window across a row does not retire that row or transfer its controls
+
+#### Scenario: A copy is updated during a shared read
+
+- **WHEN** Pi reports a change to one display after another display has started reading the same call
+- **THEN** neither display can reuse the earlier answer as confirmation of that update. The next successful read reflects the change, even if a height check intervenes
+- **AND** a shared call ID can trigger a refresh but cannot transfer execution evidence or disclosure choices between displays
+
+#### Scenario: Pi measures the transcript after an update
+
+- **WHEN** Pi reports a change and asks for the height of the transcript before drawing it
+- **THEN** Transcript UI applies the pending change once and measures the same rows and groups the next draw will use, given the same width and no further changes
+- **AND** measuring does not change disclosure, grouping or selection. Updates reported during measurement take effect on the next draw
+
+#### Scenario: One command text has different uses
+
+- **WHEN** only a provisional first line is available for a live, identified launch
+- **THEN** it can appear in that call's preview but cannot establish a shared target, an omitted option or a saved command
+- **AND** confirmation of an empty command displaces the preview without removing the launch from its group
+
+#### Scenario: A branch switch changes the active declarations
+
+- **WHEN** the new branch includes an earlier declaration but not the later update that replaced it on the previous branch
+- **THEN** the earlier declaration governs subsequent calls on the new branch without reinterpreting its original record or consulting today's registry
+
+#### Scenario: A captured request has nested values
+
+- **WHEN** the host changes a nested value on a detached dispatch or display copy, leaving the accepted request and active record unchanged
+- **THEN** it cannot change that occurrence's meaning, just as replacing the whole copy cannot
+- **AND** when Pi reports an update to an object shared with the active record, readers use the current value from that record
+
+#### Scenario: Two cards show one recorded call
+
+- **WHEN** two cards show the same recorded call and either receives an argument or result update on a shared object, even before its first draw
+- **THEN** the next display and menu use the current contribution for both cards and count it once in their group
+- **AND** abandoning a read does not consume a pending refresh
+
+#### Scenario: A new record affects an earlier call
+
+- **WHEN** a later message handler replaces a result before Pi appends it
+- **THEN** the saved result takes precedence over the provisional delivery
+- **AND** an append that makes a Code match ambiguous withdraws its authority even if the competing record has no mounted card
+
+#### Scenario: A late replacement reaches storage after Pi updated the ordinary card
+
+- **WHEN** a `message_end` handler replaces a tool result after the ordinary card received the execution result
+- **THEN** summaries and totals use the linked saved result, while Pi retains control of the expanded body
+- **AND** Transcript UI does not inject the replacement into that card. The body may still show the earlier result until Pi rebuilds the chat. Code parent settlement follows its own rules
+
+#### Scenario: A live edit loses its target
+
+- **WHEN** Pi reports a change to a live edit's target, the transcript is read, and Pi then reports removal of the target before the next read
+- **THEN** the edit and its views show the new target on the first read and no target on the second
+- **AND** the call still counts as an edit if its declaration establishes the operation
+
+#### Scenario: An update says nothing about the request
+
+- **WHEN** a call with a verified target receives a result update that omits request details
+- **THEN** the normalized target remains available to the row, its group and subsequent updates
+- **AND** replacing the authoritative request with one that lacks a target clears that target everywhere
+
+#### Scenario: A call changes between observations
+
+- **WHEN** Pi updates a live card and the middle call in a run no longer qualifies for grouping
+- **THEN** the next navigation or display uses the same membership for the row, group caption, preview and controls, even if the previous group was folded
+
+#### Scenario: A hidden Code child or its parent changes
+
+- **WHEN** a live child changes while hidden, Pi reports a change to its completed parent or a new record makes the parent ineligible for a separate presentation before the next draw
+- **THEN** the next read of a label, slot, group or action reflects the same updated calls and presentation options
+- **AND** opening a detail or recovering from a failed renderer does not restore a withdrawn request, output or control
+
+#### Scenario: A reply changes from tool-only to visible content
+
+- **WHEN** Pi updates a completed reply that bridged two tool calls to show prose and a thinking block
+- **THEN** the reply separates the calls, and spacing, measurement and thinking controls use the same block order
+- **AND** a measurement alone does not replace the displayed click targets
+
+#### Scenario: Groups merge and split outside the window
+
+- **WHEN** prose separates an open group and a folded group with the same grouping key, Pi updates the reply to contain only tool calls for one draw and restores the prose for the next
+- **THEN** the merged group inherits the open state and both resulting groups are open, whether those groups were on screen or not
+- **AND** revealing the second group offers a close action; a press on its former header cannot act on the new one
+
+#### Scenario: A renderer changes another member during a draw
+
+- **WHEN** three Reads each contribute one line and, on the draw for a new result, rendering the first body adds a line to the last result and invalidates that card after the heading was drawn
+- **THEN** the next draw shows four lines in total and two for the last Read without regrouping or requiring user input
+
+#### Scenario: Pi combines a correction with new work
+
+- **WHEN** Pi delivers another Read while a correction is pending, and rendering the new body in the combined draw reports another change to a total
+- **THEN** the first total is corrected in the combined draw and the second is corrected without further input
+- **AND** a height check between the request and the draw does not cancel the redraw
+
+#### Scenario: A renderer changes the result on every draw
+
+- **WHEN** rendering the correction changes and invalidates a result again with no new user command or independent update from Pi
+- **THEN** Transcript UI does not request another correction for that renderer’s own feedback or a request to draw
+- **AND** withdrawn controls stop working immediately and the next independent read uses the latest facts
+
+#### Scenario: A bulk command loses a target
+
+- **WHEN** handling one output during bulk expansion retires a later output X and Y takes its place
+- **THEN** Transcript UI does not forward X’s command to Y or repeat the first delivery
+- **AND** if Pi directly assigns expansion to Y during its traversal, Y receives that assignment once
+
+#### Scenario: The display and current disclosure differ
+
+- **WHEN** a previously painted Transcript UI header control is clicked after the same owner's state has changed
+- **THEN** the requested state is the opposite of the displayed state, and no replacement control inherits the click
+
+#### Scenario: Ordinary notices and checkpoints
+
+- **WHEN** an ordinary notice or a compaction checkpoint separates tool calls
+- **THEN** each uses its own folded title, follows notice spacing and stays outside tool counts and navigation
+- **AND** changing the current route can update a checkpoint warning without opening the notice or altering its details
+- **AND** after switching to an incompatible route, an active provider-native checkpoint with no portable summary warns while an otherwise identical checkpoint with a portable summary does not; title roles and links stay the same

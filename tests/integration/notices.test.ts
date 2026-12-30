@@ -404,7 +404,7 @@ function clickableNotice(title: string, body: string, open: boolean) {
   const box = new Box(1, 1, line => "\x1b[45m" + line + "\x1b[49m");
   const update = () => {
     box.clear();
-    box.addChild(new TruncatedText(open ? body : title));
+    box.addChild(open ? new Text(body, 0, 0) : new TruncatedText(title));
   };
   update();
   return new MouseRegion(box, event => {
@@ -555,4 +555,104 @@ it.each(["click", "bulk"] as const)("keeps the original folded card when %s expa
     await f.owner.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
     expect(f.render()).not.toContain("NATIVE FOLDED FALLBACK");
   }
+});
+
+it.each(["title", "body", "unknown"] as const)("uses the mounted %s after the same handled click and repaint", async role => {
+  const type = "changing-notice";
+  const actions: string[] = [];
+  const f = await compactionFixture({rejectToolAttachment: true, beforeProduct: [api => {
+    api.registerEntryRenderer(type, (_entry, {expanded}) => {
+      actions.push(expanded ? "open" : "fold");
+      const box = new Box(1, 1, line => "\x1b[45m" + line + "\x1b[49m");
+      box.addChild(new TruncatedText("A"));
+      return new MouseRegion(box, event => {
+        if (event.type !== "click") return;
+        actions.push("click");
+        box.clear();
+        const next = "\x1b[34mB\x1b[39m";
+        if (role === "title") box.addChild(new TruncatedText(next));
+        if (role === "body") box.addChild(new Text(next, 0, 0));
+        if (role === "unknown") {
+          const opaque = new TruncatedText(next);
+          opaque.render = opaque.render.bind(opaque);
+          box.addChild(opaque);
+        }
+        return {handled: true};
+      });
+    });
+  }]});
+  f.manager.appendCustomEntry(type, {});
+  f.draw();
+  const chat = f.mode.chatContainer;
+  expect(f.lines().map(line => line.trim())).toEqual(["", "A"]);
+  expect(clickLine(chat, f.lines(), "A")?.handled).toBe(true);
+  const rows = chat.render(100);
+  expect(rows.map(line => stripTerminalSequences(line).trim())).toEqual(role === "title" ? ["", "B"] : ["", "", "B", ""]);
+  expect(rows.join("\n")).toContain("\x1b[34mB");
+  expect(rows.some(line => line.includes("\x1b[45m"))).toBe(role !== "title");
+  expect(actions).toEqual(["fold", "click"]);
+  expect(clickLine(chat, f.lines(), "B")?.handled).toBe(true);
+  expect(actions).toEqual(["fold", "click", "click"]);
+});
+
+it("refreshes a selected entry heading and falls back to the current folded caption on deletion", async () => {
+  const f = await compactionFixture({rejectToolAttachment: true, beforeProduct: [api => {
+    api.registerEntryRenderer(bindingType, () => clickableNotice("Renderer hint", "Body", false));
+  }]});
+  const data: Partial<typeof bindingStatus> = {...bindingStatus};
+  f.manager.appendCustomEntry(bindingType, data);
+  f.draw();
+  expect(f.lines()).toEqual(["", "▸ VM bindings unavailable"]);
+  data.title = "Updated";
+  expect(f.lines()).toEqual(["", "▸ Updated"]);
+  delete data.title;
+  expect(f.lines().map(line => line.trim())).toEqual(["", "Renderer hint"]);
+});
+
+it("refreshes a recorded shell delivery without retaining a superseded heading or status", async () => {
+  const f = await compactionFixture({beforeProduct: [api => {
+    api.registerMessageRenderer(shellType, () => clickableNotice("Renderer hint", "Body", false));
+  }]});
+  const id = f.manager.appendCustomMessageEntry(shellType, shellContent, true, {completionBatchId: "update"});
+  const entry = f.manager.getEntry(id);
+  if (entry?.type !== "custom_message") throw new Error("Missing shell delivery");
+  const mode = f.mode as unknown as {addMessageToChat(message: object, options?: {messageId?: string}): void};
+  const mount = vi.spyOn(mode, "addMessageToChat");
+  f.draw();
+  const [message, options] = mount.mock.calls[0]!;
+  mount.mockRestore();
+  // Older Pi versions bind the card directly to a message and supply no ID.
+  const source = options?.messageId === undefined ? message : entry;
+  expect(f.render()).toContain("Received output · 3 sessions — 1 failed, 1 unknown");
+  Reflect.set(source, "content", 'Background shell completion:\n[{"session_id":1,"command":"true","output":"","exit_code":0}]');
+  expect(f.lines()).toEqual(["", "▸ No new output · 1 session"]);
+  Reflect.deleteProperty(source, "content");
+  expect(f.lines().map(line => line.trim())).toEqual(["", "Renderer hint"]);
+  Reflect.set(source, "content", shellContent);
+  expect(f.render()).toContain("Received output · 3 sessions — 1 failed, 1 unknown");
+  if (options?.messageId !== undefined) {
+    const read = f.manager.getEntry.bind(f.manager);
+    const missing = vi.spyOn(f.manager, "getEntry").mockImplementation(key => key === id ? undefined : read(key));
+    try { expect(f.lines().map(line => line.trim())).toEqual(["", "", "Renderer hint", ""]); }
+    finally { missing.mockRestore(); }
+  }
+});
+
+it("keeps ordinary notices and checkpoints out of tool navigation when open", async () => {
+  const f = await compactionFixture({beforeProduct: [nativeRenderers([], () => {})]});
+  f.checkpoint();
+  f.manager.appendCustomEntry(bindingType, bindingStatus);
+  f.manager.appendCustomMessageEntry(shellType, shellContent, true, {completionBatchId: "navigation"});
+  f.draw();
+  f.mode.setToolsExpanded(true);
+  expect(f.render().match(/Original checkpoint summary|RENDERER INVENTORY|NATIVE SHELL BODY/g)).toHaveLength(3);
+  const runner = f.owner.session.extensionRunner, ctx = runner.createCommandContext();
+  const open = runner.getCommand("transcript-ui")!.handler("tools", ctx);
+  const navigator = await vi.waitFor(() => {
+    const component = f.mode.ui.getFocusedComponent();
+    expect(component?.render(100).map(stripTerminalSequences).join("\n")).toContain("No tool rows");
+    return component!;
+  });
+  navigator.handleInput?.("\x1b");
+  await open;
 });

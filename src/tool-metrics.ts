@@ -1,8 +1,7 @@
-import type { FileCapabilities, OperationKind } from "./classify.ts";
+import type { KnownToolOperation } from "./classify.ts";
 import { isRecord } from "./intent.ts";
-import { editDeltaFor, type EditDelta } from "./edit-delta.ts";
-import { writtenLineCount } from "./file-mutation.ts";
-import { measureReadBody, observeReadBody, type ReadBodyCount, type ReadBodyEvidence } from "./read-body.ts";
+import type { EditDelta } from "./edit-delta.ts";
+import type { ReadBodyCount } from "./read-body.ts";
 
 export type Measurement<T> =
   | Readonly<{ kind: "not-applicable" }>
@@ -11,49 +10,73 @@ export type Measurement<T> =
 
 export interface SummaryMetrics {
   readonly read: Measurement<ReadBodyCount>;
-  readonly written: Measurement<number>;
-  readonly patch: Measurement<EditDelta>;
+  readonly submitted: Measurement<number>;
+  readonly applied: Measurement<EditDelta>;
 }
 
 export type ReturnedOutput = Readonly<{ kind: "text"; lines: number }> | Readonly<{ kind: "image" }> | Readonly<{ kind: "unavailable" }>;
 export const UNAVAILABLE_OUTPUT: ReturnedOutput = Object.freeze({kind: "unavailable"});
-const imageOutput: ReturnedOutput = Object.freeze({kind: "image"});
+const IMAGE_OUTPUT: ReturnedOutput = Object.freeze({kind: "image"});
 
-export function countTextLines(text: string): number {
-  if (text === "") return 0;
-  let lines = 1;
-  for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) lines++;
+export function countTextLines(blocks: readonly string[]): number {
+  if (blocks.length === 1 && blocks[0] === "") return 0;
+  let lines = blocks.length;
+  for (const text of blocks) {
+    for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) lines++;
+  }
   return lines;
 }
 
-/** Preserve the first-block count for text-only output. A caption cannot measure an image body. */
-export function returnedOutput(content: unknown, countText?: (text: string) => number): ReturnedOutput {
+export const UNREADABLE_REPORT = Symbol("unreadable result metadata");
+export type BodyPresence = "absent" | "present" | "unknown";
+
+// Body text stays at ingress. Most summaries only need presence and media.
+class Body {
+  constructor(readonly presence: BodyPresence, readonly image = false, readonly texts?: readonly string[]) {}
+}
+const absent = new Body("absent");
+const unknown = new Body("unknown");
+const opaque = new Body("present");
+const image = new Body("present", true);
+
+export function observeBody(result: {readonly content?: unknown} | undefined, needText = true): Body {
+  let blocks;
   try {
-    if (!Array.isArray(content)) return UNAVAILABLE_OUTPUT;
-    let first: string | undefined, textOnly = true, hasText = false;
-    for (const block of content) {
-      if (isRecord(block) && block.type === "image" && typeof block.data === "string" &&
-          typeof block.mimeType === "string") return imageOutput;
-      if (!countText) continue;
-      if (!isRecord(block) || block.type !== "text" || typeof block.text !== "string") textOnly = false;
-      else {
-        first ??= block.text;
-        hasText ||= block.text !== "";
-      }
+    blocks = result?.content;
+    if (blocks === undefined) return absent;
+    if (!Array.isArray(blocks)) return unknown;
+  } catch { return unknown; }
+
+  let texts: string[] | undefined = needText ? [] : undefined;
+  try {
+    const size = blocks.length;
+    for (let index = 0; index < size; index++) {
+      try {
+        const block = blocks[index];
+        const type = isRecord(block) ? block.type : undefined;
+        if (type === "image" && typeof block.data === "string" && typeof block.mimeType === "string") return image;
+        if (!texts) continue;
+        const value = type === "text" ? block.text : undefined;
+        if (typeof value === "string") texts.push(value);
+        else texts = undefined;
+      } catch { texts = undefined; }
     }
-    if (!countText || !textOnly || first === undefined || (first === "" && hasText)) return UNAVAILABLE_OUTPUT;
-    return {kind: "text", lines: countText(first)};
-  } catch {
-    return UNAVAILABLE_OUTPUT;
-  }
+    if (texts?.length) return new Body("present", false, texts);
+  } catch { /* The list itself was observed. */ }
+  return opaque;
+}
+
+export function returnedOutput(body: Body, countText?: typeof countTextLines): ReturnedOutput {
+  if (body.image) return IMAGE_OUTPUT;
+  return countText && body.texts ? {kind: "text", lines: countText(body.texts)} : UNAVAILABLE_OUTPUT;
 }
 
 const notApplicable = Object.freeze({ kind: "not-applicable" } as const);
 const unavailable = Object.freeze({ kind: "unavailable" } as const);
 export const NO_SUMMARY_METRICS: SummaryMetrics = Object.freeze({
   read: notApplicable,
-  written: notApplicable,
-  patch: notApplicable,
+  submitted: notApplicable,
+  applied: notApplicable,
 });
 
 function measured<T>(applicable: boolean, value: T | undefined): Measurement<T> {
@@ -61,24 +84,12 @@ function measured<T>(applicable: boolean, value: T | undefined): Measurement<T> 
   return value === undefined ? unavailable : { kind: "known", value };
 }
 
-interface MetricInput {
-  readonly operation: OperationKind | "code";
-  readonly capabilities: FileCapabilities;
-  readonly args: unknown;
-  readonly result: unknown;
-  readonly isPartial: boolean;
-}
-
-/** Derive current evidence, never a cached copy of the native tool's lifecycle. */
-export function summaryMetrics(input: MetricInput, observedRead?: { readonly body: ReadBodyEvidence | undefined }): SummaryMetrics {
-  const { operation, capabilities, args, result, isPartial } = input;
-  const readApplicable = operation === "read";
-  const writeApplicable = capabilities.mutation?.shape === "content";
-
+export function summaryMetrics(operation: KnownToolOperation | undefined, read: ReadBodyCount | undefined,
+  submitted: number | undefined, applied: EditDelta | undefined): SummaryMetrics {
+  if (operation !== "read" && operation !== "edit" && operation !== "write") return NO_SUMMARY_METRICS;
   return {
-    read: measured(readApplicable, readApplicable
-      ? measureReadBody(observedRead ? observedRead.body : observeReadBody(capabilities.read, args, result, isPartial)) : undefined),
-    written: measured(writeApplicable, writeApplicable ? writtenLineCount(capabilities.mutation, args, result, isPartial) : undefined),
-    patch: measured(capabilities.mutation !== undefined, editDeltaFor(capabilities.mutation, result, isPartial)),
+    read: measured(operation === "read", read),
+    submitted: measured(operation === "write", submitted),
+    applied: measured(operation === "edit" || operation === "write", applied),
   };
 }

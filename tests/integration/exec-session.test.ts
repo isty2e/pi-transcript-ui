@@ -1,3 +1,4 @@
+import { withPurpose } from "../fixtures/purpose.js";
 import { expect, it, vi } from "vitest";
 import { Container, Text, compositeTuiLine, stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { initTheme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -33,7 +34,7 @@ it.each(["exec_command", "write_stdin"] as const)("keeps the original %s receipt
 
   const dispose = attachTranscriptPresentation(root, {getTheme: () => theme, requestRender: vi.fn()});
   try {
-    expect(stripTerminalSequences(chat.render(120).join("\n")).trim()).toBe(`▸ ${name}`);
+    expect(stripTerminalSequences(chat.render(120).join("\n")).trim()).toBe(name === "exec_command" ? "▸ Ran pwd" : "▸ Sent input");
     tool.setExpanded(true);
     expect(chat.render(120).slice(-original.length)).toEqual(original);
   } finally { dispose(); }
@@ -139,7 +140,7 @@ it.each(["exec_command", "write_stdin"] as const)("keeps a spaced purpose summar
     tool.setExpanded(true);
     const native = tool.render(120);
     chat.addChild(new Text("Previous message", 0, 0)); chat.addChild(tool);
-    const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), resolveIntent: () => "Run the test suite" });
+    const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), ...withPurpose("Run the test suite") });
     try {
       const lines = chat.render(120);
       expect(stripTerminalSequences(lines[0]!).trimEnd()).toBe("Previous message");
@@ -207,7 +208,7 @@ it.each(["dark", "light"])("keeps the summary, complete Native body and folding 
       const render = tool.render;
       const { root, chat } = nativeTranscript(); chat.addChild(tool);
       const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(),
-        ...(phase === "intent" ? { resolveIntent: () => "Checking tests" } : {}) });
+        ...(phase === "intent" ? { ...withPurpose("Checking tests") } : {}) });
       const active = phase === "pending" || phase === "partial";
       const label = name === "exec_command" ? `${active ? "Running" : "Ran"} npm test`
         : active ? "Sending input" : "Sent input";
@@ -300,9 +301,9 @@ it.each(["bash", "zsh"])("rechecks explicit %s preview evidence and Raw selectio
   const native = new Map(widths.map(width => [width, tool.render(width)]));
   tool.setExpanded(false); chat.addChild(tool);
   const limits = { commandPreview: "compact" as "compact" | "raw" };
-  let purpose: string | undefined;
+  const purpose = {text: undefined as string | undefined};
   const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender: vi.fn(), displayLimits: limits,
-    missingShell: "zsh", resolveIntent: () => purpose });
+    missingShell: "zsh", ...withPurpose(purpose) });
   try {
     const header = () => stripTerminalSequences(tool.render(72).join("\n"));
     expect(header()).toMatch(/&&.*\|\|.*\|/);
@@ -315,10 +316,10 @@ it.each(["bash", "zsh"])("rechecks explicit %s preview evidence and Raw selectio
       expect(visibleWidth(rows[1]!)).toBeLessThanOrEqual(width);
     }
     tool.setExpanded(false);
-    purpose = "Check build"; tool.updateDisplay();
+    purpose.text = "Check build"; tool.updateDisplay();
     expect(header()).toMatch(/&&.*\|\|.*\|/);
     expect(header()).toContain("— Check build");
-    purpose = undefined; tool.updateDisplay();
+    purpose.text = undefined; tool.updateDisplay();
 
     args.shell = "/bin/zsh";
     args.cmd = "npm test\nrepeat 2 printf HIDDEN\nprintf AFTER";

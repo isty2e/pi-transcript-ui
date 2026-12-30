@@ -39,19 +39,19 @@ it("uses only observed nested calls and final parent time, not source prediction
 
     const receipt = result([call("read", "running"), call("read")]);
     component.updateResult(receipt, true);
-    expect(text(chat)).toBe("\n▸ Running code · 2 recorded calls so far…");
+    expect(text(chat)).toBe("\n▸ Running code · 2 reads so far…");
     expect(text(chat)).not.toContain("1.2s");
     receipt.details.calls[0]!.status = "error";
     component.updateResult(receipt, true);
-    expect(text(chat)).toContain("2 recorded calls so far — 1 child failed");
+    expect(text(chat)).toContain("2 reads so far — 1 child failed");
     component.updateResult(receipt);
-    expect(text(chat)).toBe("\n▸ Ran code · 2 recorded calls — 1 child failed (1.2s)");
+    expect(text(chat)).toBe("\n▸ Ran code · 2 reads — 1 child failed (1.2s)");
     expect(component.result?.isError).toBe(false);
     expect(text(chat)).not.toContain("— error");
     expect(text(chat)).not.toContain("99.0s");
 
     component.updateResult({ ...receipt, isError: true });
-    expect(text(chat)).toBe("\n▸ Ran code · 2 recorded calls — 1 child failed (1.2s)");
+    expect(text(chat)).toBe("\n▸ Ran code · 2 reads — 1 child failed (1.2s)");
   } finally { dispose(); }
 });
 
@@ -78,7 +78,7 @@ it("preserves empty, cancelled and running records without converting nested sta
     component.updateResult(result([], false, 0));
     expect(text(chat)).toBe("\n▸ Ran code · no tool calls (0.0s)");
     component.updateResult(result([call("models.classify", "cancelled"), call("bash", "running")], false, NaN));
-    expect(text(chat)).toBe("\n▸ Ran code · 2 recorded calls");
+    expect(text(chat)).toBe("\n▸ Ran code · 1 command, 1 other recorded call");
   } finally { dispose(); }
 });
 
@@ -100,10 +100,10 @@ it.each(["dark", "light"])("keeps the native body, identities, optional intent a
   const definition = component.toolDefinition as ToolDefinition;
   chat.addChild(component);
   const dispose = attachTranscriptPresentation(root, {
-    getTheme: () => theme, requestRender: vi.fn(), resolveIntent: id => id === "code" ? "실제 호출 확인" : undefined,
+    getTheme: () => theme, requestRender: vi.fn(),
   });
   try {
-    expect(text(chat)).toContain("Ran code · 1 read, 1 command, 2 other recorded calls (1.2s) — 실제 호출 확인");
+    expect(text(chat)).toContain("Ran code · 2 reads, 1 command, 1 other recorded call (1.2s)");
     expect(text(chat)).not.toContain("not_observed");
     for (const width of widths) {
       const rows = component.render(width);
@@ -138,7 +138,7 @@ it("counts native parents under explicit grouping without adding nested calls or
     const navigation = new ToolNavigation(dispose.targets);
     navigation.act("right");
     expect(dispose.targets()).toHaveLength(3);
-    expect(text(chat).match(/Ran code · 2 recorded calls/g)).toHaveLength(2);
+    expect(text(chat).match(/Ran code · 2 reads/g)).toHaveLength(2);
     expect(text(chat)).not.toContain("files");
   } finally { dispose(); }
 });
@@ -153,18 +153,18 @@ it("re-reads current facts after removal, clear and re-attachment, without stale
   const dispose = attachTranscriptPresentation(root, options);
   const staleUpdate = component.updateDisplay;
   component.updateResult(result([call("read")]));
-  expect(text(chat)).toContain("1 recorded call (1.2s)");
+  expect(text(chat)).toContain("1 read (1.2s)");
   chat.removeChild(component);
   expect(component.render).toBe(originalRender);
   component.updateResult(result([call("bash", "cancelled")]));
   staleUpdate();
   chat.addChild(component);
-  expect(text(chat)).toContain("1 recorded call");
+  expect(text(chat)).toContain("1 command");
   chat.clear();
   expect(dispose.targets()).toHaveLength(0);
   dispose();
   chat.addChild(component);
   const again = attachTranscriptPresentation(root, options);
-  try { expect(text(chat)).toContain("1 recorded call"); }
+  try { expect(text(chat)).toContain("1 command"); }
   finally { again(); }
 });

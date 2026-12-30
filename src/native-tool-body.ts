@@ -2,7 +2,7 @@ import { Box, MouseRegion, type Component } from "@earendil-works/pi-tui";
 import { isNativeBlockSpacer } from "./block-boundary.ts";
 import { consumeMouse } from "./navigation.ts";
 import { data, nativeChildren, passive, placement } from "./transcript/pointer/frame.ts";
-import { bindSurface, guard, leaf, shellChild, type Surface, type SurfaceCapture } from "./transcript/pointer/target.ts";
+import { bindSurface, directInput, guard, leaf, shellChild, shellContainer, SurfaceCapture, type Surface } from "./transcript/pointer/target.ts";
 import { restorable, type Span } from "./transcript/pointer/compaction.ts";
 
 export type NativeToolBody = Component & { readonly children: Component[]; inspect?(): readonly Component[] };
@@ -12,6 +12,27 @@ interface BodyFrame {
   readonly rawChildren: readonly Component[];
   readonly children: Component[];
   readonly top: number;
+  displayed?: Surface;
+}
+
+interface ShellLayout {
+  readonly separator: boolean;
+  readonly self: boolean;
+  readonly contentHeight: number | undefined;
+  readonly leadingBlank: boolean;
+}
+
+function observeShell(host: Component, separator: boolean, firstLine: string | undefined): ShellLayout {
+  const definition: unknown = Reflect.get(host, "toolDefinition");
+  const self = typeof definition === "object" && definition !== null && Reflect.get(definition, "renderShell") === "self";
+  const height: unknown = self ? Reflect.get(host, "selfRenderHeight") : undefined;
+  return {separator, self, contentHeight: typeof height === "number" ? height : undefined, leadingBlank: firstLine === ""};
+}
+
+function inlineLayout({separator, self, contentHeight, leadingBlank}: ShellLayout, inline: boolean) {
+  const omit = inline && separator;
+  const top = omit && leadingBlank && (!self || contentHeight !== undefined && contentHeight > 0) ? 1 : 0;
+  return {top, omitChild: top > 0 || omit && self && contentHeight === 0};
 }
 
 function readSeparator(first: Component | undefined): Component | undefined {
@@ -54,12 +75,13 @@ export function toolActions(host: Component, width: number): Span[] {
 
 function nativeSurface(capture: SurfaceCapture, host: Component, body: NativeToolBody, width: number): Surface {
   const shell = Reflect.get(host, "shell");
-  if (!shell) return Reflect.get(host, "compacted") !== undefined ? restorable(host, () => undefined) : leaf(body);
-  const self = shell.kind === "self";
+  const stock = !shell && data(host, "selfRenderContainer");
+  if (!shell && !stock) return Reflect.get(host, "compacted") !== undefined ? restorable(host, () => undefined) : leaf(body);
+  const self = shell ? shell.kind === "self" : data(host, "toolDefinition")?.renderShell === "self";
   const height: number = Reflect.get(host, "selfRenderHeight");
   const children = body.inspect ?? (() => nativeChildren(host));
-  const rows = capture.container(self ? shell.container : host, width, {shell: shell.container,
-    ...(!self && {children})});
+  const container = shellContainer(host);
+  const rows = capture.container(self ? container ?? stock : host, width, {shell: container, ...(!self && {children})});
   const content = guard(event => {
     if (!self) return rows(event);
     if (event.y <= 0 || event.y > height) return;
@@ -69,13 +91,33 @@ function nativeSurface(capture: SurfaceCapture, host: Component, body: NativeToo
 }
 
 export function inlineNativeToolBody(host: Component, body: NativeToolBody,
-  shouldInline: () => boolean = () => true): NativeToolBody & { onCompact(): void } {
+  shouldInline: () => boolean = () => true) {
   let separator: Component | "compacted" | undefined = readSeparator(body.children[0]);
   let frame: BodyFrame | undefined;
   const matches = (children: readonly Component[]) => frame?.rawChildren.length === children.length &&
     frame.rawChildren.every((child, index) => child === children[index]);
 
-  const inline: NativeToolBody & { onCompact(): void } = {
+  function draw(width: number, paint: boolean) {
+    // Save only the displayed subtree, once, before a probe can overwrite
+    // its native stacks. The next real paint replaces the entire frame.
+    if (!paint && frame) frame.displayed ??= nativeSurface(new SurfaceCapture("direct"), host, body, frame.width);
+    const native = body.render(width);
+    const currentChildren = body.children, rawChildren = [...currentChildren];
+    if (paint && separator === "compacted" && rawChildren.length) separator = readSeparator(rawChildren[0]);
+    const facts = observeShell(host, separator === "compacted" || separator !== undefined && rawChildren[0] === separator, native[0]);
+    const {top, omitChild} = inlineLayout(facts, shouldInline());
+    const lines = top ? native.slice(top) : native;
+    if (paint) {
+      const children = lines.length === 0 ? [] : omitChild ? rawChildren.slice(1) : currentChildren;
+      frame = {width, rawChildren, children, top};
+    }
+    return lines;
+  }
+
+  const inline: NativeToolBody & {
+    onCompact(): void;
+    measure(width: number): readonly string[];
+  } = {
     onCompact() {
       // Pi-Bolt keeps the rendered lines but discards the shell that supplied the gap.
       if (frame) frame = {width: frame.width, top: frame.top, rawChildren: [], children: []};
@@ -85,32 +127,25 @@ export function inlineNativeToolBody(host: Component, body: NativeToolBody,
       const children = body.children;
       return frame && matches(children) ? frame.children : children;
     },
-    render(width) {
-      const native = body.render(width);
-      const currentChildren = body.children, rawChildren = [...currentChildren];
-      if (separator === "compacted" && rawChildren.length) separator = readSeparator(rawChildren[0]);
-      const definition: unknown = Reflect.get(host, "toolDefinition");
-      const self = typeof definition === "object" && definition !== null && Reflect.get(definition, "renderShell") === "self";
-      const contentHeight: unknown = Reflect.get(host, "selfRenderHeight");
-      const omitSeparator = shouldInline() && (separator === "compacted" || separator !== undefined && rawChildren[0] === separator);
-      const top = omitSeparator && native[0] === "" &&
-        (!self || (typeof contentHeight === "number" && contentHeight > 0)) ? 1 : 0;
-      const lines = top ? native.slice(top) : native;
-      const omitChild = top > 0 || (omitSeparator && self && contentHeight === 0);
-      const children = lines.length === 0 ? [] : omitChild ? rawChildren.slice(1) : currentChildren;
-      frame = {width, rawChildren, children, top};
-      return lines;
-    },
+    render: width => draw(width, true),
+    measure: width => draw(width, false),
     handleMouse(event) {
       if (!frame || frame.width !== event.width || !matches(body.children)) return consumeMouse(event);
-      return body.handleMouse?.({...event, y: event.y + frame.top, height: event.height + frame.top});
+      const local = {...event, y: event.y + frame.top, height: event.height + frame.top};
+      const shown = frame;
+      return shown.displayed ? directInput(local, shown.displayed(local), () => frame === shown && matches(body.children))
+        : body.handleMouse?.(local);
     },
     invalidate() { frame = undefined; body.invalidate(); },
   };
   bindSurface(body, (width, _height, capture) => nativeSurface(capture, host, body, width));
   bindSurface(inline, (width, _height, capture) => {
-    const top = frame?.top ?? 0;
-    const inner = nativeSurface(capture, host, body, width);
+    if (!frame || frame.width !== width || !matches(body.children)) return () => undefined;
+    const {top} = frame;
+    // Each document production must collect its own Pi-Bolt reuse checks.
+    const inner = capture.scope === "direct"
+      ? frame.displayed ??= nativeSurface(capture, host, body, width)
+      : nativeSurface(capture, host, body, width);
     return event => inner({...event, y: event.y + top, height: event.height + top});
   });
   return inline;

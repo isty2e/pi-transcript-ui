@@ -44,6 +44,21 @@ function supported(mode: unknown): mode is Mode {
     typeof mode.setToolsExpanded === "function" && typeof mode.switchTuiMode === "function";
 }
 
+interface Position {
+  readonly top: number;
+  readonly following: boolean;
+}
+
+function position(view: ScrollView): Position {
+  return {top: view.scrollTop, following: view.isFollowingEnd};
+}
+
+function readingCorrection(before: Position, after: Position, previous: number | undefined, located: number | undefined) {
+  if (located !== undefined && previous !== located && (after.top !== located || after.following)) return located;
+  // Native layout can clamp to the end. Only a movement can resume following.
+  if (!before.following && after.following) return after.top;
+}
+
 const movements = ["scrollBy", "scrollToStart", "scrollToEnd", "scrollTo"] as const;
 
 export function observeReading(host: unknown, report: (error: unknown) => void, assign: (run: () => void) => void = run => run()) {
@@ -51,6 +66,8 @@ export function observeReading(host: unknown, report: (error: unknown) => void, 
   const mode = host, chat = mode.chatContainer, document = mode.documentContainer;
   const methods = new NativeMethods(mode, ["setToolsExpanded", "switchTuiMode"]);
   const layout = observePassageLayout(document, chat);
+  // An unsupported window still needs Pi’s own full preparation.
+  const holdingBack = () => Reflect.get(chat, "isHoldingBack") === true;
   let viewMethods: NativeMethods | undefined;
   let releaseSearch: ReturnType<typeof observeSearch>;
   let pointer: ReturnType<typeof observePointer>;
@@ -58,12 +75,14 @@ export function observeReading(host: unknown, report: (error: unknown) => void, 
   let view: ScrollView | undefined;
   let alive = true;
   let passage: Passage | undefined;
-  // A passage survives a clamp. Only an explicit layout change requests another correction.
-  let pending = false, changing = false;
+  // The desired placement can be outside the scroll limits. Remember where the
+  // passage mapped, not the clamped scrollTop: appending below must not move it.
+  let placement: number | undefined;
+  let changing = false;
 
   function reset() {
     passage = undefined;
-    pending = false;
+    placement = undefined;
   }
 
   function release(result: CleanupOutcome) {
@@ -140,19 +159,23 @@ export function observeReading(host: unknown, report: (error: unknown) => void, 
   function capture() {
     const screen = mode.renderer;
     if (!view || !available(screen, view) || view.isFollowingEnd) return reset();
-    passage ??= capturePassage(pointer?.displayed() ?? layout.current(), view.scrollTop, screen.terminal.rows);
+    if (!passage) {
+      const top = view.scrollTop;
+      passage = capturePassage(pointer ? pointer.displayed() : layout.current(), top, view.viewportHeight);
+      placement = passage && top;
+    }
   }
 
   function change(action: () => void) {
     if (!current() || mode.renderer.mode !== "fullscreen" || changing) return action();
     observe(capture);
     changing = true;
-    pending = !!passage;
+    placement = undefined;
     try { action(); }
     catch (error) { reset(); throw error; }
     finally {
       changing = false;
-      pending = !!passage && !view?.isFollowingEnd;
+      placement = undefined;
     }
   }
 
@@ -168,36 +191,44 @@ export function observeReading(host: unknown, report: (error: unknown) => void, 
     for (const key of movements) {
       const move = scroll[key];
       hooks.install(key, function (this: ScrollView, ...args: unknown[]) {
-        if (view === this && passage && (key !== "scrollTo" || !isRecord(args[1]) || args[1].disableFollow !== true))
-          reset();
-        return Reflect.apply(move, this, args);
+        const navigate = view === this && (key !== "scrollTo" || !isRecord(args[1]) || args[1].disableFollow !== true);
+        if (navigate) reset();
+        const result = Reflect.apply(move, this, args);
+        // Pi-Bolt can still be preparing the requested window. Wait for its
+        // selected layout rather than treating a measurement as a new anchor.
+        if (navigate && !pointer && !this.isFollowingEnd) observe(capture);
+        return result;
       });
     }
 
     const update = scroll.updateLayout;
     hooks.install("updateLayout", function (this: ScrollView, ...args: Parameters<ScrollView["updateLayout"]>) {
       const selected = view === this ? pointer?.layout(args[0]) : undefined;
-      const following = this.isFollowingEnd, rows = this.viewportHeight;
+      const before = position(this);
       const result = update.apply(this, args);
       if (view === this && !movement && messageWindow(chat)?.isHoldingBack) observe(bindWindow);
-      if (view === this && passage) observe(() => {
+      if (view === this && (!before.following || passage)) observe(() => {
         const screen = mode.renderer;
-        if (!passage || !available(screen, this) || following && !changing) return reset();
-        if (pending) {
-          // Pi-Bolt also reports estimated heights while shifting the resident window.
-          if (changing && Reflect.get(chat, "isHoldingBack")) return;
-          const frame = selected ?? layout.current();
-          if (changing && frame?.documentHeight !== args[0]) return;
-          const top = locatePassage(frame, passage, screen.terminal.rows);
-          if (!changing) pending = false;
-          if (top === undefined) {
-            if (!changing) reset();
-            return;
+        if (!available(screen, this) || before.following && !changing) return reset();
+        const after = position(this);
+        // A native window shift may report estimates before producing the document.
+        const frame = pointer ? selected : layout.current();
+        const ready = frame?.documentHeight === args[0] && !(changing && holdingBack());
+        const previous = placement, anchored = passage !== undefined;
+        if (ready) {
+          const rows = this.viewportHeight;
+          if (passage) {
+            placement = locatePassage(frame, passage, rows);
+            if (placement === undefined && !changing) reset();
+          } else if (!changing) {
+            passage = capturePassage(frame, after.top, rows);
+            placement = passage && after.top;
           }
-          if (this.scrollTop !== top || this.isFollowingEnd) this.scrollTo(top, { disableFollow: true });
         }
-        if (!following && this.isFollowingEnd && rows > 0 && this.viewportHeight > rows)
-          this.scrollTo(this.scrollTop, { disableFollow: true });
+        // A newly populated document has no surviving reading intent to restore.
+        if (!anchored || !passage) return;
+        const top = readingCorrection(before, after, previous, ready ? placement : undefined);
+        if (top !== undefined) this.scrollTo(top, {disableFollow: true});
       });
       return result;
     });
@@ -239,7 +270,7 @@ export function observeReading(host: unknown, report: (error: unknown) => void, 
       finally { if (window?.release) release(window.release()); }
       if (switched) observe(() => {
         releaseScreen(false);
-        pending = false;
+        placement = undefined;
         if (args[2] === false) reset();
         if (!current() || mode.renderer.mode !== target) return reset();
         if (target === "regular") return;
@@ -247,7 +278,6 @@ export function observeReading(host: unknown, report: (error: unknown) => void, 
         observe(bindScreen);
         if (!passage || !view || view.isFollowingEnd) return reset();
         if (window) passage = window.resume(startLocal);
-        pending = !!passage;
       });
       return switched;
     });
@@ -267,7 +297,7 @@ export function observeReading(host: unknown, report: (error: unknown) => void, 
       change(() => {
         const screen = mode.renderer;
         let projected = false;
-        if (Reflect.get(chat, "isHoldingBack") && screen.prepareDocumentReflow) {
+        if (holdingBack() && screen.prepareDocumentReflow) {
           // Runs contain only messages and their separators. Tool bindings can change independently.
           if (view && !view.isFollowingEnd && available(screen, view)) {
             try {

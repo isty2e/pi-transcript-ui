@@ -1,5 +1,4 @@
-export type CaptionActivity = keyof typeof units;
-export type ToolActivity = CaptionActivity | "Patch";
+export type ToolActivity = keyof typeof units;
 
 export interface ActivityCounts {
   readonly total: number;
@@ -21,10 +20,6 @@ const units = {
   Code: ["script", "scripts"],
 } as const;
 
-export function captionActivity(activity: ToolActivity): CaptionActivity {
-  return activity === "Patch" ? "Edit" : activity;
-}
-
 export function quantity(count: number, singular: string, plural = singular + "s"): string {
   return `${count} ${count === 1 ? singular : plural}`;
 }
@@ -40,15 +35,9 @@ export function countActivities(activities: Iterable<ToolActivity | undefined>):
 }
 
 export function activityBreakdown({total, kinds}: ActivityCounts, fallback = "tool call"): string {
-  const displayed = new Map<CaptionActivity, number>();
+  const labels: string[] = [];
   for (const [kind, count] of kinds) {
     if (kind === undefined) continue;
-    const label = captionActivity(kind);
-    displayed.set(label, (displayed.get(label) ?? 0) + count);
-  }
-
-  const labels: string[] = [];
-  for (const [kind, count] of displayed) {
     const [one, many] = units[kind];
     labels.push(quantity(count, one, many));
   }

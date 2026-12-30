@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, it, vi} from "vitest";
 import {initTheme, ToolExecutionComponent, type ToolRenderers} from "@earendil-works/pi-coding-agent";
-import {Container, Spacer, Text, getCapabilities, setCapabilities, stripTerminalSequences, type Component} from "@earendil-works/pi-tui";
+import {Box, Container, MouseRegion, Spacer, Text, getCapabilities, setCapabilities, stripTerminalSequences, type Component} from "@earendil-works/pi-tui";
 import {png} from "./fixtures/png.js";
 import {recoverActivityBody} from "../src/codemode/activity-body.js";
 import {inlineNativeToolBody} from "../src/native-tool-body.js";
@@ -37,6 +37,37 @@ describe("native tool body mounting", () => {
     body.handleMouse?.({type: "click", button: "left", x, y, width: 80, height: lines.length,
       screenX: x, screenY: y, shift: false, alt: false, ctrl: false});
     expect(Reflect.get(native, "expanded")).toBe(false);
+  });
+
+  it("keeps the enclosing action when a custom layout is passive at capture, even if measurement adds a button", () => {
+    for (const button of ["none", "painted", "current", "measurement"]) {
+      const label = new Text("RESULT", 0, 0), clicked = vi.fn(() => ({handled: true}));
+      const control = new MouseRegion(label, clicked);
+      const panel = new class extends Box {
+        override render(width: number) {
+          const measuring = width < 60;
+          const measuredButton = measuring && button === "measurement";
+          this.children[0] = measuredButton || !measuring && button === "painted" ? control : label;
+          const rows = super.render(width);
+          this.children[0] = measuredButton || !measuring && button === "current" ? control : label;
+          return [...rows].reverse();
+        }
+      }(0, 0);
+      panel.addChild(label);
+      panel.addChild(new Text("SECOND", 0, 0));
+      const native = host({renderResult: () => panel});
+      native.setExpanded(true); native.updateResult({content: [], isError: false});
+      const body = inlineNativeToolBody(native, native), lines = body.render(80).map(stripTerminalSequences);
+      const y = lines.findIndex(line => line.includes("RESULT"));
+      expect(y).toBeGreaterThanOrEqual(0);
+      const x = lines[y]!.indexOf("RESULT");
+      body.measure(52);
+      expect(panel.children[0]).toBe(button === "measurement" ? control : label);
+      body.handleMouse?.({type: "click", button: "left", x, y, width: 80, height: lines.length,
+        screenX: x, screenY: y, shift: false, alt: false, ctrl: false});
+      expect(clicked, button).not.toHaveBeenCalled();
+      expect(Reflect.get(native, "expanded"), button).toBe(button === "painted" || button === "current");
+    }
   });
 
   it("keeps the inline gap consistent while native lines are cached and the shell is rebuilt", () => {
@@ -133,11 +164,12 @@ describe("activity body mouse recovery", () => {
 
   function mounted(handleMouse: NonNullable<Component["handleMouse"]>) {
     const fallback = vi.fn(() => ({handled: true}));
+    const mount = (handler: typeof handleMouse) => () => ({
+      children: [], render: () => ["BODY"], invalidate() {}, setExpanded() {}, appearance() {}, handleMouse: handler,
+    });
     const body = recoverActivityBody({
-      mounts: [handleMouse, fallback].map(handler => () => ({
-        children: [], render: () => ["BODY"], invalidate() {}, setExpanded() {}, appearance() {}, handleMouse: handler,
-      })),
-      expanded: true, owned: () => true, status: () => undefined, invalidate() {}, selectionFailed: false,
+      mounts: {selected: mount(handleMouse), generic: mount(fallback)},
+      expanded: true, owned: () => true, invalidate() {},
       appearance: {outputPad: 0, showImages: true, imageWidthCells: 80},
     });
     const parent = new Container();

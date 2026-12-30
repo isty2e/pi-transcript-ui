@@ -2,7 +2,8 @@ import { expect, it } from "vitest";
 import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { commandPreview } from "../src/command-preview.js";
-import { displayFor, targetText, settledLine, joinLine } from "../src/display.js";
+import { displayFor } from "./fixtures/tool-display.js";
+import { targetText, settledLine, joinLine } from "../src/display.js";
 import { defaultSettings, parseSettings } from "../src/settings.js";
 
 const command = 'cd /Users/example/' + 'long-directory/'.repeat(12) + 'project && git status';

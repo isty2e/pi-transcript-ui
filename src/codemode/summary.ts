@@ -1,11 +1,12 @@
 import { outputCaption } from "../caption-text.ts";
 import { isRecord } from "../intent.ts";
-import { nativeScript } from "../schema-capability.ts";
 import { countActivities, type ActivityCounts, type ToolActivity } from "../activity-counts.ts";
-import { recordedToolActivity, type RecordedToolActivity } from "../tool-summary.ts";
+import { deliveredFacts, prepareToolSummary, ReportedResult, summaryActivity,
+  type CallIngress, type SubmittedRequest, type SummaryResult, type ToolSummary } from "../tool-summary.ts";
+import type { BodyPresence } from "../tool-metrics.ts";
 import type { ToolPhase } from "../tool-phase.ts";
 import { argumentPreview } from "./argument-preview.ts";
-import { activityRecords, type ActivityRecord, type ParentOutcome, type ScriptOutput } from "./model.ts";
+import { activityRecords, nativeDelivery, type ActivityRecord, type ParentOutcome, type ScriptOutput } from "./model.ts";
 
 export function hasNewOutput(output: ScriptOutput | undefined): boolean | undefined {
   return output?.content.some((block, index) =>
@@ -39,57 +40,58 @@ export interface CodeInvocationSummary {
   readonly identified: boolean;
 }
 
-type DescribeActivity = (record: ActivityRecord) => RecordedToolActivity | undefined;
-
-function nestedCalls(records: readonly ActivityRecord[] | undefined, phase: ToolPhase, describe?: DescribeActivity): CodemodeSummary["calls"] {
-  if (!records) return undefined;
+export function summarizeActivity(children: readonly ToolSummary[] | undefined, phase: ToolPhase): CodemodeSummary {
+  if (!children) return {phase, calls: undefined};
   let running = 0, completionUnknown = 0, errors = 0, cancelled = 0;
   const kinds: (ToolActivity | undefined)[] = [];
-
-  for (const call of records) {
-    const fact = describe?.(call);
-    kinds.push(fact?.activity);
-    if (call.status === "cancelled") cancelled++;
-    else if (call.status === "error" || fact?.verdict === "error") errors++;
-    else if (call.status === "running" && !fact?.verdict) {
-      if (phase === "settled") completionUnknown++;
-      else running++;
+  for (const child of children) {
+    kinds.push(summaryActivity(child));
+    switch (child.status) {
+      case "cancelled": cancelled++; break;
+      case "error": errors++; break;
+      case "running": running++; break;
+      case "unknown": completionUnknown++; break;
     }
   }
-
-  return { ...countActivities(kinds), running, errors, cancelled,
-    ...(completionUnknown ? {completionUnknown} : {}) };
+  return {phase, calls: {...countActivities(kinds), running, errors, cancelled,
+    ...(completionUnknown ? {completionUnknown} : {})}};
 }
 
-export function summarizeActivity(records: readonly ActivityRecord[] | undefined, phase: ToolPhase, describe?: DescribeActivity): CodemodeSummary {
-  return { phase, calls: nestedCalls(records, phase, describe) };
+type ChildEvidence = Pick<Parameters<typeof prepareToolSummary>[0], "request" | "result" | "parameters" | "code" |
+  "pathBase" | "savedShell" | "missingShell"> & {body?: BodyPresence | undefined};
+
+export function childSummary(record: ActivityRecord, parentFinal: boolean, evidence: ChildEvidence,
+  ingress?: CallIngress, commit: boolean | import("../transcript/observation.ts").CallBatch = false): ToolSummary {
+  const {body, ...facts} = evidence;
+  const input = {...facts, toolName: record.name, recordedDurationMs: record.durationMs,
+    lifecycle: {kind: "activity" as const, status: record.status, parentFinal, body}, preview: record.preview};
+  const call = ingress ? ingress.prepare(input, commit) : prepareToolSummary(input);
+  if (evidence.code || !call.native) return call.finish();
+  return call.finish(nativeResult(evidence.result, call.phase, call.resultError));
 }
 
-/** Project Pi's recorded codemode facts without interpreting the script or result text. */
-export function codemodeSummary({ toolName, args, result, phase, parameters, complete = true }: {
-  readonly parameters?: unknown;
-  readonly complete?: boolean;
-  readonly toolName: string;
-  readonly args: unknown;
-  readonly result: unknown;
-  readonly phase: ToolPhase;
-}): CodemodeSummary | undefined {
+export function captureReport(toolName: string, result: SummaryResult, fields: SubmittedRequest["replies"] | undefined): ReportedResult {
+  const facts = deliveredFacts(toolName, result, fields);
+  const candidate = fields ? fields.native : toolName === "codemode";
+  return new ReportedResult(facts, candidate ? nativeInvocation(result, "settled", facts.isError) : undefined);
+}
+
+export function nativeResult(result: SummaryResult | ReportedResult | undefined, phase: ToolPhase, resultError: boolean | undefined) {
+  return result instanceof ReportedResult ? result.native : nativeInvocation(result, phase, resultError);
+}
+
+function nativeInvocation(source: unknown, phase: ToolPhase, resultError: boolean | undefined): CodeInvocationSummary | undefined {
   try {
-    if (!nativeScript(toolName, parameters, args, complete)) return undefined;
-    const details = isRecord(result) && isRecord(result.details) ? result.details : undefined;
-    return summarizeActivity(activityRecords(details?.calls), phase,
-      record => recordedToolActivity(record.name, argumentPreview(record.preview), undefined));
+    const result = isRecord(source) ? source : undefined;
+    const detail = result?.details;
+    const details = isRecord(detail) ? detail : undefined;
+    const children = activityRecords(details?.calls)?.map(record => childSummary(record, phase === "settled", {
+      request: argumentPreview(record.preview), result: undefined, parameters: undefined,
+    }));
+    const activity = summarizeActivity(children, phase);
+    const linked = phase === "settled" && activity.calls && result && result.terminate !== true &&
+      details && nativeDelivery(details);
+    return {activity, identified: true, outcome: linked && typeof resultError === "boolean"
+      ? {isError: resultError, durationMs: undefined} : undefined};
   } catch { return undefined; }
-}
-
-export function nativeInvocation(input: Parameters<typeof codemodeSummary>[0]): CodeInvocationSummary | undefined {
-  const activity = codemodeSummary(input);
-  if (!activity) return undefined;
-  const result = isRecord(input.result) ? input.result : undefined;
-  const details = isRecord(result?.details) ? result.details : undefined;
-  const linked = input.phase === "settled" && activity.calls && result && result.terminate !== true &&
-    details && details.codeMode !== true && details.opaqueScope === undefined && details.opaqueOutputs === undefined &&
-    details.opaqueDeliveryId === undefined && details.deliveryPending === undefined;
-  return {activity, identified: true, outcome: linked && typeof result.isError === "boolean"
-    ? {isError: result.isError, durationMs: undefined} : undefined};
 }

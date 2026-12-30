@@ -129,7 +129,7 @@ describe("native children and cleanup boundaries", () => {
     expect(native.render(80).join("\n")).toContain("FOREIGN WRAPPER");
   });
 
-  it("contains result follow-up failures without repeating native updates", () => {
+  it("contains corrective render scheduling failures without repeating native updates", () => {
     const { root, chat } = transcript();
     const parameters = { type: "object", properties: { input: { type: "string" } }, required: ["input"] };
     const native = new ToolExecutionComponent("apply_patch", "patch", { input: "not yet complete" }, {},
@@ -140,13 +140,16 @@ describe("native children and cleanup boundaries", () => {
     const unsupported = vi.fn();
     const dispose = attachTranscriptPresentation(root, { getTheme: () => theme, requestRender, onUnsupported: unsupported });
     chat.addChild(native);
+    chat.render(80);
     originalUpdate.mockClear();
     Reflect.set(native, "args", { input: "*** Begin Patch\n*** Add File: file.txt\n+one\n*** End Patch" });
     expect(() => native.updateResult(result("LATEST RESULT"))).not.toThrow();
     expect(originalUpdate).toHaveBeenCalledOnce();
     expect(requestRender).toHaveBeenCalledOnce();
-    expect(unsupported).toHaveBeenCalledOnce();
-    expect(dispose.targets()).toEqual([]);
+    expect(unsupported).not.toHaveBeenCalled();
+    expect(dispose.targets()).toHaveLength(1);
+    expect(chat.render(80).join("\n")).toContain("Edited file.txt");
+    native.setExpanded(true);
     expect(native.render(80).join("\n")).toContain("LATEST RESULT");
     dispose();
   });
@@ -267,6 +270,7 @@ describe("native children and cleanup boundaries", () => {
     Object.defineProperty(remaining, "expanded", { configurable: true, get() { throw error; } });
     expect(() => chat.removeChild(removed)).not.toThrow();
     expect(chat.children).toEqual([remaining]);
+    expect(() => dispose.targets()).toThrow(error);
     expect(incomplete).toHaveBeenCalledOnce();
     expect(incomplete).toHaveBeenCalledWith({ kind: "tool", toolName: "fixture" }, expect.objectContaining({
       failures: expect.arrayContaining([expect.objectContaining({ error })]),

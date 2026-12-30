@@ -1,10 +1,10 @@
 import { Container, MouseRegion, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { isThinking, readBlocks } from "../../assistant-spacing.ts";
-import type { BoltLiveLines } from "../../bolt-message-render.ts";
+import { assistantContent, isThinking, observeReplyLayout, type ReplyLayout } from "../../assistant-spacing.ts";
+import { messageChildren, type BoltLiveLines } from "../../bolt-message-render.ts";
 import { data, passive, placement } from "./frame.ts";
 import type { Binding, Handler, Surface } from "./target.ts";
 
-interface Content { owner: Component }
+interface Content { owner: Component; message?: symbol | undefined }
 interface Visibility {
   hide: boolean;
   label: string;
@@ -39,8 +39,15 @@ export interface Offer extends Binding {
 const content = new WeakMap<Component, Content>();
 const bodies = new WeakMap<Component, Body>();
 const produced = new WeakMap<Component, {output: Output; spans: readonly Span[]}>();
-const copies = new WeakMap<Component, {key: Content; from: Output; to: Output}>();
-const rebuilding = new WeakMap<Component, {message: unknown; updates: number; expected: boolean}>();
+const copies = new WeakMap<Component, {key: Content; from: Output; to: Output; message: symbol | undefined}>();
+const messages = new WeakMap<object, symbol>();
+function messageIdentity(message: unknown) {
+  if (!message || typeof message !== "object") return;
+  let key = messages.get(message);
+  if (!key) messages.set(message, key = Symbol());
+  return key;
+}
+const rebuilding = new WeakMap<Component, {message: symbol | undefined; updates: number; expected: boolean}>();
 
 export function bindRestore(owner: Component, body: Body) {
   bodies.set(owner, body);
@@ -51,7 +58,7 @@ export function contentChanged(owner: Component, message?: unknown): void {
   const pending = rebuilding.get(owner);
   if (pending) {
     pending.updates++;
-    pending.expected = pending.message === message;
+    pending.expected = pending.message !== undefined && pending.message === messageIdentity(message);
   }
   produced.delete(owner);
   content.delete(owner);
@@ -89,7 +96,9 @@ export function noteCompaction(owner: Component) {
   if (record && !matches(record.output, output(owner, true))) produced.delete(owner);
 }
 
-function visibility(owner: Component): Visibility {
+function visibility(owner: Component): Visibility | undefined {
+  const message = messageIdentity(data(owner, "lastMessage"));
+  if (!message) return;
   return {hide: data(owner, "hideThinkingBlock"), label: data(owner, "hiddenThinkingLabel"),
     overrides: new Map(data(owner, "visibilityOverrides"))};
 }
@@ -99,37 +108,41 @@ function sameVisibility(a: Visibility, b: Visibility) {
     [...a.overrides].every(([index, value]) => b.overrides.get(index) === value);
 }
 
-function thinkingRegion(child: Component): child is MouseRegion {
+function thinkingControl(child: Component): child is MouseRegion {
   return child instanceof MouseRegion && placement(child) === "native" &&
-    isThinking(child) && passive(data(child, "child")) && typeof data(child, "onMouse") === "function";
+    passive(data(child, "child")) && typeof data(child, "onMouse") === "function";
+}
+
+function thinkingSpans(layout: ReplyLayout | undefined, width: number, state: Visibility | undefined): Span[] {
+  if (!layout || !state) return [];
+  const spans: Span[] = [];
+  for (const {slot, start, height, control} of layout.blocks) {
+    if (height && control) spans.push({x: 0, y: start, width, height, action: {kind: "thinking", slot, visibility: state}});
+  }
+  return spans;
 }
 
 export function noteReply(owner: Container, width: number, live: BoltLiveLines) {
+  if (data(owner, "compacted")) return;
+  const layout = observeReplyLayout(owner, width, live.lines, thinkingControl);
   noteProduction(owner, width, () => {
+    const key = content.get(owner)!;
+    key.message = messageIdentity(data(owner, "lastMessage"));
     const body = data(owner, "content");
-    if (data(owner, "isStreaming") || !(body instanceof Container) || placement(body) !== "native") return [];
-    const blocks = readBlocks(body, width), children = data(body, "childList");
-    if (!blocks || blocks.length !== children?.length) return [];
-    const spans: Span[] = [];
-    let y = 0, state: Visibility | undefined;
-    for (const [slot, {child, height}] of blocks.entries()) {
-      if (child !== children[slot] || typeof height !== "number" || !Number.isSafeInteger(height) || height < 0) return [];
-      if (height && thinkingRegion(children[slot])) {
-        state ??= visibility(owner);
-        spans.push({x: 0, y, width, height, action: {kind: "thinking", slot, visibility: state}});
-      }
-      y += height;
-    }
-    return y === live.lines.length ? spans : [];
+    const interactive = data(owner, "isStreaming") === false && body instanceof Container && placement(body) === "native";
+    const state = interactive && layout?.blocks.some(block => block.control) ? visibility(owner) : undefined;
+    return thinkingSpans(layout, width, state);
   }, live);
+  return layout;
 }
 
 // The host copies arrays, not their identities. Only the observed replacement
 // operation, with both compacted outputs still intact, transfers the key.
 export function noteCopy(owner: Component, copy: Component): void {
   const key = content.get(owner), from = output(owner, true), to = output(copy, true);
-  if (key && from && to && from.width === to.width && from.lines.length === to.lines.length)
-    copies.set(copy, {key, from, to});
+  if (key && from && to && from.width === to.width && from.lines.length === to.lines.length &&
+      from.lines.every((line, i) => line === to.lines[i]))
+    copies.set(copy, {key, from, to, message: key.message && messageIdentity(data(copy, "lastMessage"))});
 }
 
 export function takeContentTransfer(next: Component) {
@@ -143,7 +156,9 @@ export function takeContentTransfer(next: Component) {
     produced.delete(next);
     if (observed && matches(observed.output, pair.from)) produced.set(next, {output: pair.to, spans: observed.spans});
     content.delete(previous);
+    // Pi clones the message along with a verified compacted reply.
     pair.key.owner = next;
+    pair.key.message = pair.message;
     content.set(next, pair.key);
   };
 }
@@ -182,23 +197,59 @@ export function compacted(offer: Offer) {
   return content.get(owner) === offer.key && !!data(owner, "compacted") && offer.valid();
 }
 
+// Resolve the native receiver only at the delivery boundary. Geometry and
+// visibility belong to the displayed action, not to the restored component.
+function restoredControl(owner: Component, slot: number) {
+  if (!(owner instanceof Container) || data(owner, "isStreaming") !== false) return;
+  const content = assistantContent(owner);
+  if (!content || placement(content) !== "native") return;
+  const child = messageChildren(content)[slot];
+  if (!child || !isThinking(child) || !thinkingControl(child)) return;
+  const invoke: Handler = data(child, "onMouse");
+  return {child, invoke};
+}
+
+function observeRestoration(owner: Component, kind: Body["kind"]) {
+  const expanded = kind === "tool" ? data(owner, "expanded") : undefined;
+  const message = kind === "reply" ? messageIdentity(data(owner, "lastMessage")) : undefined;
+  return {compacted: !!data(owner, "compacted"), message, expanded: typeof expanded === "boolean" ? expanded : undefined,
+    visibility: kind === "reply" ? visibility(owner) : undefined};
+}
+
+function restoration(action: Action | undefined, before: ReturnType<typeof observeRestoration>) {
+  if (!before.compacted) return "stop";
+  if (action?.kind === "fold") {
+    if (before.expanded === undefined) return "stop";
+    return before.expanded === action.expanded ? "handled" : "fold";
+  }
+  if (action?.kind === "thinking" && (!before.visibility || !sameVisibility(action.visibility, before.visibility))) return "stop";
+  return "restore";
+}
+
 export function restore(offer: Offer, event: TuiMouseEvent, uninterrupted: () => boolean): ReturnType<Handler> | "interrupted" {
-  const owner = offer.key.owner, body = bodies.get(owner)!;
+  const owner = offer.key.owner, body = bodies.get(owner);
+  if (!body || content.get(owner) !== offer.key || !offer.valid()) return "interrupted";
   const span = offer.span, action = span?.action;
-  if (action?.kind === "fold" && body.kind === "tool") {
-    if (data(owner, "expanded") !== action.expanded) body.fold(action.expanded);
+  const before = observeRestoration(owner, body.kind);
+  if (action?.kind === "thinking" && before.message !== offer.key.message) return "interrupted";
+  const effect = restoration(action, before);
+  if (effect === "stop" || !uninterrupted()) return "interrupted";
+  if (effect === "handled") return {handled: true};
+  if (effect === "fold" && body.kind === "tool" && action?.kind === "fold") {
+    body.fold(action.expanded);
     return {handled: true};
   }
-  const pending = {message: data(owner, "lastMessage"), updates: 0, expected: false};
+  const pending = {message: before.message, updates: 0, expected: false};
   if (body.kind === "reply") rebuilding.set(owner, pending);
   try { body.restore(); }
   finally { rebuilding.delete(owner); }
   const expected = body.kind === "reply" ? pending.expected && pending.updates === 1 : content.get(owner) === offer.key;
-  if (!expected || !offer.valid() || offer.key.owner !== owner || data(owner, "compacted") || !uninterrupted())
-    return "interrupted";
-  if (!span || action?.kind !== "thinking" || !sameVisibility(action.visibility, visibility(owner))) return;
-  const child = data(data(owner, "content"), "childList")?.[action.slot];
-  if (!thinkingRegion(child) || !uninterrupted()) return;
-  return data(child, "onMouse").call(child, {...event, x: event.x - span.x, y: event.y - span.y,
+  if (!expected || !offer.valid() || offer.key.owner !== owner || !uninterrupted()) return "interrupted";
+  const after = observeRestoration(owner, body.kind);
+  if (after.compacted) return "interrupted";
+  if (!span || action?.kind !== "thinking" || !after.visibility || !sameVisibility(action.visibility, after.visibility)) return;
+  const receiver = restoredControl(owner, action.slot);
+  if (!receiver || !uninterrupted()) return;
+  return receiver.invoke.call(receiver.child, {...event, x: event.x - span.x, y: event.y - span.y,
     width: span.width, height: span.height});
 }

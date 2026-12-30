@@ -85,6 +85,29 @@ it.each([1, 2])("round-trips both Auto and an explicit cap for the selected prof
   expect(selectedProfile((await file.load()).document).settings.display).toEqual(profile.settings.display);
 });
 
+it("preserves overlapping Edit rules in a disabled, inactive profile on Save", async () => {
+  const file = await store(), {activeProfile, profiles} = twoProfiles();
+  const trial = profiles[1]!;
+  const rules = [
+    {matchAny: {operations: ["edit"]}, heading: {completed: "First"}},
+    {matchAny: {operations: ["patch"]}, heading: {completed: "Second"}},
+  ];
+  const grouping = {...trial.settings.grouping, style: "none", rules};
+  const bytes = JSON.stringify({version: 2, activeProfile, profiles: [profiles[0],
+    {...trial, settings: {...trial.settings, grouping}}]});
+  await writeFile(file.path, bytes);
+  const {document, original} = await file.load();
+  const expected = {...grouping, rules: [rules[0], {matchAny: {operations: ["edit"]}, heading: {completed: "Second"}}]};
+  expect(document.profiles[1]!.settings.grouping).toEqual(expected);
+  expect(await readFile(file.path, "utf8")).toBe(bytes);
+
+  const edit = await editSettings(dialog(["Tool purpose", "Generate purpose: on", "Back", "Save"]), document, selectedProfile(document));
+  await file.save(edit!.document, original);
+  const saved = JSON.parse(await readFile(file.path, "utf8"));
+  expect(saved.profiles[0].settings.intent.enabled).toBe(false);
+  expect(saved.profiles[1].settings.grouping).toEqual(expected);
+});
+
 it.each([1, 2])("rejects a non-string intent language without rewriting settings v%s", async version => {
   const file = await store();
   const base = defaultSettings();

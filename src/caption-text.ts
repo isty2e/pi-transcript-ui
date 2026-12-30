@@ -14,10 +14,13 @@ export function captionWidth(available: number | undefined, limit: CaptionWidth 
   return Math.max(0, limit === "auto" ? width : Math.min(width, limit));
 }
 
+export function outputPadding(outputPad: number | undefined): number {
+  return outputPad !== undefined && Number.isSafeInteger(outputPad) && outputPad > 0 ? outputPad : 0;
+}
+
 export function paintCaption(width: number, outputPad: number | undefined, fit: (columns: number) => readonly string[]): string[] {
-  const padding = outputPad !== undefined && Number.isSafeInteger(outputPad) && outputPad > 0 ? outputPad : 0;
   // Keep one content column when possible, even if both host insets would consume the pane.
-  const inset = Math.min(padding, Math.max(0, Math.floor((width - 1) / 2)));
+  const inset = Math.min(outputPadding(outputPad), Math.max(0, Math.floor((width - 1) / 2)));
   const lines = fit(Math.max(0, width - 2 * inset));
   if (inset === 0) return [...lines];
 

@@ -19,7 +19,6 @@ const OPERATION_LABELS = {
   "file-change": "File change",
   write: "Write",
   edit: "Edit",
-  patch: "Patch",
 } as const satisfies Record<OperationSelector, string>;
 
 type Match = {kind: "tool"; value: string} | {kind: "operation"; value: OperationSelector};

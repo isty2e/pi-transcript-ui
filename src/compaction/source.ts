@@ -1,8 +1,8 @@
-import type { CompactionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
+import type { SessionManager } from "@earendil-works/pi-coding-agent";
 
 export type CheckpointSource = Pick<SessionManager, "getSessionId" | "getLeafId" | "getEntry">;
 
-export function currentCheckpointReader(getManager: () => CheckpointSource): () => CompactionEntry | undefined {
+export function currentCheckpointReader(getManager: () => CheckpointSource): () => {id: string} | undefined {
   let managerBefore: CheckpointSource | undefined, sessionBefore: string | undefined, leafBefore: string | null | undefined;
   let entryBefore: ReturnType<CheckpointSource["getEntry"]>, checkpointBefore: string | undefined;
 
@@ -20,7 +20,8 @@ export function currentCheckpointReader(getManager: () => CheckpointSource): () 
       managerBefore = manager; sessionBefore = session; leafBefore = leaf;
       entryBefore = leafEntry; checkpointBefore = checkpoint;
     }
-    const checkpoint = checkpointBefore ? manager.getEntry(checkpointBefore) : undefined;
-    return checkpoint?.type === "compaction" ? checkpoint : undefined;
+    if (!checkpointBefore) return;
+    const current = manager.getEntry(checkpointBefore);
+    if (current?.type === "compaction" && current.id === checkpointBefore) return {id: checkpointBefore};
   };
 }

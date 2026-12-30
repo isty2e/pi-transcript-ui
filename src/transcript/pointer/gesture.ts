@@ -1,7 +1,8 @@
 import type { Component, ScrollView, TuiMouseEvent } from "@earendil-works/pi-tui";
 import { NativeMethods, reportSafely, type CleanupOutcome } from "../hooks.ts";
 import { compacted, restore, sameAction, samePoint, type Offer } from "./compaction.ts";
-import { forward, notifyClaim, sameRole, type Dispatch, type Hit, type Participant, type Route, type Surface } from "./target.ts";
+import { continueGesture, deliverRoute, forward, notifyClaim, targetScope, type Dispatch, type Hit, type Participant, type Route,
+  type Surface } from "./target.ts";
 
 type Target = Dispatch["target"];
 interface RawMouse { button: number; release: boolean }
@@ -67,26 +68,6 @@ interface Continuation {
   readonly route: Route;
   readonly right: { click: boolean };
   readonly attachment: object;
-}
-
-function localEvent(event: TuiMouseEvent, original: TuiMouseEvent): TuiMouseEvent {
-  return {...event, x: event.screenX - original.screenX + original.x,
-    y: event.screenY - original.screenY + original.y, width: original.width, height: original.height};
-}
-
-function targetScope(route: Route, target: Target, event: TuiMouseEvent): Route {
-  const issuer = route.at(-1)!;
-  const {component, originX, originY, width, height} = target;
-  const point = issuer.local;
-  if (component === issuer.component && point.screenX - point.x === originX && point.screenY - point.y === originY &&
-      point.width === width && point.height === height) return route;
-
-  const local = {...event, x: event.screenX - originX, y: event.screenY - originY, width, height};
-  if (component === issuer.component) return [...route.slice(0, -1), {...issuer, local}];
-  const handle = component.handleMouse;
-  return [{component, local, path: [...issuer.path, component, handle],
-    valid: () => issuer.valid() && !!handle && component.handleMouse === handle,
-    invoke: next => handle?.call(component, next), ...(issuer.failed && {failed: issuer.failed})}];
 }
 
 function inert(): Component { return {render: () => [], invalidate() {}}; }
@@ -243,8 +224,7 @@ export function gestures(screen: MouseHost, view: ScrollView, current: () => boo
   }
 
   function deliver(event: TuiMouseEvent, route: Route, direct?: Continuation, displayed?: Route): Dispatch | undefined {
-    const phase = event.type, press = phase === "press", click = phase === "click";
-    const free = phase === "wheel" || phase === "move";
+    const press = event.type === "press", click = event.type === "click";
     const start = generation, origin = displayed && turn?.selection;
     const live = () => start === generation && !disposed && current() && (!origin || owns(origin));
     const counted = direct && click ? screen.lastComponentClick : undefined;
@@ -254,38 +234,9 @@ export function gestures(screen: MouseHost, view: ScrollView, current: () => boo
       if (origin && click) cancel(origin);
       return consumed(event);
     };
-    for (let index = 0; index < route.length; index++) {
-      const role = route[index]!;
-      if (role.kind && !press && !click) continue;
-      const point = displayed?.[index];
-      if (displayed && (!point || !sameRole(role, point, phase === "drag"))) return;
-      let eligible = false;
-      try { eligible = role.valid(); }
-      catch (error) {
-        reportSafely(() => role.failed?.());
-        report(error);
-      }
-      if (!live()) return failed();
-      if (!eligible) {
-        if (free || direct && !click && !press) continue;
-        return press || direct && click ? failed() : undefined;
-      }
-      const local = localEvent(event, point?.local ?? role.local);
-      try {
-        let result = forward(role.component, local, role.invoke(local));
-        if (!live()) return failed();
-        if (!result) continue;
-        result = notifyClaim(role, result, direct?.route.at(-1), report, live);
-        if (!live()) return failed();
-        if (press || result.capture) result = retain(result, event, route.slice(0, index + 1),
-          direct?.right ?? (press && turn?.fresh || {click: false}));
-        return live() ? result : failed();
-      } catch (error) {
-        reportSafely(() => role.failed?.());
-        report(error);
-        return failed();
-      }
-    }
+    return deliverRoute(event, route, {live, failed, report,
+      retain: (result, path) => retain(result, event, path, direct?.right ?? (press && turn?.fresh || {click: false})),
+    }, direct?.route, displayed);
   }
 
   function activate(origin: Selection, event: TuiMouseEvent, hit: Hit) {
@@ -297,10 +248,14 @@ export function gestures(screen: MouseHost, view: ScrollView, current: () => boo
         const offer = origin.offer;
         if (offer && compacted(offer) && live()) {
           const local = {...event, x: offer.local.x, y: offer.local.y, width: offer.local.width, height: offer.local.height};
+          const receiver = offer.restoreOwner();
           const response = restore(offer, local, live);
           screen.requestRender();
-          if (response === "interrupted" || !live()) { cancel(origin); return consumed(event); }
-          const result = forward(offer.restoreOwner(), local, response);
+          if (response === "interrupted" || !live() || receiver !== offer.restoreOwner()) {
+            cancel(origin);
+            return consumed(event);
+          }
+          const result = forward(receiver, local, response);
           if (!result) return;
           const claim = notifyClaim(offer, result, undefined, report, live);
           return live() ? claim : consumed(event);
@@ -380,10 +335,7 @@ export function gestures(screen: MouseHost, view: ScrollView, current: () => boo
     if (disposed || session.attachment !== attachment || !current()) return;
     if (turn) turn.transcript = true;
     const {right, route} = session;
-    if (event.type === "click") {
-      if (!right.click) return;
-      right.click = false;
-    } else if (event.type === "drag" || event.type === "press") right.click = false;
+    if (!continueGesture(event.type, right)) return;
     const before = records();
     const result = deliver(event, route, session);
     if (result) calls.set(result, before);
@@ -494,16 +446,17 @@ export function gestures(screen: MouseHost, view: ScrollView, current: () => boo
   function handle(this: MouseHost, raw: RawMouse) {
     if (this !== screen || disposed || !current()) return handleMouseEvent.call(this, raw);
     const outer = turn;
-    const press = !raw.release && !(raw.button & 32);
+    const {button: code, release: released} = raw;
+    const press = !released && !(code & 32);
     const directed = !!(screen.mousePressTarget || screen.mouseCapture);
-    const button = raw.button & 3;
-    const primary = button === 0 || raw.release && button === 3;
+    const button = code & 3;
+    const primary = button === 0 || released && button === 3;
     const fresh = press && !directed ? {button, click: true} : undefined;
     if (press) interrupt();
     // Reserve the release before calling out. An ignored nested press can
     // interrupt delivery without taking the release away from this press.
     if (fresh) outstanding ??= fresh;
-    const ending = raw.release ? beginRelease(button, directed) : undefined;
+    const ending = released ? beginRelease(button, directed) : undefined;
     // An overlay can cancel the pending transcript selection without ever
     // dispatching to the document. Remember that ownership before it runs.
     const active: Turn = {outer, fresh, before: records(), generation, ending, transcript: owns(selection),

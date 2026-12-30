@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { COMMAND_SOURCE_LIMIT, CommandTarget, commandPreview, commandPreviewPlan } from "../src/command-preview.js";
-import { displayFor, joinLine, settledLine } from "../src/display.js";
+import { displayFor } from "./fixtures/tool-display.js";
+import { joinLine, settledLine } from "../src/display.js";
 import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
 
 it("keeps shell setup visible when the sequence fits", () => {

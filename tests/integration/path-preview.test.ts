@@ -1,3 +1,4 @@
+import { withPurpose } from "../fixtures/purpose.js";
 import { expect, it, vi } from "vitest";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { createReadToolDefinition, createWriteToolDefinition, createEditToolDefinition, createLsToolDefinition, initTheme } from "@earendil-works/pi-coding-agent";
@@ -33,7 +34,7 @@ it.each(definitions.flatMap(definition => [false, true].map(grouped => ({ defini
     const bodies = tools.map(tool => new Map(widths.map(width => [width, tool.render(width)])));
     const results = tools.map(tool => Reflect.get(tool, "result"));
     const attach = () => attachTranscriptPresentation(root, {
-      getTheme: () => theme, requestRender: vi.fn(), resolveIntent: () => "Inspect file",
+      getTheme: () => theme, requestRender: vi.fn(), ...withPurpose("Inspect file"),
       ...(grouped && definition.name === "remote_reader" ? { grouping: relatedGroupingPolicy({ remote_reader: "explore" }) } : {}),
     });
     for (let cycle = 0; cycle < 2; cycle++) {

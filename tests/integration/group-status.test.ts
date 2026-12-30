@@ -48,9 +48,9 @@ it("omits unavailable Read totals but retains read multiplicity, failures and ge
   expect(f.header()).toBe("▸ Read 2 files");
   f.tools[1]!.updateArgs({ path: "same" });
   f.tools.forEach(tool => tool.updateResult(result("failed", true)));
-  expect(f.header()).toBe("▸ Read (2 calls) — 2 failed");
+  expect(f.header()).toBe("▸ Read same — 2 failed");
   f.tools[0]!.updateResult(result(""));
-  expect(f.header()).toBe("▸ Read (2 calls; 0 lines from 1 read) — 1 failed");
+  expect(f.header()).toBe("▸ Read same (0 lines from 1 read) — 1 failed");
   f.tools[1]!.updateResult(result(""));
   expect(f.header()).toBe("▸ Read same (0 lines)");
   detach();

@@ -1,341 +1,602 @@
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import { admission, CallDiscovery, CallInput, slot,
+  type AssistantKeys, type CallInputs, type CallPath, type CallSlot, type Occurrence } from "./associations.ts";
 import { isRecord, isRestorableIntentText, normalizeIntent, INTENT_LENGTH_LIMIT, type IntentRecord } from "../intent.ts";
-import { ToolDeclarations, parametersAt, type Declarations } from "../tool-declarations.ts";
-import type { SummaryRequest, SummaryResult } from "../tool-summary.ts";
-import type { Reports } from "../tool-phase.ts";
+import { parametersAt, type Declarations } from "../tool-declarations.ts";
+import { captureReport } from "../codemode/summary.ts";
+import { captureSubmission, type ReportedResult, type SubmittedRequest,
+  type SummaryPathBase, type SummaryRequest, type SummaryResult } from "../tool-summary.ts";
+import { reportedEnding, type Reports } from "../tool-phase.ts";
+import { UNREADABLE_REPORT } from "../tool-metrics.ts";
 
-export const INTENT_ENTRY = "pi-transcript-ui.intent.v1";
+export { INTENT_ENTRY } from "./associations.ts";
 type ObjectData = Record<string, unknown>;
 type Candidate = {command?: string; cmd?: string};
 type Card = {toolName: string; toolCallId: string; args: unknown};
+type CapturedResult = SummaryResult & {readonly role?: string; readonly incomplete?: true};
 
 export interface CallObservation {
+  readonly occurrence: symbol;
   readonly parameters: unknown;
-  readonly request: SummaryRequest | undefined;
+  readonly pathBase?: SummaryPathBase | undefined;
+  readonly request: SummaryRequest | SubmittedRequest | undefined;
   readonly provisional: Candidate | undefined;
   readonly purpose: string | undefined;
   readonly reports: Reports;
-  readonly result: SummaryResult | undefined;
+  readonly result: CapturedResult | ReportedResult | undefined;
 }
 
-export function normalMessage(message: ObjectData) {
-  return message.stopReason === "stop" || message.stopReason === "toolUse";
+interface Delivery extends Omit<CallObservation, "occurrence" | "provisional" | "request" | "result"> {
+  readonly request: SubmittedRequest | undefined;
+  readonly replies: SubmittedRequest["replies"] | undefined;
+  readonly result: ReportedResult | undefined;
 }
 
-export function effectiveArguments(message: ObjectData, part: ObjectData) {
-  return normalMessage(message) && part.argumentsError == null && isRecord(part.arguments) ? part.arguments : undefined;
+interface RecordedCall {
+  readonly slot: CallSlot;
+  readonly purposes: readonly ObjectData[] | undefined;
+  reply?: ObjectData;
 }
 
-export function uniqueIds(content: readonly unknown[]) {
-  const seen = new Set<string>(), unique = new Set<string>();
-  for (const part of content) {
-    if (!isRecord(part) || part.type !== "toolCall" || typeof part.id !== "string" || !part.id) continue;
-    if (!seen.has(part.id)) unique.add(part.id);
-    else unique.delete(part.id);
-    seen.add(part.id);
+interface MatchedCall {
+  readonly parameters: unknown;
+  readonly submitted: SubmittedRequest | undefined;
+  readonly record?: {readonly request: Occurrence; readonly reply: symbol | undefined};
+  read(): CallObservation;
+}
+
+// Comparison keys must not retain a result or its branch record.
+const identities = new WeakMap<object, symbol>();
+function identityKey(value: unknown) {
+  if (!value || typeof value !== "object") return;
+  let key = identities.get(value);
+  if (!key) identities.set(value, key = Symbol());
+  return key;
+}
+
+export function cardSource(card: Card) {
+  // Placement must not invoke a result accessor. Only a stored value
+  // establishes that the card still owns the same reply.
+  let reply: symbol | undefined;
+  try {
+    reply = identityKey(Object.getOwnPropertyDescriptor(card, "result")?.value);
   }
-  return unique;
+  catch { reply = undefined; }
+  return {request: "card" as const, reply};
 }
 
-class Occurrence implements CallObservation {
-  request: SummaryRequest | undefined;
-  provisional: Candidate | undefined;
-  purpose: string | undefined;
-  reports: Reports = {};
-  result: SummaryResult | undefined;
-  sealed = false;
-  unique = true;
-  constructor(readonly id: string, readonly name: string, readonly parameters: unknown) {}
+export class CallPass {
+  constructor(readonly match: (card: Card) => MatchedCall | undefined,
+    readonly hasClaimant: (card: Card) => boolean, readonly current: () => boolean = () => true) {}
 
-  fragment(part: ObjectData | undefined, end: boolean) {
-    if (this.sealed) return;
-    if (part) {
-      const args = part.argumentsError == null && isRecord(part.arguments) ? part.arguments : {};
-      this.provisional = {
-        ...(typeof args.cmd === "string" ? {cmd: args.cmd} : {}),
-        ...(typeof args.command === "string" ? {command: args.command} : {}),
-      };
+  observation(card: Card) { return this.match(card)?.read(); }
+}
+
+const unreadable = Symbol();
+
+export function captureResult(result: SummaryResult & {terminate?: boolean; role?: unknown},
+  card?: "immediate"): CapturedResult {
+  const value: ObjectData = {};
+  for (const key of ["content", "isError", "terminate", "details", "structuredContent", "durationMs", "role"] as const) {
+    // Only standalone cards still need to establish the result's role.
+    if (key === "role" && !card) continue;
+    try {
+      const field = result[key];
+      if ((key === "isError" || key === "terminate") && typeof field !== "boolean") continue;
+      value[key] = field;
+    } catch {
+      value.incomplete = true;
+      if (key === "content") value.content = unreadable;
+      if (key === "details" || key === "structuredContent") value[key] = UNREADABLE_REPORT;
     }
-    this.sealed = end;
   }
+  return value;
+}
 
-  close() {
-    this.sealed = true;
-    this.provisional = undefined;
-    this.reports = {closed: true, ending: this.reports.ending};
+function recordedPurpose(records: readonly ObjectData[] | undefined) {
+  let purpose: string | undefined;
+  for (const record of records ?? []) {
+    try {
+      if (record.source !== "model") continue;
+      const value = record.text;
+      if (!isRestorableIntentText(value)) continue;
+      const text = normalizeIntent(value, INTENT_LENGTH_LIMIT);
+      if (!text) continue;
+      if (purpose !== undefined && purpose !== text) return;
+      purpose = text;
+    } catch { return; }
   }
+  return purpose;
+}
 
-  finish(result: SummaryResult) {
-    this.close();
-    const ending = result.isError === true ? "error" : result.isError === false ? "ok" : "unknown";
-    if (this.reports.ending && this.reports.ending !== ending) {
-      this.result = undefined;
-      this.reports = {ending: "unknown"};
-    } else {
-      this.reports = {ending};
-      this.result = result;
-    }
-  }
+// Undefined means no witness. A conflict (null) must also block a live fallback.
+function resolveWitness<V>(recorded: V | null | undefined, live: V | null | undefined) {
+  return recorded === undefined ? live : recorded;
+}
+
+function remember<K extends object, V>(map: WeakMap<K, V | null>, key: K, value: V) {
+  const prior = map.get(key);
+  map.set(key, prior === undefined || prior === value ? value : null);
 }
 
 class Batch {
   readonly calls = new Map<number, Occurrence>();
-  readonly ids = new Map<string, Occurrence | null>();
-  readonly dispatchable = new Set<Occurrence>();
+  private readonly ids = new Map<string, Occurrence | Set<Occurrence>>();
 
-  observe(index: number, part: ObjectData, declarations: Declarations) {
-    const name = part.name, id = part.id;
-    if (typeof name !== "string" || typeof id !== "string") return;
+  match(id: string) {
+    const matches = this.ids.get(id);
+    return matches instanceof Set ? null : matches;
+  }
+
+  remove(index: number) {
     const prior = this.calls.get(index);
-    if (prior && prior.name === name && prior.id === id) return prior;
-    if (prior) {
-      prior.close();
-      if (this.ids.get(prior.id) === prior) this.ids.delete(prior.id);
-    }
-    const call = new Occurrence(id, name, parametersAt(declarations, name));
+    if (!prior) return;
+    this.calls.delete(index);
+    const matches = this.ids.get(prior.id);
+    if (matches instanceof Set) {
+      matches.delete(prior);
+      if (matches.size === 1) this.ids.set(prior.id, matches.values().next().value!);
+    } else this.ids.delete(prior.id);
+    return prior;
+  }
+
+  put(index: number, call: Occurrence) {
     this.calls.set(index, call);
-    if (id && this.ids.has(id)) {
-      const other = this.ids.get(id);
-      if (other) other.unique = false;
-      call.unique = false;
-      this.ids.set(id, null);
-    } else if (id) this.ids.set(id, call);
-    return call;
+    if (!call.id) return;
+    const matches = this.ids.get(call.id);
+    if (!matches) this.ids.set(call.id, call);
+    else if (matches instanceof Set) matches.add(call);
+    else this.ids.set(call.id, new Set([matches, call]));
   }
 }
 
-function remember<K extends object, V>(map: WeakMap<K, V | null>, key: K, value: V) {
-  if (!map.has(key)) map.set(key, value);
-  else if (map.get(key) !== value) map.set(key, null);
+class Witnesses {
+  readonly messages = new WeakMap<object, Batch | null>();
+  readonly arguments = new WeakMap<object, Occurrence | null>();
+  readonly owners = new WeakMap<Occurrence, Batch>();
+  readonly known = new Set<string>();
+
+  add(call: Occurrence, batch: Batch, args?: unknown) {
+    this.owners.set(call, batch);
+    this.known.add(call.id);
+    if (isRecord(args)) remember(this.arguments, args, call);
+  }
+}
+
+class Branch extends Witnesses {
+  readonly entries = new Map<string, Batch | null>();
+  readonly bindings = new WeakMap<object, Batch>();
+  readonly linked = new Set<Occurrence>();
+  // Membership survives a handoff so that a branch change can revoke it.
+  // Only a new link, reply or live delivery can require another handoff.
+  readonly handoffs = new Set<Occurrence>();
+  readonly pending = new Map<string, ObjectData[]>();
+  tip: string | undefined;
+  readonly unindexed = new Set<Occurrence>();
+
+  // Include competing and ineligible arguments when resolving the first insertion.
+  indexArguments(records: ReadonlyMap<Occurrence, RecordedCall>, inputs: CallInputs) {
+    for (const call of this.unindexed) {
+      const record = records.get(call);
+      const input = record!.slot.sample(inputs);
+      const args = input.witness();
+      if (args) remember(this.arguments, args, call);
+      if (!input.unavailable) this.unindexed.delete(call);
+    }
+  }
+
+  metadata(id: string, record: ObjectData) {
+    const prior = this.pending.get(id);
+    if (prior) prior.push(record);
+    else this.pending.set(id, [record]);
+  }
+}
+
+interface Response {
+  readonly batch: Batch;
+  readonly declarations: Declarations;
+  readonly pathBase: SummaryPathBase | undefined;
+  readonly fragments: Map<Occurrence, {candidate: Candidate | undefined; sealed: boolean}>;
+}
+
+function sameSlot(a: Occurrence | undefined, b: Occurrence) {
+  return a && a.id === b.id && a.name === b.name ? a : b;
+}
+
+function fragment(args: unknown): Candidate | undefined {
+  if (!isRecord(args)) return;
+  const {cmd, command} = args;
+  return {
+    ...(typeof cmd === "string" ? {cmd} : {}),
+    ...(typeof command === "string" ? {command} : {}),
+  };
 }
 
 /** Only this adapter joins Pi's delivery, session and insertion identities. */
 export class CallHistory {
-  private messages = new WeakMap<object, Batch | null>();
-  private byEntry = new Map<string, Batch | null>();
-  private arguments = new WeakMap<object, Occurrence | null>();
+  private deliveryWitnesses = new Witnesses();
+  private branch = new Branch();
+  private revision = 0;
+  // Standalone ingress supplies its own path when the host has no shared index.
+  private entries: unknown[] = [];
+  private indexed: {messages: CallPath["messages"]; records: Map<Occurrence, RecordedCall>; length: number} | undefined;
+  private deliveries = new WeakMap<Occurrence, Delivery>();
   private mounts = new WeakMap<object, Occurrence | null>();
-  private insertions = new WeakMap<object, {message?: object; entry?: string}>();
-  private known = new Set<string>();
-  private response: {batch: Batch; declarations: Declarations} | undefined;
+  private insertions = new WeakMap<object, {message?: object; entry?: string; argument?: object}>();
+  private response: Response | undefined;
   private executing: Batch | undefined;
-  private open = new Map<string, Occurrence | null>();
-  private pending = new Map<string, string | null>();
-  private declarations = new ToolDeclarations();
-  private tip: string | undefined;
-  private roleReaders = new Map<string, Set<() => void>>();
 
-  // A request can select an operation. Progress, fragments and fitting cannot.
-  watchRequest(id: string, dirty: () => void) {
-    let readers = this.roleReaders.get(id);
-    if (!readers) this.roleReaders.set(id, readers = new Set());
-    readers.add(dirty);
-    return () => {
-      readers.delete(dirty);
-      if (!readers.size) this.roleReaders.delete(id);
-    };
-  }
-
-  private changed(id: string) {
-    for (const dirty of this.roleReaders.get(id) ?? []) dirty();
-  }
-
-  hasClaimant(card: Card) { return this.known.has(card.toolCallId); }
   get awaitingExecution() { return this.executing !== undefined; }
 
-  start(message: ObjectData, declarations: Declarations) {
-    this.abandon();
-    this.response = {batch: new Batch(), declarations};
+  onChange: ((id?: string) => void) | undefined;
+
+  private rememberMessage(message: object, batch: Batch) {
+    remember(this.deliveryWitnesses.messages, message, batch);
+  }
+
+  private deliver(call: Occurrence, delivery: Delivery) {
+    this.deliveries.set(call, delivery);
+    this.onChange?.(call.id);
+    if (this.branch.linked.has(call)) this.branch.handoffs.add(call);
+  }
+
+  start(message: ObjectData, declarations: Declarations, pathBase?: SummaryPathBase) {
+    this.closeTurn();
+    this.response = {batch: new Batch(), declarations, pathBase: pathBase && {...pathBase}, fragments: new Map()};
     this.update(message);
   }
 
   update(message: {content?: unknown}, delta?: ObjectData) {
-    if (!this.response || !Array.isArray(message.content)) return;
-    const {batch, declarations} = this.response;
-    remember(this.messages, message, batch);
-    const index = delta?.contentIndex;
+    const response = this.response;
+    if (!response) return;
+    this.revision++;
+    const content = message.content;
+    if (!Array.isArray(content)) return;
+    const {batch, declarations, pathBase, fragments} = response;
+    this.rememberMessage(message, batch);
     const end = delta?.type === "toolcall_end";
-    for (const [i, part] of message.content.entries()) {
-      if (index !== undefined && i !== index || !isRecord(part) || part.type !== "toolCall") continue;
-      if (batch.calls.get(i)?.sealed) continue;
-      const snapshot = end && isRecord(delta.toolCall) ? delta.toolCall : part;
-      const previous = batch.calls.get(i);
-      const call = batch.observe(i, snapshot, declarations);
-      if (!call || call.sealed) continue;
-      if (previous !== call) this.changed(call.id);
-      this.known.add(call.id);
-      if (isRecord(part.arguments)) remember(this.arguments, part.arguments, call);
-      call.fragment(end && !Object.hasOwn(snapshot, "arguments") && snapshot.argumentsError == null ? undefined : snapshot, end);
+    const endCall = end && delta.toolCall;
+    const closing = isRecord(endCall) ? endCall : undefined;
+    const visit = (index: number, part: unknown) => {
+      const previous = batch.calls.get(index);
+      const prior = previous && fragments.get(previous);
+      if (prior?.sealed && delta) return;
+      const snapshot = closing ?? part;
+      const identity = slot(snapshot);
+      const call = identity && sameSlot(previous, identity);
+      if (previous && previous !== call) {
+        batch.remove(index);
+        this.close(previous);
+      }
+      if (!call || !isRecord(snapshot)) return;
+      if (call !== previous) batch.put(index, call);
+      if (!call.name) return;
+      if (call !== previous) {
+        this.deliver(call, {parameters: parametersAt(declarations, call.name), pathBase,
+          request: undefined, replies: undefined, purpose: undefined, reports: {}, result: undefined});
+      } else if (prior?.sealed) return;
+      if (end && !closing) {
+        fragments.set(call, {candidate: call === previous ? prior?.candidate : undefined, sealed: true});
+        return;
+      }
+      if (call === previous) this.onChange?.(call.id);
+      const args = snapshot.arguments;
+      this.deliveryWitnesses.add(call, batch, args);
+      if (part !== snapshot && isRecord(part)) {
+        const witness = part.arguments;
+        if (isRecord(witness)) remember(this.deliveryWitnesses.arguments, witness, call);
+      }
+      // Pi's partial message is shared. Only an explicit closing snapshot
+      // can replace the candidate when the stream ends.
+      const error = snapshot.argumentsError != null;
+      const covered = !end || closing && (Object.hasOwn(closing, "arguments") || error);
+      let candidate = call === previous ? prior?.candidate : undefined;
+      if (covered) candidate = error ? undefined : fragment(args);
+      fragments.set(call, {candidate, sealed: end});
+    };
+    const index = delta?.contentIndex;
+    if (index !== undefined) {
+      if (typeof index === "number" && Number.isSafeInteger(index) && index >= 0) visit(index, content[index]);
+      return;
     }
+    for (const [i, part] of content.entries()) visit(i, part);
+    for (const i of batch.calls.keys()) if (i >= content.length) visit(i, undefined);
+  }
+
+  private close(call: Occurrence) {
+    this.response?.fragments.delete(call);
+    const current = this.deliveries.get(call);
+    if (current) this.deliver(call, {...current, reports: {closed: true, ending: current.reports.ending}});
   }
 
   abandon() {
-    for (const call of this.response?.batch.calls.values() ?? []) call.close();
+    this.revision++;
+    for (const call of this.response?.batch.calls.values() ?? []) this.close(call);
     this.response = undefined;
   }
 
   finalize(original: ObjectData, message: ObjectData, purposes: ReadonlyMap<string, string>, declarations: Declarations) {
-    const {batch, declarations: offered} = this.response ?? {batch: new Batch(), declarations};
-    this.response = undefined;
-    this.executing = batch;
-    remember(this.messages, original, batch);
-    this.complete(batch, message, purposes, offered, false);
-  }
-
-  private complete(batch: Batch, message: ObjectData, purposes: ReadonlyMap<string, string | null>,
-    declarations: Declarations, saved: boolean) {
-    remember(this.messages, message, batch);
-    for (const call of batch.calls.values()) call.close();
-    if (!Array.isArray(message.content)) return;
-    const unique = uniqueIds(message.content);
-    const eligible = normalMessage(message) || message.stopReason === "length";
-    for (const [index, part] of message.content.entries()) {
-      if (!isRecord(part) || part.type !== "toolCall") continue;
-      const call = batch.observe(index, part, declarations);
-      if (!call) continue;
-      this.known.add(call.id);
-      this.changed(call.id);
-      call.sealed = true;
-      if (isRecord(part.arguments)) remember(this.arguments, part.arguments, call);
-      const args = effectiveArguments(message, part);
-      call.request = args && {args: {...args}, source: saved ? "recorded" : "live", complete: true};
-      call.purpose = args && unique.has(call.id) ? purposes.get(call.id) ?? undefined : undefined;
-      call.reports = saved || !eligible ? {closed: true} : {activity: "pending"};
-      if (!saved && eligible && call.id && unique.has(call.id)) batch.dispatchable.add(call);
-      if (saved && eligible && call.id) this.open.set(call.id, this.open.has(call.id) ? null : call);
+    const {batch = new Batch(), declarations: offered = declarations, pathBase} = this.response ?? {};
+    this.abandon();
+    this.rememberMessage(original, batch);
+    this.rememberMessage(message, batch);
+    const previous = new Map(batch.calls);
+    for (const index of previous.keys()) batch.remove(index);
+    const {content, stopReason} = message;
+    const {normal, eligible} = admission(stopReason);
+    this.executing = eligible ? batch : undefined;
+    const accepted: IntentRecord[] = [];
+    if (!Array.isArray(content)) return accepted;
+    for (const [index, part] of content.entries()) {
+      const identity = slot(part);
+      if (!identity) continue;
+      const call = sameSlot(previous.get(index), identity);
+      batch.put(index, call);
+      if (!call.name) continue;
+      const parameters = parametersAt(offered, call.name);
+      const submitted = new CallInput(part, normal);
+      this.deliveryWitnesses.add(call, batch, submitted.witness());
+      const source = submitted.request("live");
+      const request = source && captureSubmission({toolName: call.name, parameters, request: source, pathBase});
+      // A finalized submission can supply the path base or purpose
+      // even when the recording already owns the reply.
+      this.deliver(call, {parameters, pathBase, request, replies: request?.replies,
+        purpose: undefined, reports: eligible ? {activity: "pending"} : {closed: true}, result: undefined});
     }
+    for (const [id, text] of purposes) {
+      const call = batch.match(id);
+      if (!call?.name) continue;
+      const value = this.deliveries.get(call)!;
+      if (!value.request) continue;
+      this.deliver(call, {...value, purpose: text});
+      accepted.push({toolCallId: id, text, source: "model"});
+    }
+    return accepted;
   }
 
   execution(event: {toolName: string; toolCallId: string; parentToolCallId?: string; args?: unknown}, result?: SummaryResult) {
     if (!this.executing || event.parentToolCallId) return;
-    const call = this.executing?.ids.get(event.toolCallId);
-    if (!call || call.name !== event.toolName || !this.executing.dispatchable.has(call)) return;
-    if (result) call.finish(result);
-    else if (!call.reports.closed && !call.reports.ending) {
-      // Pi can insert notices before a card created directly from the dispatch.
-      call.reports = {activity: "running"};
-      if (isRecord(event.args) && this.arguments.get(event.args) !== call) {
-        const added = !this.arguments.has(event.args);
-        remember(this.arguments, event.args, call);
-        if (added) this.changed(call.id);
-      }
+    const call = this.executing.match(event.toolCallId);
+    if (!call || call.name !== event.toolName) return;
+    const current = this.deliveries.get(call);
+    if (!current) return;
+    this.revision++;
+    if (result) {
+      const report = captureReport(call.name, captureResult(result), current.replies);
+      const ending = reportedEnding(report.isError) ?? "unknown";
+      const disputed = current.reports.ending && current.reports.ending !== ending;
+      this.deliver(call, {...current, result: disputed ? undefined : report, reports: {ending: disputed ? "unknown" : ending}});
+    } else if (!current.reports.closed && !current.reports.ending) {
+      this.deliver(call, {...current, reports: {activity: "running"}});
+      const args = event.args;
+      if (isRecord(args)) remember(this.deliveryWitnesses.arguments, args, call);
     }
   }
 
   closeTurn() {
     this.abandon();
-    for (const call of this.executing?.calls.values() ?? []) call.close();
+    for (const call of this.executing?.calls.values() ?? []) this.close(call);
     this.executing = undefined;
   }
 
-  restore(entries: readonly unknown[]) {
+  restore(entries: readonly unknown[] = []) {
     this.closeTurn();
-    for (const id of this.roleReaders.keys()) this.changed(id);
-    this.messages = new WeakMap();
-    this.byEntry.clear();
-    this.known.clear();
-    this.arguments = new WeakMap();
+    this.deliveryWitnesses = new Witnesses();
+    this.branch = new Branch();
+    this.deliveries = new WeakMap();
     this.mounts = new WeakMap();
-    this.open.clear();
-    this.pending.clear();
-    this.tip = undefined;
-    this.declarations = new ToolDeclarations();
-    this.append(entries);
+    this.entries = [...entries];
+    this.revision++;
+    this.indexed = undefined;
+    this.onChange?.();
   }
 
-  append(entries: readonly unknown[]) {
-    const batch = entries as readonly SessionEntry[];
-    for (const entry of entries) {
-      if (!isRecord(entry) || typeof entry.type !== "string") { this.pending.clear(); this.open.clear(); continue; }
-      if (Object.hasOwn(entry, "parentId") && entry.parentId !== (this.tip ?? null)) {
-        this.pending.clear();
-        this.open.clear();
-      }
-      this.tip = typeof entry.id === "string" ? entry.id : undefined;
-      const message = entry.type === "message" && isRecord(entry.message) ? entry.message : undefined;
-      this.declarations.append(entry as unknown as SessionEntry, message, batch);
-      if (entry.type === "custom") {
-        if (entry.customType === INTENT_ENTRY && Array.isArray(entry.data)) for (const record of entry.data) {
-          if (!isRecord(record) || record.source !== "model" || typeof record.toolCallId !== "string" ||
-              !isRestorableIntentText(record.text)) continue;
-          const text = normalizeIntent(record.text, INTENT_LENGTH_LIMIT);
-          if (!text) continue;
-          const previous = this.pending.get(record.toolCallId);
-          this.pending.set(record.toolCallId, previous === undefined || previous === text ? text : null);
+  private readEntries(entries: readonly unknown[], branch: Branch, records: Map<Occurrence, RecordedCall>,
+    calls: CallPath | undefined, current: () => boolean, start = 0) {
+    const standalone = calls ? undefined : new CallDiscovery();
+    const inspected: unknown[] | undefined = standalone && entries !== this.entries ? [] : undefined;
+    const length = entries.length;
+    for (let index = start; index < length; index++) {
+      if (!calls && !current()) return;
+      const candidate = entries[index];
+      inspected?.push(candidate);
+      const entry = isRecord(candidate) ? candidate : undefined;
+      if (!entry || !calls && typeof entry.type !== "string") { branch.pending.clear(); standalone?.open.clear(); continue; }
+      const links = calls ? calls.messages[index]! : standalone!.read(entry as unknown as SessionEntry, branch.tip);
+      if (!links.continues) branch.pending.clear();
+      branch.tip = links.id;
+      const {keys} = links;
+      if (links.intents) for (const {id, record} of links.intents) branch.metadata(id, record);
+      if (links.transparent) continue;
+      if (keys?.kind === "assistant") this.readAssistant(entry, keys, branch, records);
+      else if (keys?.kind === "result" && keys.owner) {
+        const {entry: assistant, index} = keys.owner;
+        const call = branch.bindings.get(assistant)?.calls.get(index);
+        if (call) {
+          const record = records.get(call);
+          if (record) {
+            record.reply = keys.message;
+            if (branch.linked.has(call)) branch.handoffs.add(call);
+          }
         }
-        continue;
       }
-      if (["label","session_info","model_change","thinking_level_change","usage","context_edit"].includes(entry.type)) continue;
-      if (message?.role === "assistant") {
-        this.declarations.beginAssistant();
-        const calls = new Batch();
-        this.complete(calls, message, this.pending, this.declarations.parameters(), true);
-        if (this.tip) this.byEntry.set(this.tip, this.byEntry.has(this.tip) ? null : calls);
-      } else if (message?.role === "toolResult" && typeof message.toolCallId === "string") {
-        const call = this.open.get(message.toolCallId);
-        if (call?.name === message.toolName && call) {
-          call.finish(message);
-          this.open.delete(call.id);
-        }
-      } else if (!message) this.open.clear();
-      this.pending.clear();
+      branch.pending.clear();
     }
-    this.declarations.finishBatch(entries.length);
+    if (inspected && current()) this.entries = inspected;
   }
 
-  // Restrict the lookup to the actual assistant component at the start of
-  // this insertion batch. The argument witness also works in deferred ranges.
-  bind(card: Card, component?: object) {
-    if (this.mounts.has(card)) return;
-    if (!this.insertions.has(card)) {
-      this.insertions.set(card, {
-        ...(isRecord(component) && isRecord(component.lastMessage) ? {message: component.lastMessage} : {}),
-        ...(isRecord(component) && typeof component.messageId === "string" ? {entry: component.messageId} : {}),
-      });
+  private readAssistant(entry: object, {message, slots}: AssistantKeys, branch: Branch,
+    records: Map<Occurrence, RecordedCall>) {
+    const id = branch.tip, batch = new Batch();
+    const delivery = this.deliveryWitnesses.messages.get(message);
+    const previous = this.branch.bindings.get(entry);
+    const repeated = id && branch.entries.has(id);
+    branch.bindings.set(entry, batch);
+    remember(branch.messages, message, batch);
+    if (id) branch.entries.set(id, repeated ? null : batch);
+    if (!slots) return;
+    for (const slot of slots) {
+      const {index, identity} = slot;
+      const prior = previous?.calls.get(index);
+      const handed = delivery?.calls.get(index);
+      const retained = prior && (!this.branch.linked.has(prior) || this.deliveries.has(prior)) ? prior : undefined;
+      const call = sameSlot(retained ?? (handed && this.deliveries.has(handed) ? handed : undefined), identity);
+      batch.put(index, call);
+      if (!call.name) continue;
+      branch.add(call, batch);
+      if (this.deliveries.has(call)) {
+        branch.linked.add(call);
+        branch.handoffs.add(call);
+      }
+      branch.unindexed.add(call);
+      records.set(call, {slot, purposes: branch.pending.get(call.id)});
     }
-    const {message, entry: entryId} = this.insertions.get(card) ?? {};
-    const batch = message ? this.messages.get(message) : undefined;
-    const entry = entryId ? this.byEntry.get(entryId) : undefined;
-    if (entry === null || batch === null || entry && batch && entry !== batch) {
-      this.mounts.set(card, null);
+  }
+
+  // A recorded request and its first reply take authority separately,
+  // even when neither has a mounted reader. Withdrawal cannot restore an event.
+  private handoff(call: Occurrence, reply: boolean) {
+    const current = this.deliveries.get(call);
+    if (!current) return;
+    if (reply && (current.result || current.reports.ending || !current.reports.closed)) {
+      this.deliveries.set(call, {...current, request: undefined, result: undefined, reports: {closed: true}});
+    } else if (current.request) this.deliveries.set(call, {...current, request: undefined});
+  }
+
+  prepare(entries: readonly unknown[] | null | undefined, calls?: CallPath,
+    active: () => boolean = () => true): CallPass {
+    const started = ++this.revision;
+    const current = () => started === this.revision && active();
+    const previous = this.branch;
+    const inputs: CallInputs = calls?.inputs ?? new WeakMap();
+    const index = entries !== null && calls && this.indexed?.messages === calls.messages ? this.indexed : undefined;
+    const samePath = !!index && index.length === calls?.messages.length;
+    const branch = entries === null || index ? previous : new Branch();
+    const records = index?.records ?? new Map<Occurrence, RecordedCall>();
+    const observed = new Map<Occurrence, MatchedCall>();
+    if (entries !== null) {
+      if (!samePath) {
+        if (!current()) return new CallPass(() => undefined, () => true, current);
+        // A shared path already captured all host keys. Extending its direct
+        // associations does not invoke a message, metadata or payload getter.
+        this.readEntries(entries ?? this.entries, branch, records, calls, current, index?.length);
+      }
+      if (!current()) return new CallPass(() => undefined, () => true, current);
+      if (branch !== previous) for (const call of previous.linked) {
+        if (!branch.linked.has(call) && !this.response?.fragments.has(call)) {
+          this.deliveries.delete(call);
+          this.indexed = undefined;
+        }
+      }
+      this.branch = branch;
+      this.indexed = calls && {messages: calls.messages, records, length: calls.messages.length};
+      for (const call of branch.handoffs) this.handoff(call, !!records.get(call)?.reply);
+      branch.handoffs.clear();
+    }
+    return new CallPass(card => {
+      if (!current()) return;
+      const install = entries !== null && this.branch === branch;
+      const call = this.lookup(card, branch, entries === null ? undefined : records, inputs, install ? current : undefined);
+      if (!current()) return;
+      if (install) {
+        const witness = this.insertions.get(card);
+        if (witness) delete witness.argument;
+      }
+      if (!call) return;
+      const record = records.get(call);
+      // An unavailable path cannot supply yesterday's records or consume
+      // a new insertion. A surviving stream still owns its own fragment.
+      if (!record && previous.owners.has(call) && (entries === null || !this.response?.fragments.has(call))) return;
+      let match = observed.get(call);
+      if (!match) {
+        const live = this.deliveries.get(call);
+        if (!record && !live) return;
+        const parameters = live ? live.parameters : record?.slot.parameters;
+        let value: CallObservation | undefined;
+        match = {parameters, submitted: record ? undefined : live?.request,
+          ...(record && {record: {request: call, reply: identityKey(record.reply)}}),
+          read: () => value ??= this.observe(call, parameters, record, live, inputs)};
+        observed.set(call, match);
+      }
+      if (install) this.mounts.set(card, call);
+      return match;
+    }, card => this.mounts.has(card) || this.claimed(card.toolCallId, branch), current);
+  }
+
+  private observe(call: Occurrence, parameters: unknown, record: RecordedCall | undefined, live: Delivery | undefined,
+    inputs: CallInputs): CallObservation {
+    const request = record ? record.slot.sample(inputs).request("recorded") : live?.request;
+    const purpose = request && (live ? live.purpose : recordedPurpose(record?.purposes));
+    const result = record?.reply ? captureResult(record.reply) : live?.result;
+    const reports: Reports = record?.reply ? {ending: reportedEnding(result?.isError) ?? "unknown"} : live?.reports ?? {closed: true};
+    const provisional = !record && !request && !reports.ending ? this.response?.fragments.get(call)?.candidate : undefined;
+    return {occurrence: identityKey(call)!, parameters, pathBase: live?.pathBase, request, purpose, result, reports, provisional};
+  }
+
+  // The insertion witness belongs to this mount, even if Pi updates the
+  // assistant component to another message before the first display.
+  bind(card: Card, component?: object, active: () => boolean = () => true) {
+    if (this.insertions.has(card)) return;
+    const args = card.args;
+    if (!active()) return;
+    const {lastMessage, messageId} = isRecord(component) ? component : {};
+    if (!active() || this.insertions.has(card)) return;
+    this.insertions.set(card, {
+      ...(isRecord(lastMessage) ? {message: lastMessage} : {}),
+      ...(typeof messageId === "string" ? {entry: messageId} : {}),
+      ...(isRecord(args) ? {argument: args} : {}),
+    });
+  }
+
+  private lookup(card: Card, branch: Branch, records: ReadonlyMap<Occurrence, RecordedCall> | undefined, inputs: CallInputs, commit?: () => boolean) {
+    const witness = this.insertions.get(card);
+    if (!witness) return;
+    const {message, entry: entryId, argument} = witness;
+    // Resolve the insertion against this pass's path, not a previous
+    // owner of the argument object.
+    const owner = message && resolveWitness(branch.messages.get(message), this.deliveryWitnesses.messages.get(message));
+    const entry = entryId ? branch.entries.get(entryId) : undefined;
+    const id = card.toolCallId, mounted = this.mounts.get(card);
+    if (mounted === null || entry === null || owner === null) return;
+    const batch = entry ?? owner;
+    const match = batch?.match(id);
+    if (match === null || batch && !match && !mounted) return;
+    // Pi can copy our prepared message into the original before appending it.
+    // In that case the witnesses identify one call through different batches.
+    if (entry && owner && owner !== entry && (!match || owner.match(id) !== match)) return;
+    // No current path means no reverse lookup, even if an earlier pass built one.
+    if (!mounted && !match && (!this.claimed(id, branch) || !records && branch.known.has(id))) return;
+    const args = mounted ? undefined : argument ?? card.args;
+    let shared: Occurrence | null | undefined;
+    if (isRecord(args)) {
+      if (records) branch.indexArguments(records, inputs);
+      const live = this.deliveryWitnesses.arguments.get(args);
+      shared = records ? resolveWitness(branch.arguments.get(args), live) : live;
+    }
+    const call = mounted ?? match ?? shared;
+    if (!call || !id || call.id !== id || call.name !== card.toolName) return;
+    if (match && call !== match || shared && call !== shared) {
+      if (commit?.()) this.mounts.set(card, null);
       return;
     }
-    const owner = entry ?? batch;
-    const match = owner?.ids.get(card.toolCallId);
-    const shared = isRecord(card.args) ? this.arguments.get(card.args) : undefined;
-    if (match === null || match && shared && match !== shared ||
-        shared && (!shared.unique || shared.name !== card.toolName || shared.id !== card.toolCallId)) {
-      this.mounts.set(card, null);
-      return;
-    }
-    if (owner && !match) return;
-    const call = match ?? shared;
-    if (call && call.id && call.id === card.toolCallId && call.name === card.toolName) {
-      this.mounts.set(card, call);
-      this.changed(call.id);
-    }
+    const source = branch.owners.get(call) ?? this.deliveryWitnesses.owners.get(call);
+    if (source !== batch && source?.match(id) === null) return;
+    return call;
+  }
+
+  private claimed(id: string, branch: Branch) {
+    return branch.known.has(id) || this.deliveryWitnesses.known.has(id);
   }
 
   copyWitness(source: Card, copy: Card) {
     const mounts = this.mounts, owner = mounts.get(source), witness = this.insertions.get(source);
+    const {toolName, toolCallId} = source;
     return () => {
-      if (mounts !== this.mounts || copy.toolName !== source.toolName || copy.toolCallId !== source.toolCallId) return;
+      if (mounts !== this.mounts || copy.toolName !== toolName || copy.toolCallId !== toolCallId) return;
       if (witness) this.insertions.set(copy, witness);
       if (owner !== undefined) remember(mounts, copy, owner);
-      this.changed(copy.toolCallId);
     };
   }
 
   release(card: Card) { this.mounts.delete(card); this.insertions.delete(card); }
-
-  observation(card: Card): CallObservation | undefined {
-    if (!this.mounts.has(card) && this.insertions.has(card)) this.bind(card);
-    const call = this.mounts.get(card);
-    return call?.unique && call.id === card.toolCallId && call.name === card.toolName ? call : undefined;
-  }
-
-  purpose(message: object, id: string): IntentRecord | undefined {
-    const text = this.messages.get(message)?.ids.get(id)?.purpose;
-    return text ? {toolCallId: id, source: "model", text} : undefined;
-  }
 }

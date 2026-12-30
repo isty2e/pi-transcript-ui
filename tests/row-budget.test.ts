@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import { displayFor, joinLine, requestOnlyLine, runningLine, settledLine, shellSessionDisplay } from "../src/display.js";
+import { displayFor } from "./fixtures/tool-display.js";
+import { joinLine, requestOnlyLine, runningLine, settledLine, shellSessionDisplay } from "../src/display.js";
 
 const display = displayFor("bash", { command: "echo " + "Z".repeat(400) })!;
 const countTarget = (line: string) => (stripTerminalSequences(line).match(/Z/g) ?? []).length;
@@ -10,7 +11,7 @@ it.each([
   ["bash", "npm ci && npm run build && npm test", undefined, 36, "npm test"],
   ["zsh", "cd /repo && npm ci && npm run build && npm test", "테스트 결과와 파일 목록을 확인합니다", 75, "npm ci"],
 ] as const)("keeps a visible %s command as timing and purpose gain space", (shell, command, intent, start, name) => {
-  const display = shellSessionDisplay({ action: "Run", commandSyntax: shell, command });
+  const display = shellSessionDisplay({ action: "Run", commandSyntax: shell, command }, "settled", "ok");
   const render = (width: number) => joinLine(requestOnlyLine({ toolName: "exec_command", display,
     status: "ok", phase: "settled", durationMs: 2300, intent, layout: { width } }));
 

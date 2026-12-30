@@ -3,9 +3,10 @@ import { GROUP_BARRIER } from "../src/adjacent-runs.js";
 import { relatedGroupingRole } from "../src/classify.js";
 
 describe("related grouping", () => {
-  it("admits the default exploration tools and leaves unrecognized writes and shell calls standalone", () => {
+  it("uses default name lists without inferring an operation", () => {
     for (const toolName of ["read", "grep", "find", "ls"]) expect(relatedGroupingRole({ toolName })).toBe("exploration");
-    for (const toolName of ["edit", "write", "bash", "powershell", "my-tool"]) {
+    for (const toolName of ["edit", "write"]) expect(relatedGroupingRole({toolName})).toBe("mutation");
+    for (const toolName of ["bash", "powershell", "my-tool"]) {
       expect(relatedGroupingRole({ toolName })).toBe(GROUP_BARRIER);
     }
   });

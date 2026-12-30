@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { fitStyledCaption } from "../src/caption-text.js";
-import { displayFor, joinLine, runningLine, settledLine, targetText } from "../src/display.js";
+import { displayFor } from "./fixtures/tool-display.js";
+import { joinLine, runningLine, settledLine, targetText } from "../src/display.js";
 import { interpretToolSummary, toolSummaryLine } from "../src/tool-summary.js";
 import { defaultSettings, parseSettings, SettingsFile } from "../src/settings.js";
 import { editSingleProfile as editSettings, loadSelectedSettings } from "./fixtures/single-profile-settings.js";
@@ -77,7 +78,7 @@ it("keeps provisional commands and styled captions intact when grapheme lookups 
   const command = "\u094c\u0301echo 👩‍💻\npwd";
   const summary = interpretToolSummary({toolName: "bash", request: undefined, result: undefined,
     parameters: {type: "object", properties: {command: {type: "string"}}, required: ["command"]},
-    capabilities: {read: undefined, mutation: undefined}, provisional: {command}, lifecycle: {kind: "native", phase: "unconfirmed"}});
+    provisional: {command}, lifecycle: {kind: "native", phase: "unconfirmed"}});
   const render = (width: number) => joinLine(toolSummaryLine(summary, {layout: {width}}));
   const full = render(80);
   expect(full).toContain("\u094c\u0301echo 👩‍💻 […]");
@@ -111,7 +112,7 @@ it.each(["activity", "call"] as const)("counts leading marks with the %s delimit
   for (const [name, display, expected] of [
     ["bash", displayFor("bash", {command: marks + "y"}), marks + "y"],
     ["read", displayFor("read", {path}), path],
-    ["apply_patch", displayFor("apply_patch", {}, undefined, undefined, {targets: [move], delta: undefined}), path + " → " + move.moveTo],
+    ["apply_patch", {action: "Edit", target: {kind: "move", path, moveTo: move.moveTo}}, path + " → " + move.moveTo],
   ] as const) {
     const render = (width: number) => joinLine(runningLine(name, display, undefined, {width, toolRow}));
     const full = render(80), exact = visibleWidth(full);
@@ -128,7 +129,7 @@ it.each(["activity", "call"] as const)("counts leading marks with the %s delimit
 it("budgets a saved preview, tool label and purpose where each joins the row", () => {
   const value = "\u094c\u0301".repeat(3) + "notes";
   const saved = interpretToolSummary({toolName: "tool", request: undefined, result: undefined, parameters: undefined,
-    capabilities: {read: undefined, mutation: undefined}, preview: value, lifecycle: {kind: "activity", status: "ok", parentFinal: true}});
+    preview: value, lifecycle: {kind: "activity", status: "ok", parentFinal: true}});
   for (const render of [
     (width: number) => joinLine(toolSummaryLine(saved, {layout: {width}})),
     (width: number) => joinLine(runningLine(value, null, undefined, {width})),

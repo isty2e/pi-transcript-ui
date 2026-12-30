@@ -1,8 +1,7 @@
 import type { Component, ScrollView } from "@earendil-works/pi-tui";
-import { isRecord } from "../intent.ts";
-import { combineCleanup, NativeMethods, reportSafely } from "./hooks.ts";
-import { isRun, measureDeferred, messageWindow, withMeasuredPrefix, type Factory, type MeasuredRow } from "./native-chat.ts";
-import { lastPaint, type Passage } from "./passage.ts";
+import { attemptCleanup, combineCleanup, NativeMethods, reportSafely } from "./hooks.ts";
+import { coversWindow, isRun, measureDeferred, messageWindow, observeWindowReads, type Factory, type MeasuredRow } from "./native-chat.ts";
+import { lastPaint, mountedPositions, passageOwner, uniquePassageLines, type Passage } from "./passage.ts";
 import { inspectRuns, publishRuns, reflowChat, type ReflowChat,
   type RunChange, type RunConstructor } from "./window-reflow.ts";
 
@@ -18,7 +17,7 @@ interface WindowScreen {
   readonly stopped?: boolean;
   readonly contentChanged: boolean;
   beforeViewportScroll(distance: number, span: number): number | undefined;
-  beforeDocumentRead(): boolean;
+  beforeDocumentRead(): boolean | number | undefined;
   onViewportFollowEnd(): void;
   updateViewportWindow(layout: unknown, view: ScrollView, lines: number): boolean;
   completeDocument(): boolean;
@@ -26,21 +25,21 @@ interface WindowScreen {
   requestRender(): void;
 }
 
-const screenSlots = ["beforeViewportScroll", "onViewportFollowEnd", "updateViewportWindow", "completeDocument"] as const;
+const screenSlots = ["beforeDocumentRead", "beforeViewportScroll", "onViewportFollowEnd", "updateViewportWindow", "completeDocument"] as const;
 
 function supportsMovement(screen: object): screen is WindowScreen {
   return Object.isExtensible(screen) && typeof Reflect.get(screen, "contentChanged") === "boolean" &&
-    [...screenSlots, "beforeDocumentRead", "shiftSelection", "requestRender"].every(key =>
+    [...screenSlots, "shiftSelection", "requestRender"].every(key =>
       typeof Reflect.get(screen, key) === "function");
 }
 
 function frame(document: Component, chat: WindowChat) {
   const outer = lastPaint(document), inner = lastPaint(chat);
-  if (!outer?.offsets || !inner?.offsets || !inner.heights || outer.width !== inner.width ||
-      chat.width !== inner.width) return;
-  const i = outer.children.indexOf(chat);
-  if (i < 0 || outer.children.lastIndexOf(chat) !== i) return;
-  return { header: outer.offsets[i]!, document: outer.total, total: inner.total,
+  if (!outer || !inner || outer.width !== inner.width || chat.width !== inner.width) return;
+  const owner = passageOwner(chat);
+  const i = outer.positions.get(owner);
+  if (i === undefined || i < 0 || outer.heights[i] !== inner.total) return;
+  return { width: inner.width, header: outer.offsets[i]!, document: outer.total, total: inner.total,
     children: inner.children, offsets: inner.offsets, heights: inner.heights };
 }
 
@@ -54,44 +53,49 @@ interface Edges {
   readonly down: MeasuredRow | undefined;
 }
 
+function sameOrder(slots: readonly Component[], paint: Frame) {
+  return slots.length === paint.children.length && slots.every((slot, i) => paint.children[i] === passageOwner(slot));
+}
+
 function extend(chat: WindowChat, paint: Frame, edges: Edges, left: number, right: number) {
   const slots = chat.mountedRows, changes: RunChange[] = [];
-  if (slots.length !== paint.children.length) return;
+  const layout = inspectRuns(chat);
+  if (!layout || layout.Run !== edges.Run || !sameOrder(slots, paint)) return;
+  const {runs} = layout;
 
   function advance(direction: 1 | -1, edge: MeasuredRow | undefined) {
     if (!edge) return { edge, delta: 0 };
     const forward = direction === 1;
     let found = false, delta = 0;
-    for (let i = forward ? 0 : slots.length - 1; i >= 0 && i < slots.length; i += direction) {
-      const run = slots[i]!;
-      if (!isRun(run)) continue;
-      if (paint.children[i] !== run || run.constructor !== edges.Run) return;
-
-      const rows = run.rows;
-      if (!found && !rows.includes(edge)) continue;
-      let y = paint.offsets[i]! + (forward ? 0 : run.height) + direction * delta;
-      let updated: MeasuredRow[] | undefined, total = run.height;
-      for (let j = forward ? 0 : rows.length - 1; j >= 0 && j < rows.length; j += direction) {
-        const row = rows[j]!;
+    for (let k = forward ? 0 : runs.length - 1; k >= 0 && k < runs.length; k += direction) {
+      const {index, old, owners, heights, factories, total: prior} = runs[k]!;
+      if (!found && !owners.includes(edge)) continue;
+      let y = paint.offsets[index]! + (forward ? 0 : prior) + direction * delta;
+      let updated: MeasuredRow[] | undefined, total = prior;
+      for (let j = forward ? 0 : owners.length - 1; j >= 0 && j < owners.length; j += direction) {
+        const row = owners[j]!;
         if (row === edge) found = true;
-        let height = row.height;
+        let height = heights[j]!;
         if (found) {
           // Include a zero-height row at the left edge: it may now occupy space.
           if (forward ? y >= right : y < left) {
-            if (updated) changes.push({ index: i, old: run, rows: updated, total });
-            return { edge: row, delta };
+            if (updated) changes.push({index, old, rows: updated, total});
+            return {edge: row, delta};
           }
-          height = measureDeferred(chat, row.create);
-          if (height !== row.height) {
-            updated ??= rows.slice();
-            updated[j] = { create: row.create, height };
-            delta += height - row.height;
-            total += height - row.height;
+          const create = factories[j]!;
+          height = measureDeferred(chat, create);
+          if (!Number.isSafeInteger(height) || height < 0) return;
+          const difference = height - heights[j]!;
+          if (difference) {
+            updated ??= owners.slice();
+            updated[j] = {create, height};
+            delta += difference;
+            total += difference;
           }
         }
         y += direction * height;
       }
-      if (updated) changes.push({ index: i, old: run, rows: updated, total });
+      if (updated) changes.push({index, old, rows: updated, total});
     }
     if (found) return { edge: undefined, delta };
   }
@@ -99,18 +103,28 @@ function extend(chat: WindowChat, paint: Frame, edges: Edges, left: number, righ
   const above = advance(-1, edges.up), below = advance(1, edges.down);
   if (!above || !below || chat.mountedRows !== slots) return;
   if (above.edge === edges.up && below.edge === edges.down) return { edges, above: 0, below: 0 };
+  // Factories can re-enter Pi. Check the whole batch once before publishing,
+  // including a replacement or height change inside the same slots array.
+  if (chat.width !== paint.width || !sameOrder(slots, paint)) return;
+  for (const {old, owners, heights, factories, total} of runs) {
+    const {rows, height} = old;
+    if (height !== total || rows.length !== owners.length || rows.some((row, i) =>
+      row !== owners[i] || row.height !== heights[i] || row.create !== factories[i])) return;
+  }
   if (!publishRuns(chat, edges.Run, changes)) return;
   return { edges: above.edge || below.edge ? { Run: edges.Run, up: above.edge, down: below.edge } : undefined,
     above: above.delta, below: below.delta };
 }
 
-function residentRow(chat: WindowChat, paint: Frame, top: number) {
-  let index = chat.prefix.length;
+function residentRow(paint: Frame, top: number, prefix: number, sizes: readonly number[]) {
+  let index = prefix;
   for (const [i, child] of paint.children.entries()) {
-    if (isRun(child)) index += child.rows.length;
+    const count = sizes[i];
+    if (count === undefined) return;
+    if (count) index += count;
     else {
       const y = paint.header + paint.offsets[i]!;
-      if (y + paint.heights[i]! > top) return { child, index, y };
+      if (y + paint.heights[i]! > top) return {child, index, y};
       index++;
     }
   }
@@ -124,7 +138,13 @@ interface LayoutSettings {
 interface Measurements {
   readonly Run: RunConstructor;
   readonly heights: WeakMap<Factory, number>;
-  matches(width: number): boolean;
+  readonly width: number;
+  readonly outputPad: number;
+  readonly hideThinkingBlock: boolean;
+}
+
+function sameLayout(cache: Measurements, width: number, outputPad: number, hideThinkingBlock: boolean | undefined) {
+  return cache.width === width && cache.outputPad === outputPad && cache.hideThinkingBlock === hideThinkingBlock;
 }
 
 // End discards Pi's measured runs. Save their individual, unformatted measurements,
@@ -135,19 +155,16 @@ function remember(chat: WindowChat, settings: LayoutSettings, previous?: Measure
   if (typeof hideThinkingBlock !== "boolean" || !Number.isSafeInteger(outputPad) ||
       !width || lastPaint(chat)?.width !== width) return;
 
-  const prior = previous?.matches(width) ? previous : undefined;
+  const prior = previous && sameLayout(previous, width, outputPad, hideThinkingBlock) ? previous : undefined;
   if (!chat.measuredRuns) return prior;
-  const Run = inspectRuns(chat);
-  if (!Run) return;
+  const layout = inspectRuns(chat);
+  if (!layout) return;
+  const {Run, runs} = layout;
   const heights = prior?.Run === Run ? prior.heights : new WeakMap<Factory, number>();
-  for (const run of chat.mountedRows) {
-    if (isRun(run)) for (const row of run.rows) heights.set(row.create, row.height);
+  for (const run of runs) {
+    for (const [i, create] of run.factories.entries()) heights.set(create, run.heights[i]!);
   }
-  return {
-    Run, heights,
-    matches: (target: number) => width === target && settings.outputPad === outputPad &&
-      settings.hideThinkingBlock === hideThinkingBlock,
-  };
+  return {Run, heights, width, outputPad, hideThinkingBlock};
 }
 
 interface Motion {
@@ -163,9 +180,10 @@ export function observeWindow(renderer: object, view: ScrollView, document: Comp
       typeof host.replaceMountedChild !== "function" || typeof Reflect.get(host, "linesNeeded") !== "function" ||
       typeof Reflect.get(host, "pinned") !== "boolean" || typeof Reflect.get(host, "following") !== "boolean") return;
   const chat = host as WindowChat, screen = renderer;
-  const hooks = new NativeMethods(screen, screenSlots), chatHooks = new NativeMethods(chat, ["completeNow", "prepend", "invalidate"]);
+  const hooks = new NativeMethods(screen, screenSlots), chatHooks = new NativeMethods(chat, ["prepend", "invalidate"]);
   const { beforeViewportScroll, updateViewportWindow, onViewportFollowEnd, completeDocument, beforeDocumentRead } = screen;
-  const { completeNow, prepend, invalidate } = chat;
+  const { prepend, invalidate } = chat;
+  const completion = observeWindowReads(chat, read);
   let edges: Edges | undefined, motion: Motion | undefined;
   let saved: Measurements | undefined;
   let stale = false;
@@ -185,13 +203,22 @@ export function observeWindow(renderer: object, view: ScrollView, document: Comp
   function release() {
     active = false;
     reset();
-    return combineCleanup([hooks.release(), chatHooks.release()]);
+    return combineCleanup([attemptCleanup("window reads", completion.release), hooks.release(), chatHooks.release()]);
+  }
+
+  function prepareDocument(this: WindowScreen) {
+    const result = beforeDocumentRead.call(this);
+    // A numeric prefix delta lets Pi skip layout. After a partial reflow the
+    // formerly estimated rows on either side of the anchor can both change.
+    return reading && edges && typeof result === "number" ? true : result;
   }
 
   function complete(this: WindowScreen) {
     if (this !== screen || reading || !active || !current() || !chat.isHoldingBack) return completeDocument.call(this);
     const top = view.scrollTop, before = edges && frame(document, chat);
-    const anchor = before && !view.isFollowingEnd ? residentRow(chat, before, top) : undefined;
+    const slots = before && !view.isFollowingEnd && chat.mountedRows;
+    const anchor = before && slots && sameOrder(slots, before) ? residentRow(before, top, chat.prefix.length,
+      slots.map(child => isRun(child) ? child.rows.length : 0)) : undefined;
     reading = true;
     try {
       const changed = completeDocument.call(this);
@@ -234,9 +261,7 @@ export function observeWindow(renderer: object, view: ScrollView, document: Comp
     const top = move.top - paint.header + move.lines;
     const left = Math.min(paint.total - distance, top);
     const right = Math.max(paint.total - distance + span, top + view.viewportHeight);
-    const old = chat.window;
-    if (isRecord(old) && old.total === paint.total && typeof old.start === "number" && left >= old.start &&
-        typeof old.end === "number" && right <= old.end && !screen.contentChanged && !chat.following) return;
+    if (coversWindow(chat.window, paint.total, left, right) && !screen.contentChanged && !chat.following) return;
 
     let next;
     try {
@@ -253,27 +278,32 @@ export function observeWindow(renderer: object, view: ScrollView, document: Comp
     return shift;
   }
 
-  function read(this: WindowChat) {
+  function read() {
     // Reading chat.children directly also pins the document, outside beforeDocumentRead.
-    if (this !== chat || !active || reading || !current() || screen.stopped || !screen.currentLayout ||
-        screen.completeDocument !== complete || screen.beforeDocumentRead !== beforeDocumentRead ||
-        !chat.linesNeeded || !chat.isHoldingBack || view.isFollowingEnd) return completeNow.call(this);
+    if (!active || reading || !current() || screen.stopped || !screen.currentLayout ||
+        screen.completeDocument !== complete || screen.beforeDocumentRead !== prepareDocument ||
+        !chat.linesNeeded || !chat.isHoldingBack || view.isFollowingEnd) return;
     const changed = complete.call(screen);
     if (changed) screen.requestRender();
     return changed;
   }
 
   function revisit(this: WindowChat, width: number, needed: number) {
-    if (!active || this !== chat || chat.following || !saved || !current() || chat.invalidate !== invalidateWindow)
-      return prepend.call(this, width, needed);
+    const load = () => prepend.call(this, width, needed);
+    if (!active || this !== chat) return load();
+    return completion.prepend(load, () => reusePrefix(width));
+  }
+
+  function reusePrefix(width: number) {
+    if (chat.following || !saved || !current() || chat.invalidate !== invalidateWindow) return;
     const cache = saved;
-    if (!cache.matches(width)) {
+    if (!sameLayout(cache, width, settings.outputPad, settings.hideThinkingBlock)) {
       forget();
-      return prepend.call(this, width, needed);
+      return;
     }
     // A wholly zero-height prepend need not trigger native repacking.
     let positive = false;
-    return withMeasuredPrefix(chat, create => {
+    return (create: Factory) => {
       if (cache !== saved) return;
       const height = cache.heights.get(create);
       if (height === undefined || !positive && !height) return;
@@ -286,7 +316,7 @@ export function observeWindow(renderer: object, view: ScrollView, document: Comp
         saved = undefined;
         return;
       }
-    }, () => prepend.call(this, width, needed));
+    };
   }
 
   function invalidateWindow(this: WindowChat) {
@@ -309,9 +339,9 @@ export function observeWindow(renderer: object, view: ScrollView, document: Comp
   try {
     hooks.install("updateViewportWindow", update);
     hooks.install("beforeViewportScroll", prepare);
+    hooks.install("beforeDocumentRead", prepareDocument);
     hooks.install("completeDocument", complete);
     hooks.install("onViewportFollowEnd", follow);
-    chatHooks.install("completeNow", read);
     if (typeof prepend === "function" && !Object.hasOwn(chat, "prepend") && !Object.hasOwn(chat, "invalidate")) {
       chatHooks.install("prepend", revisit);
       chatHooks.install("invalidate", invalidateWindow);
@@ -327,18 +357,18 @@ export function observeWindow(renderer: object, view: ScrollView, document: Comp
     get pending() { return !!edges; },
     start(passage: Passage) {
       if (!active || !current() || chat.pinned || screen.updateViewportWindow !== update ||
-          screen.beforeViewportScroll !== prepare || screen.completeDocument !== complete ||
-          screen.onViewportFollowEnd !== follow || chat.completeNow !== read || messageWindow(chat) !== chat) return false;
+          screen.beforeViewportScroll !== prepare || screen.completeDocument !== complete || screen.beforeDocumentRead !== prepareDocument ||
+          screen.onViewportFollowEnd !== follow || !completion.current()) return false;
       const slots = chat.mountedRows;
-      const pivot = passage.lines.map(line => slots.indexOf(line.child)).find(index => index >= 0);
+      const pivot = uniquePassageLines(mountedPositions(slots), passage.lines).next().value?.index;
       if (pivot === undefined) return false;
-      const Run = inspectRuns(chat);
-      if (!Run) return false;
+      const layout = inspectRuns(chat);
+      if (!layout) return false;
+      const {Run, runs} = layout;
       let up: MeasuredRow | undefined, down: MeasuredRow | undefined;
-      for (const [i, child] of slots.entries()) {
-        if (!isRun(child)) continue;
-        if (i < pivot) up = child.rows.at(-1);
-        else { down = child.rows[0]; break; }
+      for (const {index, owners} of runs) {
+        if (index < pivot) up = owners.at(-1);
+        else { down = owners[0]; break; }
       }
       chat.window = undefined;
       edges = { Run, up, down };

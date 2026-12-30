@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { NO_SUMMARY_METRICS } from "../src/tool-metrics.js";
 import { createEditToolDefinition, createWriteToolDefinition } from "@earendil-works/pi-coding-agent";
-import { fileMutationFor } from "../src/file-mutation.js";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { displayFor, joinLine, recordedActivityLine, requestOnlyLine, resultBody, runningLine, settledLine } from "../src/display.js";
+import { displayFor } from "./fixtures/tool-display.js";
+import { joinLine, recordedActivityLine, requestOnlyLine, runningLine, settledLine } from "../src/display.js";
+import { interpretToolSummary, toolSummaryLine } from "../src/tool-summary.js";
 import { resolveAppearance } from "../src/transcript-appearance.js";
 
 const claudeRow = {...resolveAppearance({toolRowStyle: "claude"}).toolRows, expanded: false};
@@ -14,8 +15,8 @@ describe("displayFor", () => {
       action: "Read",
       target: { kind: "path", path: "/a/b.txt" },
     });
-    expect(displayFor("write", { path: "x.txt", content: "hi" }, fileMutationFor(createWriteToolDefinition("/tmp").parameters))?.action).toBe("Write");
-    expect(displayFor("edit", { path: "x.txt", edits: [] }, fileMutationFor(createEditToolDefinition("/tmp").parameters))?.action).toBe("Edit");
+    expect(displayFor("write", { path: "x.txt", content: "hi" }, createWriteToolDefinition("/tmp").parameters)?.action).toBe("Write");
+    expect(displayFor("edit", { path: "x.txt", edits: [] }, createEditToolDefinition("/tmp").parameters)?.action).toBe("Edit");
     expect(displayFor("powershell", { command: "Get-ChildItem" })?.action).toBe("Run");
     expect(displayFor("bash", { command: "ls -la" })).toEqual({
       action: "Run",
@@ -26,13 +27,13 @@ describe("displayFor", () => {
     expect(displayFor("ls", {})?.action).toBe("List");
   });
 
-  it("fails to null on shape mismatch and hostile input", () => {
-    expect(displayFor("read", {})).toBeNull();
-    expect(displayFor("read", { path: 42 })).toBeNull();
-    expect(displayFor("bash", { command: 42 })).toBeNull();
+  it("keeps a known operation without a target and rejects unknown names", () => {
+    const untargeted = {action: "Read", target: {kind: "none"}};
+    expect(displayFor("read", {})).toEqual(untargeted);
+    expect(displayFor("read", { path: 42 })).toEqual(untargeted);
     expect(displayFor("custom", { anything: true })).toBeNull();
     for (const hostile of [undefined, null, 42, "x", []] as const) {
-      expect(displayFor("read", hostile)).toBeNull();
+      expect(displayFor("read", hostile)).toEqual(untargeted);
       expect(displayFor(hostile, {})).toBeNull();
     }
   });
@@ -52,8 +53,6 @@ describe("displayFor", () => {
 });
 
 describe("row lines", () => {
-  const content = [{ type: "text", text: "a\nb\nc" }];
-
   it.each(["exec_command", "apply_patch", "codemode", "write_stdin"])("keeps %s without operation evidence", name => {
     const preview = '{"cmd":"opaque incomplete';
     for (const status of ["running", "ok", "error", "cancelled", "unknown"] as const) {
@@ -74,18 +73,19 @@ describe("row lines", () => {
     expect(joinLine(runningLine("read", display))).toBe("▸ Reading f.txt…");
     expect(joinLine(settledLine({ toolName: "read", display, outputLines: 3, isError: false, metrics: NO_SUMMARY_METRICS }))).toBe("▸ Read f.txt (3 lines)");
     expect(joinLine(settledLine({ toolName: "read", display, outputLines: 3, isError: true, metrics: NO_SUMMARY_METRICS }))).toBe("▸ Read f.txt (3 lines)");
-    expect(joinLine(settledLine({ toolName: "grep", display: displayFor("grep", { pattern: "p" }), outputLines: 3, isError: false, metrics: NO_SUMMARY_METRICS }))).toBe(
-      '▸ Searched "p"',
-    );
   });
 
   it.each([
+    ["grep", {pattern: "p"}, '▸ Searched "p"'],
     ["grep", {pattern: "TODO"}, '▸ Searched "TODO"'],
     ["find", {pattern: "*.ts"}, '▸ Searched files "*.ts"'],
     ["ls", {path: "src/"}, "▸ Listed src/"],
   ])("does not use %s output line counts as structured result counts", (toolName, args, caption) => {
-    expect(joinLine(settledLine({toolName, display: displayFor(toolName, args), outputLines: 1,
-      isError: false, metrics: NO_SUMMARY_METRICS}))).toBe(caption);
+    const summary = interpretToolSummary({toolName: String(toolName), parameters: undefined,
+      request: {args, complete: true, source: "recorded"}, lifecycle: {kind: "native", phase: "settled"},
+      result: {isError: false, content: [{type: "text", text: "a\nb\nc"}]}});
+    expect(summary.output.kind).toBe("unavailable");
+    expect(joinLine(toolSummaryLine(summary))).toBe(caption);
   });
 
   it("falls back to the safe generic line without rendering arguments", () => {
@@ -139,18 +139,18 @@ describe("row lines", () => {
   });
 
   it.each([
-    {toolName: "grep", label: "Grep", field: "pattern", target: "after\v\fmath"},
-    {toolName: "read", label: "Read", field: "path", target: "/demo\v\fxy"},
-  ])("fits a normalized $toolName target without cutting the outcome from a narrow row", ({toolName, label, field, target}) => {
+    {toolName: "grep", label: "Grep", field: "pattern", target: "after\v\fmath", outputLines: undefined, suffix: ")"},
+    {toolName: "read", label: "Read", field: "path", target: "/demo\v\fxy", outputLines: 2, suffix: ") (2 lines)"},
+  ])("fits a normalized $toolName target without cutting the outcome from a narrow row", ({toolName, label, field, target, outputLines, suffix}) => {
     const layout = {width: 33, toolRow: claudeRow};
     const render = (value: string) => joinLine(settledLine({toolName, display: displayFor(toolName, {[field]: value}),
-      outputLines: 2, isError: true, metrics: NO_SUMMARY_METRICS, layout}));
+      outputLines, isError: true, metrics: NO_SUMMARY_METRICS, layout}));
     const row = render(target);
 
     expect(visibleWidth(row)).toBeLessThanOrEqual(layout.width);
     expect(row).toBe(render(target.replace(/[\v\f]/g, " ")));
     expect(row.startsWith(`⏺ ${label}(`)).toBe(true);
-    expect(row.endsWith(toolName === "grep" ? ")" : ") (2 lines)")).toBe(true);
+    expect(row.endsWith(suffix)).toBe(true);
   });
 
   it("keeps Claude-like command previews within their own width before adding call chrome", () => {
@@ -176,8 +176,12 @@ describe("row lines", () => {
     expect(joinLine(read(1, "ext"))).toBe("!");
   });
 
-  it("joins text blocks like the reference core", () => {
-    expect(resultBody(content)).toBe("a\nb\nc");
+  it("counts all text blocks at ingress and renders only that measurement", () => {
+    const content = [{type: "text", text: "a\nb\nc"}, {type: "text", text: "more"}];
+    const summary = interpretToolSummary({toolName: "custom", parameters: undefined, request: undefined,
+      result: {content, isError: false}, lifecycle: {kind: "native", phase: "settled"}});
+    content.length = 0;
+    expect(joinLine(toolSummaryLine(summary))).toBe("▸ custom (4 lines)");
   });
 });
 

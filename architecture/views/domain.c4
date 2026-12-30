@@ -7,7 +7,7 @@ views {
 
   view tool-summary-domain of toolsDomain {
     title 'Tool summary and grouping domain'
-    description 'The same interpretation distinguishes requested facts, observed outcomes and rendered rows for direct and nested tools.'
+    description 'Follow a card to its call and the sources of its summary. Follow the local order and boundary roles to the group whose heading counts that call.'
     include toolsDomain.*
   }
 
